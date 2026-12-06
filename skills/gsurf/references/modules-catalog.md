@@ -1,6 +1,6 @@
 # Modules catalog
 
-All 34 modules, what they do, and every key each one reads under `modules.<name>`. "On" means the shipped default config sets `enabled: true`; a module with no `enabled: true` in the merged config stays off. `gsurf --list-modules` prints the same names. Keys are read at startup (each `configure()` call); restart after editing.
+All 35 modules, what they do, and every key each one reads under `modules.<name>`. "On" means the shipped default config sets `enabled: true`; a module with no `enabled: true` in the merged config stays off. `gsurf --list-modules` prints the same names. Keys are read at startup (each `configure()` call); restart after editing.
 
 **Unread keys.** `data/default-config.yaml` lists some keys that no code reads. They are marked *unread* below: setting them changes nothing. Do not suggest them as fixes.
 
@@ -15,7 +15,8 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 - **chromebar** (on). The address bar; non-URI input goes to search. Performs `open-prompt`.
   - `key_focus` (`Ctrl+l`), `mode_indicator` (`true`), `mode_hide_normal` (`false`), `mode_normal_color` (`#89b4fa`), `mode_insert_color` (`#a6e3a1`), `mode_follow_color` (`#f9e2af`).
   - *Unread:* `position`, `bg_color`, `fg_color`, `accent_color`.
-- **modal** (on). Vim NORMAL/INSERT modes and vimium link hints; claims the highest priority.
+- **modal** (on). Vim NORMAL/INSERT modes and vimium link hints; claims the highest priority. `normal_keys: false` drops its NORMAL keys (hints and modes stay); keymap profiles set it (emacs).
+- **minibuffer** (on, 0.7.0). Draws the core minibuffer (find-file, switch-buffer, list-buffers, M-x, save/print prompts) and the which-key echo area as GTK widgets at the bottom; `max_rows` (12), `columns` (4). Without it, or under `--lrg`, the core draws the same in the page.
   - `start_mode` (`normal` | `insert`), `insert_keys` (`[i, a]`; `[]` = only the action), `scroll_step` (`40` px), `hint_key` (`f`), `hint_key_newview` (`F`), `hint_chars` (`asdfghjkl`), `hint_bg` (`#ffd700`), `hint_fg` (`#000000`), `hint_font_size` (`11`, positive integer, CSS px).
   - *Unread:* `hint_alpha`.
 - **find_bar** (on). Find in page; performs `find`.

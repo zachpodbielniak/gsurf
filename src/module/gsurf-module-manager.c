@@ -24,6 +24,7 @@
 #include "boxed/gsurf-keybind-help.h"
 #include "config/gsurf-keymap.h"
 #include "core/gsurf-commands.h"
+#include "core/gsurf-prompt.h"
 #include "util/gsurf-kiosk.h"
 
 #include <gio/gio.h>
@@ -722,7 +723,8 @@ gsurf_module_manager_execute_action(GsurfModuleManager *self, GsurfWindow *windo
 	if (self->executor != NULL && window != NULL)
 		done = self->executor(window, view, action, self->executor_data);
 	else
-		done = gsurf_module_manager_dispatch_action(self, view, action);
+		done = gsurf_module_manager_dispatch_action(self, view, action) ||
+		       gsurf_commands_perform_action(window, view, action);
 	if (!done)
 		g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
 			"nothing performed action '%s' (no built-in implementation or module "
@@ -1371,8 +1373,10 @@ gsurf_module_manager_init(GsurfModuleManager *self)
 	self->app = NULL;
 	self->config = NULL;
 	self->commands = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, command_free);
-	/* The core commands every host gets (open, layout-command, ...). */
+	/* The core commands every host gets (open, layout-command, ...), and
+	 * the echo area of key sequences through the prompt providers. */
 	gsurf_commands_register_core(self);
+	gsurf_prompt_follow_keymap(gsurf_keymap_manager_get_default());
 }
 
 GsurfModuleManager *

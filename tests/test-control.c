@@ -838,6 +838,9 @@ test_keymap_methods(void)
 	line = call(server, "keymap.press", "{\"keys\":\"C-x b\"}");
 	g_assert_cmpint(error_code(line), ==, -32001);
 	g_free(line);
+	line = call(server, "minibuffer.get", NULL);
+	g_assert_cmpint(error_code(line), ==, -32001);
+	g_free(line);
 
 	/* 5. action.run takes command lines too; unknown ones are not found. */
 	line = call(server, "action.run", "{\"name\":\"frobnicate now\"}");

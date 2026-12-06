@@ -1073,6 +1073,11 @@ tool_press_keys(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 		guint keyval, mods;
 
 		gsurf_keyseq_key_to_event(keys[i], &keyval, &mods);
+		/* As from the keyboard: an open minibuffer prompt first. */
+		if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, mods)) {
+			result = GSURF_KEYMAP_FEED_DONE;
+			continue;
+		}
 		result = gsurf_keymap_manager_feed_key(km, window, view, keyval, mods,
 			view != NULL && gsurf_module_manager_is_typing(mgr, view));
 		if (result == GSURF_KEYMAP_FEED_NONE)

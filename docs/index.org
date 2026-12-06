@@ -16,6 +16,7 @@ gsurf is a GLib/GObject web browser — a library-first port of suckless surf.
 - [[file:configuration.org][Configuration]] — the YAML schema.
 - [[file:keybindings.org][Keybindings]] — actions, defaults, modal vim navigation.
 - [[file:keymap.org][Keymap profiles]] — key sequences (=C-x C-f=, =SPC b b=), the default, vim, doom and emacs profiles, which-key, switching at run time.
+- [[file:minibuffer.org][Minibuffer]] — the echo area, find-file, switch-buffer, the buffer list, M-x, save-page and printing; replacing it from an embedder.
 - [[file:c-config.org][C configuration]] — compiled config via crispy.
 
 ** Extending

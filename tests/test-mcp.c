@@ -1210,6 +1210,11 @@ test_actions_and_kiosk(void)
 	g_assert_cmpstr(text, ==, "{\"result\":\"done\",\"pending\":null}");
 	g_free(text);
 	ASSERT_LOG(h.tree->log, "action find-file;");
+	/* No module performed it: the core minibuffer prompt is open and
+	 * takes the next keys; C-g closes it. */
+	text = call(&h, "press_keys", "{\"keys\":\"C-g\"}", FALSE);
+	g_assert_cmpstr(text, ==, "{\"result\":\"done\",\"pending\":null}");
+	g_free(text);
 	text = call(&h, "press_keys", "{\"keys\":\"j\"}", FALSE);
 	g_assert_cmpstr(text, ==, "{\"result\":\"none\",\"pending\":null}");
 	g_free(text);

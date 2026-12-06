@@ -56,6 +56,7 @@ The library uses the default GLib main context; it makes no GTK-main assumption,
 | Change the working directory | `gsurf_runtime_dir_enter()` before the first view if you want WebKit's relative writes kept out of your directory. |
 | Kiosk | set `config->kiosk = TRUE` before creating windows and views; enforce your own action policy with `gsurf_kiosk_allows_action()`. |
 | Actions from keys | register an executor with `gsurf_module_manager_set_action_executor()` so `execute_action` (MCP `run_action`, `gsurfctl action`) can perform built-in actions. |
+| Minibuffer (0.7.0) | call `gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, state)` first in the key handler; or replace every prompt with `gsurf_prompt_set_provider()` (a `GsurfPromptProvider`: `read`, `echo`, `message`; answer with `gsurf_prompt_request_finish()` / `_cancel()`). |
 | Keymap profiles (0.7.0) | feed keys through `gsurf_keymap_manager_feed_key()` before `gsurf_module_manager_dispatch_key_event()`; `gsurf_keymap_manager_set_use_user_config(km, FALSE)` ignores the user's `keymap:`; register host commands with `gsurf_module_manager_register_command()` ([keymap-profiles.md](keymap-profiles.md)). |
 
 ## Views and windows
