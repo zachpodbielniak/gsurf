@@ -19,7 +19,7 @@ Sources: `docs/c-config.org`, `data/default-config.c`, `data/sensible-config.c`,
 | `homepage`, `new_view_uri` | `gchar *` | `browser.homepage`, `browser.new_view_uri` |
 | `user_agent` | `gchar *` | `user_agent` (also call `gsurf_settings_set_user_agent(config->settings, ua)`) |
 | `window_title`, `window_width`, `window_height` | `gchar *`, `gint` | `window.title`, `window.geometry` |
-| `default_zoom`, `smooth_scroll`, `fullscreen_on_start` | `gdouble`, `gboolean` | `browser.*` |
+| `default_zoom`, `smooth_scroll`, `fullscreen_on_start`, `remember_zoom` | `gdouble`, `gboolean` | `browser.*` |
 | `languages` | `gchar **` (NULL = the locale's) | `browser.languages` |
 | `cookie_jar`, `data_dir`, `cache_dir`, `enable_disk_cache` | `gchar *`, `gboolean` | `storage.*` |
 | `proxy_mode` (`default`/`none`/`custom`), `proxy_uri`, `do_not_track`, `tls_strict` | | `network.*`, `tls.strict` |

@@ -17,6 +17,7 @@ browser:
   homepage: "about:blank"          # startup URI when none given on the CLI
   new_view_uri: "about:blank"      # URI for newly opened views/tabs
   default_zoom: 1.0                # 1.0 = 100%
+  remember_zoom: true              # keep each site's zoom across runs (<data_dir>/site-zoom.yaml)
   smooth_scroll: true
   fullscreen_on_start: false
   # Languages pages see (navigator.language, Accept-Language), most

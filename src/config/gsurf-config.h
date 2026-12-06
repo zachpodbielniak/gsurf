@@ -56,6 +56,9 @@ G_DECLARE_FINAL_TYPE(GsurfConfig, gsurf_config, GSURF, CONFIG, GObject)
  * @languages: (array zero-terminated=1) (nullable): the languages pages
  *   see, navigator.language and Accept-Language (`browser.languages`;
  *   %NULL or empty: the locale's, en-US under the C locale; since 0.5.8)
+ * @remember_zoom: remember the zoom level of each site across runs
+ *   (`browser.remember_zoom`, default %TRUE; read by the gsurf binary,
+ *   see #GsurfSiteZoom; since 0.6.2)
  * @keybinds: (element-type utf8 gint): normalized "Mods+Key" -> #GsurfAction
  *
  * Public configuration struct. Fields are read directly by the rest of
@@ -115,6 +118,11 @@ struct _GsurfConfig
 	/* The languages pages see (`browser.languages`, since 0.5.8): BCP 47
 	 * tags, most preferred first; NULL or empty = the locale's. */
 	gchar     **languages;
+
+	/* Remember each site's zoom level across runs (`browser.remember_zoom`,
+	 * since 0.6.2): kept in <data_dir>/site-zoom.yaml, in memory only for
+	 * an ephemeral session. */
+	gboolean    remember_zoom;
 };
 
 /**

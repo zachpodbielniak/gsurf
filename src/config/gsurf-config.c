@@ -210,6 +210,8 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 		}
 		if (yaml_mapping_has_member(m, "default_zoom"))
 			self->default_zoom = yaml_mapping_get_double_member(m, "default_zoom");
+		if (yaml_mapping_has_member(m, "remember_zoom"))
+			self->remember_zoom = yaml_mapping_get_boolean_member(m, "remember_zoom");
 		if (yaml_mapping_has_member(m, "smooth_scroll"))
 			self->smooth_scroll = yaml_mapping_get_boolean_member(m, "smooth_scroll");
 		if (yaml_mapping_has_member(m, "fullscreen_on_start"))
@@ -576,6 +578,7 @@ gsurf_config_init(GsurfConfig *self)
 	self->window_width = GSURF_DEFAULT_WIDTH;
 	self->window_height = GSURF_DEFAULT_HEIGHT;
 	self->default_zoom = GSURF_DEFAULT_ZOOM;
+	self->remember_zoom = TRUE;
 	self->smooth_scroll = TRUE;
 	self->fullscreen_on_start = FALSE;
 

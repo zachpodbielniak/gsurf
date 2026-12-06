@@ -81,6 +81,7 @@
 #include "util/gsurf-private-file.h"
 #include "util/gsurf-languages.h"
 #include "util/gsurf-runtime-dir.h"
+#include "util/gsurf-site-zoom.h"
 
 #undef GSURF_INSIDE
 

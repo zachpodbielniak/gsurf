@@ -2427,6 +2427,7 @@ core_config(GsurfConfig *c)
 	ADD_STR("browser.homepage", c->homepage);
 	ADD_STR("browser.new_view_uri", c->new_view_uri);
 	ADD_DBL("browser.default_zoom", c->default_zoom);
+	ADD_BOOL("browser.remember_zoom", c->remember_zoom);
 	ADD_BOOL("browser.smooth_scroll", c->smooth_scroll);
 	ADD_BOOL("browser.fullscreen_on_start", c->fullscreen_on_start);
 	ADD_STR("user_agent", c->user_agent);

@@ -22,6 +22,27 @@ test_defaults(void)
 	/* DNT is opt-in (it is a fingerprinting bit; the hardening module
 	 * sends it). */
 	g_assert_false(c->do_not_track);
+	/* Per-site zoom is remembered unless turned off. */
+	g_assert_true(c->remember_zoom);
+}
+
+/* browser.remember_zoom parses both ways, and a config without it keeps
+ * the default (on). */
+static void
+test_remember_zoom(void)
+{
+	g_autoptr(GsurfConfig) c = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+
+	g_assert_true(gsurf_config_load_from_data(c, "browser:\n  default_zoom: 1.2\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_true(c->remember_zoom);
+	g_assert_true(gsurf_config_load_from_data(c, "browser:\n  remember_zoom: false\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_false(c->remember_zoom);
+	g_assert_true(gsurf_config_load_from_data(c, "browser:\n  remember_zoom: true\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_true(c->remember_zoom);
 }
 
 /* network.do_not_track parses both ways. */
@@ -314,6 +335,7 @@ main(int argc, char *argv[])
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/gsurf/config/defaults", test_defaults);
 	g_test_add_func("/gsurf/config/do-not-track", test_do_not_track);
+	g_test_add_func("/gsurf/config/remember-zoom", test_remember_zoom);
 	g_test_add_func("/gsurf/config/lrg", test_lrg_block);
 	g_test_add_func("/gsurf/config/load-core", test_load_core);
 	g_test_add_func("/gsurf/config/keybinds", test_keybinds);

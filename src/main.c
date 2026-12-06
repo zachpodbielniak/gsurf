@@ -54,6 +54,71 @@ static GsurfLrgRenderMode  opt_lrg_mode  = GSURF_LRG_RENDER_MODE_2D;
 static gchar              *opt_lrg_arrangement = NULL;
 static gchar              *opt_lrg_environment = NULL;
 
+/* Each site's zoom level (browser.remember_zoom), or NULL when that is
+ * off. Created once the config is final; lives for the whole run. */
+static GsurfSiteZoom *site_zoom = NULL;
+
+/* Create the per-site zoom store: <data_dir>/site-zoom.yaml, or memory
+ * only for an ephemeral session. A file that cannot be read is reported
+ * and the store starts empty (the next change rewrites it). */
+static void
+site_zoom_setup(GsurfConfig *config)
+{
+	g_autofree gchar *path = NULL;
+	g_autoptr(GError) error = NULL;
+
+	if (!config->remember_zoom)
+		return;
+	if (!config->ephemeral)
+		path = (config->data_dir != NULL && *config->data_dir != '\0')
+			? g_build_filename(config->data_dir, GSURF_SITE_ZOOM_FILE_NAME, NULL)
+			: g_build_filename(g_get_user_data_dir(), "gsurf",
+			                   GSURF_SITE_ZOOM_FILE_NAME, NULL);
+	site_zoom = gsurf_site_zoom_new(path);
+	if (!gsurf_site_zoom_load(site_zoom, &error))
+		g_warning("gsurf: site zoom: %s", error->message);
+}
+
+/* Set @view's zoom to @level and, with remember_zoom, keep it for the
+ * site shown. Every zoom action goes through here. */
+static void
+set_view_zoom(GsurfView *view, gdouble level)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+	g_autoptr(GError) error = NULL;
+
+	gsurf_view_set_zoom_level(view, level);
+	if (site_zoom == NULL)
+		return;
+	if (!gsurf_site_zoom_remember(site_zoom, gsurf_view_get_uri(view),
+	                              gsurf_view_get_zoom_level(view),
+	                              cfg != NULL ? cfg->default_zoom : GSURF_DEFAULT_ZOOM,
+	                              &error))
+		g_warning("gsurf: site zoom: %s", error->message);
+}
+
+/* On a committed load, give the page its site's remembered zoom, or the
+ * default zoom when nothing is remembered (so a zoomed site does not pass
+ * its level on to the next site in the tab). A page without a host keeps
+ * the zoom it has. */
+static void
+apply_site_zoom(GsurfView *view)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+	g_autofree gchar *site = NULL;
+	gdouble level;
+
+	if (site_zoom == NULL)
+		return;
+	site = gsurf_site_zoom_site_for_uri(gsurf_view_get_uri(view));
+	if (site == NULL)
+		return;
+	if (!gsurf_site_zoom_lookup(site_zoom, gsurf_view_get_uri(view), &level))
+		level = cfg != NULL ? cfg->default_zoom : GSURF_DEFAULT_ZOOM;
+	if (ABS(gsurf_view_get_zoom_level(view) - level) > 0.001)
+		gsurf_view_set_zoom_level(view, level);
+}
+
 static gboolean
 opt_lrg_cb(const gchar *name, const gchar *value, gpointer data, GError **error)
 {
@@ -242,12 +307,12 @@ execute_action(GsurfApplication *app, GsurfWindow *window,
 	case GSURF_ACTION_RELOAD_NOCACHE: gsurf_view_reload(view, TRUE); return TRUE;
 	case GSURF_ACTION_STOP:           gsurf_view_stop_loading(view); return TRUE;
 	case GSURF_ACTION_ZOOM_IN:
-		gsurf_view_set_zoom_level(view, gsurf_view_get_zoom_level(view) + 0.1);
+		set_view_zoom(view, gsurf_view_get_zoom_level(view) + 0.1);
 		return TRUE;
 	case GSURF_ACTION_ZOOM_OUT:
-		gsurf_view_set_zoom_level(view, MAX(0.2, gsurf_view_get_zoom_level(view) - 0.1));
+		set_view_zoom(view, MAX(0.2, gsurf_view_get_zoom_level(view) - 0.1));
 		return TRUE;
-	case GSURF_ACTION_ZOOM_RESET:     gsurf_view_set_zoom_level(view, 1.0); return TRUE;
+	case GSURF_ACTION_ZOOM_RESET:     set_view_zoom(view, 1.0); return TRUE;
 	case GSURF_ACTION_SCROLL_DOWN:    scroll_js(view, "window.scrollBy(0,60)"); return TRUE;
 	case GSURF_ACTION_SCROLL_UP:      scroll_js(view, "window.scrollBy(0,-60)"); return TRUE;
 	case GSURF_ACTION_SCROLL_LEFT:    scroll_js(view, "window.scrollBy(-60,0)"); return TRUE;
@@ -488,6 +553,8 @@ on_view_load_changed(GsurfView *view, GsurfLoadEvent event, gpointer user_data)
 {
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 
+	if (event == GSURF_LOAD_COMMITTED)
+		apply_site_zoom(view);
 	gsurf_module_manager_dispatch_load_changed(mgr, view, event);
 	if (event == GSURF_LOAD_COMMITTED)
 		gsurf_module_manager_dispatch_after_navigate(mgr, view,
@@ -1081,6 +1148,9 @@ main(int argc, char *argv[])
 	if (opt_kiosk)
 		config->settings->developer_extras = FALSE;
 
+	/* Per-site zoom, from the final config (YAML and C). */
+	site_zoom_setup(config);
+
 	/* Build the application and the module manager. */
 	app = gsurf_application_new(config);
 
@@ -1211,6 +1281,7 @@ main(int argc, char *argv[])
 	/* The executor borrows the application; drop it first. */
 	gsurf_module_manager_set_action_executor(mgr, NULL, NULL, NULL);
 	g_object_unref(app);
+	g_clear_object(&site_zoom);
 
 	return EXIT_SUCCESS;
 }

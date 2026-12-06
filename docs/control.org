@@ -118,7 +118,7 @@ Views are addressed by =view= (the stable id =gsurf_view_get_id()=, as =views.li
 | =layout.select_group=  | =window=                                                                   | that wmux window |
 | =layout.rename_group=  | =window?=, =name?= (none: automatic naming)                                | that wmux window |
 | =layout.show_view_at=  | =view=, =pane?=, =window?=, =target?: id=, =zone?: center/left/right/top/bottom= | the current wmux window: the drop of a tab onto a pane |
-| =config.get=           | =key?=                                                                     | no key: the core keys as an object (=browser.homepage=, =window.width=, =tls.strict=, =kiosk=, =control.enabled=, =control.name=, ...); a core key: its value; =modules[.NAME[.KEY...]]=: that part of the YAML as JSON |
+| =config.get=           | =key?=                                                                     | no key: the core keys as an object (=browser.homepage=, =browser.remember_zoom=, =window.width=, =tls.strict=, =kiosk=, =control.enabled=, =control.name=, ...); a core key: its value; =modules[.NAME[.KEY...]]=: that part of the YAML as JSON |
 | =modules.list=         | —                                                                          | =[{name, description, enabled, active, priority}]= |
 | =modules.toggle=       | =name=, =enabled?= (none: flip)                                            | the module; the providers are refreshed afterwards. Kiosk: refused |
 

@@ -902,6 +902,7 @@ config_to_json(GsurfConfig *c)
 	ADD_INT("window_width", c->window_width);
 	ADD_INT("window_height", c->window_height);
 	ADD_DBL("default_zoom", c->default_zoom);
+	ADD_BOOL("remember_zoom", c->remember_zoom);
 	ADD_BOOL("smooth_scroll", c->smooth_scroll);
 	ADD_BOOL("fullscreen_on_start", c->fullscreen_on_start);
 	ADD_STR("cookie_jar", c->cookie_jar);

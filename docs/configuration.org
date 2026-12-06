@@ -23,6 +23,7 @@ browser:
   homepage: "about:blank"
   new_view_uri: "about:blank"
   default_zoom: 1.0
+  remember_zoom: true          # each site's zoom survives a restart (below)
   smooth_scroll: true
   fullscreen_on_start: false
   languages: []                # [en-US, de]; empty = the locale's
@@ -75,6 +76,31 @@ The =modules:= map is parsed by the core for the =enabled:= flag; each module
 reads its own options from its section (=gsurf_config_get_module_node=).
 
 The =tabs= section configures the tab strip and the tree sidebar (=position=, =strip=, =show_single=, the =bg_color= / =active_color= / =fg_color= / =visible_color= colours, =sidebar=, =sidebar_position=, =sidebar_width=, =sidebar_hides_strip=, =indent=, =max_depth=, =on_close_parent=, =wmux_groups=, =background_label= and the =key_*= bindings); [[file:tabs.org][tabs.org]] has the full reference with defaults and validation rules.
+
+* Per-site zoom (=browser.remember_zoom=)
+
+#+begin_src yaml
+browser:
+  default_zoom: 1.0      # the level of a site with nothing remembered
+  remember_zoom: true    # default; false: every page opens at default_zoom
+#+end_src
+
+Since 0.6.2 the gsurf binary remembers the zoom level of each site and puts it back whenever a page of that site is opened again: in another tab, after a navigation, or after gsurf is closed and started again. It is on by default.
+
+- *Site.* The page's host, lowercased, without the port: =www.example.com= and =example.com= are two sites. A page without a host (=about:blank=, =file://=, =data:=) is never remembered, and loading it leaves the zoom as it is.
+- *What is remembered.* Every change made by the zoom actions (=zoom-in=, =zoom-out=, =zoom-reset=), whether from a key, Ctrl+wheel, =gsurfctl action zoom-in= or the MCP =run_action= tool. Zooming a site back to =default_zoom= forgets it (=zoom-reset= goes to 100%, which is that unless =default_zoom= is changed).
+- *When it applies.* On each committed load. A site with nothing remembered gets =default_zoom=, so zooming one site does not carry over to the next site opened in the same tab.
+- *Where.* =<data_dir>/site-zoom.yaml= (=storage.data_dir=, default =~/.local/share/gsurf=), written owner-only (0600) and atomically after each change. It is plain YAML and may be edited or deleted while gsurf is not running; a level outside 0.1 to 10 is skipped with a warning.
+- *Ephemeral sessions.* With =config->ephemeral = TRUE= (a C config) the levels are kept in memory for the run and never written.
+- *C config.* =config->remember_zoom = FALSE;=
+- *Library.* Embedders get the same store as =GsurfSiteZoom= (=util/gsurf-site-zoom.h=) and wire it to their own zoom handling.
+
+#+begin_src yaml
+# ~/.local/share/gsurf/site-zoom.yaml
+sites:
+  example.com: 1.20
+  news.example.org: 0.80
+#+end_src
 
 * Control socket (=control=)
 
