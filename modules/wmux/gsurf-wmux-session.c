@@ -1002,15 +1002,60 @@ clear_fresh(gpointer user_data)
 	return G_SOURCE_REMOVE;
 }
 
+/* A tab just opened, that no pane shows, goes where new_tab says while
+ * the active pane shows a tab: the solo view, a new pane split off the
+ * active one (to the right, split_ratio; a refused split falls back to
+ * the active pane), or a new tmux window of its own. */
+static void
+place_fresh(GsurfWmuxModule *self, GsurfView *view)
+{
+	guint64 id = gsurf_view_get_id(view);
+	GsurfWmuxWin *win;
+	GsurfWmuxWin *fresh;
+
+	switch (self->new_tab) {
+	case GSURF_WMUX_NEW_TAB_SOLO:
+		enter_solo(self, id);
+		return;
+	case GSURF_WMUX_NEW_TAB_SPLIT:
+		gsurf_wmux_leave_solo(self);
+		win = gsurf_wmux_current(self);
+		if (gsurf_wmux_split(self, gsurf_wmux_layout_get_active(win->layout),
+		                     GSURF_WMUX_SPLIT_H, FALSE, FALSE, 0, FALSE, NULL, view, NULL))
+			return;
+		/* Too small to split: the active pane shows it after all. */
+		win = gsurf_wmux_current(self);
+		gsurf_wmux_layout_set_payload(win->layout, gsurf_wmux_layout_get_active(win->layout), id);
+		return;
+	case GSURF_WMUX_NEW_TAB_WINDOW:
+		gsurf_wmux_leave_solo(self);
+		fresh = gsurf_wmux_win_new(self, NULL);
+		gsurf_wmux_layout_set_payload(fresh->layout,
+			gsurf_wmux_layout_get_active(fresh->layout), id);
+		g_ptr_array_add(self->wins, fresh);
+		self->last_win = (gint)self->current;
+		self->current = self->wins->len - 1;
+		return;
+	case GSURF_WMUX_NEW_TAB_PANE:
+	default:
+		gsurf_wmux_leave_solo(self);
+		win = gsurf_wmux_current(self);
+		gsurf_wmux_layout_set_payload(win->layout, gsurf_wmux_layout_get_active(win->layout), id);
+		return;
+	}
+}
+
 /* The window made @view active (a tab was selected, a new tab, a popup,
  * focus followed a click): a pane of the current window that shows it
  * becomes active; a pane of another window switches to that window.
  * A tab no pane shows:
  *   - select_background: solo (the default): shown alone, full-window,
  *     outside every tmux window, which stay as they were;
- *   - select_background: active_pane, and a tab just opened (Ctrl+t, a
- *     link opened in a new tab) in either mode: the active pane shows it
- *     and its old view becomes a background tab. */
+ *   - select_background: active_pane: the active pane shows it and its
+ *     old view becomes a background tab;
+ *   - a tab just opened (Ctrl+t, a link opened in a new tab, a popup)
+ *     goes where new_tab says (see place_fresh()).
+ * An empty active pane always takes the tab. */
 static void
 wmux_activate_view(GsurfWindowLayout *layout, GsurfWindow *window, GsurfView *view)
 {
@@ -1041,6 +1086,9 @@ wmux_activate_view(GsurfWindowLayout *layout, GsurfWindow *window, GsurfView *vi
 			}
 			win = gsurf_wmux_current(self);
 			gsurf_wmux_layout_set_active(win->layout, p);
+		} else if (fresh && active_pane_filled(self) &&
+		           self->new_tab != GSURF_WMUX_NEW_TAB_PANE) {
+			place_fresh(self, view);
 		} else if (!self->select_active_pane && !fresh && active_pane_filled(self)) {
 			enter_solo(self, id);
 		} else {

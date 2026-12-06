@@ -49,7 +49,7 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfWmuxModule, gsurf_wmux_module,
 static const gchar *const known_keys[] = {
 	"enabled", "prefix", "prefix_timeout", "repeat_time", "display_panes_time",
 	"bindings", "root_bindings", "repeatable", "split_ratio", "on_pane_kill",
-	"on_tab_close", "select_background", "confirm_kill", "mouse", "remember_layout", "min_pane_pct", "gap",
+	"on_tab_close", "select_background", "new_tab", "confirm_kill", "mouse", "remember_layout", "min_pane_pct", "gap",
 	"border_width", "active_border_width", "border_color", "active_border_color",
 	"container_colors", "inactive_opacity", "active_brighten", "status",
 	"status_position", "status_bg", "status_fg", "status_current_fg",
@@ -978,6 +978,28 @@ read_choice(YamlMapping *m, const gchar *member, const gchar *first,
 		          *is_second ? second : first);
 }
 
+/* new_tab: pane, solo, split or window; anything else warns and keeps
+ * the current choice. */
+static void
+read_new_tab(YamlMapping *m, GsurfWmuxNewTab *field)
+{
+	static const gchar *const names[] = { "pane", "solo", "split", "window", NULL };
+	const gchar *text;
+	guint i;
+
+	if (!yaml_mapping_has_member(m, "new_tab"))
+		return;
+	text = scalar_member(m, "new_tab");
+	for (i = 0; names[i] != NULL; i++) {
+		if (g_strcmp0(text, names[i]) == 0) {
+			*field = (GsurfWmuxNewTab)i;
+			return;
+		}
+	}
+	g_warning("wmux.new_tab must be 'pane', 'solo', 'split' or 'window', not '%s'; keeping '%s'",
+	          text != NULL ? text : "", names[*field]);
+}
+
 /* A CSS colour, validated and stored normalized. */
 static void
 read_color(YamlMapping *m, const gchar *member, gchar **field)
@@ -1106,6 +1128,7 @@ reset_config(GsurfWmuxModule *self)
 	self->keep_tab = FALSE;
 	self->keep_pane = FALSE;
 	self->select_active_pane = FALSE;
+	self->new_tab = GSURF_WMUX_NEW_TAB_PANE;
 	self->confirm_kill = TRUE;
 	self->mouse = TRUE;
 	self->remember_layout = TRUE;
@@ -1188,6 +1211,7 @@ gsurf_wmux_configure(GsurfModule *module, gpointer config_ptr)
 	read_choice(m, "on_pane_kill", "close_tab", "keep_tab", &self->keep_tab);
 	read_choice(m, "on_tab_close", "close_pane", "keep_pane", &self->keep_pane);
 	read_choice(m, "select_background", "solo", "active_pane", &self->select_active_pane);
+	read_new_tab(m, &self->new_tab);
 	read_bool(m, "confirm_kill", &self->confirm_kill);
 	read_bool(m, "mouse", &self->mouse);
 	read_bool(m, "remember_layout", &self->remember_layout);

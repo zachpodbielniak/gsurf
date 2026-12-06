@@ -159,6 +159,25 @@ typedef struct {
 	guint pane;
 } GsurfWmuxChooserItem;
 
+/*
+ * GsurfWmuxNewTab:
+ * @GSURF_WMUX_NEW_TAB_PANE: the active pane shows it; its old tab becomes
+ *   a background tab
+ * @GSURF_WMUX_NEW_TAB_SOLO: the solo view shows it; the panes stay
+ * @GSURF_WMUX_NEW_TAB_SPLIT: a new pane split off the active one (like
+ *   C-b %) shows it
+ * @GSURF_WMUX_NEW_TAB_WINDOW: a new tmux window (like C-b c) shows it
+ *
+ * Where a tab opened and selected at once (Ctrl+t, a link opened in a
+ * foreground tab, a popup) is shown: the wmux new_tab option.
+ */
+typedef enum {
+	GSURF_WMUX_NEW_TAB_PANE,
+	GSURF_WMUX_NEW_TAB_SOLO,
+	GSURF_WMUX_NEW_TAB_SPLIT,
+	GSURF_WMUX_NEW_TAB_WINDOW
+} GsurfWmuxNewTab;
+
 struct _GsurfWmuxModule
 {
 	GsurfModule parent_instance;
@@ -174,6 +193,7 @@ struct _GsurfWmuxModule
 	gboolean           keep_tab;          /* on_pane_kill: keep_tab */
 	gboolean           keep_pane;         /* on_tab_close: keep_pane */
 	gboolean           select_active_pane;/* select_background: active_pane */
+	GsurfWmuxNewTab    new_tab;           /* new_tab: where a tab just opened goes */
 	gboolean           confirm_kill;
 	gboolean           mouse;
 	gboolean           remember_layout;

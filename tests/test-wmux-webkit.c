@@ -2527,6 +2527,71 @@ test_solo(void)
 	h_free(&h);
 }
 
+/* Open @name as Ctrl+t does: a new tab added and selected at once. */
+static GsurfView *
+open_fresh(H *h, const gchar *name)
+{
+	g_autofree gchar *uri = page(name);
+	GsurfView *view = gsurf_view_new_full(NULL, NULL, uri, FALSE);
+
+	gsurf_window_add_view(h->window, view);
+	gsurf_window_set_active_view(h->window, view);
+	g_object_unref(view);
+	return view;
+}
+
+/* Feature: new_tab says where a tab opened and selected at once goes
+ * (split, window, solo; pane is test_solo step 8). */
+static void
+test_new_tab(void)
+{
+	H h;
+	GsurfView *a, *fresh;
+	guint panes;
+
+	if (!gsurf_webkit_test_init() ||
+	    !h_init(&h, "    confirm_kill: false\n    new_tab: split\n", NULL, NULL))
+		return;
+	g_assert_cmpint(h.w->new_tab, ==, GSURF_WMUX_NEW_TAB_SPLIT);
+	a = h.first;
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(a), "first") == 0);
+	panes = n_panes(&h);
+
+	/* 1. split: a new active pane shows it; a keeps its pane. */
+	fresh = open_fresh(&h, "fresh");
+	g_assert_cmpuint(n_panes(&h), ==, panes + 1);
+	g_assert_true(active_pane_view(&h) == fresh);
+	g_assert_true(gsurf_window_get_view_visible(h.window, a));
+	g_assert_cmpuint(gsurf_wmux_layout_find_payload(cur(&h)->layout, gsurf_view_get_id(a)),
+		!=, GSURF_WMUX_PANE_NONE);
+	settle();
+	check_invariants(&h);
+
+	/* 2. window: a new tmux window of its own, current. */
+	h.w->new_tab = GSURF_WMUX_NEW_TAB_WINDOW;
+	fresh = open_fresh(&h, "bg");
+	g_assert_cmpuint(h.w->wins->len, ==, 2);
+	g_assert_cmpuint(h.w->current, ==, 1);
+	g_assert_cmpuint(n_panes(&h), ==, 1);
+	g_assert_true(active_pane_view(&h) == fresh);
+	settle();
+	check_invariants(&h);
+
+	/* 3. solo: shown alone; the window's pane keeps its tab. */
+	h.w->new_tab = GSURF_WMUX_NEW_TAB_SOLO;
+	a = fresh;
+	fresh = open_fresh(&h, "bg2");
+	g_assert_true(solo_view(&h) == fresh);
+	g_assert_true(active_view(&h) == fresh);
+	g_assert_false(gsurf_window_get_view_visible(h.window, a));
+	gsurf_window_set_active_view(h.window, a);
+	g_assert_null(solo_view(&h));
+	g_assert_true(active_pane_view(&h) == a);
+	settle();
+	check_invariants(&h);
+	h_free(&h);
+}
+
 #ifndef GSURF_BACKEND_GTK4
 /* (GTK3 only: the wheel case below skips on GTK4.) */
 /* What the window's button-press saw for a wheel notch. */
@@ -3151,6 +3216,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/wmux/webkit/mode-indicator", test_mode_indicator);
 	g_test_add_func("/gsurf/wmux/webkit/group-rename", test_group_rename);
 	g_test_add_func("/gsurf/wmux/webkit/solo", test_solo);
+	g_test_add_func("/gsurf/wmux/webkit/new-tab", test_new_tab);
 	g_test_add_func("/gsurf/wmux/webkit/wheel-pointer-view", test_wheel_pointer_view);
 
 	ret = g_test_run();
