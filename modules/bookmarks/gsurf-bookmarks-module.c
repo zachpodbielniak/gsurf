@@ -58,6 +58,29 @@ dmenu_pick(GsurfBookmarksModule *self)
 	return g_steal_pointer(&out);
 }
 
+/* Append @view's URI to the bookmarks file. */
+static void
+bookmark_add(GsurfBookmarksModule *self, GsurfView *view)
+{
+	const gchar *uri = gsurf_view_get_uri(view);
+	FILE *f;
+
+	if (uri != NULL && (f = fopen(self->file, "a")) != NULL) {
+		fprintf(f, "%s\n", uri);
+		fclose(f);
+	}
+}
+
+/* Pick a bookmark with dmenu and load it in @view. */
+static void
+bookmark_open(GsurfBookmarksModule *self, GsurfView *view)
+{
+	g_autofree gchar *sel = dmenu_pick(self);
+
+	if (sel != NULL)
+		gsurf_view_load_uri(view, sel);
+}
+
 static gboolean
 gsurf_bookmarks_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
                                  guint keyval, guint keycode, guint state, GsurfModePolicy mode)
@@ -68,21 +91,47 @@ gsurf_bookmarks_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 		return FALSE;
 
 	if (self->key_add && gsurf_keys_match(keyval, state, self->key_add)) {
-		const gchar *uri = gsurf_view_get_uri(view);
-		FILE *f;
-		if (uri != NULL && (f = fopen(self->file, "a")) != NULL) {
-			fprintf(f, "%s\n", uri);
-			fclose(f);
-		}
+		bookmark_add(self, view);
 		return TRUE;
 	}
 	if (self->key_open && gsurf_keys_match(keyval, state, self->key_open)) {
-		g_autofree gchar *sel = dmenu_pick(self);
-		if (sel != NULL)
-			gsurf_view_load_uri(view, sel);
+		bookmark_open(self, view);
 		return TRUE;
 	}
 	return FALSE;
+}
+
+/* The bookmark-add and bookmark-open commands (keymap profiles, M-x). */
+static gboolean
+cmd_bookmark(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer user_data,
+             GError **error, gboolean add)
+{
+	GsurfBookmarksModule *self = GSURF_BOOKMARKS_MODULE(user_data);
+
+	(void)window;
+	(void)args;
+	if (view == NULL || self->file == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			view == NULL ? "bookmarks: there is no view" : "bookmarks: no bookmarks file");
+		return FALSE;
+	}
+	if (add)
+		bookmark_add(self, view);
+	else
+		bookmark_open(self, view);
+	return TRUE;
+}
+
+static gboolean
+cmd_bookmark_add(GsurfWindow *w, GsurfView *v, const gchar *a, gpointer d, GError **e)
+{
+	return cmd_bookmark(w, v, a, d, e, TRUE);
+}
+
+static gboolean
+cmd_bookmark_open(GsurfWindow *w, GsurfView *v, const gchar *a, gpointer d, GError **e)
+{
+	return cmd_bookmark(w, v, a, d, e, FALSE);
 }
 
 static void
@@ -154,7 +203,27 @@ gsurf_bookmarks_configure(GsurfModule *module, gpointer config_ptr)
 	}
 }
 
-static gboolean gsurf_bookmarks_activate(GsurfModule *m) { return TRUE; }
+static gboolean
+gsurf_bookmarks_activate(GsurfModule *m)
+{
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+
+	gsurf_module_manager_register_command(mgr, "bookmark-add",
+		"Add this page to the bookmarks", GSURF_COMMAND_NONE, cmd_bookmark_add, m, NULL);
+	gsurf_module_manager_register_command(mgr, "bookmark-open",
+		"Pick a bookmark and open it", GSURF_COMMAND_NONE, cmd_bookmark_open, m, NULL);
+	return TRUE;
+}
+
+static void
+gsurf_bookmarks_deactivate(GsurfModule *m)
+{
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+
+	(void)m;
+	gsurf_module_manager_unregister_command(mgr, "bookmark-add");
+	gsurf_module_manager_unregister_command(mgr, "bookmark-open");
+}
 
 static void
 gsurf_bookmarks_module_finalize(GObject *object)
@@ -175,6 +244,7 @@ gsurf_bookmarks_module_class_init(GsurfBookmarksModuleClass *klass)
 
 	object_class->finalize = gsurf_bookmarks_module_finalize;
 	module_class->activate = gsurf_bookmarks_activate;
+	module_class->deactivate = gsurf_bookmarks_deactivate;
 	module_class->get_name = gsurf_bookmarks_get_name;
 	module_class->get_description = gsurf_bookmarks_get_description;
 	module_class->configure = gsurf_bookmarks_configure;

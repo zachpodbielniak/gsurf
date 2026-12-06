@@ -216,7 +216,7 @@ configure_all(
 
 static const gchar *const core_sections[] = {
 	"browser", "user_agent", "webkit", "tls", "storage", "network", "window",
-	"keybinds", "mousebinds", "modules", "ignore_yaml", "control", NULL
+	"keybinds", "mousebinds", "modules", "ignore_yaml", "control", "keymap", NULL
 };
 
 /* Root keys, module names and bound actions of one YAML document. */
@@ -290,6 +290,15 @@ check_yaml(
 	}
 	check_yaml_names(mgr, yaml, what);
 	configure_all(mgr, config, what);
+
+	/* keymap: profiles load into a fresh keymap manager; any warning (a
+	 * bad key, section or regex) fails the test. */
+	{
+		g_autoptr(GsurfKeymapManager) km = gsurf_keymap_manager_new();
+
+		gsurf_keymap_manager_load_config(km, config);
+		check_clean(what);
+	}
 }
 
 static void

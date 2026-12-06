@@ -1,0 +1,243 @@
+# gsurf built-in keymap profiles (compiled into libgsurf).
+#
+# Copyright (C) 2026 Zach Podbielniak
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The schema, the notation and every key are documented in docs/keymap.org;
+# a test checks that its tables match this file. A user config changes a
+# profile with the same schema under keymap.profiles (it is laid over the
+# profile below, binding by binding), and adds profiles of its own.
+#
+# A binding is "SEQUENCE": COMMAND. A sequence is keys separated by spaces,
+# in Emacs notation (C-x, M-x, C-P = Ctrl+Shift+p, SPC, TAB, RET, ESC).
+# A command is an action name (show-keybinds, find-file, ...) or a command
+# with arguments (open URL, layout-command CMD, toggle-setting NAME, ...).
+# "" unbinds.
+#
+# Sections:
+#   global       works everywhere, also while typing in a field (then the
+#                first key must have Ctrl, Alt or Super)
+#   normal       only while not typing (modal NORMAL, or no focused field)
+#   leader       under leader.key in the normal state, and under
+#                leader.alt_key everywhere
+#   localleader  under localleader.key / alt_key; sites: per host regex
+#   modules      modules.NAME.enabled turns a module on or off while the
+#                profile is active; other members go to modules that
+#                follow profiles (wmux: prefix, bindings, root_bindings,
+#                repeatable; modal: normal_keys, start_mode)
+
+profiles:
+  # ---------------------------------------------------------------------
+  default:
+    description: "gsurf's own keys: the config's keybinds and the modules' keys, nothing added"
+
+  # ---------------------------------------------------------------------
+  vim:
+    description: "Vim/Vimium: modal NORMAL keys plus : (M-x), o/O, b/B, x/X, J/K, yy, ZZ"
+    modules:
+      modal: { enabled: true }
+    normal:
+      labels:
+        "y": "+yank"
+        "Z": "+quit"
+        "[": "+previous"
+        "]": "+next"
+      bindings:
+        ":": execute-command
+        "o": find-file
+        "O": find-file-new-tab
+        "b": switch-buffer
+        "B": list-buffers
+        "x": tab-close
+        "X": tab-reopen
+        "J": previous-buffer
+        "K": next-buffer
+        "y y": copy-url
+        "p": paste-url
+        "/": find
+        "Z Z": quit
+        "[ b": previous-buffer
+        "] b": next-buffer
+
+  # ---------------------------------------------------------------------
+  doom:
+    description: "Doom Emacs: evil (modal) navigation, Emacs C-x/M-x chords everywhere, SPC leader, SPC m local leader"
+    modules:
+      modal: { enabled: true }
+    global:
+      labels:
+        "C-x": "+C-x"
+      bindings:
+        "C-x C-f": find-file
+        "C-x C-s": save-page
+        "C-x C-w": save-page
+        "C-x C-p": print-pdf
+        "C-x C-P": print
+        "C-x b": switch-buffer
+        "C-x C-b": list-buffers
+        "C-x k": kill-buffer
+        "C-x C-c": quit
+        "C-x C-=": zoom-in
+        "C-x C-+": zoom-in
+        "C-x C--": zoom-out
+        "C-x C-0": zoom-reset
+        "M-x": execute-command
+        "C-g": keyboard-quit
+    normal:
+      labels:
+        "[": "+previous"
+        "]": "+next"
+      bindings:
+        "] b": next-buffer
+        "[ b": previous-buffer
+    leader:
+      key: SPC
+      alt_key: M-SPC
+      labels:
+        "b": "+buffer"
+        "f": "+file"
+        "s": "+search"
+        "w": "+window"
+        "w m": "+maximize"
+        "TAB": "+workspace"
+        "t": "+toggle"
+        "o": "+open"
+        "h": "+help"
+        "q": "+quit"
+        "m": "+localleader"
+      bindings:
+        "SPC": find-file
+        ".": find-file
+        ",": switch-buffer
+        ":": execute-command
+        "b b": switch-buffer
+        "b i": list-buffers
+        "b k": tab-close
+        "b K": kill-buffer
+        "b n": next-buffer
+        "b p": previous-buffer
+        "b N": tab-new
+        "b r": reload
+        "b s": save-page
+        "f f": find-file
+        "f r": find-file
+        "f o": find-file
+        "f b": switch-buffer
+        "f s": save-page
+        "f y": copy-url
+        "s s": find
+        "w s": { command: "layout-command split-window -v", label: "Split the pane: new one below" }
+        "w v": { command: "layout-command split-window -h", label: "Split the pane: new one to the right" }
+        "w w": { command: "layout-command display-panes", label: "Show pane numbers to pick one" }
+        "w m m": { command: "layout-command resize-pane -Z", label: "Maximize the pane (again: restore)" }
+        "w d": { command: "layout-command kill-pane", label: "Close the pane" }
+        "w h": { command: "layout-command select-pane -L", label: "Pane to the left" }
+        "w j": { command: "layout-command select-pane -D", label: "Pane below" }
+        "w k": { command: "layout-command select-pane -U", label: "Pane above" }
+        "w l": { command: "layout-command select-pane -R", label: "Pane to the right" }
+        "w =": { command: "layout-command select-layout -E", label: "Even out the pane sizes" }
+        "TAB TAB": { command: "layout-command choose-tree", label: "Pick a wmux window or pane" }
+        "TAB n": { command: "layout-command new-window", label: "New wmux window (workspace)" }
+        "TAB ]": { command: "layout-command next-window", label: "Next wmux window" }
+        "TAB [": { command: "layout-command previous-window", label: "Previous wmux window" }
+        "TAB `": { command: "layout-command last-window", label: "Last wmux window" }
+        "TAB d": { command: "layout-command kill-window", label: "Close the wmux window" }
+        "TAB r": { command: "layout-command command-prompt -I #W rename-window", label: "Rename the wmux window" }
+        "TAB 1": { command: "layout-command select-window -t 1", label: "wmux window 1" }
+        "TAB 2": { command: "layout-command select-window -t 2", label: "wmux window 2" }
+        "TAB 3": { command: "layout-command select-window -t 3", label: "wmux window 3" }
+        "TAB 4": { command: "layout-command select-window -t 4", label: "wmux window 4" }
+        "TAB 5": { command: "layout-command select-window -t 5", label: "wmux window 5" }
+        "TAB 6": { command: "layout-command select-window -t 6", label: "wmux window 6" }
+        "TAB 7": { command: "layout-command select-window -t 7", label: "wmux window 7" }
+        "TAB 8": { command: "layout-command select-window -t 8", label: "wmux window 8" }
+        "TAB 9": { command: "layout-command select-window -t 9", label: "wmux window 9" }
+        "t j": { command: "toggle-setting javascript", label: "Toggle JavaScript" }
+        "t i": { command: "toggle-setting images", label: "Toggle images" }
+        "t c": { command: "toggle-setting caret_browsing", label: "Toggle caret browsing" }
+        "t d": dark-mode-toggle
+        "t D": dark-mode-toggle-site
+        "t F": toggle-fullscreen
+        "t k": keymap-profile-next
+        "o b": { command: bookmark-open, label: "Open a bookmark" }
+        "o p": tab-sidebar-toggle
+        "h k": show-keybinds
+        "h b": show-keybinds
+        "q q": quit
+    localleader:
+      key: SPC m
+      alt_key: M-SPC m
+      bindings:
+        "d": dark-mode-toggle-site
+        "y": copy-url
+        "r": reload
+        "R": reload-nocache
+        "c": container-reopen-next
+        "i": { command: inspector, label: "Show the web inspector" }
+        "p": { command: play-external, label: "Play in the external player" }
+        "s": save-page
+        "P": print-pdf
+        "b": { command: bookmark-add, label: "Bookmark this page" }
+
+  # ---------------------------------------------------------------------
+  emacs:
+    description: "GNU Emacs: no modes; C-x/M-x chords, C-n/C-p/C-v/M-v when not typing, wmux on C-z and C-x 2/3/0/1/o"
+    modules:
+      # modal stays on for link hints (M-j) but its vim keys are off.
+      modal: { normal_keys: false }
+      wmux:
+        prefix: C-z
+        root_bindings: { "C-h": "", "C-j": "", "C-k": "", "C-l": "" }
+    global:
+      labels:
+        "C-x": "+C-x"
+        "C-x 5": "+wmux window"
+        "C-x r": "+bookmark"
+      bindings:
+        "C-x C-f": find-file
+        "C-x C-s": save-page
+        "C-x C-w": save-page
+        "C-x C-p": print-pdf
+        "C-x C-P": print
+        "C-x b": switch-buffer
+        "C-x C-b": list-buffers
+        "C-x k": kill-buffer
+        "C-x C-c": quit
+        "C-x C-=": zoom-in
+        "C-x C-+": zoom-in
+        "C-x C--": zoom-out
+        "C-x C-0": zoom-reset
+        "C-x 2": { command: "layout-command split-window -v", label: "Split the pane: new one below" }
+        "C-x 3": { command: "layout-command split-window -h", label: "Split the pane: new one to the right" }
+        "C-x 0": { command: "layout-command kill-pane", label: "Close the pane" }
+        "C-x 1": { command: "layout-command resize-pane -Z", label: "Maximize the pane (again: restore)" }
+        "C-x o": { command: "layout-command select-pane -t +1", label: "Next pane (other-window)" }
+        "C-x 5 2": { command: "layout-command new-window", label: "New wmux window (workspace)" }
+        "C-x 5 0": { command: "layout-command kill-window", label: "Close the wmux window" }
+        "C-x 5 o": { command: "layout-command next-window", label: "Next wmux window" }
+        "C-x 5 b": { command: "layout-command choose-tree", label: "Pick a wmux window or pane" }
+        "C-x r m": { command: bookmark-add, label: "Bookmark this page" }
+        "C-x r b": { command: bookmark-open, label: "Open a bookmark" }
+        "M-x": execute-command
+        "C-g": keyboard-quit
+    normal:
+      bindings:
+        "C-n": scroll-down
+        "C-p": scroll-up
+        "C-f": scroll-right
+        "C-b": scroll-left
+        "C-v": page-down
+        "M-v": page-up
+        "M-<": scroll-top
+        "M->": scroll-bottom
+        "C-s": find
+        "C-r": find-prev
+        "l": back
+        "r": forward
+        "g": reload
+        "G": find-file
+        "w": copy-url
+        "M-j": follow-hints
+        "M-J": follow-hints-new-view
+        "SPC": page-down
+        "DEL": page-up

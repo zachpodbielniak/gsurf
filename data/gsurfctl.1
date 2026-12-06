@@ -99,6 +99,11 @@ The page.
 .BR actions ", " action " \fINAME\fR, " mode " [normal|insert]"
 Key-binding actions and the input mode.
 .TP
+.BR keymap " [\fIPROFILE\fR | " show " \fIPROFILE\fR | " bind " \fIPROFILE STATE 'KEYS' COMMAND\fR... | " unbind " \fIPROFILE STATE 'KEYS'\fR | " press " \fI'KEYS'\fR]"
+Keymap profiles (default, vim, doom, emacs, ...): list them and the active
+one's key sequences, switch, bind or unbind a sequence until exit (STATE:
+global, normal, leader, localleader), or type keys into the active profile.
+.TP
 .BR panes ", " windows ", " wmux " \fI'COMMAND'\fR, " select\-window " \fIN\fR, " rename\-window " \fIN\fR [\fINAME\fR]"
 wmux panes and windows.
 .TP
@@ -134,7 +139,7 @@ Write a PNG of the next 3D frame (scene and chrome, as shown).
 Configuration, modules, the socket's methods.
 .TP
 .BR watch " [\fITOPIC\fR...]"
-Print events (view, uri, title, load, mode, layout, download, lrg) until
+Print events (view, uri, title, load, mode, layout, download, lrg, keymap) until
 interrupted.
 .TP
 .BR call " \fIMETHOD\fR [\fIJSON\fR|\fIKEY=VALUE\fR...]"
@@ -158,6 +163,8 @@ gsurfctl open https://example.org \-\-bg
 gsurfctl \-j tabs
 gsurfctl wmux 'split\-window \-h https://github.com'
 gsurfctl mode insert
+gsurfctl keymap doom
+gsurfctl keymap press 'C\-x b'
 gsurfctl watch view uri
 gsurfctl 3d\-arrange grid
 gsurfctl 3d\-reading on

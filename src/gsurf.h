@@ -26,6 +26,7 @@
 #include "config/gsurf-settings.h"
 #include "config/gsurf-config.h"
 #include "config/gsurf-config-compiler.h"
+#include "config/gsurf-keymap.h"
 
 /* Boxed types */
 #include "boxed/gsurf-hit-test.h"
@@ -82,6 +83,7 @@
 #include "util/gsurf-languages.h"
 #include "util/gsurf-runtime-dir.h"
 #include "util/gsurf-site-zoom.h"
+#include "util/gsurf-keyseq.h"
 
 #undef GSURF_INSIDE
 

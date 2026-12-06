@@ -219,7 +219,7 @@ G_DEFINE_FINAL_TYPE(GsurfControlServer, gsurf_control_server, G_TYPE_OBJECT)
 G_DEFINE_FINAL_TYPE(GsurfControlInvocation, gsurf_control_invocation, G_TYPE_OBJECT)
 
 static const gchar *const core_topics[] = {
-	"view", "uri", "title", "load", "mode", "layout", "download", "lrg", NULL
+	"view", "uri", "title", "load", "mode", "layout", "download", "lrg", "keymap", NULL
 };
 
 static void conn_send(Conn *conn, const gchar *line);
@@ -1455,6 +1455,71 @@ on_download_started(GsurfModuleManager *mgr, const gchar *uri, const gchar *sugg
 		"download.started", json_builder_get_root(b));
 }
 
+/* Keymap profiles (since 0.7.0): the profile, the echo area. */
+static void
+on_keymap_profile(GsurfKeymapManager *km, const gchar *profile, gpointer user_data)
+{
+	g_autoptr(JsonBuilder) b = json_builder_new();
+
+	(void)km;
+	json_builder_begin_object(b);
+	add_string_or_null(b, "profile", profile);
+	json_builder_end_object(b);
+	gsurf_control_server_emit_event(GSURF_CONTROL_SERVER(user_data), "keymap",
+		"keymap.profile", json_builder_get_root(b));
+}
+
+static void
+on_keymap_pending(GsurfKeymapManager *km, GsurfWindow *window, const gchar *sequence,
+                  GPtrArray *continuations, gpointer user_data)
+{
+	g_autoptr(JsonBuilder) b = json_builder_new();
+	guint i;
+
+	(void)km;
+	(void)window;
+	json_builder_begin_object(b);
+	add_string_or_null(b, "sequence", sequence);
+	json_builder_set_member_name(b, "continuations");
+	if (continuations == NULL) {
+		json_builder_add_null_value(b);
+	} else {
+		json_builder_begin_array(b);
+		for (i = 0; i < continuations->len; i++) {
+			GsurfKeymapEntry *e = g_ptr_array_index(continuations, i);
+			g_autofree gchar *description = gsurf_keymap_entry_describe(e);
+
+			json_builder_begin_object(b);
+			json_builder_set_member_name(b, "key");
+			json_builder_add_string_value(b, e->key);
+			json_builder_set_member_name(b, "description");
+			json_builder_add_string_value(b, description);
+			json_builder_set_member_name(b, "prefix");
+			json_builder_add_boolean_value(b, e->is_prefix);
+			json_builder_end_object(b);
+		}
+		json_builder_end_array(b);
+	}
+	json_builder_end_object(b);
+	gsurf_control_server_emit_event(GSURF_CONTROL_SERVER(user_data), "keymap",
+		"keymap.pending", json_builder_get_root(b));
+}
+
+static void
+on_keymap_message(GsurfKeymapManager *km, GsurfWindow *window, const gchar *text,
+                  gpointer user_data)
+{
+	g_autoptr(JsonBuilder) b = json_builder_new();
+
+	(void)km;
+	(void)window;
+	json_builder_begin_object(b);
+	add_string_or_null(b, "text", text);
+	json_builder_end_object(b);
+	gsurf_control_server_emit_event(GSURF_CONTROL_SERVER(user_data), "keymap",
+		"keymap.message", json_builder_get_root(b));
+}
+
 /* Follows @app's windows (and the module manager) for events. */
 static void
 watch_all(GsurfControlServer *self)
@@ -1467,6 +1532,12 @@ watch_all(GsurfControlServer *self)
 	g_signal_connect_object(mgr, "mode-changed", G_CALLBACK(on_mode_changed), self, 0);
 	g_signal_connect_object(mgr, "download-started", G_CALLBACK(on_download_started), self,
 		0);
+	g_signal_connect_object(gsurf_keymap_manager_get_default(), "profile-changed",
+		G_CALLBACK(on_keymap_profile), self, 0);
+	g_signal_connect_object(gsurf_keymap_manager_get_default(), "pending-changed",
+		G_CALLBACK(on_keymap_pending), self, 0);
+	g_signal_connect_object(gsurf_keymap_manager_get_default(), "message",
+		G_CALLBACK(on_keymap_message), self, 0);
 	if (app == NULL)
 		return;
 	self->watched_app = app;

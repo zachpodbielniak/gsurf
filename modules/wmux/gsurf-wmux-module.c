@@ -1170,6 +1170,35 @@ move_send_prefix(GsurfWmuxModule *self)
 	gsurf_wmux_bindings_set(self->prefix_table, self->prefix, "send-prefix", NULL);
 }
 
+/* The active keymap profile's modules.wmux keys, laid over the configured
+ * ones: prefix, bindings, root_bindings and repeatable, read exactly as
+ * the config's (a bad entry warns and is skipped). Profiles change only
+ * keys; looks and behaviour stay the config's. */
+static void
+apply_profile_overrides(GsurfWmuxModule *self)
+{
+	static const gchar *const profile_keys[] = {
+		"enabled", "prefix", "bindings", "root_bindings", "repeatable", NULL
+	};
+	YamlMapping *ov = gsurf_keymap_manager_get_module_overrides(
+		gsurf_keymap_manager_get_default(), "wmux");
+	guint i;
+
+	if (ov == NULL)
+		return;
+	for (i = 0; i < yaml_mapping_get_size(ov); i++)
+		if (!g_strv_contains(profile_keys, yaml_mapping_get_key(ov, i)))
+			g_warning("wmux: keymap profile option '%s' is not a key option (ignored)",
+				yaml_mapping_get_key(ov, i));
+	if (yaml_mapping_has_member(ov, "prefix")) {
+		read_key(ov, "prefix", &self->prefix);
+		move_send_prefix(self);
+	}
+	read_bindings(ov, "bindings", self->prefix_table);
+	read_bindings(ov, "root_bindings", self->root_table);
+	read_repeatable(ov, self->prefix_table);
+}
+
 /* Each configure() starts from the defaults, so a second call replaces the
  * previous configuration entirely; it takes effect at the next
  * activate(). */
@@ -1183,8 +1212,10 @@ gsurf_wmux_configure(GsurfModule *module, gpointer config_ptr)
 
 	reset_config(self);
 	node = gsurf_config_get_module_node(config_ptr, "wmux");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING) {
+		apply_profile_overrides(self);
 		return;
+	}
 	m = yaml_node_get_mapping(node);
 
 	/* 1. Unknown keys are typos: say so. */
@@ -1237,11 +1268,35 @@ gsurf_wmux_configure(GsurfModule *module, gpointer config_ptr)
 	read_color(m, "mode_normal_color", &self->mode_normal_color);
 	read_color(m, "mode_insert_color", &self->mode_insert_color);
 	read_color(m, "mode_follow_color", &self->mode_follow_color);
+
+	/* 5. The keymap profile's keys over the config's (docs/keymap.org). */
+	apply_profile_overrides(self);
+}
+
+/* A profile switch: the configured keys, then the new profile's. Pending
+ * prefix state belonged to the old keys. */
+static void
+on_profile_changed(GsurfKeymapManager *keymaps, const gchar *profile, gpointer user_data)
+{
+	GsurfWmuxModule *self = GSURF_WMUX_MODULE(user_data);
+	GsurfConfig *config = gsurf_module_manager_get_config(gsurf_module_manager_get_default());
+
+	(void)keymaps;
+	(void)profile;
+	if (config == NULL)
+		return;
+	cancel_pending_keys(self, TRUE);
+	gsurf_wmux_configure(GSURF_MODULE(self), config);
+	if (self->installed)
+		gsurf_wmux_ui_sync(self);
 }
 
 static void
 gsurf_wmux_module_dispose(GObject *object)
 {
+	GsurfWmuxModule *self = GSURF_WMUX_MODULE(object);
+
+	g_clear_signal_handler(&self->profile_handler, gsurf_keymap_manager_get_default());
 	gsurf_wmux_deactivate(GSURF_MODULE(object));
 	G_OBJECT_CLASS(gsurf_wmux_module_parent_class)->dispose(object);
 }
@@ -1285,6 +1340,9 @@ gsurf_wmux_module_init(GsurfWmuxModule *self)
 {
 	self->last_win = -1;
 	reset_config(self);
+	/* Follow keymap profiles (their modules.wmux keys). */
+	self->profile_handler = g_signal_connect(gsurf_keymap_manager_get_default(),
+		"profile-changed", G_CALLBACK(on_profile_changed), self);
 }
 
 G_MODULE_EXPORT GType

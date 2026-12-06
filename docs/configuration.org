@@ -102,6 +102,17 @@ sites:
   news.example.org: 0.80
 #+end_src
 
+* Keymap profiles (=keymap=)
+
+#+begin_src yaml
+keymap:
+  profile: default       # default | vim | doom | emacs | a profile of your own
+  which_key_delay: 0     # ms before the echo area lists what may follow a prefix; -1: never
+  profiles: {}           # per-profile changes and new profiles
+#+end_src
+
+Since 0.7.0 gsurf binds key sequences (=C-x C-f=, =SPC b b=) grouped in profiles. =profile= is the one gsurf starts in; it can be switched at run time (=gsurfctl keymap NAME=). =profiles= changes a profile binding by binding or defines new ones; =""= unbinds. The schema, the built-in profiles' tables and the notation are in [[file:keymap.org][keymap.org]]. In a C config: =gsurf_config_set_keymap_profile(config, "doom")= and =gsurf_keymap_manager_bind()=. =config.get= reports =keymap.profile= and =keymap.which_key_delay=.
+
 * Control socket (=control=)
 
 #+begin_src yaml

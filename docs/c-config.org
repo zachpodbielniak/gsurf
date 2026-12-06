@@ -32,11 +32,18 @@ gsurf_config_init(void)
     config->settings->webgl = FALSE;
     gsurf_settings_set_user_agent(config->settings, "MyAgent/1.0");
 
-    g_hash_table_replace(config->keybinds, g_strdup("Ctrl+m"),
-                         GUINT_TO_POINTER(GSURF_ACTION_RELOAD));
+    gsurf_config_set_keybind(config, "Ctrl+m", GSURF_ACTION_RELOAD);
+
+    /* Keymap profiles (since 0.7.0, keymap.org): start in doom, and add
+     * a leader sequence to it. */
+    gsurf_config_set_keymap_profile(config, "doom");
+    gsurf_keymap_manager_bind(gsurf_keymap_manager_get_default(), "doom", "leader",
+                              "o g", "open https://gitlab.com", NULL);
     return TRUE;
 }
 #+end_src
+
+Use =gsurf_config_set_keybind()= rather than writing to =config->keybinds= directly: it normalizes the key string (=Ctrl+M= and =ctrl+m= are one key), which the table lookup relies on. Bindings made with =gsurf_keymap_manager_bind()= sit above the profile's built-in and YAML bindings ([[file:keymap.org][keymap.org]]).
 
 * Running with only a C config
 

@@ -246,6 +246,19 @@ GSURF_DEFINE_ENUM_TYPE(GsurfAction, gsurf_action, {
 	EV(GSURF_ACTION_LRG_ORBIT_DOWN, "lrg-orbit-down"),
 	EV(GSURF_ACTION_LRG_ZOOM_IN, "lrg-zoom-in"),
 	EV(GSURF_ACTION_LRG_ZOOM_OUT, "lrg-zoom-out"),
+	EV(GSURF_ACTION_FIND_FILE, "find-file"),
+	EV(GSURF_ACTION_FIND_FILE_NEW_TAB, "find-file-new-tab"),
+	EV(GSURF_ACTION_SWITCH_BUFFER, "switch-buffer"),
+	EV(GSURF_ACTION_LIST_BUFFERS, "list-buffers"),
+	EV(GSURF_ACTION_KILL_BUFFER, "kill-buffer"),
+	EV(GSURF_ACTION_SAVE_PAGE, "save-page"),
+	EV(GSURF_ACTION_PRINT_PDF, "print-pdf"),
+	EV(GSURF_ACTION_PRINT, "print"),
+	EV(GSURF_ACTION_EXECUTE_COMMAND, "execute-command"),
+	EV(GSURF_ACTION_KEYMAP_PROFILE_NEXT, "keymap-profile-next"),
+	EV(GSURF_ACTION_KEYBOARD_QUIT, "keyboard-quit"),
+	EV(GSURF_ACTION_NEXT_BUFFER, "next-buffer"),
+	EV(GSURF_ACTION_PREVIOUS_BUFFER, "previous-buffer"),
 	END_EV
 })
 
@@ -375,6 +388,19 @@ gsurf_action_get_description(GsurfAction action)
 	case GSURF_ACTION_LRG_ORBIT_DOWN: return "3D: orbit the camera down";
 	case GSURF_ACTION_LRG_ZOOM_IN: return "3D: move the camera closer";
 	case GSURF_ACTION_LRG_ZOOM_OUT: return "3D: move the camera away";
+	case GSURF_ACTION_FIND_FILE: return "Find file: open a file or URL from the minibuffer";
+	case GSURF_ACTION_FIND_FILE_NEW_TAB: return "Find file in a new tab";
+	case GSURF_ACTION_SWITCH_BUFFER: return "Switch to another tab (buffer) by name";
+	case GSURF_ACTION_LIST_BUFFERS: return "List all tabs (buffers) in the buffer list";
+	case GSURF_ACTION_KILL_BUFFER: return "Kill a tab (buffer), the current one by default";
+	case GSURF_ACTION_SAVE_PAGE: return "Save the page to a file (MHTML)";
+	case GSURF_ACTION_PRINT_PDF: return "Print the page to a PDF file";
+	case GSURF_ACTION_PRINT: return "Print the page on a printer";
+	case GSURF_ACTION_EXECUTE_COMMAND: return "Run a command by name (M-x)";
+	case GSURF_ACTION_KEYMAP_PROFILE_NEXT: return "Switch to the next keymap profile";
+	case GSURF_ACTION_KEYBOARD_QUIT: return "Quit: cancel keys, stop loading, leave the field";
+	case GSURF_ACTION_NEXT_BUFFER: return "Next tab (buffer)";
+	case GSURF_ACTION_PREVIOUS_BUFFER: return "Previous tab (buffer)";
 	case GSURF_ACTION_LAST:
 	default:                                return NULL;
 	}

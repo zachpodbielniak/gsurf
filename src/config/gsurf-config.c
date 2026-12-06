@@ -111,6 +111,39 @@ parse_keybinds(GsurfConfig *self, YamlMapping *kb)
 	g_list_free(keys);
 }
 
+/* keymap: {profile, which_key_delay, profiles} */
+static void
+parse_keymap(GsurfConfig *self, YamlMapping *m)
+{
+	static const gchar *const known[] = { "profile", "which_key_delay", "profiles", NULL };
+	guint i;
+
+	for (i = 0; i < yaml_mapping_get_size(m); i++)
+		if (!g_strv_contains(known, yaml_mapping_get_key(m, i)))
+			g_warning("keymap: unknown option '%s' (ignored)", yaml_mapping_get_key(m, i));
+	if (yaml_mapping_has_member(m, "profile")) {
+		const gchar *profile = yaml_mapping_get_string_member(m, "profile");
+
+		g_free(self->keymap_profile);
+		self->keymap_profile = (profile != NULL && *profile != '\0') ? g_strdup(profile) : NULL;
+	}
+	if (yaml_mapping_has_member(m, "which_key_delay")) {
+		gint64 delay = yaml_mapping_get_int_member(m, "which_key_delay");
+
+		if (delay < -1 || delay > 60000)
+			g_warning("keymap.which_key_delay must be -1 to 60000 ms; keeping %d",
+				self->which_key_delay);
+		else
+			self->which_key_delay = (gint)delay;
+	}
+	if (yaml_mapping_has_member(m, "profiles")) {
+		YamlNode *node = yaml_mapping_get_member(m, "profiles");
+
+		if (node != NULL && !yaml_node_is_null(node))
+			g_ptr_array_add(self->keymap_profile_nodes, yaml_node_ref(node));
+	}
+}
+
 static void
 parse_mousebinds(GsurfConfig *self, YamlMapping *mb)
 {
@@ -258,6 +291,13 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 	m = yaml_mapping_get_mapping_member(root, "mousebinds");
 	if (m != NULL)
 		parse_mousebinds(self, m);
+
+	/* keymap: (since 0.7.0; docs/keymap.org). The profiles stay YAML for
+	 * the keymap manager: each document's in load order, so a later one
+	 * overrides an earlier one binding by binding. */
+	m = yaml_mapping_get_mapping_member(root, "keymap");
+	if (m != NULL)
+		parse_keymap(self, m);
 
 	/* storage: */
 	m = yaml_mapping_get_mapping_member(root, "storage");
@@ -509,6 +549,21 @@ gsurf_config_set_mousebind(GsurfConfig *self, const gchar *binding, GsurfAction 
 	}
 }
 
+void
+gsurf_config_set_keymap_profile(GsurfConfig *self, const gchar *profile)
+{
+	g_return_if_fail(GSURF_IS_CONFIG(self));
+	g_free(self->keymap_profile);
+	self->keymap_profile = (profile != NULL && *profile != '\0') ? g_strdup(profile) : NULL;
+}
+
+GPtrArray *
+gsurf_config_get_keymap_profile_nodes(GsurfConfig *self)
+{
+	g_return_val_if_fail(GSURF_IS_CONFIG(self), NULL);
+	return self->keymap_profile_nodes;
+}
+
 gpointer
 gsurf_config_get_module_node(GsurfConfig *self, const gchar *module_name)
 {
@@ -554,6 +609,8 @@ gsurf_config_finalize(GObject *object)
 	g_clear_pointer(&self->lrg_environment, g_free);
 	g_clear_pointer(&self->languages, g_strfreev);
 	g_clear_pointer(&self->modules_mapping, yaml_mapping_unref);
+	g_clear_pointer(&self->keymap_profile, g_free);
+	g_clear_pointer(&self->keymap_profile_nodes, g_ptr_array_unref);
 	g_clear_object(&self->settings);
 
 	if (default_config == self)
@@ -579,6 +636,9 @@ gsurf_config_init(GsurfConfig *self)
 	self->window_height = GSURF_DEFAULT_HEIGHT;
 	self->default_zoom = GSURF_DEFAULT_ZOOM;
 	self->remember_zoom = TRUE;
+	self->keymap_profile = NULL;
+	self->which_key_delay = 0;
+	self->keymap_profile_nodes = g_ptr_array_new_with_free_func((GDestroyNotify)yaml_node_unref);
 	self->smooth_scroll = TRUE;
 	self->fullscreen_on_start = FALSE;
 

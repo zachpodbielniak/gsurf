@@ -760,6 +760,93 @@ client_thread(gpointer data)
 	return NULL;
 }
 
+/* The keymap.* methods (0.7.0) without a window: list, switch, bind,
+ * unbind; keymap.press needs a window; config.get reports the profile. */
+static void
+test_keymap_methods(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfApplication) app = NULL;
+	g_autoptr(GsurfControlServer) server = NULL;
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	gchar *line;
+
+	gsurf_config_set_default(config);
+	app = gsurf_application_new(config);
+	server = gsurf_control_server_new(app);
+
+	/* 1. The profiles; default is active and binds nothing. */
+	line = call(server, "keymap.get", NULL);
+	ASSERT_HAS(line, "\"active\":\"default\"");
+	ASSERT_HAS(line, "\"name\":\"vim\"");
+	ASSERT_HAS(line, "\"name\":\"doom\"");
+	ASSERT_HAS(line, "\"name\":\"emacs\"");
+	ASSERT_HAS(line, "\"bindings\":[]");
+	g_free(line);
+	line = call(server, "keymap.get", "{\"profile\":\"emacs\"}");
+	ASSERT_HAS(line, "\"keys\":\"C-x 2\",\"state\":\"global\"");
+	ASSERT_HAS(line, "\"keys\":\"C-n\",\"state\":\"normal\"");
+	g_free(line);
+	line = call(server, "keymap.get", "{\"profile\":\"nope\"}");
+	g_assert_cmpint(error_code(line), !=, 0);
+	g_free(line);
+
+	/* 2. Switch. */
+	line = call(server, "keymap.set_profile", "{\"profile\":\"doom\"}");
+	ASSERT_HAS(line, "\"active\":\"doom\"");
+	ASSERT_HAS(line, "\"keys\":\"C-x C-f\"");
+	ASSERT_HAS(line, "\"keys\":\"SPC b b\"");
+	g_free(line);
+	g_assert_cmpstr(gsurf_keymap_manager_get_profile(km), ==, "doom");
+	line = call(server, "keymap.set_profile", "{\"profile\":\"nope\"}");
+	g_assert_cmpint(error_code(line), ==, -32001);
+	g_free(line);
+	line = call(server, "keymap.set_profile", NULL);
+	g_assert_cmpint(error_code(line), ==, -32602);
+	g_free(line);
+	line = call(server, "config.get", "{\"key\":\"keymap.profile\"}");
+	ASSERT_HAS(line, "\"result\":\"doom\"");
+	g_free(line);
+
+	/* 3. Bind and unbind at run time. */
+	line = call(server, "keymap.bind",
+		"{\"profile\":\"doom\",\"state\":\"normal\",\"keys\":\"Z Q\",\"command\":\"quit\"}");
+	ASSERT_HAS(line, "\"command\":\"quit\"");
+	g_free(line);
+	line = call(server, "keymap.get", NULL);
+	ASSERT_HAS(line, "\"keys\":\"Z Q\",\"state\":\"normal\",\"command\":\"quit\"");
+	g_free(line);
+	line = call(server, "keymap.unbind",
+		"{\"profile\":\"doom\",\"state\":\"normal\",\"keys\":\"Z Q\"}");
+	g_assert_cmpint(error_code(line), ==, 0);
+	g_free(line);
+	line = call(server, "keymap.get", NULL);
+	g_assert_null(strstr(line, "\"keys\":\"Z Q\""));
+	g_free(line);
+	line = call(server, "keymap.bind",
+		"{\"state\":\"insert\",\"keys\":\"Z Q\",\"command\":\"quit\"}");
+	g_assert_cmpint(error_code(line), ==, -32602);
+	g_free(line);
+	line = call(server, "keymap.bind", "{\"keys\":\"C-x nosuchkey\",\"command\":\"quit\"}");
+	g_assert_cmpint(error_code(line), ==, -32602);
+	g_free(line);
+	line = call(server, "keymap.bind", "{\"keys\":\"Z Q\"}");
+	g_assert_cmpint(error_code(line), ==, -32602);
+	g_free(line);
+
+	/* 4. Typing keys needs a window. */
+	line = call(server, "keymap.press", "{\"keys\":\"C-x b\"}");
+	g_assert_cmpint(error_code(line), ==, -32001);
+	g_free(line);
+
+	/* 5. action.run takes command lines too; unknown ones are not found. */
+	line = call(server, "action.run", "{\"name\":\"frobnicate now\"}");
+	g_assert_cmpint(error_code(line), ==, -32001);
+	g_free(line);
+
+	gsurf_keymap_manager_set_profile(km, GSURF_KEYMAP_DEFAULT_PROFILE, NULL);
+}
+
 static void
 test_client(void)
 {
@@ -1032,6 +1119,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/control/error-codes", test_error_codes);
 	g_test_add_func("/gsurf/control/provider", test_provider);
 	g_test_add_func("/gsurf/control/core-headless", test_core_headless);
+	g_test_add_func("/gsurf/control/keymap", test_keymap_methods);
 	g_test_add_func("/gsurf/control/client", test_client);
 	g_test_add_func("/gsurf/control/discovery", test_discovery);
 	g_test_add_func("/gsurf/control/name-link", test_name_link);

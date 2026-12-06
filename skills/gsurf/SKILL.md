@@ -40,6 +40,7 @@ gsurf is a library-first web browser written in C on GLib/GObject: a port of suc
    | Panes, tmux keys, layouts | `modules.wmux` | [references/wmux.md](references/wmux.md) |
    | Tab tree, sidebar, containers, sessions | `modules.tabs`, `containers`, `session` | [references/tabs-and-containers.md](references/tabs-and-containers.md) |
    | Keys, actions, vim NORMAL/INSERT | `keybinds:`, `modal` | [references/keybindings-and-modes.md](references/keybindings-and-modes.md) |
+   | Key sequences, vim/doom/emacs profiles, which-key | `keymap:`, `gsurfctl keymap` | [references/keymap-profiles.md](references/keymap-profiles.md) |
 | The `--lrg=3d` tab space (arrangements, reading, history, camera) | `gsurfctl 3d*`, `lrg.*`, `lrg:` | [references/keybindings-and-modes.md](references/keybindings-and-modes.md) (keys, pointer, config), [references/gsurfctl.md](references/gsurfctl.md), [references/control-protocol.md](references/control-protocol.md) |
    | An AI client over MCP | `modules.mcp`, `MCP=1` | [references/mcp.md](references/mcp.md) |
    | New behaviour as a module | `modules/<name>/` | [references/writing-modules.md](references/writing-modules.md) |

@@ -188,6 +188,7 @@ struct _GsurfWmuxModule
 	gint               repeat_time;       /* ms */
 	gint               display_panes_time;/* ms */
 	GsurfWmuxBindings *prefix_table;
+	gulong             profile_handler;   /* keymap profile-changed (0.7.0) */
 	GsurfWmuxBindings *root_table;
 	gint               split_ratio;       /* % for a new pane */
 	gboolean           keep_tab;          /* on_pane_kill: keep_tab */
