@@ -48,6 +48,8 @@
 #include "core/gsurf-permission-request.h"
 #include "core/gsurf-web-process.h"
 #include "core/gsurf-container-registry.h"
+#include "core/gsurf-prompt.h"
+#include "core/gsurf-minibuffer.h"
 
 /* Window */
 #include "window/gsurf-window.h"
@@ -71,6 +73,7 @@
 #include "interfaces/gsurf-status-provider.h"
 #include "interfaces/gsurf-context-menu-provider.h"
 #include "interfaces/gsurf-render-overlay.h"
+#include "interfaces/gsurf-prompt-provider.h"
 #include "interfaces/gsurf-keybind-provider.h"
 #include "interfaces/gsurf-tab-tree-provider.h"
 

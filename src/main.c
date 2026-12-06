@@ -10,6 +10,7 @@
 
 #include "gsurf.h"
 #include "control/gsurf-control.h"
+#include "core/gsurf-commands.h"
 
 #include <gdk/gdk.h>
 #include <glib-unix.h>
@@ -210,6 +211,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "homepage",       "Startup/new-view page and go-home keybind" },
 	{ "inspector",      "Toggle the web inspector / devtools" },
 	{ "mcp",            "MCP server for AI assistant integration (requires MCP=1)" },
+	{ "minibuffer",     "Emacs-style minibuffer (find-file, buffers, M-x) and which-key echo area" },
 	{ "modal",          "Vim-like modal input and link hinting (vimium-style 'f')" },
 	{ "notifications",  "Desktop notifications (downloads, Web Notifications)" },
 	{ "omnibar",        "Frequency/recency-ranked history completion popup" },
@@ -460,9 +462,10 @@ execute_action(GsurfApplication *app, GsurfWindow *window,
 	}
 
 	/* No built-in implementation: the module owning the UI performs it
-	 * (chromebar: open-prompt, find_bar: find, tabs/modal: theirs). */
+	 * (chromebar: open-prompt, find_bar: find, tabs/modal: theirs), else
+	 * the core minibuffer actions (find-file, switch-buffer, ...). */
 	return gsurf_module_manager_dispatch_action(gsurf_module_manager_get_default(),
-		view, action);
+		view, action) || gsurf_commands_perform_action(window, view, action);
 }
 
 /* The module manager's action executor (gsurf_module_manager_execute_action()):
@@ -496,6 +499,10 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state,
 	 * Escape still pass through (shortcuts; exit insert / blur). A key grab
 	 * (a module waiting for the key after its prefix, e.g. wmux's C-b) lets
 	 * the modules see the key first: that key is a command. */
+	/* An open minibuffer prompt (find-file, M-x, ...) owns every key. */
+	if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, state))
+		return TRUE;
+
 	typing = gsurf_module_manager_is_typing(mgr, view) && !has_mod && !is_escape;
 
 	/* The keymap profile (docs/keymap.org) goes first, ahead of wmux and

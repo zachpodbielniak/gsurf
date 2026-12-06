@@ -1515,6 +1515,57 @@ gsurf_view_add_cookie_async(GsurfView *self, const GsurfCookie *cookie,
  * add_cookie_async complete a #GTask whose source object is @self, so
  * finishing is a plain boolean propagation; no finish vfunc is needed.
  */
+void
+gsurf_view_export_async(GsurfView *self, GsurfViewExport kind, const gchar *path,
+                        GCancellable *cancellable, GAsyncReadyCallback callback,
+                        gpointer user_data)
+{
+	GsurfViewClass *klass;
+	g_autofree gchar *expanded = NULL;
+	GTask *task;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	task = g_task_new(self, cancellable, callback, user_data);
+	g_task_set_source_tag(task, gsurf_view_export_async);
+
+	/* A file to write is needed for MHTML and PDF; "~/" is the home. */
+	if (kind != GSURF_VIEW_EXPORT_PRINT) {
+		if (path == NULL || *path == '\0') {
+			g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+				"no file to save to");
+			g_object_unref(task);
+			return;
+		}
+		expanded = (path[0] == '~' && (path[1] == '/' || path[1] == '\0'))
+			? g_build_filename(g_get_home_dir(), path + 1, NULL) : g_strdup(path);
+		if (!g_path_is_absolute(expanded)) {
+			g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+				"'%s' is not an absolute path", path);
+			g_object_unref(task);
+			return;
+		}
+	}
+
+	klass = GSURF_VIEW_GET_CLASS(self);
+	if (klass->export_page == NULL) {
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+			"saving and printing are not supported by this backend");
+		g_object_unref(task);
+		return;
+	}
+	klass->export_page(self, kind, expanded, task);   /* takes the task */
+}
+
+gboolean
+gsurf_view_export_finish(GsurfView *self, GAsyncResult *result, GError **error)
+{
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+	g_return_val_if_fail(g_task_is_valid(result, self), FALSE);
+
+	return g_task_propagate_boolean(G_TASK(result), error);
+}
+
 gboolean
 gsurf_view_add_cookie_finish(GsurfView *self, GAsyncResult *result, GError **error)
 {

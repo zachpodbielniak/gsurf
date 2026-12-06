@@ -323,6 +323,14 @@ modules:
 
   # ---------- Tier 2: important ----------
 
+  # The minibuffer and which-key echo area as GTK widgets at the bottom of
+  # the window (docs/minibuffer.org). Without it (or under --lrg) the core
+  # draws the same minibuffer as an overlay in the page.
+  minibuffer:
+    enabled: true
+    max_rows: 12                   # candidates shown at once
+    columns: 4                     # which-key columns
+
   modal:
     enabled: true                  # vim-style navigation by default
     start_mode: normal             # normal or insert

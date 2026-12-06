@@ -1523,6 +1523,11 @@ m_keymap_press(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer
 		guint keyval, mods;
 
 		gsurf_keyseq_key_to_event(keys[i], &keyval, &mods);
+		/* As from the keyboard: an open minibuffer prompt first. */
+		if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, mods)) {
+			result = GSURF_KEYMAP_FEED_DONE;
+			continue;
+		}
 		result = gsurf_keymap_manager_feed_key(km, window, view, keyval, mods, typing);
 		if (result == GSURF_KEYMAP_FEED_NONE)
 			break;
@@ -1538,6 +1543,30 @@ m_keymap_press(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer
 	add_string_or_null(b, "pending", pending);
 	json_builder_end_object(b);
 	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
+}
+
+/* minibuffer.get: the window's minibuffer and echo area. */
+static void
+m_minibuffer_get(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	GError *error = NULL;
+	GsurfWindow *window;
+	g_autofree gchar *json = NULL;
+	JsonNode *node;
+
+	(void)data;
+	window = get_window(server, &error);
+	if (window == NULL) {
+		fail(inv, error);
+		return;
+	}
+	json = gsurf_minibuffer_render_json(gsurf_minibuffer_get_for_window(window));
+	node = json_from_string(json, &error);
+	if (node == NULL) {
+		fail(inv, error);
+		return;
+	}
+	gsurf_control_invocation_return_value(inv, node);
 }
 
 static void
@@ -4181,10 +4210,15 @@ static const CoreMethod core_methods[] = {
 	  m_keymap_bind, 0 },
 	{ "keymap.unbind", "Unbind a key sequence in a profile (runtime only)",
 	  "{keys: string, profile?: string, state?: string, site?: string}", m_keymap_unbind, 0 },
-	{ "keymap.press", "Type a key sequence into the active profile of the active window "
-	  "(\"C-x b\"); returns {result: none|pending|done, consumed, pending}",
+	{ "keymap.press", "Type keys as from the keyboard of the active window: an open "
+	  "minibuffer prompt first, then the active keymap profile (\"C-x b\", \"SPC b b\"); "
+	  "returns {result: none|pending|done, consumed, pending}",
 	  "{keys: string, typing?: bool (default: whether a field has the focus)}",
 	  m_keymap_press, 0 },
+	{ "minibuffer.get", "The active window's minibuffer: {state (hidden, echo, message, "
+	  "prompt), prompt, input, cursor, list, selected, matches: [{label, detail, color, "
+	  "marked}], sequence, entries: [{key, description, prefix}], message}", "{}",
+	  m_minibuffer_get, 0 },
 	{ "mode.get", "The input mode: {mode, label, passthrough, modal_active}", "{}",
 	  m_mode_get, 0 },
 	{ "mode.set", "Switch the vim-style input mode (needs the modal module); returns the mode",

@@ -66,6 +66,13 @@ GtkWidget *gsurf_webkit_common_create(GsurfView *view, WebKitNavigationAction *a
 
 /* Add @cookie to @manager, @view's session cookie store. The task's source
  * object is @view, so gsurf_view_add_cookie_finish() finishes it. */
+/* GsurfViewClass.export_page for a WebKit view (since 0.7.0): MHTML with
+ * webkit_web_view_save_to_file(), PDF with a dialog-less print operation
+ * to the "Print to File" printer, and the print dialog. Takes @task. */
+void     gsurf_webkit_common_export_page(GsurfView *view, WebKitWebView *webview,
+                                         GsurfViewExport kind, const gchar *path,
+                                         GTask *task);
+
 void     gsurf_webkit_common_add_cookie_async(GsurfView *view, WebKitCookieManager *manager,
                                               const GsurfCookie *cookie,
                                               GCancellable *cancellable,

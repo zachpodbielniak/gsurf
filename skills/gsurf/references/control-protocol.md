@@ -74,6 +74,7 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `actions.list` | | `[{name, allowed}]` |
 | `action.run` | `name`, `view?`/`index?` | `{action, performed}` |
 | `keymap.get` / `keymap.set_profile` | `profile?` / `profile` | `{profile, active, which_key_delay, pending, profiles, bindings: [{keys, state, command, description}]}` (0.7.0; [keymap-profiles.md](keymap-profiles.md)) |
+| `minibuffer.get` | | the active window's minibuffer: `{state, prompt, input, cursor, list, selected, matches, sequence, entries, message}` (0.7.0) |
 | `keymap.bind` / `keymap.unbind` / `keymap.press` | `keys`, `command`, `profile?`, `state?`, `site?` / `keys`, `typing?` | change a profile until exit; type keys into the active profile (`{result: none\|pending\|done, consumed, pending}`) |
 | `mode.get` / `mode.set` | `mode: normal\|insert`, `view?` | `{mode, label, passthrough, typing, modal_active}` (the mode in effect: `insert` while a field or the address bar has the keys, `typing: true`); set needs `modal` |
 | `tree.get` | | `{has_tree_provider, tree, grouped, groups}` (nodes carry `children`, `collapsed`) |

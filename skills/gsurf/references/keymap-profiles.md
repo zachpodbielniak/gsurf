@@ -60,6 +60,10 @@ keymap:
 
 An action name (`find-file`, `switch-buffer`, `list-buffers`, `kill-buffer`, `save-page`, `print-pdf`, `print`, `execute-command`, `keyboard-quit`, `next-buffer`, `previous-buffer`, `keymap-profile-next`, or any older one), or a command with arguments: `open URL`, `tab-open URL`, `layout-command CMD` (wmux), `keymap-profile NAME`, `toggle-setting NAME`, `js CODE`, `inspector`, and module ones (`bookmark-add`, `bookmark-open`, `play-external`). Modules add more with `gsurf_module_manager_register_command()`.
 
+## The minibuffer
+
+`find-file` (paths complete as file names, other input opens or searches, history follows), `switch-buffer` (every tab, any window, wmux windows too), `kill-buffer`, `list-buffers` (ibuffer: `d` mark, `u` unmark, `x` kill, `RET` switch, `q`), `execute-command` (M-x; asks for a command's argument), `save-page` (MHTML), `print-pdf` (no dialog), `print` (dialog). Prompt keys: type, `TAB` complete, `C-n`/`C-p`, `RET` the selection, `M-RET` the input as typed, `C-g` quit, Emacs editing keys (`C-a C-e C-k C-u C-w C-y`). Matching is orderless. `gsurfctl call minibuffer.get` shows its state. Source: `docs/minibuffer.org`.
+
 ## At run time
 
 - `gsurfctl keymap emacs`; `gsurfctl keymap bind doom normal '] t' next-buffer`; `gsurfctl keymap press 'C-x b'`.

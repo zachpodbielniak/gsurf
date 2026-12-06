@@ -42,6 +42,21 @@ typedef enum {
 	GSURF_VIEW_INPUT_TEXT
 } GsurfViewInput;
 
+/**
+ * GsurfViewExport:
+ * @GSURF_VIEW_EXPORT_MHTML: save the page and its resources as one MHTML
+ *   file
+ * @GSURF_VIEW_EXPORT_PDF: print the page to a PDF file, without a dialog
+ * @GSURF_VIEW_EXPORT_PRINT: print the page with the system print dialog
+ *
+ * What gsurf_view_export_async() does (since 0.7.0).
+ */
+typedef enum {
+	GSURF_VIEW_EXPORT_MHTML,
+	GSURF_VIEW_EXPORT_PDF,
+	GSURF_VIEW_EXPORT_PRINT
+} GsurfViewExport;
+
 G_DECLARE_DERIVABLE_TYPE(GsurfView, gsurf_view, GSURF, VIEW, GObject)
 
 /**
@@ -105,6 +120,9 @@ typedef struct {
  *   the view) with the reply's parameters as a #GVariant, or with
  *   %G_IO_ERROR_NOT_SUPPORTED when no extension handles it;
  *   gsurf_view_send_page_message_finish() propagates it (since 0.6.0)
+ * @export_page: save or print the page (#GsurfViewExport) and complete
+ *   @task (taken; its source object is the view) with a boolean;
+ *   gsurf_view_export_finish() propagates it (since 0.7.0)
  *
  * Virtual table for #GsurfView. Backend subclasses fill this in.
  */
@@ -191,10 +209,14 @@ struct _GsurfViewClass
 	void         (*send_page_message)           (GsurfView *self, const gchar *name,
 	                                             GVariant *params, GTask *task);
 
+	/* Save or print the page (since 0.7.0). */
+	void         (*export_page)                 (GsurfView *self, GsurfViewExport kind,
+	                                             const gchar *path, GTask *task);
+
 	/* Room to grow: a new vfunc takes a slot (and the padding shrinks by
 	 * one) so the class size stays the same.  send_page_message had no
 	 * slot left and grew the class; this restores the original 8. */
-	gpointer padding[8];
+	gpointer padding[7];
 };
 
 /* --- Navigation --- */
@@ -530,12 +552,47 @@ void gsurf_view_find_previous(GsurfView *self);
 void gsurf_view_set_cookie_accept_policy(GsurfView *self, gint policy);
 
 /**
+ * gsurf_view_export_async:
+ * @self: a #GsurfView
+ * @kind: save as MHTML, print to PDF, or print with the dialog
+ * @path: (nullable) (type filename): the file for MHTML and PDF (an
+ *   absolute path; "~" is expanded); ignored for the dialog
+ * @cancellable: (nullable): a #GCancellable
+ * @callback: (scope async) (closure user_data): called when the page is saved or printed
+ * @user_data: data for @callback
+ *
+ * Saves or prints the page, as C-x C-s (save-page), C-x C-p (print-pdf)
+ * and C-x C-P (print) do. A dialog the user cancels fails with
+ * %G_IO_ERROR_CANCELLED; a backend that cannot fails with
+ * %G_IO_ERROR_NOT_SUPPORTED.
+ *
+ * Since: 0.7.0
+ */
+void gsurf_view_export_async(GsurfView *self, GsurfViewExport kind, const gchar *path,
+                             GCancellable *cancellable, GAsyncReadyCallback callback,
+                             gpointer user_data);
+
+/**
+ * gsurf_view_export_finish:
+ * @self: a #GsurfView
+ * @result: the #GAsyncResult given to the callback
+ * @error: return location for a #GError
+ *
+ * Finishes gsurf_view_export_async().
+ *
+ * Returns: %TRUE when the page was saved or printed
+ *
+ * Since: 0.7.0
+ */
+gboolean gsurf_view_export_finish(GsurfView *self, GAsyncResult *result, GError **error);
+
+/**
  * gsurf_view_add_cookie_async:
  * @self: a #GsurfView
  * @cookie: the cookie to add (copied before this returns)
  * @cancellable: (nullable): a #GCancellable
- * @callback: (scope async): called when the cookie is stored
- * @user_data: (closure): data for @callback
+ * @callback: (scope async) (closure user_data): called when the cookie is stored
+ * @user_data: data for @callback
  *
  * Adds @cookie to the cookie store of the view's network session (its
  * container's, when it has one), replacing a cookie with the same name,

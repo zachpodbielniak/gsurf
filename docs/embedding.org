@@ -240,6 +240,8 @@ return gsurf_module_manager_dispatch_key_event(mgr, view, keyval, keycode, state
 
 The host decides what applies: =gsurf_keymap_manager_set_use_user_config(km, FALSE)= before =gsurf_keymap_manager_load_config()= ignores the user's =keymap:= section; =gsurf_keymap_manager_load_profiles_from_data()= adds the host's own profiles; =gsurf_keymap_manager_set_profile()= and =gsurf_keymap_manager_bind()= switch and bind at any time. The manager emits =profile-changed=, =pending-changed= (the keys typed so far and, for which-key, what may follow) and =message= (=Quit=, =C-x C-z is undefined=); a host with its own echo area connects to those.
 
+Prompts (find-file, switch-buffer, M-x, ...) go through =gsurf_prompt_read()=: an embedder with its own minibuffer sets a =GsurfPromptProvider= with =gsurf_prompt_set_provider()= and answers the requests itself, or keeps gsurf's core minibuffer and routes keys to it first with =gsurf_minibuffer_handle_key()=; without a renderer the core draws it in the page. See [[file:minibuffer.org][minibuffer.org]].
+
 A binding runs a command line through =gsurf_module_manager_execute_command()=: an action name, or a command registered with =gsurf_module_manager_register_command()= (the library registers =open=, =tab-open=, =layout-command=, =keymap-profile=, =toggle-setting=, =js= and =inspector=; modules register theirs). A host registers its own commands the same way, and they appear in M-x. See [[file:keymap.org][keymap.org]].
 
 * Runtime directory and working directory
