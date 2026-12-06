@@ -1,0 +1,518 @@
+#+title: Keymap profiles
+#+description: Key sequences (C-x C-f, SPC b b), the default, vim, doom and emacs profiles, and how to change them in the config, at run time and from an embedder
+#+authors: Zach Podbielniak
+#+categories: gsurf docs keys
+#+created: 2026-12-06T00:00:00-05:00
+#+updated: 2026-12-06T00:00:00-05:00
+#+version: 0.7.0
+
+* Overview
+
+Since 0.7.0 gsurf binds key *sequences*, not only single keys: =C-x C-f= (Ctrl+x, then Ctrl+f), =SPC b b= (Space, b, b), =M-x=. Sequences are grouped in *keymap profiles*. A profile is a complete style of keys, and gsurf ships four:
+
+| Profile   | Style                                                                                                    |
+|-----------+----------------------------------------------------------------------------------------------------------|
+| ~default~ | gsurf's own keys, unchanged from before 0.7.0: the config's =keybinds:= and the modules' keys             |
+| ~vim~     | Vim / Vimium: the modal module's NORMAL keys plus =:= (M-x), =o=/=O=, =b=/=B=, =x=/=X=, =J=/=K=, =yy=, =ZZ= |
+| ~doom~    | Doom Emacs: evil (modal) navigation, Emacs =C-x= / =M-x= chords everywhere, a =SPC= leader and =SPC m= local leader |
+| ~emacs~   | GNU Emacs: no modes; =C-x= / =M-x= chords, =C-n= / =C-p= / =C-v= / =M-v= when not typing, wmux on =C-z= and =C-x 2/3/0/1/o= |
+
+The profile in use can be switched at any time (=gsurfctl keymap doom=, M-x =keymap-profile=, =SPC t k= in doom), every profile can be changed in the config binding by binding, and a config can define profiles of its own. An embedder (cmacs) chooses its own profile, can ignore the user's choice, and binds keys through the C API.
+
+While a sequence is half typed, the *echo area* (the minibuffer at the bottom of the window, see [[file:minibuffer.org][minibuffer.org]]) shows the keys typed so far and, like Emacs's which-key, every key that may follow and what it does:
+
+#+begin_example
+C-x-
+C-f  Find file          C-s  Save the page      C-p  Print to PDF     C-P  Print
+b    Switch buffer      C-b  List buffers       k    Kill buffer      C-c  Quit
+#+end_example
+
+* Concepts
+
+** Sequences and the echo area
+
+A sequence is one or more keys. The first key of a sequence that is bound to something longer becomes a /prefix/: gsurf waits for the next key and shows the echo area. Then:
+
+- a key that completes a sequence runs its command and the echo area closes;
+- a key that continues it waits again, and the echo area lists the new continuations;
+- =C-g= (or =ESC=, unless the profile binds it there) cancels: the echo area says =Quit=;
+- a key that no sequence continues ends the sequence as Emacs does: the echo area says =C-x C-z is undefined= and nothing runs.
+
+There is no timeout: a prefix waits until the next key, a click, or another tab becoming active. While a prefix waits, gsurf holds the window's /key grab/, so the next key reaches the keymap even when a text field or the address bar has the focus: =C-x C-f= works while typing in a search box.
+
+Bare modifier presses never break a sequence: =C-x= then Ctrl+Shift+p is =C-x C-P= even though Shift goes down first.
+
+** States
+
+Each profile has four keymaps:
+
+| State         | When its keys work                                                                                     |
+|---------------+--------------------------------------------------------------------------------------------------------|
+| ~global~      | always, also while typing in a field; a sequence that starts with a key carrying Ctrl, Alt or Super (=C-x=, =M-x=, =M-SPC=) |
+| ~normal~      | only while not typing: the modal module in NORMAL, or, without modal, no focused field                  |
+| ~leader~      | under the leader key (doom: =SPC=) in the normal state, and under the leader's alt key (doom: =M-SPC=) always |
+| ~localleader~ | under the local leader (doom: =SPC m=, alt =M-SPC m=), plus per-site keymaps chosen by the page's host  |
+
+"Typing" is what gsurf already used for single keys: a focused editable field in the page, the modal module in INSERT, or a mode that passes keys through. While typing, a bare key such as =SPC= or =j= is text for the field and never starts a sequence; a key with Ctrl, Alt or Super still can. That is why doom has two leaders: =SPC= in the normal state, =M-SPC= everywhere (Doom's =doom-leader-alt-key=).
+
+The keymap sits out while the modal module's FOLLOW mode owns the keys (link hint labels) and while a module holds the key grab for its own prefix (wmux's =C-b=, a chooser, a prompt).
+
+** Order: profiles before modules
+
+Key events reach the active profile first, ahead of every module. The profile takes only keys that start or continue a sequence it binds; any other key goes on exactly as before 0.7.0: wmux's prefix and root keys, the modal module's NORMAL keys (=j=, =k=, =gg=, =f=), the tab and toggle modules' keys, then the config's =keybinds:= table. So in doom, =C-b= still reaches wmux (doom does not bind it) and =j= still scrolls (modal), while =C-x C-f= and =SPC b b= are the profile's.
+
+A profile can also turn modules on and off and change the keys of modules that follow profiles (below): the emacs profile moves wmux's prefix to =C-z= because =C-b= is backward-char in Emacs.
+
+** Commands
+
+A binding's command is either an action name (the same names =keybinds:= uses, =gsurfctl actions= lists them) or a command with arguments:
+
+| Command                  | What it does                                                                     |
+|--------------------------+----------------------------------------------------------------------------------|
+| ~ACTION~                 | any action: =reload=, =find-file=, =switch-buffer=, =tab-close=, =zoom-in=, ...    |
+| ~open URL~               | load =URL= in this tab; words that are not a URL go through the search engines    |
+| ~tab-open URL~           | the same in a new tab                                                            |
+| ~layout-command CMD~     | a window layout command; with wmux a tmux command: =split-window -h=, =select-pane -L=, =new-window= |
+| ~keymap-profile NAME~    | switch profiles                                                                  |
+| ~toggle-setting NAME~    | flip a web engine setting for this tab: =javascript=, =images=, =webgl=, =webaudio=, =media_stream=, =webrtc=, =plugins=, =smooth_scrolling=, =caret_browsing=, =site_quirks=, =developer_extras= |
+| ~js CODE~                | run JavaScript in the page                                                       |
+| ~inspector~              | the web inspector                                                                |
+| ~bookmark-add~           | bookmark this page (the =bookmarks= module)                                      |
+| ~bookmark-open~          | pick a bookmark (the =bookmarks= module)                                         |
+| ~play-external~          | play the page in the external player (the =playexternal= module)                 |
+
+Modules can register more commands (=gsurf_module_manager_register_command()=); M-x (=execute-command=) lists every action and command. A command that fails says why in the echo area (=layout-command: no window layout (wmux) is active=).
+
+The actions added with profiles:
+
+| Action                | What it does                                                                       |
+|-----------------------+------------------------------------------------------------------------------------|
+| ~find-file~           | the minibuffer's find-file: a file path or a URL, with completion                  |
+| ~find-file-new-tab~   | find-file into a new tab                                                           |
+| ~switch-buffer~       | pick a tab by title or URL, across windows and wmux panes                          |
+| ~list-buffers~        | the buffer list (ibuffer-like): switch, mark and kill tabs                         |
+| ~kill-buffer~         | pick a tab to close, the current one by default                                    |
+| ~save-page~           | save the page as MHTML; the minibuffer asks for the file                           |
+| ~print-pdf~           | print the page to a PDF file; the minibuffer asks for the file                     |
+| ~print~               | print the page with the system print dialog                                        |
+| ~execute-command~     | M-x: run any action or command by name                                             |
+| ~keymap-profile-next~ | switch to the next profile                                                         |
+| ~keyboard-quit~       | C-g: cancel keys, stop loading, leave a focused field and INSERT; says =Quit=      |
+| ~next-buffer~         | next tab (wmux aware, through the tabs module)                                     |
+| ~previous-buffer~     | previous tab                                                                       |
+
+The minibuffer commands are described in [[file:minibuffer.org][minibuffer.org]].
+
+* Key notation
+
+A key is written the way Emacs prints it, and that spelling is the canonical one:
+
+- modifiers as prefixes, in the order =C-= (Ctrl), =M-= (Alt/Meta), =S-= (Shift), =s-= (Super): =C-x=, =M-x=, =C-M-S-Left=;
+- a letter carries Shift in its case: =G= is Shift+g, =C-P= is Ctrl+Shift+p (=C-S-p= means the same);
+- any other printable character stands for itself, with the Shift needed to type it included: =:=, =<=, =+=, =]=, =?=, so =M-<= is Alt+Shift+comma on a US layout;
+- named keys: =SPC=, =TAB=, =RET=, =ESC=, =DEL= (BackSpace), and GDK key names for the rest: =Left=, =F5=, =Home=, =Delete=, =Page_Down=; Shift on them is explicit (=S-TAB=).
+
+Other spellings are accepted and mean the same key: gsurf's keybinding notation (=Ctrl+Shift+p=, =Alt+less=), GDK names of printable keys (=colon=, =period=, =space=), Emacs angle brackets (=<f5>=, =<left>=, =<return>=), lowercase names (=left=, =f5=), =A-= for Alt, and =pgup= / =pgdn=. Shift on a printable key gives the character Shift types on a US layout: =Shift+period= is =>=, =S-1= is =!=.
+
+A sequence is keys separated by spaces: ="C-x C-f"=, ="SPC b b"=, ="y y"=. Quote sequences in YAML (=:=, =[=, =]= and others are YAML syntax).
+
+* Configuration
+
+** Choosing a profile
+
+#+begin_src yaml
+keymap:
+  profile: doom          # default | vim | doom | emacs | a profile of your own
+  which_key_delay: 0     # ms before the echo area lists what may follow; 0: at once, -1: never
+#+end_src
+
+In a C config:
+
+#+begin_src c
+gboolean
+gsurf_config_init(void)
+{
+    GsurfConfig *config;
+
+    config = gsurf_config_get_default();
+    gsurf_config_set_keymap_profile(config, "doom");
+    config->which_key_delay = 0;
+    return TRUE;
+}
+#+end_src
+
+The profile can then be changed at run time (below); the config only says which one gsurf starts in.
+
+** Changing a profile
+
+=keymap.profiles.NAME= uses the same schema as the built-in profiles (=data/keymap-profiles.yaml=, shown at the end of this document) and is laid over the profile binding by binding: what it binds replaces, what it does not mention stays, and =""= unbinds.
+
+#+begin_src yaml
+keymap:
+  profile: doom
+  profiles:
+    doom:
+      global:
+        "C-c g": "open https://github.com"
+        "C-x C-w": ""                       # unbind
+      normal:
+        "] t": next-buffer
+      leader:
+        labels: { "o g": "+git sites" }
+        bindings:
+          "o g h": "open https://github.com"
+          "o g l": "open https://gitlab.com"
+          "b k": kill-buffer               # SPC b k asks instead of closing the current tab
+      localleader:
+        sites:
+          - match: '(^|\.)github\.com$'
+            bindings:
+              "p": "open https://github.com/pulls"
+              "i": "open https://github.com/issues"
+#+end_src
+
+A binding's value is a command, =""= / null (unbind), or a mapping that also gives the label which-key shows:
+
+#+begin_src yaml
+        "C-c g": { command: "open https://github.com", label: "GitHub" }
+#+end_src
+
+A section is either a mapping of bindings (the shorthand above for =global= and =normal=) or a mapping with these members:
+
+| Member     | In                   | Meaning                                                                     |
+|------------+----------------------+-----------------------------------------------------------------------------|
+| ~bindings~ | every section        | sequence: command                                                           |
+| ~labels~   | every section        | sequence: label, for prefixes (="+buffer"=) or bindings                     |
+| ~key~      | leader, localleader  | the key(s) the section sits under in the normal state (="SPC"=, ="SPC m"=); =none= turns it off |
+| ~alt_key~  | leader, localleader  | the key(s) it sits under in every state (="M-SPC"=); =none= turns it off    |
+| ~sites~    | localleader          | a list of ={match: REGEX, bindings: ..., labels: ...}=; =match= is a case-insensitive regex on the page's host |
+
+Leader and local leader sequences are written relative to their key: ="b b"= under =SPC= is =SPC b b=. Changing =leader.key= moves every leader binding of the profile (and of the profiles it inherits) to the new key.
+
+The profile's other members:
+
+| Member        | Meaning                                                                             |
+|---------------+-------------------------------------------------------------------------------------|
+| ~description~ | one line, for =gsurfctl keymap= and help                                             |
+| ~inherit~     | a profile whose keymaps (and module switches) this one starts from; =none= for none  |
+| ~modules~     | per-module switches and options while the profile is active (below)                 |
+
+Several YAML documents (the built-in config, =~/.config/gsurf/config.yaml=) each apply in load order, and a reload of the config replaces what it changed before.
+
+** Profiles of your own
+
+A profile name that is not built in creates a profile. It inherits nothing unless it says so:
+
+#+begin_src yaml
+keymap:
+  profile: mine
+  profiles:
+    mine:
+      description: "doom, with wmux on C-a and Emacs page keys"
+      inherit: doom
+      modules:
+        wmux: { prefix: C-a }
+      normal:
+        "C-v": page-down
+        "M-v": page-up
+#+end_src
+
+** Module switches and module keys
+
+=modules.NAME= applies while the profile is active, and goes away when another profile is chosen:
+
+| Option                         | Meaning                                                                         |
+|--------------------------------+---------------------------------------------------------------------------------|
+| ~modules.NAME.enabled~         | activate or deactivate any module (vim and doom turn =modal= on)                 |
+| ~modules.modal.normal_keys~    | =false=: the modal module binds no NORMAL keys (=j=, =gg=, =f=, =i=); its hints and modes still work through their actions (emacs uses this for =M-j= hints) |
+| ~modules.modal.start_mode~     | =normal= or =insert=, entered when the profile is chosen                          |
+| ~modules.wmux.prefix~          | the wmux prefix key (emacs: =C-z=)                                                |
+| ~modules.wmux.bindings~        | prefix table changes, as in the =wmux:= config                                   |
+| ~modules.wmux.root_bindings~   | root table changes (emacs unbinds =C-h=, =C-j=, =C-k=, =C-l=)                     |
+| ~modules.wmux.repeatable~      | extra repeatable prefix keys                                                     |
+
+A module not named goes back to its config (=enabled:= in its =modules:= section). The wmux options are laid over the =wmux:= config the same way the config is laid over wmux's defaults; looks and behaviour stay the config's.
+
+A module that wants to follow profiles connects to =GsurfKeymapManager::profile-changed= and reads =gsurf_keymap_manager_get_module_overrides(manager, "NAME")=, a =YamlMapping*= merged over the inherited profiles two levels deep.
+
+* Switching at run time
+
+| From                  | How                                                                                     |
+|-----------------------+-----------------------------------------------------------------------------------------|
+| the keyboard          | =keymap-profile-next= (doom: =SPC t k=), or M-x =keymap-profile= =vim=                   |
+| the shell             | =gsurfctl keymap= (list), =gsurfctl keymap doom= (switch), =gsurfctl keymap bind doom normal "] t" next-buffer= |
+| the control socket    | =keymap.get=, =keymap.set_profile=, =keymap.bind=, =keymap.unbind=; event =keymap.profile-changed= ([[file:control.org][control.org]]) |
+| MCP                   | =get_keymap=, =set_keymap_profile= ([[file:mcp.org][mcp.org]])                                    |
+| C                     | =gsurf_keymap_manager_set_profile()=, =gsurf_keymap_manager_bind()=                       |
+
+A switch cancels a half-typed sequence, applies the profile's module switches (modal on or off, wmux's prefix) and is in effect from the next key. Bindings made at run time (=keymap.bind=, =gsurf_keymap_manager_bind()=) live in memory until gsurf exits; put lasting ones in the config.
+
+* Embedding (cmacs and others)
+
+The keymap manager is part of libgsurf (=config/gsurf-keymap.h=, in =gsurf.h=). A host that wants gsurf's profiles feeds its key events through it; the gsurf binary does this in =main.c= ahead of the modules:
+
+#+begin_src c
+static gboolean
+on_key_press(
+    GsurfWindow *window,
+    guint        keyval,
+    guint        keycode,
+    guint        state,
+    gpointer     user_data
+){
+    GsurfKeymapManager *keymaps;
+    GsurfModuleManager *modules;
+    GsurfView *view;
+
+    keymaps = gsurf_keymap_manager_get_default();
+    modules = gsurf_module_manager_get_default();
+    view = gsurf_window_get_active_view(window);
+
+    /* the profile first: it only takes keys it binds */
+    if (gsurf_keymap_manager_feed_key(keymaps, window, view, keyval, state,
+            gsurf_module_manager_is_typing(modules, view)) != GSURF_KEYMAP_FEED_NONE)
+        return TRUE;
+
+    /* then the modules and the host's own keys */
+    return gsurf_module_manager_dispatch_key_event(modules, view, keyval, keycode,
+        state, GSURF_MODE_NORMAL);
+}
+#+end_src
+
+An embedder that owns the keys decides what applies:
+
+#+begin_src c
+GsurfKeymapManager *keymaps;
+
+keymaps = gsurf_keymap_manager_get_default();
+
+/* ignore the user's keymap: section (profile choice and overrides) */
+gsurf_keymap_manager_set_use_user_config(keymaps, FALSE);
+gsurf_keymap_manager_load_config(keymaps, config);
+
+/* a profile of the embedder's own, from YAML */
+gsurf_keymap_manager_load_profiles_from_data(keymaps,
+    "profiles:\n"
+    "  cmacs:\n"
+    "    inherit: doom\n"
+    "    global: { \"C-x C-c\": \"\" }\n", -1, NULL);
+gsurf_keymap_manager_set_profile(keymaps, "cmacs", NULL);
+
+/* single bindings, in any profile and state */
+gsurf_keymap_manager_bind(keymaps, "cmacs", "leader", "o g", "open https://gitlab.com", NULL);
+#+end_src
+
+Bindings made through the API sit above the built-in and config layers. =GsurfKeymapManager::pending-changed= (the keys typed so far and the continuations) and =::message= (=Quit=, =C-x C-z is undefined=, command errors) are what the minibuffer draws; an embedder with its own echo area (Emacs's) connects to them instead, or replaces the minibuffer as a whole with a prompt provider ([[file:minibuffer.org][minibuffer.org]]).
+
+Commands an embedder adds are ordinary registered commands:
+
+#+begin_src c
+static gboolean
+cmacs_find_file(
+    GsurfWindow  *window,
+    GsurfView    *view,
+    const gchar  *args,
+    gpointer      user_data,
+    GError      **error
+){
+    /* hand the path to Emacs's find-file */
+    return TRUE;
+}
+
+gsurf_module_manager_register_command(gsurf_module_manager_get_default(),
+    "cmacs-find-file", "Open a file in Emacs", GSURF_COMMAND_NONE,
+    cmacs_find_file, NULL, NULL);
+#+end_src
+
+* Help
+
+The keybind help (=?=, =SPC h k= in doom) lists the active profile's sequences with the source =keymap:PROFILE=, next to the core and module keys. =gsurfctl keymap= prints the profile's bindings by state.
+
+* Troubleshooting
+
+- *A key does nothing in the profile.* Something ahead of it owns the key: a mode (FOLLOW while hints are up), a module's key grab (wmux after its prefix), or the page while typing (a bare key in a field). =gsurfctl keymap= shows what the profile binds; =gsurfctl mode= shows the mode.
+- *A profile key is ignored while typing.* Only sequences that start with Ctrl, Alt or Super work while typing; use the leader's alt key (=M-SPC=) in a field.
+- *C-x no longer cuts text in a field (doom, emacs).* =C-x= is a prefix in those profiles, as in Emacs. Unbind the =C-x= sequences in your config, or use a profile without them.
+- *=C-b= does not reach wmux in the emacs profile.* That profile moves the wmux prefix to =C-z=; set =modules.wmux.prefix= in your own copy of the profile to change it.
+- *A config profile warns.* gsurf names the profile, the section and the key or command; the rest of the profile still loads.
+
+* Built-in profiles
+
+The tables list every binding of each built-in profile (a test checks them against =data/keymap-profiles.yaml=). /State/ is where a sequence works: =global= also while typing, =normal= only when not typing, =leader= and =localleader= under their keys in the normal state. In doom every =SPC …= sequence also works as =M-SPC …= in every state.
+
+** Profile: =default=
+
+gsurf's own keys. The profile binds nothing: the config's =keybinds:= and the modules' keys are all there is, exactly as before 0.7.0.
+
+| Keys | State | Command | What it does |
+|------+-------+---------+--------------|
+
+** Profile: =vim=
+
+The modal module (on in this profile) provides the Vim motions: =h= =j= =k= =l=, =d= / =u=, =gg= / =G=, =H= / =L=, =r=, =gt= / =gT=, =gi=, =f= / =F= hints, =i= / =a= INSERT. The profile adds:
+
+| Keys | State | Command | What it does |
+|------+-------+---------+--------------|
+| ~y y~ | normal | ~copy-url~ | Copy the current URI |
+| ~Z Z~ | normal | ~quit~ | Quit |
+| ~[ b~ | normal | ~previous-buffer~ | Previous tab (buffer) |
+| ~] b~ | normal | ~next-buffer~ | Next tab (buffer) |
+| ~:~ | normal | ~execute-command~ | Run a command by name (M-x) |
+| ~o~ | normal | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~O~ | normal | ~find-file-new-tab~ | Find file in a new tab |
+| ~b~ | normal | ~switch-buffer~ | Switch to another tab (buffer) by name |
+| ~B~ | normal | ~list-buffers~ | List all tabs (buffers) in the buffer list |
+| ~x~ | normal | ~tab-close~ | Close the current tab |
+| ~X~ | normal | ~tab-reopen~ | Reopen the last closed tab |
+| ~J~ | normal | ~previous-buffer~ | Previous tab (buffer) |
+| ~K~ | normal | ~next-buffer~ | Next tab (buffer) |
+| ~p~ | normal | ~paste-url~ | Paste a URI and load it |
+| ~/~ | normal | ~find~ | Find in page |
+
+** Profile: =doom=
+
+The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=, =f= hints, =i=); wmux keeps =C-b= and =C-h= / =C-j= / =C-k= / =C-l=. The profile adds the Emacs control chords everywhere, =SPC= as leader and =SPC m= as local leader (=M-SPC= and =M-SPC m= in every state):
+
+| Keys | State | Command | What it does |
+|------+-------+---------+--------------|
+| ~C-x C-f~ | global | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~C-x C-s~ | global | ~save-page~ | Save the page to a file (MHTML) |
+| ~C-x C-w~ | global | ~save-page~ | Save the page to a file (MHTML) |
+| ~C-x C-p~ | global | ~print-pdf~ | Print the page to a PDF file |
+| ~C-x C-P~ | global | ~print~ | Print the page on a printer |
+| ~C-x b~ | global | ~switch-buffer~ | Switch to another tab (buffer) by name |
+| ~C-x C-b~ | global | ~list-buffers~ | List all tabs (buffers) in the buffer list |
+| ~C-x k~ | global | ~kill-buffer~ | Kill a tab (buffer), the current one by default |
+| ~C-x C-c~ | global | ~quit~ | Quit |
+| ~C-x C-=~ | global | ~zoom-in~ | Zoom in |
+| ~C-x C-+~ | global | ~zoom-in~ | Zoom in |
+| ~C-x C--~ | global | ~zoom-out~ | Zoom out |
+| ~C-x C-0~ | global | ~zoom-reset~ | Reset zoom |
+| ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |
+| ~C-g~ | global | ~keyboard-quit~ | Quit: cancel keys, stop loading, leave the field |
+| ~[ b~ | normal | ~previous-buffer~ | Previous tab (buffer) |
+| ~] b~ | normal | ~next-buffer~ | Next tab (buffer) |
+| ~SPC b b~ | leader | ~switch-buffer~ | Switch to another tab (buffer) by name |
+| ~SPC b i~ | leader | ~list-buffers~ | List all tabs (buffers) in the buffer list |
+| ~SPC b k~ | leader | ~tab-close~ | Close the current tab |
+| ~SPC b K~ | leader | ~kill-buffer~ | Kill a tab (buffer), the current one by default |
+| ~SPC b n~ | leader | ~next-buffer~ | Next tab (buffer) |
+| ~SPC b p~ | leader | ~previous-buffer~ | Previous tab (buffer) |
+| ~SPC b N~ | leader | ~tab-new~ | Open a new tab |
+| ~SPC b r~ | leader | ~reload~ | Reload the page |
+| ~SPC b s~ | leader | ~save-page~ | Save the page to a file (MHTML) |
+| ~SPC f f~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~SPC f r~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~SPC f o~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~SPC f b~ | leader | ~switch-buffer~ | Switch to another tab (buffer) by name |
+| ~SPC f s~ | leader | ~save-page~ | Save the page to a file (MHTML) |
+| ~SPC f y~ | leader | ~copy-url~ | Copy the current URI |
+| ~SPC s s~ | leader | ~find~ | Find in page |
+| ~SPC w m m~ | leader | ~layout-command resize-pane -Z~ | Maximize the pane (again: restore) |
+| ~SPC w s~ | leader | ~layout-command split-window -v~ | Split the pane: new one below |
+| ~SPC w v~ | leader | ~layout-command split-window -h~ | Split the pane: new one to the right |
+| ~SPC w w~ | leader | ~layout-command display-panes~ | Show pane numbers to pick one |
+| ~SPC w d~ | leader | ~layout-command kill-pane~ | Close the pane |
+| ~SPC w h~ | leader | ~layout-command select-pane -L~ | Pane to the left |
+| ~SPC w j~ | leader | ~layout-command select-pane -D~ | Pane below |
+| ~SPC w k~ | leader | ~layout-command select-pane -U~ | Pane above |
+| ~SPC w l~ | leader | ~layout-command select-pane -R~ | Pane to the right |
+| ~SPC w =~ | leader | ~layout-command select-layout -E~ | Even out the pane sizes |
+| ~SPC TAB TAB~ | leader | ~layout-command choose-tree~ | Pick a wmux window or pane |
+| ~SPC TAB n~ | leader | ~layout-command new-window~ | New wmux window (workspace) |
+| ~SPC TAB ]~ | leader | ~layout-command next-window~ | Next wmux window |
+| ~SPC TAB [~ | leader | ~layout-command previous-window~ | Previous wmux window |
+| ~SPC TAB `~ | leader | ~layout-command last-window~ | Last wmux window |
+| ~SPC TAB d~ | leader | ~layout-command kill-window~ | Close the wmux window |
+| ~SPC TAB r~ | leader | ~layout-command command-prompt -I #W rename-window~ | Rename the wmux window |
+| ~SPC TAB 1~ | leader | ~layout-command select-window -t 1~ | wmux window 1 |
+| ~SPC TAB 2~ | leader | ~layout-command select-window -t 2~ | wmux window 2 |
+| ~SPC TAB 3~ | leader | ~layout-command select-window -t 3~ | wmux window 3 |
+| ~SPC TAB 4~ | leader | ~layout-command select-window -t 4~ | wmux window 4 |
+| ~SPC TAB 5~ | leader | ~layout-command select-window -t 5~ | wmux window 5 |
+| ~SPC TAB 6~ | leader | ~layout-command select-window -t 6~ | wmux window 6 |
+| ~SPC TAB 7~ | leader | ~layout-command select-window -t 7~ | wmux window 7 |
+| ~SPC TAB 8~ | leader | ~layout-command select-window -t 8~ | wmux window 8 |
+| ~SPC TAB 9~ | leader | ~layout-command select-window -t 9~ | wmux window 9 |
+| ~SPC t j~ | leader | ~toggle-setting javascript~ | Toggle JavaScript |
+| ~SPC t i~ | leader | ~toggle-setting images~ | Toggle images |
+| ~SPC t c~ | leader | ~toggle-setting caret_browsing~ | Toggle caret browsing |
+| ~SPC t d~ | leader | ~dark-mode-toggle~ | Toggle dark mode |
+| ~SPC t D~ | leader | ~dark-mode-toggle-site~ | Toggle dark mode for the current site |
+| ~SPC t F~ | leader | ~toggle-fullscreen~ | Toggle fullscreen |
+| ~SPC t k~ | leader | ~keymap-profile-next~ | Switch to the next keymap profile |
+| ~SPC o b~ | leader | ~bookmark-open~ | Open a bookmark |
+| ~SPC o p~ | leader | ~tab-sidebar-toggle~ | Show or hide the tree-style tab sidebar |
+| ~SPC h k~ | leader | ~show-keybinds~ | Show all keybindings |
+| ~SPC h b~ | leader | ~show-keybinds~ | Show all keybindings |
+| ~SPC q q~ | leader | ~quit~ | Quit |
+| ~SPC m d~ | localleader | ~dark-mode-toggle-site~ | Toggle dark mode for the current site |
+| ~SPC m y~ | localleader | ~copy-url~ | Copy the current URI |
+| ~SPC m r~ | localleader | ~reload~ | Reload the page |
+| ~SPC m R~ | localleader | ~reload-nocache~ | Reload, bypassing the cache |
+| ~SPC m c~ | localleader | ~container-reopen-next~ | Reopen the current page in the next container |
+| ~SPC m i~ | localleader | ~inspector~ | Show the web inspector |
+| ~SPC m p~ | localleader | ~play-external~ | Play in the external player |
+| ~SPC m s~ | localleader | ~save-page~ | Save the page to a file (MHTML) |
+| ~SPC m P~ | localleader | ~print-pdf~ | Print the page to a PDF file |
+| ~SPC m b~ | localleader | ~bookmark-add~ | Bookmark this page |
+| ~SPC SPC~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~SPC .~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~SPC ,~ | leader | ~switch-buffer~ | Switch to another tab (buffer) by name |
+| ~SPC :~ | leader | ~execute-command~ | Run a command by name (M-x) |
+
+** Profile: =emacs=
+
+No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its hints remain on =M-j=. The wmux prefix is =C-z= and its root keys =C-h= / =C-j= / =C-k= / =C-l= are unbound; =C-x 2/3/0/1/o= and =C-x 5= drive panes and wmux windows:
+
+| Keys | State | Command | What it does |
+|------+-------+---------+--------------|
+| ~C-x 5 2~ | global | ~layout-command new-window~ | New wmux window (workspace) |
+| ~C-x 5 0~ | global | ~layout-command kill-window~ | Close the wmux window |
+| ~C-x 5 o~ | global | ~layout-command next-window~ | Next wmux window |
+| ~C-x 5 b~ | global | ~layout-command choose-tree~ | Pick a wmux window or pane |
+| ~C-x r m~ | global | ~bookmark-add~ | Bookmark this page |
+| ~C-x r b~ | global | ~bookmark-open~ | Open a bookmark |
+| ~C-x C-f~ | global | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~C-x C-s~ | global | ~save-page~ | Save the page to a file (MHTML) |
+| ~C-x C-w~ | global | ~save-page~ | Save the page to a file (MHTML) |
+| ~C-x C-p~ | global | ~print-pdf~ | Print the page to a PDF file |
+| ~C-x C-P~ | global | ~print~ | Print the page on a printer |
+| ~C-x b~ | global | ~switch-buffer~ | Switch to another tab (buffer) by name |
+| ~C-x C-b~ | global | ~list-buffers~ | List all tabs (buffers) in the buffer list |
+| ~C-x k~ | global | ~kill-buffer~ | Kill a tab (buffer), the current one by default |
+| ~C-x C-c~ | global | ~quit~ | Quit |
+| ~C-x C-=~ | global | ~zoom-in~ | Zoom in |
+| ~C-x C-+~ | global | ~zoom-in~ | Zoom in |
+| ~C-x C--~ | global | ~zoom-out~ | Zoom out |
+| ~C-x C-0~ | global | ~zoom-reset~ | Reset zoom |
+| ~C-x 2~ | global | ~layout-command split-window -v~ | Split the pane: new one below |
+| ~C-x 3~ | global | ~layout-command split-window -h~ | Split the pane: new one to the right |
+| ~C-x 0~ | global | ~layout-command kill-pane~ | Close the pane |
+| ~C-x 1~ | global | ~layout-command resize-pane -Z~ | Maximize the pane (again: restore) |
+| ~C-x o~ | global | ~layout-command select-pane -t +1~ | Next pane (other-window) |
+| ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |
+| ~C-g~ | global | ~keyboard-quit~ | Quit: cancel keys, stop loading, leave the field |
+| ~C-n~ | normal | ~scroll-down~ | Scroll down |
+| ~C-p~ | normal | ~scroll-up~ | Scroll up |
+| ~C-f~ | normal | ~scroll-right~ | Scroll right |
+| ~C-b~ | normal | ~scroll-left~ | Scroll left |
+| ~C-v~ | normal | ~page-down~ | Page down |
+| ~M-v~ | normal | ~page-up~ | Page up |
+| ~M-<~ | normal | ~scroll-top~ | Scroll to the top |
+| ~M->~ | normal | ~scroll-bottom~ | Scroll to the bottom |
+| ~C-s~ | normal | ~find~ | Find in page |
+| ~C-r~ | normal | ~find-prev~ | Find previous match |
+| ~l~ | normal | ~back~ | Go back |
+| ~r~ | normal | ~forward~ | Go forward |
+| ~g~ | normal | ~reload~ | Reload the page |
+| ~G~ | normal | ~find-file~ | Find file: open a file or URL from the minibuffer |
+| ~w~ | normal | ~copy-url~ | Copy the current URI |
+| ~M-j~ | normal | ~follow-hints~ | Follow link hints |
+| ~M-J~ | normal | ~follow-hints-new-view~ | Follow a hint in a new view |
+| ~SPC~ | normal | ~page-down~ | Page down |
+| ~DEL~ | normal | ~page-up~ | Page up |
+
+* The built-in profile file
+
+#+include: "../data/keymap-profiles.yaml" src yaml

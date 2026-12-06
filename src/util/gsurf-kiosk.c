@@ -30,6 +30,14 @@ gsurf_kiosk_allows_action(GsurfAction action)
 	case GSURF_ACTION_CONTAINER_REOPEN_NEXT:
 	case GSURF_ACTION_PANE_SPLIT_RIGHT:
 	case GSURF_ACTION_PANE_SPLIT_DOWN:
+	/* Opening an arbitrary file or URL, writing files, and switching the
+	 * keymap (a kiosk's keys are its own) (0.7.0). */
+	case GSURF_ACTION_FIND_FILE:
+	case GSURF_ACTION_FIND_FILE_NEW_TAB:
+	case GSURF_ACTION_SAVE_PAGE:
+	case GSURF_ACTION_PRINT_PDF:
+	case GSURF_ACTION_EXECUTE_COMMAND:
+	case GSURF_ACTION_KEYMAP_PROFILE_NEXT:
 		return FALSE;
 	default:
 		return TRUE;

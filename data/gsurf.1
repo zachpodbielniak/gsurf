@@ -1,4 +1,4 @@
-.TH GSURF 1 "2026" "gsurf 0.6.2" "User Commands"
+.TH GSURF 1 "2026" "gsurf 0.7.0" "User Commands"
 .SH NAME
 gsurf \- GObject Surf, a minimal modular web browser
 .SH SYNOPSIS
@@ -195,6 +195,24 @@ The
 .B modal
 module adds vim-style normal-mode keys
 .RB ( h / j / k / l ", " gg / G ", " H / L ", " i ", " Esc ).
+.PP
+Keymap profiles add Emacs-style key sequences on top:
+.B default
+(nothing added),
+.BR vim ,
+.B doom
+(evil navigation,
+.BR "C\-x C\-f" ", " "C\-x b" ", " "M\-x" ", a " SPC " leader and " "SPC m" " local leader)"
+and
+.B emacs
+(no modes; wmux on
+.BR C\-z ).
+Choose one with
+.B keymap.profile
+in the config or switch at run time with
+.BR "gsurfctl keymap " \fIPROFILE\fR.
+While a sequence is half typed the echo area lists every key that may follow.
+.PP
 See
 .B \-\-generate\-yaml\-config
 for the full, documented binding set.

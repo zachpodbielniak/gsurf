@@ -888,8 +888,27 @@ tool_run_action(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 	if (nick == NULL)
 		return gsurf_mcp_error("missing 'action' (list_actions gives the names)");
 	action = gsurf_action_from_string(nick);
-	if (action == GSURF_ACTION_NONE)
-		return gsurf_mcp_error("unknown action '%s' (list_actions gives the names)", nick);
+	if (action == GSURF_ACTION_NONE) {
+		/* A command line ("open https://...", "layout-command ..."), as a
+		 * keymap profile binds it (since 0.7.0). */
+		g_auto(GStrv) words = g_strsplit(nick, " ", 2);
+
+		if (!gsurf_module_manager_has_command(gsurf_module_manager_get_default(), words[0]))
+			return gsurf_mcp_error("unknown action '%s' (list_actions gives the names)", nick);
+		view = gsurf_mcp_resolve_view(window, args, "view", NULL, TRUE, &error);
+		if (view == NULL ||
+		    !gsurf_module_manager_execute_command(gsurf_module_manager_get_default(), window,
+				view, nick, &error))
+			return gsurf_mcp_gerror(error, NULL);
+		b = json_builder_new();
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "action");
+		json_builder_add_string_value(b, nick);
+		json_builder_set_member_name(b, "performed");
+		json_builder_add_boolean_value(b, TRUE);
+		json_builder_end_object(b);
+		return gsurf_mcp_json(json_builder_get_root(b));
+	}
 	view = gsurf_mcp_resolve_view(window, args, "view", NULL, TRUE, &error);
 	if (view == NULL ||
 	    !gsurf_module_manager_execute_action(gsurf_module_manager_get_default(), window, view,
@@ -927,6 +946,154 @@ tool_list_actions(McpServer *s, const gchar *name, JsonObject *args, gpointer ud
 		json_builder_end_object(b);
 	}
 	json_builder_end_array(b);
+	return gsurf_mcp_json(json_builder_get_root(b));
+}
+
+/* ------------------------------------------------------------------ */
+/* Keymap profiles (since 0.7.0)                                       */
+/* ------------------------------------------------------------------ */
+
+/* {profile, profiles: [{name, description, active}], bindings: [{keys,
+ * state, command, description}]} for @profile (NULL: the active one). */
+static McpToolResult *
+keymap_result(const gchar *profile)
+{
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	g_autoptr(JsonBuilder) b = json_builder_new();
+	g_autoptr(GsurfKeymap) normal = NULL;
+	g_autoptr(GsurfKeymap) typing = NULL;
+	g_autoptr(GPtrArray) all = NULL;
+	g_autoptr(GError) error = NULL;
+	g_auto(GStrv) names = gsurf_keymap_manager_list_profiles(km);
+	guint i;
+
+	if (profile == NULL)
+		profile = gsurf_keymap_manager_get_profile(km);
+	normal = gsurf_keymap_manager_build_keymap(km, profile, TRUE, NULL, &error);
+	if (normal == NULL)
+		return gsurf_mcp_error("%s (get_keymap lists the profiles)", error->message);
+	typing = gsurf_keymap_manager_build_keymap(km, profile, FALSE, NULL, NULL);
+
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "profile");
+	json_builder_add_string_value(b, profile);
+	json_builder_set_member_name(b, "active");
+	json_builder_add_string_value(b, gsurf_keymap_manager_get_profile(km));
+	json_builder_set_member_name(b, "profiles");
+	json_builder_begin_array(b);
+	for (i = 0; names[i] != NULL; i++) {
+		const gchar *description = gsurf_keymap_manager_get_profile_description(km, names[i]);
+
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "name");
+		json_builder_add_string_value(b, names[i]);
+		json_builder_set_member_name(b, "description");
+		json_builder_add_string_value(b, description != NULL ? description : "");
+		json_builder_set_member_name(b, "active");
+		json_builder_add_boolean_value(b,
+			g_strcmp0(names[i], gsurf_keymap_manager_get_profile(km)) == 0);
+		json_builder_end_object(b);
+	}
+	json_builder_end_array(b);
+	json_builder_set_member_name(b, "bindings");
+	json_builder_begin_array(b);
+	all = gsurf_keymap_list(normal);
+	for (i = 0; i < all->len; i++) {
+		GsurfKeymapEntry *e = g_ptr_array_index(all, i);
+		g_autofree gchar *description = gsurf_keymap_entry_describe(e);
+		const gchar *command = NULL;
+		gboolean global = typing != NULL &&
+			gsurf_keymap_lookup_sequence(typing, e->sequence, &command) ==
+				GSURF_KEYMAP_MATCH_COMMAND && g_strcmp0(command, e->command) == 0;
+
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "keys");
+		json_builder_add_string_value(b, e->sequence);
+		json_builder_set_member_name(b, "state");
+		json_builder_add_string_value(b, global ? "global" : "normal");
+		json_builder_set_member_name(b, "command");
+		json_builder_add_string_value(b, e->command);
+		json_builder_set_member_name(b, "description");
+		json_builder_add_string_value(b, description);
+		json_builder_end_object(b);
+	}
+	json_builder_end_array(b);
+	json_builder_end_object(b);
+	return gsurf_mcp_json(json_builder_get_root(b));
+}
+
+static McpToolResult *
+tool_get_keymap(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
+{
+	return keymap_result(gsurf_mcp_arg_string(args, "profile"));
+}
+
+static McpToolResult *
+tool_set_keymap_profile(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
+{
+	const gchar *profile = gsurf_mcp_arg_string(args, "profile");
+	g_autoptr(GError) error = NULL;
+
+	if (profile == NULL)
+		return gsurf_mcp_error("missing 'profile' (get_keymap lists them)");
+	if (gsurf_kiosk_is_enabled())
+		return gsurf_mcp_error("switching keymap profiles is not allowed in kiosk mode");
+	if (!gsurf_keymap_manager_set_profile(gsurf_keymap_manager_get_default(), profile, &error))
+		return gsurf_mcp_error("%s (get_keymap lists the profiles)", error->message);
+	return keymap_result(NULL);
+}
+
+/* press_keys: type a key sequence into the active profile, as from the
+ * active window's keyboard. */
+static McpToolResult *
+tool_press_keys(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
+{
+	static const gchar *const results[] = { "none", "pending", "done" };
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	const gchar *text = gsurf_mcp_arg_string(args, "keys");
+	g_autoptr(GError) error = NULL;
+	g_autoptr(JsonBuilder) b = NULL;
+	g_auto(GStrv) keys = NULL;
+	g_autofree gchar *pending = NULL;
+	GsurfKeymapFeed result = GSURF_KEYMAP_FEED_NONE;
+	GsurfWindow *window = gsurf_mcp_window(&error);
+	GsurfView *view;
+	guint i;
+
+	if (window == NULL)
+		return gsurf_mcp_gerror(error, NULL);
+	if (text == NULL)
+		return gsurf_mcp_error("missing 'keys' (e.g. \"C-x b\")");
+	keys = gsurf_keyseq_parse(text, &error);
+	if (keys == NULL)
+		return gsurf_mcp_gerror(error, NULL);
+	view = gsurf_window_get_active_view(window);
+	for (i = 0; keys[i] != NULL; i++) {
+		guint keyval, mods;
+
+		gsurf_keyseq_key_to_event(keys[i], &keyval, &mods);
+		/* As from the keyboard: an open minibuffer prompt first. */
+		if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, mods)) {
+			result = GSURF_KEYMAP_FEED_DONE;
+			continue;
+		}
+		result = gsurf_keymap_manager_feed_key(km, window, view, keyval, mods,
+			view != NULL && gsurf_module_manager_is_typing(mgr, view));
+		if (result == GSURF_KEYMAP_FEED_NONE)
+			break;
+	}
+	pending = gsurf_keymap_manager_get_pending_sequence(km);
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "result");
+	json_builder_add_string_value(b, results[result]);
+	json_builder_set_member_name(b, "pending");
+	if (pending != NULL)
+		json_builder_add_string_value(b, pending);
+	else
+		json_builder_add_null_value(b);
+	json_builder_end_object(b);
 	return gsurf_mcp_json(json_builder_get_root(b));
 }
 
@@ -1037,5 +1204,22 @@ const GsurfMcpToolDef gsurf_mcp_view_tools[] = {
 	  "List every action name run_action accepts, with 'allowed' (false when kiosk mode "
 	  "forbids it).",
 	  {{ NULL, NULL, NULL, FALSE }}, tool_list_actions },
+	{ "get_keymap",
+	  "The keymap profiles (default, vim, doom, emacs, user ones), the active one, and a "
+	  "profile's key sequences: bindings [{keys, state (global: also while typing; normal), "
+	  "command, description}].",
+	  {{ "profile", "string", "the profile to list (default: the active one)", FALSE }},
+	  tool_get_keymap },
+	{ "set_keymap_profile",
+	  "Switch keymap profiles at run time (default, vim, doom, emacs, ...); returns "
+	  "get_keymap's answer.",
+	  {{ "profile", "string", "the profile (get_keymap lists them)", TRUE }},
+	  tool_set_keymap_profile },
+	{ "press_keys",
+	  "Type a key sequence into the active keymap profile as if from the keyboard (Emacs "
+	  "notation: \"C-x b\", \"SPC b b\", \"M-x\"); returns {result: none|pending|done, "
+	  "pending}. A completed sequence runs its command.",
+	  {{ "keys", "string", "keys separated by spaces", TRUE }},
+	  tool_press_keys },
 	{ NULL, NULL, {{ NULL, NULL, NULL, FALSE }}, NULL }
 };

@@ -43,7 +43,8 @@ All take an optional `view` (stable id, from `list_views`) where a page is meant
 | Views | `list_views`, `switch_view`, `open_view {uri?, container?}`, `close_view`, `open_child_view {parent?, uri?, background?, container?}` |
 | Tab tree | `get_tab_tree`, `move_view {view, parent \| before \| after \| index}`, `set_collapsed {view, collapsed?}` |
 | Containers | `list_containers`, `reopen_in_container {view?, container}`, `new_temporary_container_view {uri?, background?}` |
-| Modes, actions | `get_mode`, `set_mode {mode}`, `follow_hints {new_view?}`, `run_action {action}`, `list_actions` |
+| Modes, actions | `get_mode`, `set_mode {mode}`, `follow_hints {new_view?}`, `run_action {action}` (an action name, or since 0.7.0 a command line such as `open URL`), `list_actions` |
+| Keymap profiles (0.7.0) | `get_keymap {profile?}`, `set_keymap_profile {profile}`, `press_keys {keys}` (`"C-x b"`); see [keymap-profiles.md](keymap-profiles.md) |
 | wmux | `wmux_status`, `list_wmux_windows`, `list_panes {window?}`, `wmux_command {command}`, `split_pane {direction?, uri?, duplicate?, ratio?, background?}`, `select_pane`, `kill_pane`, `zoom_pane`, `select_layout {name}`, `show_view_in_pane {view, pane, zone?}`, `select_window {index \| which}`, `new_window {name?, uri?}`, `rename_window {name, index?}`, `kill_window {index?}` |
 
 A view object has `index`, `id`, `uri`, `title`, `active`, `visible`, `opener_id`, `parent_id`, `container`, `container_name`, `container_color`, `container_temporary` and `pane` (`{window, index}` or `null`). Tools that change panes return the current window's panes. Numbers and booleans are read leniently (`3`, `3.0`, `"3"`; `true`, `"1"`).

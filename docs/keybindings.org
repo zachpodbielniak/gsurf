@@ -1,6 +1,10 @@
 #+TITLE: gsurf Keybindings
 #+OPTIONS: toc:2 num:nil
 
+* Key sequences and profiles (since 0.7.0)
+
+This page covers single keys: the core =keybinds:= table, the modules' keys and the modal module. Since 0.7.0 gsurf also binds key *sequences* (=C-x C-f=, =SPC b b=, =M-x=) grouped in *keymap profiles*: =default= (this page, nothing added), =vim=, =doom= and =emacs=, switchable at run time (=gsurfctl keymap doom=) and changeable per profile in the config. A profile sees keys before the modules but only takes the ones it binds, so everything on this page keeps working underneath it. See [[file:keymap.org][keymap.org]] for profiles, the notation, the echo area (which-key) and the full tables, and [[file:minibuffer.org][minibuffer.org]] for find-file, the buffer switcher and M-x.
+
 * Syntax
 
 Bind keys under =keybinds:= in the config. A key string is an optional set of
@@ -230,6 +234,8 @@ There are two modes, as in vim:
 - =Escape= in INSERT returns to NORMAL *and* blurs the focused field, so the next key is a command, as in vim. In NORMAL it blurs a focused field, cancels a pending =g= chord, and otherwise reaches the core =Escape: stop= binding. =enter-normal-mode= (an action, =gsurfctl mode normal=) also takes the keys back from a chrome entry such as the address bar.
 - Link hints (=f=, =F=, =follow-hints=) keep the keys until a label matches or =Escape=, even over a focused field. A mouse click or wheel notch, another active tab or pane, and the page navigating or crashing also end them and remove the labels.
 - =modules.modal.insert_keys= is a list of bare key names (default =[i, a]=; =[]= leaves only the =enter-insert-mode= action). The old =key_insert= / =key_normal= options never had an effect and are gone.
+- =modules.modal.normal_keys= (since 0.7.0, default =true=): =false= makes =modal= bind no NORMAL keys at all (=j=, =k=, =gg=, =f=, =i=, ...) while keeping its modes, link hints and actions (=follow-hints=, =enter-insert-mode=), so another keymap can own the bare keys. The =emacs= keymap profile sets it ([[file:keymap.org][keymap.org]]); a profile's =modules.modal.normal_keys= and =start_mode= apply while that profile is active.
+- Before 0.7.0 =Escape= right after =g= was not taken by the chord: it reached the core =Escape: stop= and stopped the page load. It now only cancels the chord, as documented.
 
 Focus is tracked by a small content script in every frame that reports DOM focus changes to the browser, so the right behavior happens automatically as you move between the page, form fields, and the address bar. It looks through open shadow roots (=document.activeElement= is only the shadow host there). Each frame reports on its own; a frame whose focus is in a child =iframe= stays silent, a "not editable" report from a subframe counts only if that frame holds the focused field, and a field reported by any frame wins, so an =iframe= loading late (a captcha, an ad) can no longer clear the state while you type in the page. Closed shadow roots are opaque to page scripts; a field inside one is not detected (use =i=/=a= there).
 

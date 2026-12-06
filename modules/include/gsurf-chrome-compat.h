@@ -523,6 +523,26 @@ gsurf_chrome_box_clear(GtkWidget *box)
 }
 
 /**
+ * gsurf_chrome_grid_clear:
+ * @grid: a #GtkGrid
+ *
+ * Removes (GTK3: destroys) every child of @grid; gsurf_chrome_box_clear()
+ * for a grid (GTK4 has no common container remove).
+ */
+static inline void
+gsurf_chrome_grid_clear(GtkWidget *grid)
+{
+#ifdef GSURF_BACKEND_GTK4
+	GtkWidget *child;
+
+	while ((child = gtk_widget_get_first_child(grid)) != NULL)
+		gtk_grid_remove(GTK_GRID(grid), child);
+#else
+	gsurf_chrome_box_clear(grid);
+#endif
+}
+
+/**
  * gsurf_chrome_box_move_child:
  * @box: a #GtkBox
  * @child: a child of @box

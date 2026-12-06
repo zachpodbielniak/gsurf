@@ -47,6 +47,37 @@ test_action_to_string(void)
 	g_assert_cmpint(GSURF_ACTION_OPEN_NEW_VIEW_BACKGROUND, ==, GSURF_ACTION_PANE_SPLIT_DOWN + 1);
 }
 
+/* The keymap profile actions (0.7.0): names round-trip, each has a
+ * description, and they are appended after the 3D block in order. */
+static void
+test_action_keymap_actions(void)
+{
+	static const gchar *const names[] = {
+		"find-file", "find-file-new-tab", "switch-buffer", "list-buffers", "kill-buffer",
+		"save-page", "print-pdf", "print", "execute-command", "keymap-profile-next",
+		"keyboard-quit", "next-buffer", "previous-buffer", NULL
+	};
+	guint i;
+
+	for (i = 0; names[i] != NULL; i++) {
+		GsurfAction a = gsurf_action_from_string(names[i]);
+
+		g_assert_cmpint(a, ==, GSURF_ACTION_FIND_FILE + (gint)i);
+		g_assert_cmpstr(gsurf_action_to_string(a), ==, names[i]);
+		g_assert_nonnull(gsurf_action_get_description(a));
+	}
+	g_assert_cmpint(GSURF_ACTION_FIND_FILE, ==, GSURF_ACTION_LRG_ZOOM_OUT + 1);
+	g_assert_cmpint(GSURF_ACTION_PREVIOUS_BUFFER, ==, GSURF_ACTION_LAST - 1);
+	/* Kiosk refuses those that open or write things, or switch keys. */
+	g_assert_false(gsurf_kiosk_allows_action(GSURF_ACTION_FIND_FILE));
+	g_assert_false(gsurf_kiosk_allows_action(GSURF_ACTION_SAVE_PAGE));
+	g_assert_false(gsurf_kiosk_allows_action(GSURF_ACTION_PRINT_PDF));
+	g_assert_false(gsurf_kiosk_allows_action(GSURF_ACTION_EXECUTE_COMMAND));
+	g_assert_false(gsurf_kiosk_allows_action(GSURF_ACTION_KEYMAP_PROFILE_NEXT));
+	g_assert_true(gsurf_kiosk_allows_action(GSURF_ACTION_SWITCH_BUFFER));
+	g_assert_true(gsurf_kiosk_allows_action(GSURF_ACTION_KEYBOARD_QUIT));
+}
+
 static void
 test_action_description(void)
 {
@@ -138,6 +169,7 @@ int
 main(int argc, char *argv[])
 {
 	g_test_init(&argc, &argv, NULL);
+	g_test_add_func("/gsurf/enums/action-keymap-actions", test_action_keymap_actions);
 	g_test_add_func("/gsurf/enums/action-from-string", test_action_from_string);
 	g_test_add_func("/gsurf/enums/action-to-string", test_action_to_string);
 	g_test_add_func("/gsurf/enums/action-description", test_action_description);

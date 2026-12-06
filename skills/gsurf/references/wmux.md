@@ -40,7 +40,7 @@ Prefix `C-b`, then:
 | `,` | `command-prompt -I #W rename-window` | `:` / `?` | `command-prompt` / `list-keys` |
 | `C-b` | `send-prefix` (next `C-b` reaches the page) | | |
 
-Root table (no prefix): `C-h` `C-j` `C-k` `C-l` = `select-pane -L/-D/-U/-R`. wmux runs before `modal` (priority -10) and sets the window's key grab after the prefix, so the key after `C-b` works even while typing in a field or the address bar.
+Root table (no prefix): `C-h` `C-j` `C-k` `C-l` = `select-pane -L/-D/-U/-R`. wmux runs before `modal` (priority -10) and sets the window's key grab after the prefix, so the key after `C-b` works even while typing in a field or the address bar. A keymap profile (0.7.0) sees keys first but only takes sequences it binds; its `modules.wmux` block (`prefix`, `bindings`, `root_bindings`, `repeatable`) overrides these keys while it is active: the `emacs` profile uses prefix `C-z` and unbinds the root keys ([keymap-profiles.md](keymap-profiles.md)).
 
 ## Command language
 

@@ -442,6 +442,108 @@ cookie_added(GObject *source, GAsyncResult *result, gpointer user_data)
 		g_task_return_error(task, error);
 }
 
+/* --- Saving and printing (since 0.7.0) --- */
+
+static void
+on_saved(GObject *source, GAsyncResult *result, gpointer user_data)
+{
+	GTask *task = user_data;
+	GError *error = NULL;
+
+	if (webkit_web_view_save_to_file_finish(WEBKIT_WEB_VIEW(source), result, &error))
+		g_task_return_boolean(task, TRUE);
+	else
+		g_task_return_error(task, error);
+	g_object_unref(task);
+}
+
+/* A print operation's end: "failed" (then "finished") or "finished". */
+static void
+on_print_failed(WebKitPrintOperation *op, GError *error, gpointer user_data)
+{
+	GTask *task = user_data;
+
+	(void)op;
+	if (g_task_get_completed(task) || g_object_get_data(G_OBJECT(task), "done") != NULL)
+		return;
+	g_object_set_data(G_OBJECT(task), "done", GINT_TO_POINTER(1));
+	g_task_return_error(task, g_error_copy(error));
+}
+
+static void
+on_print_finished(WebKitPrintOperation *op, gpointer user_data)
+{
+	GTask *task = user_data;
+
+	if (g_object_get_data(G_OBJECT(task), "done") == NULL) {
+		g_object_set_data(G_OBJECT(task), "done", GINT_TO_POINTER(1));
+		g_task_return_boolean(task, TRUE);
+	}
+	g_signal_handlers_disconnect_by_data(op, task);
+	g_object_unref(op);
+	g_object_unref(task);
+}
+
+/* The toplevel window of @webview, for the print dialog. */
+static GtkWindow *
+toplevel_of(WebKitWebView *webview)
+{
+#ifdef GSURF_BACKEND_GTK4
+	GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(webview));
+
+	return GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL;
+#else
+	GtkWidget *top = gtk_widget_get_toplevel(GTK_WIDGET(webview));
+
+	return GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : NULL;
+#endif
+}
+
+void
+gsurf_webkit_common_export_page(GsurfView *view, WebKitWebView *webview, GsurfViewExport kind,
+                                const gchar *path, GTask *task)
+{
+	WebKitPrintOperation *op;
+
+	(void)view;
+
+	/* 1. MHTML: the engine writes the page and its resources. */
+	if (kind == GSURF_VIEW_EXPORT_MHTML) {
+		g_autoptr(GFile) file = g_file_new_for_path(path);
+
+		webkit_web_view_save_to_file(webview, file, WEBKIT_SAVE_MODE_MHTML,
+			g_task_get_cancellable(task), on_saved, task);
+		return;
+	}
+
+	/* 2. A print operation; the task ends on "finished" (or "failed"). */
+	op = webkit_print_operation_new(webview);
+	g_signal_connect(op, "failed", G_CALLBACK(on_print_failed), task);
+	g_signal_connect(op, "finished", G_CALLBACK(on_print_finished), task);
+
+	if (kind == GSURF_VIEW_EXPORT_PDF) {
+		g_autoptr(GtkPrintSettings) settings = gtk_print_settings_new();
+		g_autofree gchar *uri = g_filename_to_uri(path, NULL, NULL);
+
+		/* GTK's file print backend, PDF, no dialog. */
+		gtk_print_settings_set_printer(settings, "Print to File");
+		gtk_print_settings_set(settings, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+		gtk_print_settings_set(settings, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
+		webkit_print_operation_set_print_settings(op, settings);
+		webkit_print_operation_print(op);
+		return;
+	}
+
+	/* 3. The dialog; a cancel ends the task at once. */
+	if (webkit_print_operation_run_dialog(op, toplevel_of(webview)) ==
+	        WEBKIT_PRINT_OPERATION_RESPONSE_CANCEL) {
+		g_signal_handlers_disconnect_by_data(op, task);
+		g_object_unref(op);
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "printing cancelled");
+		g_object_unref(task);
+	}
+}
+
 void
 gsurf_webkit_common_add_cookie_async(GsurfView *view, WebKitCookieManager *manager,
                                      const GsurfCookie *cookie, GCancellable *cancellable,

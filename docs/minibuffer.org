@@ -1,0 +1,178 @@
+#+title: The minibuffer
+#+description: gsurf's Emacs-style minibuffer: the echo area and which-key, find-file, switch-buffer, the buffer list, kill-buffer, M-x, save-page, print-pdf and print, and how an embedder replaces it
+#+authors: Zach Podbielniak
+#+categories: gsurf docs keys
+#+created: 2026-12-06T00:00:00-05:00
+#+updated: 2026-12-06T00:00:00-05:00
+#+version: 0.7.0
+
+* Overview
+
+Since 0.7.0 every gsurf window has a *minibuffer* at its bottom edge, as Emacs has. It does three things:
+
+- *The echo area.* While a key sequence is half typed (=C-x=, =SPC b=), it shows the keys so far and, like which-key, every key that may follow with what it does. Messages (=Quit=, =C-x C-z is undefined=, =Wrote ~/page.mhtml=) show there for three seconds.
+- *Prompts.* Commands that ask for something (find-file, switch-buffer, M-x, ...) read it here with completion: a list of candidates above an input line, narrowed as you type (orderless matching), the selected one highlighted.
+- *The buffer list.* =list-buffers= shows every tab in a list where keys mark and kill tabs, as Emacs's ibuffer.
+
+The keys that open prompts come from the keymap profile ([[file:keymap.org][keymap.org]]): =C-x C-f= in doom and emacs, =o= in vim, and so on. Every prompt is also an action, so any profile, =keybinds:=, =gsurfctl action find-file= or MCP =run_action= can open it.
+
+#+begin_example
+  GNU Emacs                       https://www.gnu.org/software/emacs/
+▌ emacs-lisp manual               https://www.gnu.org/software/emacs/manual/elisp.html
+  Doom Emacs                      https://github.com/doomemacs/doomemacs
+Find file: emacs█
+#+end_example
+
+* Using it
+
+** Keys in a prompt
+
+While a prompt is open it owns every key, even with a page field focused.
+
+| Keys                         | What they do                                                                 |
+|------------------------------+------------------------------------------------------------------------------|
+| printable keys, =SPC=        | type into the input                                                          |
+| =DEL=                        | delete the character before the cursor                                       |
+| =Delete=, =C-d=              | delete the character under the cursor                                        |
+| =Left= / =C-b=, =Right= / =C-f= | move the cursor                                                           |
+| =Home= / =C-a=, =End= / =C-e= | to the start / the end of the input                                         |
+| =C-k=                        | delete to the end of the input                                               |
+| =C-u=                        | clear the input                                                              |
+| =C-w=, =M-DEL=               | delete the word before the cursor (a path component counts as a word)        |
+| =C-y=                        | yank: paste the clipboard (newlines become spaces)                           |
+| =TAB=                        | complete: the only match, or the longest common start of the matches          |
+| =C-n= / =Down=, =C-p= / =Up= | the next / previous candidate                                                |
+| =Page_Down= / =C-v=, =Page_Up= / =M-v= | ten candidates down / up                                         |
+| =M-<=, =M->=                 | the first / last candidate                                                   |
+| =RET=                        | answer with the selected candidate; with none, the input (unless the prompt requires a match: then =[No match]=) |
+| =M-RET=, =C-j=               | answer with the input exactly as typed (a new file name, words to search for) |
+| =C-g=, =ESC=                 | quit: close the prompt without answering (=Quit=)                             |
+
+*Matching* is orderless, as Emacs's orderless completion style: the input is split on spaces, and a candidate matches when every word occurs, ignoring case, in its name or its detail column, in any order (=mail inbox= finds "Mail — https://mail.example.org/inbox"). The best matches come first: a name equal to the input, then names starting with it, then names holding every word, then candidates that match only through their detail; within each group the original order stays.
+
+** Keys in the buffer list
+
+| Keys                                   | What they do                                         |
+|----------------------------------------+------------------------------------------------------|
+| =n=, =j=, =C-n=, =Down=                | next tab                                             |
+| =p=, =k=, =C-p=, =Up=                  | previous tab                                         |
+| =g= / =M-<=, =G= / =M->=               | first / last tab                                     |
+| =d=                                    | mark the tab to be killed, move down                 |
+| =u=                                    | unmark it, move down                                 |
+| =U=                                    | unmark all                                           |
+| =x=                                    | kill the marked tabs (never a window's last tab); the list stays open |
+| =RET=, =o=                             | switch to the tab                                    |
+| =q=, =C-g=, =ESC=                      | close the list                                       |
+
+** The echo area (which-key)
+
+A key that starts a sequence shows =C-x-= followed by a grid of the keys that may follow and what each does: an action's description, the label the profile gives (="+buffer"=, ="Split the pane: new one below"=), or =+prefix= for a key that starts a longer sequence. It updates at each further key and closes when the sequence completes or ends. =keymap.which_key_delay= (default 0) delays the list; with -1 only the keys typed are echoed.
+
+* Commands
+
+| Action                | Prompt                     | What it does                                                                                       |
+|-----------------------+----------------------------+----------------------------------------------------------------------------------------------------|
+| ~find-file~           | =Find file:=               | A path (starting with =/=, =~=, =./=, =../= or =file://=) completes as file names and opens the file. Anything else is offered first as typed (=open= or =search=), followed by your history (the =history= module's file; newest first, one entry per address); =RET= on what you typed opens it as the address bar would (search engines included). |
+| ~find-file-new-tab~   | =Find file in new tab:=    | The same, into a new tab                                                                           |
+| ~switch-buffer~       | =Switch to buffer:=        | Every tab of every window, named by title with its address (and =[N:name]= for its wmux window); the first candidate is the tab after the current one. Choosing a tab in another wmux window selects that window. |
+| ~kill-buffer~         | =Kill buffer:=             | The same list, the current tab selected: =RET= closes it                                           |
+| ~list-buffers~        | =Buffers=                  | The buffer list (above)                                                                            |
+| ~execute-command~     | =M-x=                      | Every action and registered command with its description. A command that needs an argument (=open=, =layout-command=, =keymap-profile=, =toggle-setting=, =js=) asks for it next (=keymap-profile= offers the profiles). A whole line works too: =M-x open https://example.com RET=. |
+| ~save-page~           | =Save page to:=            | Saves the page as one MHTML file (page and resources). Offers =~/Downloads/<title>.mhtml= (the XDG download directory); file names complete. |
+| ~print-pdf~           | =Print to PDF:=            | Prints the page to a PDF file without a dialog (GTK's "Print to File" printer). Offers =~/Downloads/<title>.pdf=. |
+| ~print~               | (none)                     | Prints with the system print dialog                                                               |
+
+The echo area reports the outcome: =Wrote ~/Downloads/page.mhtml=, =Printing failed: …=, =Cannot kill the last tab of a window=, a command's error.
+
+* How it is built
+
+** The core minibuffer
+
+=GsurfMinibuffer= (=core/gsurf-minibuffer.h=) is the toolkit-neutral state of one window's minibuffer: the open request, the input and cursor, the matches and the selection, marks, the echo sequence and entries, and the message. =gsurf_minibuffer_get_for_window()= returns it (created on first use). It handles every key while a prompt is open (=gsurf_minibuffer_handle_key()=); the gsurf binary calls that first in its key handler, before the keymap profile and the modules. It never draws: renderers follow =GsurfMinibuffer::changed= and its getters.
+
+Two renderers exist:
+
+- the =minibuffer= module (on by default): GTK3/GTK4 widgets packed below the view area, Catppuccin Mocha colours. Options: =max_rows= (candidates shown at once, default 12) and =columns= (which-key columns, default 4). It claims the window (=gsurf_minibuffer_set_claimed()=);
+- the HTML overlay in the core: a closed shadow root at the bottom of the active page, drawn from =gsurf_minibuffer_render_json()=. Every window no renderer claims gets it: the =--lrg= backends (no GTK chrome), a config with the =minibuffer= module off, an embedder that loads no modules.
+
+#+begin_src yaml
+modules:
+  minibuffer:
+    enabled: true
+    max_rows: 12
+    columns: 4
+#+end_src
+
+** Requests and the provider chain
+
+A command asks with a =GsurfPromptRequest= (=core/gsurf-prompt.h=): a prompt, a category (=text=, =url=, =file=, =buffer=, =command=), initial text, fixed candidates (=GsurfPromptCandidate=: label, detail, value, colour) or a completer computing them from the input, whether a match is required, and list mode. =gsurf_prompt_read()= hands it to the first provider that takes it:
+
+1. the embedder's provider (=gsurf_prompt_set_provider()=),
+2. active modules implementing =GsurfPromptProvider=, in priority order,
+3. the window's core minibuffer.
+
+The answer comes back through =GsurfPromptRequest::finished= (the value, or =NULL= when cancelled); a list's actions through =::action= (="kill"= and the marked values). The same chain shows the echo area (=gsurf_prompt_echo()=) and messages (=gsurf_prompt_message()=); the keymap manager's =pending-changed= and =message= signals are routed there.
+
+** Replacing it from an embedder (cmacs)
+
+An embedder with its own minibuffer sets a provider once; gsurf's commands then ask through it, and nothing of gsurf's minibuffer shows:
+
+#+begin_src c
+/* A provider object implementing GsurfPromptProvider. */
+static gboolean
+cmacs_prompt_read(
+    GsurfPromptProvider *provider,
+    GsurfWindow         *window,
+    GsurfPromptRequest  *request
+){
+    g_autoptr(GPtrArray) candidates = NULL;
+
+    /* the category picks the completion style: read-file-name for
+     * GSURF_PROMPT_CATEGORY_FILE, read-buffer for BUFFER, ... */
+    candidates = gsurf_prompt_request_get_candidates(request, "");
+
+    /* show Emacs's completing-read with the prompt and the candidates'
+     * labels; on RET: */
+    /* gsurf_prompt_request_finish(request, chosen_value); */
+    /* on C-g: */
+    /* gsurf_prompt_request_cancel(request); */
+    return TRUE;    /* taken */
+}
+
+static gboolean
+cmacs_prompt_echo(
+    GsurfPromptProvider *provider,
+    GsurfWindow         *window,
+    const gchar         *sequence,
+    GPtrArray           *continuations
+){
+    /* show "C-x-" in the echo area, or close it when sequence is NULL */
+    return TRUE;
+}
+
+static void
+cmacs_prompt_iface_init(
+    GsurfPromptProviderInterface *iface
+){
+    iface->read = cmacs_prompt_read;
+    iface->echo = cmacs_prompt_echo;
+    /* iface->message: leave NULL to let gsurf show messages */
+}
+
+/* once, at start-up */
+gsurf_prompt_set_provider(G_OBJECT(cmacs_prompt_provider));
+#+end_src
+
+A vfunc that returns =FALSE= (or is =NULL=) passes the call on down the chain, so an embedder can take only the prompts and leave the echo area to gsurf, or the other way round. A request with a completer (find-file, save-page) computes its candidates from the input: call =gsurf_prompt_request_get_candidates(request, input)= as the user types, and =gsurf_commands_complete_file()= style values (=~/Downloads/=) keep the user's spelling.
+
+An embedder that keeps gsurf's minibuffer but draws it itself (a terminal, a 3D scene) follows =GsurfMinibuffer::changed= and claims the window, as the =minibuffer= module does; =gsurf_minibuffer_render_json()= gives the whole state in one string.
+
+* From scripts and agents
+
+- =gsurfctl call minibuffer.get= (control method =minibuffer.get=) returns the active window's minibuffer: =state= (=hidden=, =echo=, =message=, =prompt=), =prompt=, =input=, =cursor=, =list=, =selected=, =matches= (=label=, =detail=, =color=, =marked=), =sequence=, =entries= (=key=, =description=, =prefix=) and =message=.
+- =gsurfctl keymap press 'C-x b'= (=keymap.press=, MCP =press_keys=) types keys as the keyboard would: an open prompt gets them first, then the keymap profile. =gsurfctl keymap press 'C-x b' && gsurfctl keymap press 'm a i l RET'= switches to the tab named "mail".
+- Events: the =keymap= topic carries =keymap.pending= (the echo area) and =keymap.message=.
+
+* Tests
+
+=tests/test-prompt.c= (headless): matching and ranking, requests, the provider chain (embedder, module, core), every key of the prompt and the buffer list, the echo area and messages, the JSON, file name completion, history and path detection. =tests/test-keymap-webkit.c= (=make test-gui=, GTK3 and GTK4) drives a real window per keymap profile: the echo area after each key, find-file loading a page, switch-buffer, kill-buffer, the buffer list's marks, M-x with an argument prompt, save-page writing MHTML, print-pdf writing a PDF, print opening the dialog, chords in a focused field, the HTML overlay, and switch-buffer across wmux windows.

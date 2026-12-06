@@ -171,8 +171,10 @@ test_lrg_actions(void)
 		g_assert_cmpstr(gsurf_action_to_string(a), ==, names[i]);
 		g_assert_nonnull(gsurf_action_get_description(a));
 	}
+	/* The 3D actions end the 0.5.x block; 0.7.0's are appended after
+	 * them, so no earlier value moved. */
 	g_assert_cmpint(gsurf_action_from_string("lrg-zoom-out"), ==,
-	                GSURF_ACTION_LAST - 1);
+	                GSURF_ACTION_FIND_FILE - 1);
 }
 
 /* --- backend enum + factory --- */

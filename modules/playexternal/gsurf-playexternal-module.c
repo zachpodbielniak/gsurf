@@ -35,12 +35,27 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfPlayexternalModule, gsurf_playexternal_module
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_CONTEXT_MENU_PROVIDER, gsurf_playexternal_menu_init)
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_KEYBIND_PROVIDER, gsurf_playexternal_keybind_init))
 
+static void play_external(GsurfPlayexternalModule *self, GsurfView *view);
+
 static gboolean
 gsurf_playexternal_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
                                     guint keyval, guint keycode, guint state,
                                     GsurfModePolicy mode)
 {
 	GsurfPlayexternalModule *self = GSURF_PLAYEXTERNAL_MODULE(handler);
+
+	if (view == NULL || self->key == NULL)
+		return FALSE;
+	if (!gsurf_keys_match(keyval, state, self->key))
+		return FALSE;
+	play_external(self, view);
+	return TRUE;
+}
+
+/* Hand @view's URI to the external player command. */
+static void
+play_external(GsurfPlayexternalModule *self, GsurfView *view)
+{
 	const gchar *uri;
 	gchar **argv = NULL;
 	GPtrArray *args;
@@ -48,14 +63,9 @@ gsurf_playexternal_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 	gchar **cmd_parts;
 	guint i;
 
-	if (view == NULL || self->key == NULL)
-		return FALSE;
-	if (!gsurf_keys_match(keyval, state, self->key))
-		return FALSE;
-
 	uri = gsurf_view_get_uri(view);
 	if (uri == NULL || *uri == '\0')
-		return TRUE;
+		return;
 
 	/* Build argv from the command words plus the URI. */
 	args = g_ptr_array_new();
@@ -73,6 +83,21 @@ gsurf_playexternal_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 
 	g_ptr_array_free(args, TRUE);
 	g_strfreev(cmd_parts);
+}
+
+/* The play-external command (keymap profiles, M-x). */
+static gboolean
+cmd_play_external(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer user_data,
+                  GError **error)
+{
+	(void)window;
+	(void)args;
+	if (view == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			"play-external: there is no view");
+		return FALSE;
+	}
+	play_external(GSURF_PLAYEXTERNAL_MODULE(user_data), view);
 	return TRUE;
 }
 
@@ -162,7 +187,22 @@ gsurf_playexternal_configure(GsurfModule *module, gpointer config_ptr)
 	}
 }
 
-static gboolean gsurf_playexternal_activate(GsurfModule *m) { return TRUE; }
+static gboolean
+gsurf_playexternal_activate(GsurfModule *m)
+{
+	gsurf_module_manager_register_command(gsurf_module_manager_get_default(),
+		"play-external", "Play this page's media in the external player",
+		GSURF_COMMAND_NONE, cmd_play_external, m, NULL);
+	return TRUE;
+}
+
+static void
+gsurf_playexternal_deactivate(GsurfModule *m)
+{
+	(void)m;
+	gsurf_module_manager_unregister_command(gsurf_module_manager_get_default(),
+		"play-external");
+}
 
 static void
 gsurf_playexternal_module_finalize(GObject *object)
@@ -183,6 +223,7 @@ gsurf_playexternal_module_class_init(GsurfPlayexternalModuleClass *klass)
 
 	object_class->finalize = gsurf_playexternal_module_finalize;
 	module_class->activate = gsurf_playexternal_activate;
+	module_class->deactivate = gsurf_playexternal_deactivate;
 	module_class->get_name = gsurf_playexternal_get_name;
 	module_class->get_description = gsurf_playexternal_get_description;
 	module_class->configure = gsurf_playexternal_configure;

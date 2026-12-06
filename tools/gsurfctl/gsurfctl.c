@@ -476,6 +476,37 @@ print_for(const gchar *name, JsonNode *result)
 		g_print("%s\n", str_member(object, "mode"));
 		return;
 	}
+	if (g_strcmp0(name, "keymap") == 0 && object != NULL &&
+	    json_object_has_member(object, "bindings")) {
+		JsonArray *profiles = json_object_get_array_member(object, "profiles");
+		JsonArray *bindings = json_object_get_array_member(object, "bindings");
+
+		/* The profiles (* active), then the shown profile's bindings. */
+		for (i = 0; profiles != NULL && i < json_array_get_length(profiles); i++) {
+			JsonObject *p = json_array_get_object_element(profiles, i);
+
+			g_print("%s %-10s %s\n", bool_member(p, "active") ? "*" : " ",
+				str_member(p, "name"), str_member(p, "description"));
+		}
+		if (bindings != NULL && json_array_get_length(bindings) > 0)
+			g_print("\n%s:\n", str_member(object, "profile"));
+		for (i = 0; bindings != NULL && i < json_array_get_length(bindings); i++) {
+			JsonObject *b = json_array_get_object_element(bindings, i);
+
+			g_print("  %-14s %-7s %-34s %s\n", str_member(b, "keys"), str_member(b, "state"),
+				str_member(b, "command"), str_member(b, "description"));
+		}
+		return;
+	}
+	if (g_strcmp0(name, "keymap") == 0 && object != NULL &&
+	    json_object_has_member(object, "result")) {
+		const gchar *pending = str_member(object, "pending");
+
+		g_print("%s%s%s\n", str_member(object, "result"),
+			pending != NULL && *pending != '\0' ? "\t" : "",
+			pending != NULL ? pending : "");
+		return;
+	}
 	if (g_strcmp0(name, "3d-shot") == 0 && object != NULL) {
 		g_print("%s\n", str_member(object, "path"));
 		return;
@@ -952,6 +983,53 @@ b_mode(Words *w, JsonObject *params, GError **error)
 	return add_view_flag(w, params, error);
 }
 
+/* keymap: no argument (keymap.get), PROFILE (keymap.set_profile),
+ * show PROFILE, bind PROFILE STATE KEYS COMMAND..., unbind PROFILE STATE
+ * KEYS, press KEYS... The method is chosen in run_command(). */
+static gboolean
+b_keymap(Words *w, JsonObject *params, GError **error)
+{
+	const gchar *verb = w->args->len > 0 ? g_ptr_array_index(w->args, 0) : NULL;
+
+	if (verb == NULL)
+		return TRUE;
+	if (g_strcmp0(verb, "show") == 0) {
+		if (w->args->len != 2)
+			return usage_error(error, "keymap show PROFILE");
+		json_object_set_string_member(params, "profile", g_ptr_array_index(w->args, 1));
+		return TRUE;
+	}
+	if (g_strcmp0(verb, "bind") == 0 || g_strcmp0(verb, "unbind") == 0) {
+		gboolean bind = g_strcmp0(verb, "bind") == 0;
+
+		if (w->args->len < (bind ? 5u : 4u) || (!bind && w->args->len != 4))
+			return usage_error(error, bind ? "keymap bind PROFILE STATE 'KEYS' COMMAND..."
+			                               : "keymap unbind PROFILE STATE 'KEYS'");
+		json_object_set_string_member(params, "profile", g_ptr_array_index(w->args, 1));
+		json_object_set_string_member(params, "state", g_ptr_array_index(w->args, 2));
+		json_object_set_string_member(params, "keys", g_ptr_array_index(w->args, 3));
+		if (bind) {
+			g_autofree gchar *command = joined(w, 4);
+
+			json_object_set_string_member(params, "command", command);
+		}
+		return TRUE;
+	}
+	if (g_strcmp0(verb, "press") == 0) {
+		g_autofree gchar *keys = NULL;
+
+		if (w->args->len < 2)
+			return usage_error(error, "keymap press 'KEYS'");
+		keys = joined(w, 1);
+		json_object_set_string_member(params, "keys", keys);
+		return TRUE;
+	}
+	if (w->args->len != 1)
+		return usage_error(error, "keymap [PROFILE|show PROFILE|bind ...|unbind ...|press ...]");
+	json_object_set_string_member(params, "profile", verb);
+	return TRUE;
+}
+
 static const Command commands[] = {
 	{ "list", NULL, "list [--names]", "the running instances: pid, name, views, active page",
 	  0, 0, FALSE, NULL },
@@ -1018,6 +1096,11 @@ static const Command commands[] = {
 	  b_action },
 	{ "mode", NULL, "mode [normal|insert]", "print or set the input mode (needs modal)",
 	  0, 1, FALSE, b_mode },
+	{ "keymap", NULL, "keymap [PROFILE | show PROFILE | bind PROFILE STATE 'KEYS' COMMAND... "
+	  "| unbind PROFILE STATE 'KEYS' | press 'KEYS']",
+	  "the keymap profiles and the active one's bindings; PROFILE switches (default, vim, "
+	  "doom, emacs, ...); bind/unbind change a profile until exit (STATE: global, normal, "
+	  "leader, localleader); press types keys into it", 0, -1, TRUE, b_keymap },
 	{ "panes", "layout.panes", "panes [N] [--window N]",
 	  "the panes of the current (or Nth) wmux window", 0, 1, FALSE, b_panes },
 	{ "windows", "layout.groups", "windows", "the wmux windows and their panes", 0, 0, FALSE,
@@ -1038,7 +1121,8 @@ static const Command commands[] = {
 	{ "methods", "methods.list", "methods [--names]", "every method of the control socket",
 	  0, 0, FALSE, NULL },
 	{ "watch", NULL, "watch [TOPIC...]",
-	  "print events until interrupted (view, uri, title, load, mode, layout, download, lrg)",
+	  "print events until interrupted (view, uri, title, load, mode, layout, download, lrg, "
+	  "keymap)",
 	  0, -1, FALSE, NULL },
 	{ "call", NULL, "call METHOD [JSON|K=V...]",
 	  "a raw call; K=V values are JSON when they parse (n=3, b=true), else strings",
@@ -1296,6 +1380,19 @@ run_on(const gchar *path, const gchar *instance, const Command *cmd, Words *w)
 		}
 	} else if (g_strcmp0(cmd->name, "mode") == 0) {
 		method = w->args->len > 0 ? "mode.set" : "mode.get";
+	} else if (g_strcmp0(cmd->name, "keymap") == 0) {
+		const gchar *verb = w->args->len > 0 ? g_ptr_array_index(w->args, 0) : NULL;
+
+		if (verb == NULL || g_strcmp0(verb, "show") == 0)
+			method = "keymap.get";
+		else if (g_strcmp0(verb, "bind") == 0)
+			method = "keymap.bind";
+		else if (g_strcmp0(verb, "unbind") == 0)
+			method = "keymap.unbind";
+		else if (g_strcmp0(verb, "press") == 0)
+			method = "keymap.press";
+		else
+			method = "keymap.set_profile";
 	}
 
 	/* 2. The params. */

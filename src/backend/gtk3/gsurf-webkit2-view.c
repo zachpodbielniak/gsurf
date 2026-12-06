@@ -870,6 +870,14 @@ gsurf_webkit2_view_dispose(GObject *object)
 	G_OBJECT_CLASS(gsurf_webkit2_view_parent_class)->dispose(object);
 }
 
+/* Save as MHTML, print to PDF, or print with the dialog (0.7.0). */
+static void
+gsurf_webkit2_view_export_page(GsurfView *view, GsurfViewExport kind, const gchar *path,
+                               GTask *task)
+{
+	gsurf_webkit_common_export_page(view, GSURF_WEBKIT2_VIEW(view)->webview, kind, path, task);
+}
+
 static void
 gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 {
@@ -918,6 +926,7 @@ gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 	view_class->set_cookie_accept_policy = gsurf_webkit2_view_set_cookie_accept_policy;
 	view_class->add_cookie_async = gsurf_webkit2_view_add_cookie_async;
 	view_class->send_page_message = gsurf_webkit2_view_send_page_message;
+	view_class->export_page = gsurf_webkit2_view_export_page;
 	view_class->set_proxy = gsurf_webkit2_view_set_proxy;
 	view_class->register_script_message = gsurf_webkit2_view_register_script_message;
 	view_class->add_user_script_in_world = gsurf_webkit2_view_add_user_script_in_world;

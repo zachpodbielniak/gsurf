@@ -47,6 +47,9 @@ struct _GsurfModalModule
 	gint hint_font_size;     /* CSS pixels, independent of page font settings */
 	GsurfView *hint_view;     /* weak; the page showing FOLLOW's labels */
 	GsurfWindow *hint_window; /* weak; whose active view FOLLOW watches */
+	gboolean normal_keys_config; /* modules.modal.normal_keys (default TRUE) */
+	gboolean normal_keys;     /* in effect: the keymap profile may override */
+	gulong profile_handler;   /* GsurfKeymapManager::profile-changed */
 };
 
 static void gsurf_modal_input_init(GsurfInputHandlerInterface *iface);
@@ -449,8 +452,19 @@ gsurf_modal_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 	/* Chords beginning with 'g': gg -> top, gt -> next tab, gT -> prev
 	 * tab, gi -> first text field + INSERT, gf -> read the tab full-frame
 	 * in --lrg=3d (toggle). */
+	/* A keymap profile with its own NORMAL keys (emacs) turns modal's off;
+	 * hints still work through their actions, and FOLLOW above. */
+	if (!self->normal_keys) {
+		self->pending_g = FALSE;
+		return FALSE;
+	}
+
 	if (self->pending_g) {
 		self->pending_g = FALSE;
+		/* Escape after `g` only cancels the chord (docs/keybindings.org);
+		 * it must not reach the core Escape (stop). */
+		if (g_strcmp0(name, "Escape") == 0)
+			return TRUE;
 		if (g_strcmp0(name, "g") == 0) {
 			scroll(view, "window.scrollTo(0,0)");
 			return TRUE;
@@ -592,6 +606,9 @@ gsurf_modal_list_keybinds(GsurfKeybindProvider *provider, GPtrArray *entries)
 {
 	GsurfModalModule *self = GSURF_MODAL_MODULE(provider);
 
+	/* With its NORMAL keys off (keymap profile), modal binds no key. */
+	if (!self->normal_keys)
+		return;
 	gsurf_keybind_help_append(entries, self->hint_key,
 		"Follow link hints", "modal", "follow-hints");
 	gsurf_keybind_help_append(entries, self->hint_key_newview,
@@ -636,11 +653,49 @@ static const gchar *gsurf_modal_get_description(GsurfModule *m)
 	return "Vim-style modal navigation with link hinting";
 }
 
+/* The active keymap profile's modules.modal options over the config:
+ * normal_keys always; start_mode only when @switching profiles (the
+ * config's start_mode applied at configure time). */
+static void
+apply_profile(GsurfModalModule *self, gboolean switching)
+{
+	YamlMapping *ov = gsurf_keymap_manager_get_module_overrides(
+		gsurf_keymap_manager_get_default(), "modal");
+
+	self->normal_keys = self->normal_keys_config;
+	if (ov == NULL)
+		return;
+	if (yaml_mapping_has_member(ov, "normal_keys"))
+		self->normal_keys = yaml_mapping_get_boolean_member(ov, "normal_keys");
+	if (switching && yaml_mapping_has_member(ov, "start_mode")) {
+		const gchar *start = yaml_mapping_get_string_member(ov, "start_mode");
+
+		set_mode(self, g_strcmp0(start, "insert") == 0 ? GSURF_MODE_INSERT : GSURF_MODE_NORMAL);
+	}
+	if (!self->normal_keys)
+		self->pending_g = FALSE;
+}
+
+static void
+on_profile_changed(GsurfKeymapManager *keymaps, const gchar *profile, gpointer user_data)
+{
+	(void)keymaps;
+	(void)profile;
+	apply_profile(GSURF_MODAL_MODULE(user_data), TRUE);
+}
+
 static gboolean
 gsurf_modal_activate(GsurfModule *module)
 {
+	GsurfModalModule *self = GSURF_MODAL_MODULE(module);
+
 	/* Run before other input handlers so modal commands win. */
 	gsurf_module_set_priority(module, GSURF_PRIORITY_HIGHEST);
+	/* Follow keymap profiles (docs/keymap.org). */
+	if (self->profile_handler == 0)
+		self->profile_handler = g_signal_connect(gsurf_keymap_manager_get_default(),
+			"profile-changed", G_CALLBACK(on_profile_changed), self);
+	apply_profile(self, FALSE);
 	return TRUE;
 }
 
@@ -649,7 +704,10 @@ gsurf_modal_activate(GsurfModule *module)
 static void
 gsurf_modal_deactivate(GsurfModule *module)
 {
-	set_mode(GSURF_MODAL_MODULE(module), GSURF_MODE_NORMAL);
+	GsurfModalModule *self = GSURF_MODAL_MODULE(module);
+
+	g_clear_signal_handler(&self->profile_handler, gsurf_keymap_manager_get_default());
+	set_mode(self, GSURF_MODE_NORMAL);
 }
 
 static void
@@ -718,6 +776,8 @@ gsurf_modal_configure(GsurfModule *module, gpointer config_ptr)
 
 	if (yaml_mapping_has_member(m, "scroll_step"))
 		self->scroll_step = (gint)yaml_mapping_get_int_member(m, "scroll_step");
+	if (yaml_mapping_has_member(m, "normal_keys"))
+		self->normal_keys_config = yaml_mapping_get_boolean_member(m, "normal_keys");
 	if (yaml_mapping_has_member(m, "start_mode")) {
 		start = yaml_mapping_get_string_member(m, "start_mode");
 		set_mode(self, g_strcmp0(start, "insert") == 0
@@ -754,6 +814,7 @@ gsurf_modal_module_finalize(GObject *object)
 	g_clear_pointer(&self->hint_bg, g_free);
 	g_clear_pointer(&self->hint_fg, g_free);
 	unwatch_hints(self);
+	g_clear_signal_handler(&self->profile_handler, gsurf_keymap_manager_get_default());
 
 	G_OBJECT_CLASS(gsurf_modal_module_parent_class)->finalize(object);
 }
@@ -789,6 +850,8 @@ gsurf_modal_module_init(GsurfModalModule *self)
 	self->hint_bg = g_strdup("#ffd700");
 	self->hint_fg = g_strdup("#000000");
 	self->hint_font_size = 11;
+	self->normal_keys_config = TRUE;
+	self->normal_keys = TRUE;
 }
 
 G_MODULE_EXPORT GType

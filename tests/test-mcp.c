@@ -47,7 +47,8 @@ static const gchar *const all_tools[] = {
 	"list_views", "switch_view", "open_view", "close_view", "open_child_view",
 	"move_view", "set_collapsed", "get_tab_tree", "list_containers",
 	"reopen_in_container", "new_temporary_container_view", "get_mode", "set_mode",
-	"follow_hints", "run_action", "list_actions",
+	"follow_hints", "run_action", "list_actions", "get_keymap", "set_keymap_profile",
+	"press_keys",
 	"wmux_status", "list_wmux_windows", "list_panes", "wmux_command", "split_pane",
 	"select_pane", "kill_pane", "zoom_pane", "select_layout", "show_view_in_pane",
 	"select_window", "new_window", "rename_window", "kill_window",
@@ -693,6 +694,7 @@ test_no_window(void)
 	NO_WINDOW("wmux_command", "{\"command\":\"kill-pane\"}");
 	NO_WINDOW("split_pane", NULL);
 	NO_WINDOW("run_action", "{\"action\":\"zoom-in\"}");
+	NO_WINDOW("press_keys", "{\"keys\":\"C-x\"}");
 	NO_WINDOW("navigate", "{\"uri\":\"about:blank\"}");
 	NO_WINDOW("open_child_view", NULL);
 #undef NO_WINDOW
@@ -1184,6 +1186,48 @@ test_actions_and_kiosk(void)
 	ASSERT_HAS(text, "missing 'action'");
 	g_free(text);
 
+	/* 1b. Keymap profiles (0.7.0): list, switch, type keys (a completed
+	 *     sequence runs its action), command lines through run_action. */
+	text = call(&h, "get_keymap", NULL, FALSE);
+	ASSERT_HAS(text, "\"active\":\"default\"");
+	ASSERT_HAS(text, "\"name\":\"doom\"");
+	g_free(text);
+	text = call(&h, "set_keymap_profile", "{\"profile\":\"doom\"}", FALSE);
+	ASSERT_HAS(text, "\"active\":\"doom\"");
+	ASSERT_HAS(text, "\"keys\":\"C-x C-f\",\"state\":\"global\",\"command\":\"find-file\"");
+	g_free(text);
+	text = call(&h, "set_keymap_profile", "{\"profile\":\"nope\"}", TRUE);
+	ASSERT_HAS(text, "no keymap profile 'nope'");
+	g_free(text);
+	text = call(&h, "set_keymap_profile", NULL, TRUE);
+	ASSERT_HAS(text, "missing 'profile'");
+	g_free(text);
+	g_string_truncate(h.tree->log, 0);
+	text = call(&h, "press_keys", "{\"keys\":\"C-x\"}", FALSE);
+	g_assert_cmpstr(text, ==, "{\"result\":\"pending\",\"pending\":\"C-x\"}");
+	g_free(text);
+	text = call(&h, "press_keys", "{\"keys\":\"C-f\"}", FALSE);
+	g_assert_cmpstr(text, ==, "{\"result\":\"done\",\"pending\":null}");
+	g_free(text);
+	ASSERT_LOG(h.tree->log, "action find-file;");
+	/* No module performed it: the core minibuffer prompt is open and
+	 * takes the next keys; C-g closes it. */
+	text = call(&h, "press_keys", "{\"keys\":\"C-g\"}", FALSE);
+	g_assert_cmpstr(text, ==, "{\"result\":\"done\",\"pending\":null}");
+	g_free(text);
+	text = call(&h, "press_keys", "{\"keys\":\"j\"}", FALSE);
+	g_assert_cmpstr(text, ==, "{\"result\":\"none\",\"pending\":null}");
+	g_free(text);
+	text = call(&h, "press_keys", "{\"keys\":\"C-x nosuchkey\"}", TRUE);
+	ASSERT_HAS(text, "nosuchkey");
+	g_free(text);
+	text = call(&h, "run_action", "{\"action\":\"keymap-profile emacs\"}", FALSE);
+	g_assert_cmpstr(text, ==, "{\"action\":\"keymap-profile emacs\",\"performed\":true}");
+	g_free(text);
+	g_assert_cmpstr(gsurf_keymap_manager_get_profile(gsurf_keymap_manager_get_default()), ==,
+		"emacs");
+	gsurf_keymap_manager_set_profile(gsurf_keymap_manager_get_default(), "default", NULL);
+
 	/* 2. Modes need the modal module. */
 	text = call(&h, "set_mode", "{\"mode\":\"insert\"}", TRUE);
 	ASSERT_HAS(text, "need the modal module");
@@ -1214,6 +1258,9 @@ test_actions_and_kiosk(void)
 	ASSERT_HAS(text, "kiosk mode");
 	g_free(text);
 	text = call(&h, "reopen_in_container", "{\"container\":\"temporary\"}", TRUE);
+	ASSERT_HAS(text, "kiosk mode");
+	g_free(text);
+	text = call(&h, "set_keymap_profile", "{\"profile\":\"vim\"}", TRUE);
 	ASSERT_HAS(text, "kiosk mode");
 	g_free(text);
 	text = call(&h, "list_actions", NULL, FALSE);

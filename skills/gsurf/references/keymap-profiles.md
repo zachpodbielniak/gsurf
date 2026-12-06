@@ -1,0 +1,72 @@
+# Keymap profiles and key sequences
+
+Source: `docs/keymap.org` (since 0.7.0). Profiles bind key *sequences* (`C-x C-f`, `SPC b b`, `M-x`) to commands, on top of the single-key `keybinds:` table and the module keys, which keep working.
+
+## Profiles
+
+| Profile | Style |
+|---|---|
+| `default` | gsurf's own keys, nothing added (the profile when none is chosen) |
+| `vim` | modal on; adds `:` (M-x), `o`/`O` find-file, `b`/`B` buffers, `x`/`X`, `J`/`K`, `y y`, `Z Z` |
+| `doom` | modal on (evil motions); Emacs chords everywhere (`C-x C-f`, `C-x C-s`, `C-x b`, `C-x C-b`, `C-x k`, `C-x C-p` print-pdf, `C-x C-P` print, `M-x`, `C-g`); `SPC` leader and `SPC m` local leader in NORMAL, `M-SPC` / `M-SPC m` everywhere; wmux keeps `C-b` and `C-h/j/k/l` |
+| `emacs` | no vim keys (`modal.normal_keys: false`, hints on `M-j`); the same chords plus `C-x 2/3/0/1/o`, `C-x 5 2/0/o`, `C-x r m/b`; `C-n/C-p/C-v/M-v/M-</M->/C-s/C-r/l/r/g` when not typing; wmux prefix `C-z`, root `C-h/j/k/l` unbound |
+
+`gsurfctl keymap` lists them and the active one's sequences; `gsurfctl keymap show doom` lists another's.
+
+## Notation
+
+Emacs style, which is also the canonical spelling: `C-` Ctrl, `M-` Alt, `S-` Shift, `s-` Super, in that order. A letter's case is its Shift (`G`, `C-P` = Ctrl+Shift+p). Printable keys are the character typed (`:`, `<`, `+`, `]`; `M-<` is Alt+Shift+comma). Named: `SPC`, `TAB`, `RET`, `ESC`, `DEL`, GDK names (`Left`, `F5`). `Ctrl+Shift+p`, `<f5>`, `colon` are accepted too. A sequence is keys separated by spaces; quote it in YAML.
+
+## States
+
+- `global`: always, also in a focused field; a sequence must start with Ctrl, Alt or Super then.
+- `normal`: only while not typing (modal NORMAL, or no focused field without modal).
+- `leader`: under `leader.key` in normal, under `leader.alt_key` everywhere; bindings are written relative to the key (`"b b"` = `SPC b b`).
+- `localleader`: the same under `localleader.key`; `sites:` adds bindings for hosts matching a regex.
+
+While a prefix waits, the minibuffer's echo area shows the keys so far and every continuation (which-key; `keymap.which_key_delay`, default 0 ms, -1 never). `C-g` / `ESC` cancel (`Quit`); an unbound key ends it (`C-x C-z is undefined`). The profile sees keys before wmux and modal but only takes keys it binds.
+
+## Config
+
+```yaml
+keymap:
+  profile: doom
+  which_key_delay: 0
+  profiles:
+    doom:
+      global:
+        "C-c g": "open https://github.com"
+        "C-x C-w": ""
+      leader:
+        labels: { "o g": "+git" }
+        bindings:
+          "o g h": { command: "open https://github.com", label: "GitHub" }
+      localleader:
+        sites:
+          - match: '(^|\.)github\.com$'
+            bindings: { "p": "open https://github.com/pulls" }
+    mine:
+      inherit: doom
+      description: "doom with wmux on C-a"
+      modules:
+        wmux: { prefix: C-a }
+```
+
+- Overrides lay over the profile binding by binding; `""` unbinds.
+- `modules.NAME.enabled` switches any module while the profile is active; `modules.modal.{normal_keys,start_mode}` and `modules.wmux.{prefix,bindings,root_bindings,repeatable}` change those modules' keys.
+- C config: `gsurf_config_set_keymap_profile(config, "doom")`; `gsurf_keymap_manager_bind(gsurf_keymap_manager_get_default(), "doom", "leader", "o g", "open https://gitlab.com", NULL)`.
+
+## Commands a binding runs
+
+An action name (`find-file`, `switch-buffer`, `list-buffers`, `kill-buffer`, `save-page`, `print-pdf`, `print`, `execute-command`, `keyboard-quit`, `next-buffer`, `previous-buffer`, `keymap-profile-next`, or any older one), or a command with arguments: `open URL`, `tab-open URL`, `layout-command CMD` (wmux), `keymap-profile NAME`, `toggle-setting NAME`, `js CODE`, `inspector`, and module ones (`bookmark-add`, `bookmark-open`, `play-external`). Modules add more with `gsurf_module_manager_register_command()`.
+
+## The minibuffer
+
+`find-file` (paths complete as file names, other input opens or searches, history follows), `switch-buffer` (every tab, any window, wmux windows too), `kill-buffer`, `list-buffers` (ibuffer: `d` mark, `u` unmark, `x` kill, `RET` switch, `q`), `execute-command` (M-x; asks for a command's argument), `save-page` (MHTML), `print-pdf` (no dialog), `print` (dialog). Prompt keys: type, `TAB` complete, `C-n`/`C-p`, `RET` the selection, `M-RET` the input as typed, `C-g` quit, Emacs editing keys (`C-a C-e C-k C-u C-w C-y`). Matching is orderless. `gsurfctl call minibuffer.get` shows its state. Source: `docs/minibuffer.org`.
+
+## At run time
+
+- `gsurfctl keymap emacs`; `gsurfctl keymap bind doom normal '] t' next-buffer`; `gsurfctl keymap press 'C-x b'`.
+- Control: `keymap.get`, `keymap.set_profile`, `keymap.bind`, `keymap.unbind`, `keymap.press`; events topic `keymap` (`keymap.profile`, `keymap.pending`, `keymap.message`). `action.run` takes command lines.
+- MCP: `get_keymap`, `set_keymap_profile`, `press_keys` (off by default in `tools:`).
+- Embedders: `gsurf_keymap_manager_set_use_user_config(km, FALSE)` ignores the user's `keymap:`; `gsurf_keymap_manager_load_profiles_from_data()` adds profiles; feed keys with `gsurf_keymap_manager_feed_key()` before `gsurf_module_manager_dispatch_key_event()`.

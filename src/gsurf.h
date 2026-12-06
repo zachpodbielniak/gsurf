@@ -26,6 +26,7 @@
 #include "config/gsurf-settings.h"
 #include "config/gsurf-config.h"
 #include "config/gsurf-config-compiler.h"
+#include "config/gsurf-keymap.h"
 
 /* Boxed types */
 #include "boxed/gsurf-hit-test.h"
@@ -47,6 +48,8 @@
 #include "core/gsurf-permission-request.h"
 #include "core/gsurf-web-process.h"
 #include "core/gsurf-container-registry.h"
+#include "core/gsurf-prompt.h"
+#include "core/gsurf-minibuffer.h"
 
 /* Window */
 #include "window/gsurf-window.h"
@@ -70,6 +73,7 @@
 #include "interfaces/gsurf-status-provider.h"
 #include "interfaces/gsurf-context-menu-provider.h"
 #include "interfaces/gsurf-render-overlay.h"
+#include "interfaces/gsurf-prompt-provider.h"
 #include "interfaces/gsurf-keybind-provider.h"
 #include "interfaces/gsurf-tab-tree-provider.h"
 
@@ -82,6 +86,7 @@
 #include "util/gsurf-languages.h"
 #include "util/gsurf-runtime-dir.h"
 #include "util/gsurf-site-zoom.h"
+#include "util/gsurf-keyseq.h"
 
 #undef GSURF_INSIDE
 

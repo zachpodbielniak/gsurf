@@ -1008,6 +1008,14 @@ gsurf_lrg_view_dispose(GObject *object)
 	G_OBJECT_CLASS(gsurf_lrg_view_parent_class)->dispose(object);
 }
 
+/* Save as MHTML, print to PDF, or print with the dialog (0.7.0); the
+ * offscreen view has no toplevel, so the dialog has no parent. */
+static void
+lrg_view_export_page(GsurfView *view, GsurfViewExport kind, const gchar *path, GTask *task)
+{
+	gsurf_webkit_common_export_page(view, GSURF_LRG_VIEW(view)->webview, kind, path, task);
+}
+
 static void
 gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 {
@@ -1049,6 +1057,7 @@ gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 	view_class->set_cookie_accept_policy = lrg_view_set_cookie_accept_policy;
 	view_class->add_cookie_async = lrg_view_add_cookie_async;
 	view_class->send_page_message = lrg_view_send_page_message;
+	view_class->export_page = lrg_view_export_page;
 	view_class->set_proxy = lrg_view_set_proxy;
 }
 

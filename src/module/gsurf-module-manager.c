@@ -22,11 +22,15 @@
 #include "interfaces/gsurf-render-overlay.h"
 #include "interfaces/gsurf-keybind-provider.h"
 #include "boxed/gsurf-keybind-help.h"
+#include "config/gsurf-keymap.h"
+#include "core/gsurf-commands.h"
+#include "core/gsurf-prompt.h"
 #include "util/gsurf-kiosk.h"
 
 #include <gio/gio.h>
 #include <gmodule.h>
 #include <yaml-glib.h>
+#include <string.h>
 
 struct _GsurfModuleManager
 {
@@ -43,7 +47,31 @@ struct _GsurfModuleManager
 	GsurfActionExecutor executor;   /* the host's keybind actions (0.4.4) */
 	gpointer     executor_data;
 	GDestroyNotify executor_destroy;
+	GHashTable  *commands;          /* name -> Command* (0.7.0) */
+	gboolean     started;           /* activate_all() ran */
 };
+
+/* A registered command (gsurf_module_manager_register_command()). */
+typedef struct {
+	gchar            *name;
+	gchar            *description;
+	GsurfCommandFlags flags;
+	GsurfCommandFunc  func;
+	gpointer          user_data;
+	GDestroyNotify    destroy;
+} Command;
+
+static void
+command_free(gpointer data)
+{
+	Command *command = data;
+
+	if (command->destroy != NULL)
+		command->destroy(command->user_data);
+	g_free(command->name);
+	g_free(command->description);
+	g_free(command);
+}
 
 G_DEFINE_FINAL_TYPE(GsurfModuleManager, gsurf_module_manager, G_TYPE_OBJECT)
 
@@ -488,6 +516,37 @@ gsurf_module_manager_get_modules(GsurfModuleManager *self)
 	return self->modules;
 }
 
+/* Whether @m should be active: the active keymap profile's
+ * modules.NAME.enabled when it says, else the configured flag. */
+static gboolean
+module_wants_active(GsurfModule *m)
+{
+	const gchar *name = gsurf_module_get_name(m);
+	YamlMapping *overrides;
+	YamlNode *node;
+	const gchar *text;
+
+	if (name == NULL)
+		return gsurf_module_get_enabled(m);
+	overrides = gsurf_keymap_manager_get_module_overrides(
+		gsurf_keymap_manager_get_default(), name);
+	if (overrides == NULL || !yaml_mapping_has_member(overrides, "enabled"))
+		return gsurf_module_get_enabled(m);
+	node = yaml_mapping_get_member(overrides, "enabled");
+	text = (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_SCALAR)
+		? yaml_node_get_scalar(node) : NULL;
+	if (text != NULL && (g_ascii_strcasecmp(text, "true") == 0 ||
+	                     g_ascii_strcasecmp(text, "yes") == 0 ||
+	                     g_ascii_strcasecmp(text, "on") == 0))
+		return TRUE;
+	if (text != NULL && (g_ascii_strcasecmp(text, "false") == 0 ||
+	                     g_ascii_strcasecmp(text, "no") == 0 ||
+	                     g_ascii_strcasecmp(text, "off") == 0))
+		return FALSE;
+	g_warning("gsurf: keymap profile: modules.%s.enabled is not a boolean; ignored", name);
+	return gsurf_module_get_enabled(m);
+}
+
 void
 gsurf_module_manager_activate_all(GsurfModuleManager *self)
 {
@@ -495,10 +554,11 @@ gsurf_module_manager_activate_all(GsurfModuleManager *self)
 
 	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
 
+	self->started = TRUE;
 	g_ptr_array_sort(self->modules, compare_priority);
 	for (i = 0; i < self->modules->len; i++) {
 		GsurfModule *m = g_ptr_array_index(self->modules, i);
-		if (!gsurf_module_get_enabled(m))
+		if (!module_wants_active(m))
 			continue;
 		if (!gsurf_module_activate(m))
 			g_warning("gsurf: failed to activate module '%s'",
@@ -508,6 +568,48 @@ gsurf_module_manager_activate_all(GsurfModuleManager *self)
 	 * so its keymap sees keys first); sort again so dispatch honours it
 	 * rather than the directory order the modules loaded in. */
 	g_ptr_array_sort(self->modules, compare_priority);
+}
+
+gboolean
+gsurf_module_manager_set_module_active(GsurfModuleManager *self, GsurfModule *module,
+                                       gboolean active)
+{
+	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), FALSE);
+	g_return_val_if_fail(GSURF_IS_MODULE(module), FALSE);
+
+	if (active && !gsurf_module_is_active(module)) {
+		if (!gsurf_module_activate(module))
+			g_warning("gsurf: failed to activate module '%s'",
+				gsurf_module_get_name(module));
+	} else if (!active && gsurf_module_is_active(module)) {
+		gsurf_module_deactivate(module);
+	}
+	/* activate() may have set the priority (modal: the highest). */
+	g_ptr_array_sort(self->modules, compare_priority);
+	return gsurf_module_is_active(module) == active;
+}
+
+void
+gsurf_module_manager_refresh_active(GsurfModuleManager *self)
+{
+	g_autoptr(GPtrArray) snapshot = NULL;
+	guint i;
+
+	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
+
+	if (!self->started)
+		return;
+	/* A copy: set_module_active() re-sorts the module list. */
+	snapshot = g_ptr_array_new_with_free_func(g_object_unref);
+	for (i = 0; i < self->modules->len; i++)
+		g_ptr_array_add(snapshot, g_object_ref(g_ptr_array_index(self->modules, i)));
+	for (i = 0; i < snapshot->len; i++) {
+		GsurfModule *m = g_ptr_array_index(snapshot, i);
+		gboolean want = module_wants_active(m);
+
+		if (want != gsurf_module_is_active(m))
+			gsurf_module_manager_set_module_active(self, m, want);
+	}
 }
 
 void
@@ -621,12 +723,192 @@ gsurf_module_manager_execute_action(GsurfModuleManager *self, GsurfWindow *windo
 	if (self->executor != NULL && window != NULL)
 		done = self->executor(window, view, action, self->executor_data);
 	else
-		done = gsurf_module_manager_dispatch_action(self, view, action);
+		done = gsurf_module_manager_dispatch_action(self, view, action) ||
+		       gsurf_commands_perform_action(window, view, action);
 	if (!done)
 		g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
 			"nothing performed action '%s' (no built-in implementation or module "
 			"handled it here)", nick);
 	return done;
+}
+
+/* --- Commands (since 0.7.0) --- */
+
+void
+gsurf_module_manager_register_command(GsurfModuleManager *self, const gchar *name,
+                                      const gchar *description, GsurfCommandFlags flags,
+                                      GsurfCommandFunc func, gpointer user_data,
+                                      GDestroyNotify destroy)
+{
+	Command *command;
+	g_autofree gchar *nick = NULL;
+	GsurfAction action;
+
+	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
+	g_return_if_fail(name != NULL && *name != '\0');
+	g_return_if_fail(func != NULL);
+
+	/* An action's name stays the action's, except the two placeholder
+	 * actions that always meant "a command with an argument"
+	 * (toggle-setting NAME, module NAME). */
+	nick = g_strdup(name);
+	action = gsurf_action_from_string(nick);
+	if (action != GSURF_ACTION_NONE && action != GSURF_ACTION_TOGGLE_SETTING &&
+	    action != GSURF_ACTION_MODULE) {
+		g_warning("gsurf: '%s' is an action; a command cannot take its name", name);
+		if (destroy != NULL)
+			destroy(user_data);
+		return;
+	}
+	command = g_new0(Command, 1);
+	command->name = g_strdup(name);
+	command->description = g_strdup(description);
+	command->flags = flags;
+	command->func = func;
+	command->user_data = user_data;
+	command->destroy = destroy;
+	g_hash_table_replace(self->commands, g_strdup(name), command);
+}
+
+void
+gsurf_module_manager_unregister_command(GsurfModuleManager *self, const gchar *name)
+{
+	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
+	if (name != NULL)
+		g_hash_table_remove(self->commands, name);
+}
+
+gboolean
+gsurf_module_manager_has_command(GsurfModuleManager *self, const gchar *name)
+{
+	g_autofree gchar *nick = NULL;
+
+	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), FALSE);
+
+	if (name == NULL || *name == '\0')
+		return FALSE;
+	if (g_hash_table_contains(self->commands, name))
+		return TRUE;
+	nick = g_strdup(name);
+	return gsurf_action_from_string(nick) != GSURF_ACTION_NONE;
+}
+
+const gchar *
+gsurf_module_manager_get_command_description(GsurfModuleManager *self, const gchar *name)
+{
+	Command *command;
+
+	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), NULL);
+
+	command = (name != NULL && self->commands != NULL)
+		? g_hash_table_lookup(self->commands, name) : NULL;
+	return command != NULL ? command->description : NULL;
+}
+
+static gint
+command_help_cmp(gconstpointer a, gconstpointer b)
+{
+	const GsurfKeybindHelp *ha = *(const GsurfKeybindHelp * const *)a;
+	const GsurfKeybindHelp *hb = *(const GsurfKeybindHelp * const *)b;
+
+	return g_strcmp0(ha->key, hb->key);
+}
+
+GPtrArray *
+gsurf_module_manager_list_commands(GsurfModuleManager *self)
+{
+	GPtrArray *out;
+	GHashTableIter iter;
+	gpointer value;
+	gint a;
+
+	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), NULL);
+
+	out = g_ptr_array_new_with_free_func((GDestroyNotify)gsurf_keybind_help_free);
+	/* The actions; the two placeholders carry nothing a name can give. */
+	for (a = GSURF_ACTION_NONE + 1; a < GSURF_ACTION_LAST; a++) {
+		if (a == GSURF_ACTION_TOGGLE_SETTING || a == GSURF_ACTION_MODULE)
+			continue;
+		g_ptr_array_add(out, gsurf_keybind_help_new(gsurf_action_to_string((GsurfAction)a),
+			gsurf_action_get_description((GsurfAction)a), "", "action"));
+	}
+	g_hash_table_iter_init(&iter, self->commands);
+	while (g_hash_table_iter_next(&iter, NULL, &value)) {
+		Command *command = value;
+
+		g_ptr_array_add(out, gsurf_keybind_help_new(command->name,
+			command->description != NULL ? command->description : "",
+			(command->flags & GSURF_COMMAND_TAKES_ARGS) != 0 ? "takes-args" : "",
+			"command"));
+	}
+	g_ptr_array_sort(out, command_help_cmp);
+	return out;
+}
+
+gboolean
+gsurf_module_manager_execute_command(GsurfModuleManager *self, GsurfWindow *window,
+                                     GsurfView *view, const gchar *command, GError **error)
+{
+	g_autofree gchar *line = NULL;
+	gchar *name, *args;
+	Command *registered;
+	GsurfAction action;
+
+	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+	/* 1. Split "name args..." at the first run of whitespace. */
+	line = g_strstrip(g_strdup(command != NULL ? command : ""));
+	if (*line == '\0') {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "no command given");
+		return FALSE;
+	}
+	name = line;
+	args = name + strcspn(name, " \t");
+	if (*args != '\0') {
+		*args++ = '\0';
+		args = g_strstrip(args);
+		if (*args == '\0')
+			args = NULL;
+	} else {
+		args = NULL;
+	}
+
+	/* 2. Where: the active window and its active view by default. */
+	if (window == NULL)
+		window = gsurf_module_manager_get_active_window(self);
+	if (view == NULL && window != NULL)
+		view = gsurf_window_get_active_view(window);
+
+	/* 3. A registered command gets its arguments. */
+	registered = g_hash_table_lookup(self->commands, name);
+	if (registered != NULL) {
+		if (gsurf_kiosk_is_enabled()) {
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+				"command '%s' is not allowed in kiosk mode", name);
+			return FALSE;
+		}
+		if ((registered->flags & GSURF_COMMAND_TAKES_ARGS) != 0 && args == NULL) {
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+				"command '%s' needs an argument", name);
+			return FALSE;
+		}
+		return registered->func(window, view, args, registered->user_data, error);
+	}
+
+	/* 4. An action takes none. */
+	action = gsurf_action_from_string(name);
+	if (action == GSURF_ACTION_NONE) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			"'%s' is not a command or an action", name);
+		return FALSE;
+	}
+	if (args != NULL) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+			"action '%s' takes no argument (got '%s')", name, args);
+		return FALSE;
+	}
+	return gsurf_module_manager_execute_action(self, window, view, action, error);
 }
 
 gboolean
@@ -935,6 +1217,15 @@ gsurf_module_manager_collect_keybinds(GsurfModuleManager *self)
 		}
 	}
 
+	/* The active keymap profile's sequences (none for "default"). */
+	{
+		g_autoptr(GPtrArray) rows = gsurf_keymap_manager_describe_bindings(
+			gsurf_keymap_manager_get_default(), NULL);
+
+		for (i = 0; i < rows->len; i++)
+			g_ptr_array_add(entries, gsurf_keybind_help_copy(g_ptr_array_index(rows, i)));
+	}
+
 	/* Active modules report their *current* keys (post-configure). */
 	for (i = 0; i < self->modules->len; i++) {
 		GsurfModule *m = g_ptr_array_index(self->modules, i);
@@ -974,6 +1265,7 @@ gsurf_module_manager_dispose(GObject *object)
 	g_clear_pointer(&self->modules, g_ptr_array_unref);
 	g_clear_pointer(&self->by_name, g_hash_table_unref);
 	g_clear_pointer(&self->search_paths, g_ptr_array_unref);
+	g_clear_pointer(&self->commands, g_hash_table_unref);
 	g_clear_object(&self->config);
 	gsurf_module_manager_set_action_executor(self, NULL, NULL, NULL);
 	gsurf_module_manager_set_application(self, NULL);
@@ -1080,6 +1372,11 @@ gsurf_module_manager_init(GsurfModuleManager *self)
 	self->search_paths = g_ptr_array_new_with_free_func(g_free);
 	self->app = NULL;
 	self->config = NULL;
+	self->commands = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, command_free);
+	/* The core commands every host gets (open, layout-command, ...), and
+	 * the echo area of key sequences through the prompt providers. */
+	gsurf_commands_register_core(self);
+	gsurf_prompt_follow_keymap(gsurf_keymap_manager_get_default());
 }
 
 GsurfModuleManager *

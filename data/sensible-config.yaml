@@ -12,6 +12,10 @@
 # Equivalent to running with --no-yaml-config.
 # ignore_yaml: false
 
+# ===== Keymap profile (docs/keymap.org): default, vim, doom or emacs =====
+keymap:
+  profile: default
+
 # ===== Browser / general =====
 browser:
   homepage: "https://duckduckgo.com"

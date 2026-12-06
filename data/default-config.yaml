@@ -12,6 +12,20 @@
 # Equivalent to running with --no-yaml-config.
 # ignore_yaml: false
 
+# ===== Keymap profiles (core; docs/keymap.org) =====
+# Key sequences (C-x C-f, SPC b b) grouped in profiles: default (gsurf's
+# own keys, nothing added), vim, doom, emacs. Switch at run time with
+# `gsurfctl keymap NAME`; change a profile under profiles: binding by
+# binding ("" unbinds) or define your own (inherit: doom).
+keymap:
+  profile: default
+  which_key_delay: 0               # ms before the echo area lists what may follow; -1: never
+  # profiles:
+  #   doom:
+  #     leader:
+  #       bindings:
+  #         "o g": "open https://gitlab.com"
+
 # ===== Browser / general settings (core library) =====
 browser:
   homepage: "about:blank"          # startup URI when none given on the CLI
@@ -309,6 +323,14 @@ modules:
 
   # ---------- Tier 2: important ----------
 
+  # The minibuffer and which-key echo area as GTK widgets at the bottom of
+  # the window (docs/minibuffer.org). Without it (or under --lrg) the core
+  # draws the same minibuffer as an overlay in the page.
+  minibuffer:
+    enabled: true
+    max_rows: 12                   # candidates shown at once
+    columns: 4                     # which-key columns
+
   modal:
     enabled: true                  # vim-style navigation by default
     start_mode: normal             # normal or insert
@@ -475,6 +497,9 @@ modules:
       follow_hints: false
       run_action: false             # every action a key can trigger
       list_actions: false
+      get_keymap: false             # keymap profiles and their key sequences
+      set_keymap_profile: false
+      press_keys: false             # type a key sequence into the profile
       # wmux panes and windows (needs modules.wmux)
       wmux_status: false
       list_wmux_windows: false
