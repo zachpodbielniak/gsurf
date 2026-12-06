@@ -1198,8 +1198,30 @@ m_action_run(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 	}
 	action = gsurf_action_from_string(name);
 	if (action == GSURF_ACTION_NONE) {
-		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_NOT_FOUND,
-			"unknown action '%s' (actions.list gives them)", name);
+		/* A command line ("open https://...", "layout-command ...") runs as
+		 * a keymap profile binding does (since 0.7.0). */
+		g_auto(GStrv) words = g_strsplit(name, " ", 2);
+
+		if (!gsurf_module_manager_has_command(gsurf_module_manager_get_default(), words[0])) {
+			gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_NOT_FOUND,
+				"unknown action or command '%s' (actions.list gives the actions)", name);
+			return;
+		}
+		view = target_view(server, params, &window, &error);
+		if (view == NULL ||
+		    !gsurf_module_manager_execute_command(gsurf_module_manager_get_default(), window,
+				view, name, &error)) {
+			fail(inv, error);
+			return;
+		}
+		b = json_builder_new();
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "action");
+		json_builder_add_string_value(b, name);
+		json_builder_set_member_name(b, "performed");
+		json_builder_add_boolean_value(b, TRUE);
+		json_builder_end_object(b);
+		gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
 		return;
 	}
 	view = target_view(server, params, &window, &error);
@@ -1263,6 +1285,259 @@ mode_node(void)
 	json_builder_end_object(b);
 	g_type_class_unref(klass);
 	return json_builder_get_root(b);
+}
+
+/* ----- Keymap profiles (since 0.7.0; docs/keymap.org) ----- */
+
+/* {profile, profiles: [{name, description, active}], which_key_delay,
+ *  pending, bindings: [{keys, state, command, description}]}: the
+ * bindings of @profile (the active one when NULL); state is "global"
+ * (also while typing) or "normal". */
+static JsonNode *
+keymap_node(const gchar *profile, GError **error)
+{
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	g_autoptr(JsonBuilder) b = json_builder_new();
+	g_autoptr(GsurfKeymap) normal = NULL;
+	g_autoptr(GsurfKeymap) typing = NULL;
+	g_autoptr(GPtrArray) all = NULL;
+	g_auto(GStrv) names = gsurf_keymap_manager_list_profiles(km);
+	g_autofree gchar *pending = gsurf_keymap_manager_get_pending_sequence(km);
+	guint i;
+
+	if (profile == NULL)
+		profile = gsurf_keymap_manager_get_profile(km);
+	normal = gsurf_keymap_manager_build_keymap(km, profile, TRUE, NULL, error);
+	if (normal == NULL)
+		return NULL;
+	typing = gsurf_keymap_manager_build_keymap(km, profile, FALSE, NULL, NULL);
+
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "profile");
+	json_builder_add_string_value(b, profile);
+	json_builder_set_member_name(b, "active");
+	json_builder_add_string_value(b, gsurf_keymap_manager_get_profile(km));
+	json_builder_set_member_name(b, "which_key_delay");
+	json_builder_add_int_value(b, gsurf_keymap_manager_get_which_key_delay(km));
+	add_string_or_null(b, "pending", pending);
+	json_builder_set_member_name(b, "profiles");
+	json_builder_begin_array(b);
+	for (i = 0; names[i] != NULL; i++) {
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "name");
+		json_builder_add_string_value(b, names[i]);
+		add_string_or_null(b, "description",
+			gsurf_keymap_manager_get_profile_description(km, names[i]));
+		json_builder_set_member_name(b, "active");
+		json_builder_add_boolean_value(b,
+			g_strcmp0(names[i], gsurf_keymap_manager_get_profile(km)) == 0);
+		json_builder_end_object(b);
+	}
+	json_builder_end_array(b);
+	json_builder_set_member_name(b, "bindings");
+	json_builder_begin_array(b);
+	all = gsurf_keymap_list(normal);
+	for (i = 0; i < all->len; i++) {
+		GsurfKeymapEntry *e = g_ptr_array_index(all, i);
+		g_autofree gchar *description = gsurf_keymap_entry_describe(e);
+		const gchar *command = NULL;
+		gboolean global = typing != NULL &&
+			gsurf_keymap_lookup_sequence(typing, e->sequence, &command) ==
+				GSURF_KEYMAP_MATCH_COMMAND && g_strcmp0(command, e->command) == 0;
+
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "keys");
+		json_builder_add_string_value(b, e->sequence);
+		json_builder_set_member_name(b, "state");
+		json_builder_add_string_value(b, global ? "global" : "normal");
+		json_builder_set_member_name(b, "command");
+		json_builder_add_string_value(b, e->command);
+		json_builder_set_member_name(b, "description");
+		json_builder_add_string_value(b, description);
+		json_builder_end_object(b);
+	}
+	json_builder_end_array(b);
+	json_builder_end_object(b);
+	return json_builder_get_root(b);
+}
+
+static void
+m_keymap_get(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	const gchar *profile = NULL;
+	JsonNode *node;
+
+	(void)server;
+	(void)data;
+	if (!arg_string(params, "profile", &profile, &error) ||
+	    (node = keymap_node(profile, &error)) == NULL) {
+		fail(inv, error);
+		return;
+	}
+	gsurf_control_invocation_return_value(inv, node);
+}
+
+static void
+m_keymap_set_profile(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	const gchar *profile = NULL;
+	JsonNode *node;
+
+	(void)server;
+	(void)data;
+	if (kiosk_refuses("switching keymap profiles", &error) ||
+	    !arg_string(params, "profile", &profile, &error)) {
+		fail(inv, error);
+		return;
+	}
+	if (profile == NULL) {
+		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"missing 'profile' (keymap.get lists them)");
+		return;
+	}
+	if (!gsurf_keymap_manager_set_profile(gsurf_keymap_manager_get_default(), profile,
+	                                      &error)) {
+		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_NOT_FOUND,
+			"%s (keymap.get lists the profiles)", error->message);
+		g_error_free(error);
+		return;
+	}
+	node = keymap_node(NULL, NULL);
+	gsurf_control_invocation_return_value(inv, node);
+}
+
+/* keymap.bind / keymap.unbind: @command NULL unbinds. */
+static void
+keymap_bind(GsurfControlInvocation *inv, gboolean bind)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	g_autoptr(JsonBuilder) b = NULL;
+	GError *error = NULL;
+	const gchar *profile = NULL, *state = NULL, *keys = NULL, *command = NULL, *site = NULL;
+	gboolean ok;
+
+	if (kiosk_refuses("changing key bindings", &error) ||
+	    !arg_string(params, "profile", &profile, &error) ||
+	    !arg_string(params, "state", &state, &error) ||
+	    !arg_string(params, "keys", &keys, &error) ||
+	    !arg_string(params, "command", &command, &error) ||
+	    !arg_string(params, "site", &site, &error)) {
+		fail(inv, error);
+		return;
+	}
+	if (keys == NULL || (bind && command == NULL)) {
+		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			bind ? "missing 'keys' or 'command'" : "missing 'keys'");
+		return;
+	}
+	if (profile == NULL)
+		profile = gsurf_keymap_manager_get_profile(km);
+	if (site != NULL)
+		ok = gsurf_keymap_manager_bind_site(km, profile, site, keys, bind ? command : NULL,
+			&error);
+	else
+		ok = gsurf_keymap_manager_bind(km, profile, state != NULL ? state : "global", keys,
+			bind ? command : NULL, &error);
+	if (!ok) {
+		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"%s", error->message);
+		g_error_free(error);
+		return;
+	}
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "profile");
+	json_builder_add_string_value(b, profile);
+	json_builder_set_member_name(b, "keys");
+	json_builder_add_string_value(b, keys);
+	add_string_or_null(b, "command", bind ? command : NULL);
+	json_builder_end_object(b);
+	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
+}
+
+static void
+m_keymap_bind(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	(void)server;
+	(void)data;
+	keymap_bind(inv, TRUE);
+}
+
+static void
+m_keymap_unbind(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	(void)server;
+	(void)data;
+	keymap_bind(inv, FALSE);
+}
+
+static const gchar *const feed_names[] = { "none", "pending", "done" };
+
+/* keymap.press: type a key sequence into the active profile, as if from
+ * the keyboard of the active window ("C-x b", "SPC b b"). */
+static void
+m_keymap_press(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	g_autoptr(JsonBuilder) b = NULL;
+	g_auto(GStrv) keys = NULL;
+	g_autofree gchar *pending = NULL;
+	GError *error = NULL;
+	GsurfKeymapFeed result = GSURF_KEYMAP_FEED_NONE;
+	GsurfWindow *window;
+	GsurfView *view;
+	const gchar *text = NULL;
+	gboolean typing = FALSE;
+	guint i;
+
+	(void)data;
+	if (!arg_string(params, "keys", &text, &error) ||
+	    !arg_bool(params, "typing", &typing, &error) ||
+	    (window = get_window(server, &error)) == NULL) {
+		fail(inv, error);
+		return;
+	}
+	if (text == NULL) {
+		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"missing 'keys' (\"C-x b\")");
+		return;
+	}
+	keys = gsurf_keyseq_parse(text, &error);
+	if (keys == NULL) {
+		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"%s", error->message);
+		g_error_free(error);
+		return;
+	}
+	view = gsurf_window_get_active_view(window);
+	if (!arg_has(params, "typing"))
+		typing = view != NULL && gsurf_module_manager_is_typing(mgr, view);
+	for (i = 0; keys[i] != NULL; i++) {
+		guint keyval, mods;
+
+		gsurf_keyseq_key_to_event(keys[i], &keyval, &mods);
+		result = gsurf_keymap_manager_feed_key(km, window, view, keyval, mods, typing);
+		if (result == GSURF_KEYMAP_FEED_NONE)
+			break;
+	}
+	pending = gsurf_keymap_manager_get_pending_sequence(km);
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "result");
+	json_builder_add_string_value(b, feed_names[result]);
+	json_builder_set_member_name(b, "consumed");
+	json_builder_add_int_value(b, i < g_strv_length(keys) && result == GSURF_KEYMAP_FEED_NONE
+		? (gint64)i : (gint64)g_strv_length(keys));
+	add_string_or_null(b, "pending", pending);
+	json_builder_end_object(b);
+	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
 }
 
 static void
@@ -2428,6 +2703,9 @@ core_config(GsurfConfig *c)
 	ADD_STR("browser.new_view_uri", c->new_view_uri);
 	ADD_DBL("browser.default_zoom", c->default_zoom);
 	ADD_BOOL("browser.remember_zoom", c->remember_zoom);
+	ADD_STR("keymap.profile", gsurf_keymap_manager_get_profile(gsurf_keymap_manager_get_default()));
+	ADD_INT("keymap.which_key_delay",
+		gsurf_keymap_manager_get_which_key_delay(gsurf_keymap_manager_get_default()));
 	ADD_BOOL("browser.smooth_scroll", c->smooth_scroll);
 	ADD_BOOL("browser.fullscreen_on_start", c->fullscreen_on_start);
 	ADD_STR("user_agent", c->user_agent);
@@ -3893,6 +4171,20 @@ static const CoreMethod core_methods[] = {
 	  "mode forbids it)", "{}", m_actions_list, 0 },
 	{ "action.run", "Perform an action exactly as its key binding would (zoom-in, tab-next, "
 	  "pane-split-right, ...)", "{name: string, " VIEW_DOC "}", m_action_run, 0 },
+	{ "keymap.get", "The keymap profiles, the active one, and a profile's bindings "
+	  "({keys, state, command, description})", "{profile?: string}", m_keymap_get, 0 },
+	{ "keymap.set_profile", "Switch keymap profiles (default, vim, doom, emacs, ...); returns "
+	  "keymap.get", "{profile: string}", m_keymap_set_profile, 0 },
+	{ "keymap.bind", "Bind a key sequence in a profile (runtime only); 'state' is global, "
+	  "normal, leader or localleader; 'site' a host regex for a local leader binding",
+	  "{keys: string, command: string, profile?: string, state?: string, site?: string}",
+	  m_keymap_bind, 0 },
+	{ "keymap.unbind", "Unbind a key sequence in a profile (runtime only)",
+	  "{keys: string, profile?: string, state?: string, site?: string}", m_keymap_unbind, 0 },
+	{ "keymap.press", "Type a key sequence into the active profile of the active window "
+	  "(\"C-x b\"); returns {result: none|pending|done, consumed, pending}",
+	  "{keys: string, typing?: bool (default: whether a field has the focus)}",
+	  m_keymap_press, 0 },
 	{ "mode.get", "The input mode: {mode, label, passthrough, modal_active}", "{}",
 	  m_mode_get, 0 },
 	{ "mode.set", "Switch the vim-style input mode (needs the modal module); returns the mode",

@@ -77,6 +77,11 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =actions [--names]=                                  | =actions.list=        | Every action name |
 | =action NAME=                                        | =action.run=          | Run an action as its key binding would (=zoom-in=, =tab-next=, =pane-split-right=) |
 | =mode [normal/insert]=                               | =mode.get= / =mode.set= | Print or set the vim-style mode (needs =modal=) |
+| =keymap [PROFILE]=                                   | =keymap.get= / =keymap.set_profile= | List the keymap profiles (=*= active) and the active one's sequences; with PROFILE switch to it (since 0.7.0, [[file:keymap.org][keymap.org]]) |
+| =keymap show PROFILE=                                | =keymap.get=            | List PROFILE's sequences without switching |
+| =keymap bind PROFILE STATE 'KEYS' COMMAND...=        | =keymap.bind=           | Bind KEYS in PROFILE until exit (STATE: =global=, =normal=, =leader=, =localleader=) |
+| =keymap unbind PROFILE STATE 'KEYS'=                 | =keymap.unbind=         | Unbind KEYS in PROFILE until exit |
+| =keymap press 'KEYS'=                                | =keymap.press=          | Type KEYS into the active profile; prints =none=, =pending= (with the keys so far) or =done= |
 | =panes [N] [--window N]=                             | =layout.panes=        | The panes of the current (or Nth) wmux window |
 | =windows=                                            | =layout.groups=       | The wmux windows and their panes |
 | =wmux 'COMMAND'=                                     | =layout.command=      | Any wmux command line |
@@ -86,7 +91,7 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =modules [--names]=                                  | =modules.list=        | The loaded modules |
 | =module NAME [on/off]=                               | =modules.toggle=      | Switch a module (no on/off: flip) |
 | =methods [--names]=                                  | =methods.list=        | Every method of the socket |
-| =watch [TOPIC...]=                                   | =events.subscribe=    | Print events (topics =view=, =uri=, =title=, =load=, =mode=, =layout=, =download=, =lrg=; default all) until interrupted: =[topic] event key: value ...=, or JSON lines with =-j=; ends quietly when gsurf quits |
+| =watch [TOPIC...]=                                   | =events.subscribe=    | Print events (topics =view=, =uri=, =title=, =load=, =mode=, =layout=, =download=, =lrg=, =keymap=; default all) until interrupted: =[topic] event key: value ...=, or JSON lines with =-j=; ends quietly when gsurf quits |
 | =call METHOD [JSON/K=V...]=                          | any                   | A raw call; =K=V= values are JSON when they parse (=n=3=, =b=true=), else strings; a ={...}= argument merges in |
 | =help [COMMAND/--names]=                             | (local)               | The help, one command's usage, or the command names one per line (works without an instance) |
 
@@ -118,6 +123,9 @@ gsurfctl eval 'document.querySelectorAll("a").length'
 gsurfctl screenshot page.png
 gsurfctl action zoom-in
 gsurfctl mode insert
+gsurfctl keymap doom
+gsurfctl keymap bind doom leader 'o g' open https://gitlab.com
+gsurfctl keymap press 'SPC o g'
 gsurfctl wmux 'split-window -h https://github.com'
 gsurfctl select-window 1 && gsurfctl panes
 gsurfctl config modules.wmux.prefix

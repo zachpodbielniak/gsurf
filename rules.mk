@@ -18,6 +18,9 @@ $(OBJDIR)/config/gsurf-config-compiler.o: | crispy-lib
 # main.o (and its .d) depends on the generated embedded-config header
 $(MAIN_OBJ) $(OBJDIR)/main.d: $(OUTDIR)/gsurf-default-config.h
 
+# The keymap manager embeds the built-in profiles (data/keymap-profiles.yaml)
+$(OBJDIR)/config/gsurf-keymap.o $(OBJDIR)/config/gsurf-keymap.d: $(OUTDIR)/gsurf-keymap-profiles.h
+
 # Generic object compilation (handles src/ and all subdirs incl. backend/)
 $(OBJDIR)/%.o: src/%.c | $(BUILDDIR)/include/gsurf
 	@$(MKDIR_P) $(@D)
@@ -173,6 +176,13 @@ $(OUTDIR)/gsurf-default-config.h: data/default-config.yaml data/default-config.c
 	@echo "" >> $@
 	@echo "static const gchar *default_c_config =" >> $@
 	@sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$$/\\n"/' data/default-config.c >> $@
+	@echo ";" >> $@
+
+# Built-in keymap profiles header (embeds the YAML as a string constant)
+$(OUTDIR)/gsurf-keymap-profiles.h: data/keymap-profiles.yaml | $(OUTDIR)
+	@echo "  GEN     $@"
+	@echo "static const gchar *gsurf_keymap_profiles_yaml =" > $@
+	@sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$$/\\n"/' data/keymap-profiles.yaml >> $@
 	@echo ";" >> $@
 
 # Clean rules

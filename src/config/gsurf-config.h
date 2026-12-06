@@ -59,6 +59,11 @@ G_DECLARE_FINAL_TYPE(GsurfConfig, gsurf_config, GSURF, CONFIG, GObject)
  * @remember_zoom: remember the zoom level of each site across runs
  *   (`browser.remember_zoom`, default %TRUE; read by the gsurf binary,
  *   see #GsurfSiteZoom; since 0.6.2)
+ * @keymap_profile: (nullable): the keymap profile to start in
+ *   (`keymap.profile`; %NULL: "default"; since 0.7.0, docs/keymap.org)
+ * @which_key_delay: ms a key prefix waits before the echo area lists
+ *   what may follow (`keymap.which_key_delay`, default 0: at once; -1:
+ *   never; since 0.7.0)
  * @keybinds: (element-type utf8 gint): normalized "Mods+Key" -> #GsurfAction
  *
  * Public configuration struct. Fields are read directly by the rest of
@@ -123,6 +128,13 @@ struct _GsurfConfig
 	 * since 0.6.2): kept in <data_dir>/site-zoom.yaml, in memory only for
 	 * an ephemeral session. */
 	gboolean    remember_zoom;
+
+	/* Keymap profiles (`keymap:`, since 0.7.0; docs/keymap.org). */
+	gchar      *keymap_profile;
+	gint        which_key_delay;
+
+	/*< private >*/
+	GPtrArray  *keymap_profile_nodes;   /* YamlNode* per document */
 };
 
 /**
@@ -208,6 +220,32 @@ void gsurf_config_set_keybind(GsurfConfig *self, const gchar *keystring, GsurfAc
  * Sets (or clears) a mouse binding (normalized like gsurf_config_set_keybind()).
  */
 void gsurf_config_set_mousebind(GsurfConfig *self, const gchar *binding, GsurfAction action);
+
+/**
+ * gsurf_config_set_keymap_profile:
+ * @self: a #GsurfConfig
+ * @profile: (nullable): a keymap profile name ("doom"), %NULL for default
+ *
+ * The keymap profile to start in (what `keymap.profile` sets). For a C
+ * config; profiles can also be switched at run time with
+ * gsurf_keymap_manager_set_profile().
+ *
+ * Since: 0.7.0
+ */
+void gsurf_config_set_keymap_profile(GsurfConfig *self, const gchar *profile);
+
+/**
+ * gsurf_config_get_keymap_profile_nodes: (skip)
+ * @self: a #GsurfConfig
+ *
+ * The `keymap.profiles` sections of every YAML document loaded, in load
+ * order, for gsurf_keymap_manager_load_config().
+ *
+ * Returns: (transfer none) (element-type gpointer): YamlNode* each
+ *
+ * Since: 0.7.0
+ */
+GPtrArray *gsurf_config_get_keymap_profile_nodes(GsurfConfig *self);
 
 /**
  * gsurf_config_get_module_node:

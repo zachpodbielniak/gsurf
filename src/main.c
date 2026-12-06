@@ -290,6 +290,43 @@ scroll_js(GsurfView *view, const gchar *js)
 	gsurf_view_run_javascript_async(view, js, NULL, NULL, NULL);
 }
 
+/* next-buffer / previous-buffer: the tab module's next/previous tab
+ * (which knows wmux), else the window's views in order. */
+static void
+cycle_buffer(GsurfWindow *window, GsurfView *view, gint delta)
+{
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	guint i, n = gsurf_window_get_n_views(window);
+	gint cur = -1;
+
+	if (gsurf_module_manager_dispatch_action(mgr, view,
+			delta > 0 ? GSURF_ACTION_TAB_NEXT : GSURF_ACTION_TAB_PREV) || n < 2)
+		return;
+	for (i = 0; i < n; i++)
+		if (gsurf_window_get_nth_view(window, i) == view)
+			cur = (gint)i;
+	if (cur < 0)
+		return;
+	gsurf_window_set_active_view(window,
+		gsurf_window_get_nth_view(window, (guint)(((cur + delta) % (gint)n + (gint)n) % (gint)n)));
+}
+
+/* keyboard-quit (C-g): drop a pending key sequence, stop loading, leave
+ * a focused field and INSERT, and say "Quit" as Emacs does. */
+static void
+keyboard_quit(GsurfWindow *window, GsurfView *view)
+{
+	GsurfKeymapManager *keymaps = gsurf_keymap_manager_get_default();
+
+	gsurf_keymap_manager_cancel(keymaps);
+	gsurf_view_stop_loading(view);
+	if (gsurf_view_get_editing(view))
+		gsurf_view_blur_editable(view);
+	gsurf_module_manager_dispatch_action(gsurf_module_manager_get_default(), view,
+		GSURF_ACTION_ENTER_NORMAL_MODE);
+	gsurf_keymap_manager_show_message(keymaps, window, "Quit");
+}
+
 static gboolean
 execute_action(GsurfApplication *app, GsurfWindow *window,
                GsurfView *view, GsurfAction action)
@@ -360,6 +397,21 @@ execute_action(GsurfApplication *app, GsurfWindow *window,
 	case GSURF_ACTION_TOGGLE_FULLSCREEN:
 		gsurf_window_set_fullscreen(window, !gsurf_window_get_fullscreen(window));
 		return TRUE;
+	case GSURF_ACTION_NEXT_BUFFER:
+	case GSURF_ACTION_PREVIOUS_BUFFER:
+		cycle_buffer(window, view, action == GSURF_ACTION_NEXT_BUFFER ? +1 : -1);
+		return TRUE;
+	case GSURF_ACTION_KEYBOARD_QUIT:
+		keyboard_quit(window, view);
+		return TRUE;
+	case GSURF_ACTION_KEYMAP_PROFILE_NEXT: {
+		GsurfKeymapManager *keymaps = gsurf_keymap_manager_get_default();
+		g_autofree gchar *text = g_strdup_printf("Keymap profile: %s",
+			gsurf_keymap_manager_cycle_profile(keymaps));
+
+		gsurf_keymap_manager_show_message(keymaps, window, text);
+		return TRUE;
+	}
 	case GSURF_ACTION_QUIT:           gsurf_application_quit(app); return TRUE;
 	case GSURF_ACTION_SHOW_KEYBINDS: {
 		GsurfModuleManager *mgr = gsurf_module_manager_get_default();
@@ -445,6 +497,27 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state,
 	 * (a module waiting for the key after its prefix, e.g. wmux's C-b) lets
 	 * the modules see the key first: that key is a command. */
 	typing = gsurf_module_manager_is_typing(mgr, view) && !has_mod && !is_escape;
+
+	/* The keymap profile (docs/keymap.org) goes first, ahead of wmux and
+	 * modal: it only takes keys that start or continue a sequence it
+	 * binds, so the rest reach the modules as before. It sits out while a
+	 * mode owns the keys (FOLLOW's hint labels, FIND) and while a module
+	 * holds the key grab for its own prefix (wmux's C-b), unless its own
+	 * sequence is the one pending. While typing only keys with Ctrl, Alt
+	 * or Super start a sequence. */
+	{
+		GsurfKeymapManager *keymaps = gsurf_keymap_manager_get_default();
+		GsurfModePolicy mode = gsurf_module_manager_get_mode(mgr);
+
+		if (gsurf_keymap_manager_is_pending(keymaps) ||
+		    (!gsurf_window_get_key_grab(window) &&
+		     mode != GSURF_MODE_FOLLOW && mode != GSURF_MODE_FIND)) {
+			if (gsurf_keymap_manager_feed_key(keymaps, window, view, keyval, state,
+					gsurf_module_manager_is_typing(mgr, view)) != GSURF_KEYMAP_FEED_NONE)
+				return TRUE;
+		}
+	}
+
 	if (typing && !gsurf_window_get_key_grab(window))
 		return FALSE;
 
@@ -1142,6 +1215,11 @@ main(int argc, char *argv[])
 			}
 		}
 	}
+
+	/* Keymap profiles: the config's profiles and starting profile (YAML
+	 * and C), before the modules are activated so a profile's module
+	 * switches (modal on or off) hold from the start. */
+	gsurf_keymap_manager_load_config(gsurf_keymap_manager_get_default(), config);
 
 	/* Apply CLI restrictions after user config, before views or modules. */
 	config->kiosk = opt_kiosk;

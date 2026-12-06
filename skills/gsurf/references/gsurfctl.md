@@ -59,6 +59,11 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `actions [--names]` | `actions.list` | every action name |
 | `action NAME` | `action.run` | run an action as its key would (`zoom-in`, `tab-next`, `pane-split-right`, `quit`) |
 | `mode [normal\|insert]` | `mode.get` / `mode.set` | print or set the vim mode (needs `modal`) |
+| `keymap [PROFILE]` | `keymap.get` / `keymap.set_profile` | list the keymap profiles (`*` active) and the active one's sequences; PROFILE switches (default, vim, doom, emacs, user ones; since 0.7.0) |
+| `keymap show PROFILE` | `keymap.get` | PROFILE's sequences without switching |
+| `keymap bind PROFILE STATE 'KEYS' COMMAND...` | `keymap.bind` | bind until exit; STATE global, normal, leader, localleader |
+| `keymap unbind PROFILE STATE 'KEYS'` | `keymap.unbind` | unbind until exit |
+| `keymap press 'KEYS'` | `keymap.press` | type keys into the active profile (`C-x b`); prints none, pending, done |
 | `panes [--window N]` | `layout.panes` | panes of the current (or Nth) wmux window |
 | `windows` | `layout.groups` | wmux windows and their panes |
 | `wmux 'COMMAND'` | `layout.command` | any wmux command line ([wmux.md](wmux.md)) |
@@ -68,7 +73,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `modules [--names]` | `modules.list` | loaded modules: name, state (`active`/`off`), description |
 | `module NAME [on\|off]` | `modules.toggle` | switch a module for this run (no on/off: flip; not saved) |
 | `methods [--names]` | `methods.list` | every socket method |
-| `watch [TOPIC...]` | `events.subscribe` | print events until interrupted: `view`, `uri`, `title`, `load`, `mode`, `layout`, `download`, `lrg` (default all) |
+| `watch [TOPIC...]` | `events.subscribe` | print events until interrupted: `view`, `uri`, `title`, `load`, `mode`, `layout`, `download`, `lrg`, `keymap` (default all) |
 | `call METHOD [JSON\|K=V...]` | any | raw call; `K=V` values are JSON when they parse (`n=3`, `b=true`), else strings; a `{...}` argument merges in |
 | `help [COMMAND\|--names]` | (local) | help, one command's usage, or the command names one per line (no instance needed) |
 

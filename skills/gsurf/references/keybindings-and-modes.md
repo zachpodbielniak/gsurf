@@ -1,6 +1,6 @@
 # Keybindings, actions and vim modes
 
-Source: `docs/keybindings.org`. Key strings are used by the core `keybinds:` / `mousebinds:` tables and by every module `key_*` option. wmux has its own tmux notation ([wmux.md](wmux.md)).
+Source: `docs/keybindings.org`. Key *sequences* (`C-x C-f`, `SPC b b`) and the vim/doom/emacs profiles (0.7.0) are in [keymap-profiles.md](keymap-profiles.md); everything here keeps working under any profile. Key strings are used by the core `keybinds:` / `mousebinds:` tables and by every module `key_*` option. wmux has its own tmux notation ([wmux.md](wmux.md)).
 
 ## Key syntax
 

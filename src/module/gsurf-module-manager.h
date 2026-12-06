@@ -315,6 +315,174 @@ gboolean            gsurf_module_manager_execute_action(GsurfModuleManager *self
                                                         GsurfWindow *window, GsurfView *view,
                                                         GsurfAction action, GError **error);
 
+/* --- Commands (since 0.7.0) --- */
+
+/**
+ * GsurfCommandFunc:
+ * @window: (nullable): the window to act in
+ * @view: (nullable): the view to act on
+ * @args: (nullable): the rest of the command line after the name, with
+ *   surrounding whitespace removed; %NULL when there is none
+ * @user_data: (closure): data given at registration
+ * @error: return location for a #GError
+ *
+ * Runs one registered command (see
+ * gsurf_module_manager_register_command()).
+ *
+ * Returns: %TRUE when the command ran, %FALSE with @error set otherwise
+ *
+ * Since: 0.7.0
+ */
+typedef gboolean (*GsurfCommandFunc) (GsurfWindow *window, GsurfView *view,
+                                      const gchar *args, gpointer user_data,
+                                      GError **error);
+
+/**
+ * GsurfCommandFlags:
+ * @GSURF_COMMAND_NONE: no flags
+ * @GSURF_COMMAND_TAKES_ARGS: the command needs arguments (M-x asks for
+ *   them; a binding must give them)
+ *
+ * Facts about a registered command.
+ *
+ * Since: 0.7.0
+ */
+typedef enum {
+	GSURF_COMMAND_NONE = 0,
+	GSURF_COMMAND_TAKES_ARGS = 1 << 0
+} GsurfCommandFlags;
+
+/**
+ * gsurf_module_manager_register_command:
+ * @self: a #GsurfModuleManager
+ * @name: the command's name ("open", "toggle-setting"); it must not be
+ *   an action's name
+ * @description: a one-line description, for M-x and help
+ * @flags: #GsurfCommandFlags
+ * @func: (scope notified) (closure user_data) (destroy destroy): runs it
+ * @user_data: data for @func
+ * @destroy: (nullable): frees @user_data when the command is removed
+ *
+ * Adds a named command that keymap profiles can bind with arguments
+ * ("open https://example.com") and M-x can run. Registering a name again
+ * replaces the old command. Modules register theirs in activate() and
+ * remove them in deactivate(); the library registers the core ones
+ * (open, tab-open, layout-command, keymap-profile, js, action).
+ *
+ * Since: 0.7.0
+ */
+void                gsurf_module_manager_register_command(GsurfModuleManager *self,
+                                                          const gchar *name,
+                                                          const gchar *description,
+                                                          GsurfCommandFlags flags,
+                                                          GsurfCommandFunc func,
+                                                          gpointer user_data,
+                                                          GDestroyNotify destroy);
+
+/**
+ * gsurf_module_manager_unregister_command:
+ * @self: a #GsurfModuleManager
+ * @name: a command's name
+ *
+ * Removes a registered command; an unknown name is ignored.
+ *
+ * Since: 0.7.0
+ */
+void                gsurf_module_manager_unregister_command(GsurfModuleManager *self,
+                                                            const gchar *name);
+
+/**
+ * gsurf_module_manager_has_command:
+ * @self: a #GsurfModuleManager
+ * @name: a name
+ *
+ * Returns: whether @name is an action or a registered command
+ *
+ * Since: 0.7.0
+ */
+gboolean            gsurf_module_manager_has_command(GsurfModuleManager *self, const gchar *name);
+
+/**
+ * gsurf_module_manager_get_command_description:
+ * @self: a #GsurfModuleManager
+ * @name: a registered command's name
+ *
+ * Returns: (transfer none) (nullable): its description, or %NULL when no
+ *   command of that name is registered
+ *
+ * Since: 0.7.0
+ */
+const gchar        *gsurf_module_manager_get_command_description(GsurfModuleManager *self,
+                                                                  const gchar *name);
+
+/**
+ * gsurf_module_manager_list_commands:
+ * @self: a #GsurfModuleManager
+ *
+ * Every command M-x offers: the actions (their names and descriptions),
+ * then the registered commands, as keybind help rows whose key is the
+ * command name, whose action is "action" or "command", and whose source
+ * is "takes-args" for a command that needs arguments.
+ *
+ * Returns: (transfer full) (element-type GsurfKeybindHelp): the commands
+ *
+ * Since: 0.7.0
+ */
+GPtrArray          *gsurf_module_manager_list_commands(GsurfModuleManager *self);
+
+/**
+ * gsurf_module_manager_execute_command:
+ * @self: a #GsurfModuleManager
+ * @window: (nullable): the window to act in; %NULL for the active window
+ * @view: (nullable): the view to act on; %NULL for @window's active view
+ * @command: a command line: a name and optional arguments ("find-file",
+ *   "open https://example.com", "layout-command split-window -h")
+ * @error: return location for a #GError
+ *
+ * Runs a command line, as a keymap profile binding does. A registered
+ * command gets the arguments; an action's name runs that action with
+ * gsurf_module_manager_execute_action() and takes no arguments. Kiosk
+ * mode refuses registered commands as it refuses typing a URI.
+ *
+ * Returns: %TRUE when the command ran
+ *
+ * Since: 0.7.0
+ */
+gboolean            gsurf_module_manager_execute_command(GsurfModuleManager *self,
+                                                         GsurfWindow *window, GsurfView *view,
+                                                         const gchar *command, GError **error);
+
+/**
+ * gsurf_module_manager_refresh_active:
+ * @self: a #GsurfModuleManager
+ *
+ * Brings every module's activation in line with what it should be: the
+ * active keymap profile's `modules.NAME.enabled` when the profile says,
+ * otherwise the module's configured enabled flag. Does nothing before
+ * gsurf_module_manager_activate_all() ran. Called by the keymap manager on
+ * a profile switch.
+ *
+ * Since: 0.7.0
+ */
+void                gsurf_module_manager_refresh_active(GsurfModuleManager *self);
+
+/**
+ * gsurf_module_manager_set_module_active:
+ * @self: a #GsurfModuleManager
+ * @module: a module of @self
+ * @active: whether it should be active
+ *
+ * Activates or deactivates @module and keeps the dispatch order right
+ * (activate() may change its priority).
+ *
+ * Returns: whether @module is now in the requested state
+ *
+ * Since: 0.7.0
+ */
+gboolean            gsurf_module_manager_set_module_active(GsurfModuleManager *self,
+                                                           GsurfModule *module,
+                                                           gboolean active);
+
 /* --- Hook dispatch --- */
 gboolean            gsurf_module_manager_dispatch_key_event(GsurfModuleManager *self, GsurfView *view,
                                                             guint keyval, guint keycode, guint state,

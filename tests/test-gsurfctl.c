@@ -165,7 +165,7 @@ test_offline(void)
 		"close", "tree", "move", "collapse", "containers", "reopen", "title", "uri", "text",
 		"eval", "screenshot", "3d", "3d-arrange", "3d-env", "3d-reading", "3d-history",
 		"3d-focus", "3d-pin", "3d-unpin-all", "3d-camera", "3d-shot",
-		"actions", "action", "mode", "panes", "windows", "wmux",
+		"actions", "action", "mode", "keymap", "panes", "windows", "wmux",
 		"select-window", "rename-window", "config", "modules", "module", "methods", "watch",
 		"call", "help", NULL
 	};
