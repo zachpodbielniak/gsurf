@@ -258,7 +258,7 @@ GPtrArray *gsurf_minibuffer_get_echo_entries(GsurfMinibuffer *self);
  * @self: a #GsurfMinibuffer
  *
  * The key hints a renderer draws under the status line, szzl style
- * ("key what-it-does" pairs): in a prompt its keys (RET, TAB, C-n/C-p,
+ * ("key what-it-does" pairs): in a prompt its keys (RET, TAB, C-j/C-k,
  * M-RET, C-g), in a buffer list the list's keys, and while a key
  * sequence is half typed the keys that may follow it (the echo entries,
  * each labelled tersely by its binding's label, else the command it

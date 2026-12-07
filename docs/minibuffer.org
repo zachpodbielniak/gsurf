@@ -4,7 +4,7 @@
 #+categories: gsurf docs keys
 #+created: 2026-12-06T00:00:00-05:00
 #+updated: 2026-12-06T00:00:00-05:00
-#+version: 0.7.2
+#+version: 0.7.4
 
 * Overview
 
@@ -23,7 +23,7 @@ Since 0.7.1 it is laid out as the bottom rows of szzl (the TUI music player), th
   emacs-lisp manual                 https://www.gnu.org/software/emacs/manual/elisp.html
   Doom Emacs                        https://github.com/doomemacs/doomemacs
  Find file: emacs▏
- RET accept   TAB complete   C-n/C-p move   M-RET as typed   C-g cancel
+ RET accept   TAB complete   C-j/C-k move   M-RET as typed   C-g cancel
 #+end_example
 
 - *the matches*, in a box above the status line (Catppuccin Mocha /surface0/), at most =max_rows= (8) of them around the selection. Each match's name is in the accent colour (mauve) in a column of =label_width= (32) characters, ellipsized when longer, and its detail (an address, a description) follows it dimmed. A match without a detail (a file name) gets the whole row. The selected match is on a lighter row (/surface1/) in bold; a directory or a container shows its colour as a bar before its name, and a tab marked in the buffer list a red =D=.
@@ -43,16 +43,16 @@ While a prompt is open it owns every key, even with a page field focused.
 | =Delete=, =C-d=              | delete the character under the cursor                                        |
 | =Left= / =C-b=, =Right= / =C-f= | move the cursor                                                           |
 | =Home= / =C-a=, =End= / =C-e= | to the start / the end of the input                                         |
-| =C-k=                        | delete to the end of the input                                               |
+| =C-K= (Ctrl+Shift+k)         | delete to the end of the input (=C-k= moves, below; before 0.7.4 it deleted)  |
 | =C-u=                        | clear the input                                                              |
 | =C-w=, =M-DEL=               | delete the word before the cursor (a path component counts as a word)        |
 | =C-y=                        | yank: paste the clipboard (newlines become spaces)                           |
 | =TAB=                        | complete: the only match; else the longest common start of the matches when it adds to the input; else the selected match (on a directory in find-file: descend into it) |
-| =C-n= / =Down=, =C-p= / =Up= | the next / previous candidate                                                |
+| =C-j= / =C-n= / =Down=, =C-k= / =C-p= / =Up= | the next / previous candidate (=C-j= / =C-k= as Doom Emacs's vertico, since 0.7.4) |
 | =Page_Down= / =C-v=, =Page_Up= / =M-v= | ten candidates down / up                                         |
 | =M-<=, =M->=                 | the first / last candidate                                                   |
 | =RET=                        | answer with the selected candidate; with none, the input (unless the prompt requires a match: then =[No match]=) |
-| =M-RET=, =C-j=               | answer with the input exactly as typed (a new file name, words to search for) |
+| =M-RET=                      | answer with the input exactly as typed (a new file name, words to search for; =C-j= did this before 0.7.4) |
 | =C-g=, =ESC=                 | quit: close the prompt without answering (=Quit=)                             |
 
 *Matching* is fuzzy and orderless, as fzf with Emacs's orderless style: the input is split on spaces into terms, and a candidate matches when every term's characters occur in order, ignoring case, with anything between them, in its name or its detail column, terms in any order (=dl= finds =Downloads/=, =gh= finds "GitHub", =mail inbox= finds "Mail — https://mail.example.org/inbox"). Each match is scored as fzf scores it: a character at the start of a word (the start, after =/=, =.=, =-=, =_=, a space and other separators, a capital after a lower-case letter) and a run of consecutive characters score higher, and every skipped character costs a little, so =gpr= puts =GsurfPromptRequest.h= before =gsurf-prompt.c=. The best matches come first: a name equal to the input, then names starting with it, then names matching every term, then candidates that match only through their detail (a detail match counts half); within each group by score, then the shorter name, then the original order. Both renderers draw the matched characters in bold red (Catppuccin /red/, as fzf's =hl=); =gsurf_prompt_match_positions()= gives them, and =minibuffer.get= returns them as =label_hl= and =detail_hl=.
@@ -63,8 +63,8 @@ While a prompt is open it owns every key, even with a page field focused.
 
 | Keys                                   | What they do                                         |
 |----------------------------------------+------------------------------------------------------|
-| =n=, =j=, =C-n=, =Down=                | next tab                                             |
-| =p=, =k=, =C-p=, =Up=                  | previous tab                                         |
+| =n=, =j=, =C-j=, =C-n=, =Down=         | next tab                                             |
+| =p=, =k=, =C-k=, =C-p=, =Up=           | previous tab                                         |
 | =g= / =M-<=, =G= / =M->=               | first / last tab                                     |
 | =d=                                    | mark the tab to be killed, move down                 |
 | =u=                                    | unmark it, move down                                 |

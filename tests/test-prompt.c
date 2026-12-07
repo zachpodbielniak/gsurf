@@ -562,7 +562,7 @@ test_minibuffer_editing(void)
 	g_assert_true(key(mb, "Right"));
 	g_assert_true(key(mb, "C-f"));
 	g_assert_cmpuint(gsurf_minibuffer_get_cursor(mb), ==, 2);
-	g_assert_true(key(mb, "C-k"));
+	g_assert_true(key(mb, "C-K"));     /* kill to the end */
 	g_assert_cmpstr(gsurf_minibuffer_get_input(mb), ==, "af");
 	g_assert_true(key(mb, "C-b"));
 	g_assert_true(key(mb, "Left"));
@@ -615,7 +615,7 @@ test_minibuffer_completion(void)
 		/* The hint line names the prompt's keys. */
 		g_assert_true(has_hint(mb, "RET", "accept"));
 		g_assert_true(has_hint(mb, "TAB", "complete"));
-		g_assert_true(has_hint(mb, "C-n/C-p", "move"));
+		g_assert_true(has_hint(mb, "C-j/C-k", "move"));
 		g_assert_true(has_hint(mb, "M-RET", "as typed"));
 		g_assert_true(has_hint(mb, "C-g", "cancel"));
 		key(mb, "C-n");
@@ -639,7 +639,7 @@ test_minibuffer_completion(void)
 		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 3);
 		g_assert_cmpstr(selected_label(mb), ==, "switch-buffer");
 		key(mb, "C-a");
-		key(mb, "C-k");
+		key(mb, "C-K");
 		type(mb, "swi");
 		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 2);
 		key(mb, "TAB");
@@ -659,7 +659,7 @@ test_minibuffer_completion(void)
 		type(mb, "sdn");
 		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 1);
 		key(mb, "C-a");
-		key(mb, "C-k");
+		key(mb, "C-K");
 		type(mb, "p");
 		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, >=, 2);
 		key(mb, "C-n");
@@ -692,9 +692,16 @@ test_minibuffer_completion(void)
 		gsurf_prompt_request_set_selected(req, 2);
 		gsurf_minibuffer_read(mb, req);
 		g_assert_cmpstr(selected_label(mb), ==, "save-page");
-		/* C-j is M-RET too. */
-		type(mb, "sa");
+		/* C-j / C-k move down and up (vertico, as Doom Emacs), never
+		 * answer; M-RET answers as typed. */
 		key(mb, "C-j");
+		g_assert_cmpstr(selected_label(mb), ==, "scroll-down");
+		key(mb, "C-k");
+		key(mb, "C-k");
+		g_assert_cmpstr(selected_label(mb), ==, "switch-to-prev");
+		g_assert_cmpuint(a.finished, ==, 0);
+		type(mb, "sa");
+		key(mb, "M-RET");
 		g_assert_cmpstr(a.value, ==, "sa");
 		answer_clear(&a);
 	}
@@ -776,6 +783,8 @@ test_minibuffer_list(void)
 	g_assert_true(gsurf_minibuffer_is_marked(mb, 1));
 	g_assert_cmpstr(selected_label(mb), ==, "c");
 	key(mb, "d");                   /* mark c */
+	key(mb, "C-k");                 /* C-j / C-k move too */
+	key(mb, "C-j");
 	key(mb, "k");
 	key(mb, "k");                   /* back on b */
 	key(mb, "u");                   /* unmark b */
