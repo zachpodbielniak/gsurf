@@ -19,12 +19,12 @@ Since 0.7.0 gsurf binds key *sequences*, not only single keys: =C-x C-f= (Ctrl+x
 
 The profile in use can be switched at any time (=gsurfctl keymap doom=, M-x =keymap-profile=, =SPC t k= in doom), every profile can be changed in the config binding by binding, and a config can define profiles of its own. An embedder (cmacs) chooses its own profile, can ignore the user's choice, and binds keys through the C API.
 
-While a sequence is half typed, the *echo area* (the minibuffer at the bottom of the window, see [[file:minibuffer.org][minibuffer.org]]) shows the keys typed so far and, like Emacs's which-key, every key that may follow and what it does:
+While a sequence is half typed, the *echo area* (the minibuffer at the bottom of the window, see [[file:minibuffer.org][minibuffer.org]]) shows the keys typed so far on its status line and, on the hint line under it (like Emacs's which-key and szzl's hint line), every key that may follow and what it does:
 
 #+begin_example
-C-x-
-C-f  Find file          C-s  Save the page      C-p  Print to PDF     C-P  Print
-b    Switch buffer      C-b  List buffers       k    Kill buffer      C-c  Quit
+ C-x-
+ C-f find-file   C-s save-page   C-p print-pdf   C-P print   b switch-buffer   C-b list-buffers
+ k kill-buffer   C-c quit
 #+end_example
 
 * Concepts

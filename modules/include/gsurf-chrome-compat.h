@@ -543,6 +543,26 @@ gsurf_chrome_grid_clear(GtkWidget *grid)
 }
 
 /**
+ * gsurf_chrome_label_set_wrap:
+ * @label: a #GtkLabel
+ * @wrap: whether its text wraps onto more lines at word boundaries
+ *
+ * gtk_label_set_wrap() (GTK4) or gtk_label_set_line_wrap() (GTK3), with
+ * PANGO_WRAP_WORD: no-break spaces keep words together.
+ */
+static inline void
+gsurf_chrome_label_set_wrap(GtkWidget *label, gboolean wrap)
+{
+#ifdef GSURF_BACKEND_GTK4
+	gtk_label_set_wrap(GTK_LABEL(label), wrap);
+	gtk_label_set_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD);
+#else
+	gtk_label_set_line_wrap(GTK_LABEL(label), wrap);
+	gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD);
+#endif
+}
+
+/**
  * gsurf_chrome_box_move_child:
  * @box: a #GtkBox
  * @child: a child of @box

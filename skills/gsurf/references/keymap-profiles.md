@@ -24,7 +24,7 @@ Emacs style, which is also the canonical spelling: `C-` Ctrl, `M-` Alt, `S-` Shi
 - `leader`: under `leader.key` in normal, under `leader.alt_key` everywhere; bindings are written relative to the key (`"b b"` = `SPC b b`).
 - `localleader`: the same under `localleader.key`; `sites:` adds bindings for hosts matching a regex.
 
-While a prefix waits, the minibuffer's echo area shows the keys so far and every continuation (which-key; `keymap.which_key_delay`, default 0 ms, -1 never). `C-g` / `ESC` cancel (`Quit`); an unbound key ends it (`C-x C-z is undefined`). The profile sees keys before wmux and modal but only takes keys it binds.
+While a prefix waits, the minibuffer's status line shows the keys so far and its hint line every continuation as `key command` pairs (which-key, szzl style; `keymap.which_key_delay`, default 0 ms, -1 never). `C-g` / `ESC` cancel (`Quit`); an unbound key ends it (`C-x C-z is undefined`). The profile sees keys before wmux and modal but only takes keys it binds.
 
 ## Config
 

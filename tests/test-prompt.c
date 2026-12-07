@@ -508,6 +508,8 @@ test_minibuffer_editing(void)
 	answer_clear(&a);
 }
 
+static gboolean has_hint(GsurfMinibuffer *mb, const gchar *key, const gchar *what);
+
 /* Matching, selection, TAB, RET, M-RET, require-match, C-g. */
 static void
 test_minibuffer_completion(void)
@@ -524,6 +526,12 @@ test_minibuffer_completion(void)
 		gsurf_minibuffer_read(mb, req);
 		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 4);
 		g_assert_cmpstr(selected_label(mb), ==, "switch-buffer");
+		/* The hint line names the prompt's keys. */
+		g_assert_true(has_hint(mb, "RET", "accept"));
+		g_assert_true(has_hint(mb, "TAB", "complete"));
+		g_assert_true(has_hint(mb, "C-n/C-p", "move"));
+		g_assert_true(has_hint(mb, "M-RET", "as typed"));
+		g_assert_true(has_hint(mb, "C-g", "cancel"));
 		key(mb, "C-n");
 		key(mb, "Down");
 		g_assert_cmpstr(selected_label(mb), ==, "save-page");
@@ -624,6 +632,23 @@ test_minibuffer_replace(void)
 	answer_clear(&second);
 }
 
+/* Whether the hint line has @key doing @what. */
+static gboolean
+has_hint(GsurfMinibuffer *mb, const gchar *key, const gchar *what)
+{
+	GPtrArray *hints = gsurf_minibuffer_get_hints(mb);
+	guint i;
+
+	for (i = 0; i < hints->len; i++) {
+		GsurfKeymapEntry *e = g_ptr_array_index(hints, i);
+		g_autofree gchar *description = gsurf_keymap_entry_describe(e);
+
+		if (g_strcmp0(e->key, key) == 0 && g_strcmp0(description, what) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 /* The buffer list: move, mark, unmark, act, choose, quit. */
 static void
 test_minibuffer_list(void)
@@ -650,6 +675,12 @@ test_minibuffer_list(void)
 	g_assert_cmpstr(gsurf_minibuffer_get_input(mb), ==, "");
 	json = gsurf_minibuffer_render_json(mb);
 	g_assert_nonnull(strstr(json, "\"list\":true"));
+	/* The hint line names the list's keys. */
+	g_assert_true(has_hint(mb, "d", "mark"));
+	g_assert_true(has_hint(mb, "x", "kill marked"));
+	g_assert_true(has_hint(mb, "q", "quit"));
+	g_assert_false(has_hint(mb, "TAB", "complete"));
+	g_assert_nonnull(strstr(json, "\"hints\":[{\"key\":\"RET\",\"description\":\"choose\""));
 	g_assert_nonnull(strstr(json, "\"label\":\"c\",\"detail\":\"\",\"color\":\"\",\"marked\":true"));
 	key(mb, "x");
 	g_assert_cmpstr(a.action, ==, "kill");
@@ -705,14 +736,22 @@ test_minibuffer_echo(void)
 	g_assert_cmpint(gsurf_minibuffer_get_state(mb), ==, GSURF_MINIBUFFER_ECHO);
 	g_assert_cmpstr(gsurf_minibuffer_get_echo_sequence(mb), ==, "C-x");
 	g_assert_null(gsurf_minibuffer_get_echo_entries(mb));
+	g_assert_cmpuint(gsurf_minibuffer_get_hints(mb)->len, ==, 0);
 	gsurf_minibuffer_echo(mb, "C-x", entries);
 	g_assert_cmpuint(gsurf_minibuffer_get_echo_entries(mb)->len, ==, 2);
+	/* The hint line: each key that may follow and, tersely, what it
+	 * does (the command, or +prefix), as szzl's hint line. */
+	g_assert_cmpuint(gsurf_minibuffer_get_hints(mb)->len, ==, 2);
+	g_assert_true(has_hint(mb, "C-s", "save-page"));
+	g_assert_true(has_hint(mb, "5", "+prefix"));
 	json = gsurf_minibuffer_render_json(mb);
 	g_assert_nonnull(strstr(json, "\"state\":\"echo\""));
 	g_assert_nonnull(strstr(json, "\"key\":\"C-s\""));
 	g_assert_nonnull(strstr(json, "\"key\":\"5\",\"description\":\"+prefix\",\"prefix\":true"));
+	g_assert_nonnull(strstr(json, "\"hints\":[{\"key\":\"C-s\",\"description\":\"save-page\""));
 	gsurf_minibuffer_echo(mb, NULL, NULL);
 	g_assert_cmpint(gsurf_minibuffer_get_state(mb), ==, GSURF_MINIBUFFER_HIDDEN);
+	g_assert_cmpuint(gsurf_minibuffer_get_hints(mb)->len, ==, 0);
 
 	/* A message for a while; a new sequence replaces it. */
 	gsurf_minibuffer_message(mb, "Quit");

@@ -58,6 +58,22 @@ typedef enum {
  */
 #define GSURF_MINIBUFFER_MESSAGE_MS 3000
 
+/**
+ * GSURF_MINIBUFFER_ROWS:
+ *
+ * How many matches a minibuffer shows at once by default, as szzl's
+ * completion box (the minibuffer module's max_rows option changes it).
+ */
+#define GSURF_MINIBUFFER_ROWS 8
+
+/**
+ * GSURF_MINIBUFFER_LABEL_CHARS:
+ *
+ * The width, in characters, of the label column of a match that also has
+ * a detail; the detail follows it, dimmed (szzl's palette layout).
+ */
+#define GSURF_MINIBUFFER_LABEL_CHARS 32
+
 #define GSURF_TYPE_MINIBUFFER (gsurf_minibuffer_get_type())
 
 G_DECLARE_FINAL_TYPE(GsurfMinibuffer, gsurf_minibuffer, GSURF, MINIBUFFER, GObject)
@@ -238,6 +254,23 @@ const gchar *gsurf_minibuffer_get_echo_sequence(GsurfMinibuffer *self);
 GPtrArray *gsurf_minibuffer_get_echo_entries(GsurfMinibuffer *self);
 
 /**
+ * gsurf_minibuffer_get_hints:
+ * @self: a #GsurfMinibuffer
+ *
+ * The key hints a renderer draws under the status line, szzl style
+ * ("key what-it-does" pairs): in a prompt its keys (RET, TAB, C-n/C-p,
+ * M-RET, C-g), in a buffer list the list's keys, and while a key
+ * sequence is half typed the keys that may follow it (the echo entries,
+ * each labelled tersely by its binding's label, else the command it
+ * runs, else "+prefix", as which-key does). Empty otherwise. Each
+ * entry's label (gsurf_keymap_entry_describe()) is what the key does.
+ *
+ * Returns: (transfer none) (element-type GsurfKeymapEntry): the hints,
+ *   valid until the next #GsurfMinibuffer::changed
+ */
+GPtrArray *gsurf_minibuffer_get_hints(GsurfMinibuffer *self);
+
+/**
  * gsurf_minibuffer_get_message:
  * @self: a #GsurfMinibuffer
  *
@@ -263,7 +296,8 @@ gboolean gsurf_minibuffer_get_claimed(GsurfMinibuffer *self);
  * The state as JSON, what the HTML overlay draws (and what a renderer in
  * another process may use): {state, prompt, input, cursor, matches:
  * [{label, detail, color, marked}], selected, list, sequence, entries:
- * [{key, description, prefix}], message}.
+ * [{key, description, prefix}], hints: [{key, description, prefix}],
+ * message}.
  *
  * Returns: (transfer full): the JSON text
  */
