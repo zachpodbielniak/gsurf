@@ -38,6 +38,7 @@ gsurf_kiosk_allows_action(GsurfAction action)
 	case GSURF_ACTION_PRINT_PDF:
 	case GSURF_ACTION_EXECUTE_COMMAND:
 	case GSURF_ACTION_KEYMAP_PROFILE_NEXT:
+	case GSURF_ACTION_CONFIG_RELOAD:
 		return FALSE;
 	default:
 		return TRUE;

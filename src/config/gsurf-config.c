@@ -17,6 +17,13 @@ G_DEFINE_TYPE(GsurfConfig, gsurf_config, G_TYPE_OBJECT)
 
 static GsurfConfig *default_config = NULL;
 
+enum {
+	SIGNAL_RELOADED,
+	N_SIGNALS
+};
+
+static guint signals[N_SIGNALS];
+
 /* Expand a leading "~/" to the user's home directory and make a relative
  * path absolute against the launch directory. */
 static gchar *
@@ -623,6 +630,62 @@ static void
 gsurf_config_class_init(GsurfConfigClass *klass)
 {
 	G_OBJECT_CLASS(klass)->finalize = gsurf_config_finalize;
+
+	/**
+	 * GsurfConfig::reloaded:
+	 * @self: the #GsurfConfig
+	 *
+	 * Emitted by gsurf_config_reload_from() once the reloadable fields
+	 * hold the newly read values, for whoever keeps state derived from
+	 * them. Since: 0.7.3
+	 */
+	signals[SIGNAL_RELOADED] = g_signal_new("reloaded", G_TYPE_FROM_CLASS(klass),
+		G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+}
+
+/* Replace *@dst with a copy of @src. */
+static void
+take_string(gchar **dst, const gchar *src)
+{
+	g_free(*dst);
+	*dst = g_strdup(src);
+}
+
+void
+gsurf_config_reload_from(GsurfConfig *self, GsurfConfig *source)
+{
+	g_return_if_fail(GSURF_IS_CONFIG(self));
+	g_return_if_fail(GSURF_IS_CONFIG(source));
+
+	/* 1. Pages and the engine: read whenever a view is made or settings
+	 * are applied, so new values take effect from here on. */
+	take_string(&self->homepage, source->homepage);
+	take_string(&self->new_view_uri, source->new_view_uri);
+	take_string(&self->user_agent, source->user_agent);
+	self->default_zoom = source->default_zoom;
+	self->smooth_scroll = source->smooth_scroll;
+	self->remember_zoom = source->remember_zoom;
+	g_set_object(&self->settings, source->settings);
+	g_strfreev(self->languages);
+	self->languages = g_strdupv(source->languages);
+
+	/* 2. Keys: the flat keybinds and mousebinds, and the keymap. */
+	g_clear_pointer(&self->keybinds, g_hash_table_unref);
+	self->keybinds = g_hash_table_ref(source->keybinds);
+	g_clear_pointer(&self->mousebinds, g_hash_table_unref);
+	self->mousebinds = g_hash_table_ref(source->mousebinds);
+	take_string(&self->keymap_profile, source->keymap_profile);
+	self->which_key_delay = source->which_key_delay;
+	g_clear_pointer(&self->keymap_profile_nodes, g_ptr_array_unref);
+	self->keymap_profile_nodes = g_ptr_array_ref(source->keymap_profile_nodes);
+
+	/* 3. Module options, for modules that read them as they go. */
+	g_clear_pointer(&self->modules_mapping, yaml_mapping_unref);
+	if (source->modules_mapping != NULL)
+		self->modules_mapping = yaml_mapping_ref(source->modules_mapping);
+	take_string(&self->config_path, source->config_path);
+
+	g_signal_emit(self, signals[SIGNAL_RELOADED], 0);
 }
 
 static void

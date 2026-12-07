@@ -259,6 +259,7 @@ GSURF_DEFINE_ENUM_TYPE(GsurfAction, gsurf_action, {
 	EV(GSURF_ACTION_KEYBOARD_QUIT, "keyboard-quit"),
 	EV(GSURF_ACTION_NEXT_BUFFER, "next-buffer"),
 	EV(GSURF_ACTION_PREVIOUS_BUFFER, "previous-buffer"),
+	EV(GSURF_ACTION_CONFIG_RELOAD, "config-reload"),
 	END_EV
 })
 
@@ -401,6 +402,7 @@ gsurf_action_get_description(GsurfAction action)
 	case GSURF_ACTION_KEYBOARD_QUIT: return "Quit: cancel keys, stop loading, leave the field";
 	case GSURF_ACTION_NEXT_BUFFER: return "Next tab (buffer)";
 	case GSURF_ACTION_PREVIOUS_BUFFER: return "Previous tab (buffer)";
+	case GSURF_ACTION_CONFIG_RELOAD: return "Reload the config files (keys, settings)";
 	case GSURF_ACTION_LAST:
 	default:                                return NULL;
 	}

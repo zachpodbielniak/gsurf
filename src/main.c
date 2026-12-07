@@ -329,6 +329,124 @@ keyboard_quit(GsurfWindow *window, GsurfView *view)
 	gsurf_keymap_manager_show_message(keymaps, window, "Quit");
 }
 
+/* Load the configuration into @config as the binary does: the built-in
+ * defaults, then the user's YAML (--config or the default path), then
+ * the C config (--c-config or the default path; compiled with crispy,
+ * it overrides the YAML). @config is made the default first, since a C
+ * config changes gsurf_config_get_default(). Each failure is warned
+ * about and, when @errors is given, appended to it; @loaded (nullable)
+ * gets the paths read. Used at startup and by config-reload. */
+static void
+load_config_files(GsurfConfig *config, GString *errors, GString *loaded)
+{
+	g_autoptr(GError) error = NULL;
+
+	/* 1. Built-in defaults, then the YAML file. */
+	if (!opt_no_yaml) {
+		g_autofree gchar *path = NULL;
+
+		if (!gsurf_config_load_from_data(config, default_yaml_config, -1, &error)) {
+			g_warning("failed to parse built-in default config: %s",
+				error ? error->message : "unknown");
+			if (errors != NULL)
+				g_string_append_printf(errors, "%sbuilt-in config: %s",
+					errors->len > 0 ? "; " : "", error ? error->message : "unknown");
+			g_clear_error(&error);
+		}
+
+		path = opt_config != NULL ? g_strdup(opt_config) : gsurf_config_find_default_path();
+		if (path != NULL) {
+			if (!gsurf_config_load_from_file(config, path, &error)) {
+				g_warning("failed to load config '%s': %s",
+					path, error ? error->message : "unknown");
+				if (errors != NULL)
+					g_string_append_printf(errors, "%s%s: %s", errors->len > 0 ? "; " : "",
+						path, error ? error->message : "unknown");
+				g_clear_error(&error);
+			} else if (loaded != NULL) {
+				g_string_append_printf(loaded, "%s%s", loaded->len > 0 ? ", " : "", path);
+			}
+		}
+	}
+	gsurf_config_set_default(config);
+
+	/* 2. The C config, against the default config set just above. */
+	if (!opt_no_c_config) {
+		g_autofree gchar *cpath = opt_c_config != NULL
+			? g_strdup(opt_c_config)
+			: gsurf_config_compiler_find_default_path();
+
+		if (cpath != NULL) {
+			GsurfConfigCompiler *cc = gsurf_config_compiler_new(&error);
+			gboolean ok = cc != NULL &&
+				gsurf_config_compiler_compile_and_load(cc, cpath, &error);
+
+			if (!ok) {
+				g_warning("C config '%s': %s", cpath, error ? error->message : "failed");
+				if (errors != NULL)
+					g_string_append_printf(errors, "%s%s: %s", errors->len > 0 ? "; " : "",
+						cpath, error ? error->message : "failed");
+				g_clear_error(&error);
+			} else if (loaded != NULL) {
+				g_string_append_printf(loaded, "%s%s", loaded->len > 0 ? ", " : "", cpath);
+			}
+			g_clear_object(&cc);
+		}
+	}
+}
+
+/* config-reload (SPC h r r in doom, as doom/reload): read the config
+ * files again into a fresh config and, when all of them load, take its
+ * run-time values into the live one (gsurf_config_reload_from()), then
+ * apply them: the keymap (profiles, bindings, the profile) and the
+ * engine settings of every open tab. On any error the live config stays
+ * as it was and the echo area says why. Startup-only values (window
+ * size, storage, network, the control socket) and modules already
+ * running keep theirs until a restart. */
+static void
+reload_config(GsurfApplication *app, GsurfWindow *window)
+{
+	GsurfKeymapManager *keymaps = gsurf_keymap_manager_get_default();
+	g_autoptr(GsurfConfig) live = g_object_ref(gsurf_config_get_default());
+	g_autoptr(GsurfConfig) fresh = gsurf_config_new();
+	g_autoptr(GString) errors = g_string_new(NULL);
+	g_autoptr(GString) loaded = g_string_new(NULL);
+	g_autofree gchar *text = NULL;
+	GPtrArray *windows;
+	guint w, v;
+
+	/* 1. Everything, into the fresh config; the live one stays the
+	 * default whatever happens. */
+	load_config_files(fresh, errors, loaded);
+	gsurf_config_set_default(live);
+	if (errors->len > 0) {
+		text = g_strdup_printf("Config not reloaded: %s", errors->str);
+		gsurf_keymap_manager_show_message(keymaps, window, text);
+		return;
+	}
+
+	/* 2. Take its values, keeping the command line's restrictions. */
+	gsurf_config_reload_from(live, fresh);
+	live->kiosk = opt_kiosk;
+	if (opt_kiosk)
+		live->settings->developer_extras = FALSE;
+
+	/* 3. Apply: the keymap, then every tab's engine settings. */
+	gsurf_keymap_manager_load_config(keymaps, live);
+	windows = gsurf_application_get_windows(app);
+	for (w = 0; windows != NULL && w < windows->len; w++) {
+		GPtrArray *views = gsurf_window_get_views(g_ptr_array_index(windows, w));
+
+		for (v = 0; views != NULL && v < views->len; v++)
+			gsurf_view_apply_settings(g_ptr_array_index(views, v), live->settings);
+	}
+
+	text = loaded->len > 0
+		? g_strdup_printf("Config reloaded: %s", loaded->str)
+		: g_strdup("Config reloaded (built-in defaults only)");
+	gsurf_keymap_manager_show_message(keymaps, window, text);
+}
+
 static gboolean
 execute_action(GsurfApplication *app, GsurfWindow *window,
                GsurfView *view, GsurfAction action)
@@ -405,6 +523,9 @@ execute_action(GsurfApplication *app, GsurfWindow *window,
 		return TRUE;
 	case GSURF_ACTION_KEYBOARD_QUIT:
 		keyboard_quit(window, view);
+		return TRUE;
+	case GSURF_ACTION_CONFIG_RELOAD:
+		reload_config(app, window);
 		return TRUE;
 	case GSURF_ACTION_KEYMAP_PROFILE_NEXT: {
 		GsurfKeymapManager *keymaps = gsurf_keymap_manager_get_default();
@@ -1181,47 +1302,10 @@ main(int argc, char *argv[])
 		return EXIT_FAILURE;
 	}
 
-	/* Build configuration: built-in defaults, then YAML overrides. */
+	/* Build configuration: built-in defaults, YAML overrides, then the
+	 * C config. A failure is warned about and the rest still loads. */
 	config = gsurf_config_new();
-	if (!opt_no_yaml) {
-		if (!gsurf_config_load_from_data(config, default_yaml_config, -1, &error)) {
-			g_warning("failed to parse built-in default config: %s",
-				error ? error->message : "unknown");
-			g_clear_error(&error);
-		}
-
-		g_autofree gchar *path = opt_config != NULL
-			? g_strdup(opt_config)
-			: gsurf_config_find_default_path();
-		if (path != NULL) {
-			if (!gsurf_config_load_from_file(config, path, &error)) {
-				g_warning("failed to load config '%s': %s",
-					path, error ? error->message : "unknown");
-				g_clear_error(&error);
-			}
-		}
-	}
-	gsurf_config_set_default(config);
-
-	/* C config (compiled and loaded via crispy; overrides YAML). */
-	if (!opt_no_c_config) {
-		g_autofree gchar *cpath = opt_c_config != NULL
-			? g_strdup(opt_c_config)
-			: gsurf_config_compiler_find_default_path();
-		if (cpath != NULL) {
-			g_autoptr(GError) cerr = NULL;
-			GsurfConfigCompiler *cc = gsurf_config_compiler_new(&cerr);
-			if (cc != NULL) {
-				if (!gsurf_config_compiler_compile_and_load(cc, cpath, &cerr))
-					g_warning("C config '%s': %s", cpath,
-						cerr ? cerr->message : "failed");
-				g_object_unref(cc);
-			} else {
-				g_warning("C config compiler: %s",
-					cerr ? cerr->message : "init failed");
-			}
-		}
-	}
+	load_config_files(config, NULL, NULL);
 
 	/* Keymap profiles: the config's profiles and starting profile (YAML
 	 * and C), before the modules are activated so a profile's module

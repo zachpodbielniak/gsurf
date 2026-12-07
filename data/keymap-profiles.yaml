@@ -103,6 +103,8 @@ profiles:
         "t": "+toggle"
         "o": "+open"
         "h": "+help"
+        "h b": "+bindings"
+        "h r": "+reload"
         "q": "+quit"
         "m": "+localleader"
       bindings:
@@ -112,6 +114,7 @@ profiles:
         ":": execute-command
         "b b": switch-buffer
         "b i": list-buffers
+        "b d": tab-close
         "b k": tab-close
         "b K": kill-buffer
         "b n": next-buffer
@@ -162,7 +165,8 @@ profiles:
         "o b": { command: bookmark-open, label: "Open a bookmark" }
         "o p": tab-sidebar-toggle
         "h k": show-keybinds
-        "h b": show-keybinds
+        "h b b": show-keybinds
+        "h r r": config-reload
         "q q": quit
     localleader:
       key: SPC m
