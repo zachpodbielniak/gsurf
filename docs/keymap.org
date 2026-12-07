@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: gsurf docs keys
 #+created: 2026-12-06T00:00:00-05:00
-#+updated: 2026-12-06T00:00:00-05:00
-#+version: 0.7.0
+#+updated: 2026-12-07T00:00:00-05:00
+#+version: 0.7.3
 
 * Overview
 
@@ -247,6 +247,17 @@ A module that wants to follow profiles connects to =GsurfKeymapManager::profile-
 
 A switch cancels a half-typed sequence, applies the profile's module switches (modal on or off, wmux's prefix) and is in effect from the next key. Bindings made at run time (=keymap.bind=, =gsurf_keymap_manager_bind()=) live in memory until gsurf exits; put lasting ones in the config.
 
+** Reloading the config
+
+The =config-reload= action (doom: =SPC h r r=, as Doom Emacs's =doom/reload=; anywhere: M-x =config-reload=, =gsurfctl action config-reload=) reads the config files again, as at startup: the built-in defaults, the YAML file (=--config= or the default path), then the C config (=--c-config= or the default path, recompiled when it changed). When every file loads, gsurf takes from them what can change while it runs and applies it at once:
+
+- the keymap: =keymap.profile= (a switch, with its module switches), =keymap.which_key_delay=, =keymap.profiles=, the flat =keybinds:= and =mousebinds:=;
+- the engine settings (=webkit:=), re-applied to every open tab;
+- the homepage and new-tab address, the user agent, the default zoom (for new tabs), smooth scrolling, =browser.remember_zoom=, the languages;
+- the =modules:= options, for modules that read them as they go (find-file's history file); modules already running keep the options they started with.
+
+The echo area says =Config reloaded: PATHS=. If a file fails (a YAML syntax error, a C config that does not compile), nothing changes and the echo area says =Config not reloaded: PATH: ERROR=. What only applies at startup needs a restart: the window size and title, storage, network and TLS (=storage:=, =network:=, =tls:=), the control socket, the =--lrg= scene, and turning modules on or off. Kiosk mode refuses the action. Embedders reload their own way: =gsurf_config_reload_from()= takes the run-time values from a freshly loaded config and emits =GsurfConfig::reloaded=.
+
 * Embedding (cmacs and others)
 
 The keymap manager is part of libgsurf (=config/gsurf-keymap.h=, in =gsurf.h=). A host that wants gsurf's profiles feeds its key events through it; the gsurf binary does this in =main.c= ahead of the modules:
@@ -326,7 +337,7 @@ gsurf_module_manager_register_command(gsurf_module_manager_get_default(),
 
 * Help
 
-The keybind help (=?=, =SPC h k= in doom) lists the active profile's sequences with the source =keymap:PROFILE=, next to the core and module keys. =gsurfctl keymap= prints the profile's bindings by state.
+The keybind help (=?=, =SPC h b b= or =SPC h k= in doom, as Doom Emacs's =describe-bindings=) lists the active profile's sequences with the source =keymap:PROFILE=, next to the core and module keys. =gsurfctl keymap= prints the profile's bindings by state.
 
 * Troubleshooting
 
@@ -394,6 +405,7 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~] b~ | normal | ~next-buffer~ | Next tab (buffer) |
 | ~SPC b b~ | leader | ~switch-buffer~ | Switch to another tab (buffer) by name |
 | ~SPC b i~ | leader | ~list-buffers~ | List all tabs (buffers) in the buffer list |
+| ~SPC b d~ | leader | ~tab-close~ | Close the current tab |
 | ~SPC b k~ | leader | ~tab-close~ | Close the current tab |
 | ~SPC b K~ | leader | ~kill-buffer~ | Kill a tab (buffer), the current one by default |
 | ~SPC b n~ | leader | ~next-buffer~ | Next tab (buffer) |
@@ -444,7 +456,8 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC o b~ | leader | ~bookmark-open~ | Open a bookmark |
 | ~SPC o p~ | leader | ~tab-sidebar-toggle~ | Show or hide the tree-style tab sidebar |
 | ~SPC h k~ | leader | ~show-keybinds~ | Show all keybindings |
-| ~SPC h b~ | leader | ~show-keybinds~ | Show all keybindings |
+| ~SPC h b b~ | leader | ~show-keybinds~ | Show all keybindings |
+| ~SPC h r r~ | leader | ~config-reload~ | Reload the config files (keys, settings) |
 | ~SPC q q~ | leader | ~quit~ | Quit |
 | ~SPC m d~ | localleader | ~dark-mode-toggle-site~ | Toggle dark mode for the current site |
 | ~SPC m y~ | localleader | ~copy-url~ | Copy the current URI |

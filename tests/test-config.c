@@ -329,6 +329,54 @@ test_default_wheel_zoom(void)
 	g_assert_cmpint(gsurf_config_get_mousebind_action(c, "Button5"), ==, GSURF_ACTION_NONE);
 }
 
+static void
+on_reloaded(GsurfConfig *config, gpointer data)
+{
+	(*(guint *)data)++;
+}
+
+/* gsurf_config_reload_from() takes what can change at run time and
+ * leaves what only applies at startup; "reloaded" follows. */
+static void
+test_reload_from(void)
+{
+	g_autoptr(GsurfConfig) live = gsurf_config_new();
+	g_autoptr(GsurfConfig) fresh = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+	guint reloaded = 0;
+
+	g_assert_true(gsurf_config_load_from_data(live,
+		"browser: { homepage: 'https://old.example' }\n"
+		"keybinds: { 'Ctrl+r': reload }\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_true(gsurf_config_load_from_data(fresh,
+		"browser: { homepage: 'https://new.example', default_zoom: 1.5 }\n"
+		"webkit: { javascript: false }\n"
+		"keymap: { profile: doom, which_key_delay: 250 }\n"
+		"keybinds: { 'Ctrl+r': stop }\n"
+		"modules: { history: { file: /tmp/h } }\n", -1, &error));
+	g_assert_no_error(error);
+
+	/* A startup-only value that differs. */
+	fresh->window_width = live->window_width + 100;
+	fresh->control_enabled = !live->control_enabled;
+	g_signal_connect(live, "reloaded", G_CALLBACK(on_reloaded), &reloaded);
+	gsurf_config_reload_from(live, fresh);
+	g_clear_object(&fresh);         /* nothing taken may dangle */
+
+	g_assert_cmpuint(reloaded, ==, 1);
+	g_assert_cmpstr(live->homepage, ==, "https://new.example");
+	g_assert_cmpfloat(live->default_zoom, ==, 1.5);
+	g_assert_false(live->settings->javascript);
+	g_assert_cmpstr(live->keymap_profile, ==, "doom");
+	g_assert_cmpint(live->which_key_delay, ==, 250);
+	g_assert_cmpint(gsurf_config_get_keybind_action(live, "Ctrl+r"), ==, GSURF_ACTION_STOP);
+	g_assert_nonnull(gsurf_config_get_module_node(live, "history"));
+	/* Startup-only: the window size and the control socket stay. */
+	g_assert_cmpint(live->window_width, ==, GSURF_DEFAULT_WIDTH);
+	g_assert_true(live->control_enabled);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -344,6 +392,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/config/override", test_override);
 	g_test_add_func("/gsurf/config/ignore-yaml", test_ignore_yaml);
 	g_test_add_func("/gsurf/config/set-binds", test_set_binds);
+	g_test_add_func("/gsurf/config/reload-from", test_reload_from);
 	g_test_add_func("/gsurf/config/yaml-unbind", test_yaml_unbind);
 	g_test_add_func("/gsurf/config/default-wheel-zoom", test_default_wheel_zoom);
 	g_test_add_func("/gsurf/config/non-mapping-root", test_non_mapping_root);

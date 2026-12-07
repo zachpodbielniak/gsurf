@@ -260,6 +260,26 @@ GPtrArray *gsurf_config_get_keymap_profile_nodes(GsurfConfig *self);
 gpointer gsurf_config_get_module_node(GsurfConfig *self, const gchar *module_name);
 
 /**
+ * gsurf_config_reload_from:
+ * @self: the live #GsurfConfig
+ * @source: a #GsurfConfig freshly loaded from the same files
+ *
+ * Takes from @source what can change while gsurf runs, for a config
+ * reload (the `config-reload` action, `SPC h r r` in doom): the homepage
+ * and new-tab address, the user agent, the default zoom, smooth
+ * scrolling, remembering zoom, the languages, the engine settings, the
+ * flat keybinds and mousebinds, the keymap profile, its delay and
+ * profiles, the module options and the config path. What only applies
+ * at startup stays: the window size and title, storage, network and TLS,
+ * the control socket, the --lrg scene, kiosk. Emits
+ * #GsurfConfig::reloaded. Applying the values (to views, the keymap) is
+ * the caller's.
+ *
+ * Since: 0.7.3
+ */
+void gsurf_config_reload_from(GsurfConfig *self, GsurfConfig *source);
+
+/**
  * gsurf_config_get_default:
  *
  * Returns: (transfer none): the process-wide default config, or %NULL if

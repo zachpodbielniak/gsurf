@@ -400,6 +400,22 @@ test_manager_inherit(void)
 	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC b b", &command), ==,
 		GSURF_KEYMAP_MATCH_COMMAND);
 	g_assert_cmpstr(command, ==, "switch-buffer");
+	/* Doom Emacs's own: SPC b d kills the buffer (closes the tab), SPC
+	 * h b b describes the bindings, SPC h r r reloads the config; SPC h
+	 * b and SPC h r are prefixes. */
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC b d", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "tab-close");
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC h b b", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "show-keybinds");
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC h r r", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "config-reload");
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC h b", NULL), ==,
+		GSURF_KEYMAP_MATCH_PREFIX);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC h r", NULL), ==,
+		GSURF_KEYMAP_MATCH_PREFIX);
 
 	g_assert_false(gsurf_keymap_manager_set_profile(km, "loop-a", &error));
 	g_assert_error(error, GSURF_KEYMAP_ERROR, GSURF_KEYMAP_ERROR_INHERIT_LOOP);

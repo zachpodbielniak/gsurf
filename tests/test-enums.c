@@ -67,7 +67,12 @@ test_action_keymap_actions(void)
 		g_assert_nonnull(gsurf_action_get_description(a));
 	}
 	g_assert_cmpint(GSURF_ACTION_FIND_FILE, ==, GSURF_ACTION_LRG_ZOOM_OUT + 1);
-	g_assert_cmpint(GSURF_ACTION_PREVIOUS_BUFFER, ==, GSURF_ACTION_LAST - 1);
+	/* config-reload (0.7.3) follows them. */
+	g_assert_cmpint(GSURF_ACTION_CONFIG_RELOAD, ==, GSURF_ACTION_PREVIOUS_BUFFER + 1);
+	g_assert_cmpint(GSURF_ACTION_CONFIG_RELOAD, ==, GSURF_ACTION_LAST - 1);
+	g_assert_cmpstr(gsurf_action_to_string(GSURF_ACTION_CONFIG_RELOAD), ==, "config-reload");
+	g_assert_nonnull(gsurf_action_get_description(GSURF_ACTION_CONFIG_RELOAD));
+	g_assert_false(gsurf_kiosk_allows_action(GSURF_ACTION_CONFIG_RELOAD));
 	/* Kiosk refuses those that open or write things, or switch keys. */
 	g_assert_false(gsurf_kiosk_allows_action(GSURF_ACTION_FIND_FILE));
 	g_assert_false(gsurf_kiosk_allows_action(GSURF_ACTION_SAVE_PAGE));
