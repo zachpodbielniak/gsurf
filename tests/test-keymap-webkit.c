@@ -849,7 +849,7 @@ rows_shown(gpointer data)
  *     find-file", "C-s save-page", ... and no match rows;
  *   - find-file on a directory: one visible row per entry (at most
  *     max_rows), the status line "Find file: <input>", the prompt's keys
- *     on the hint line;
+ *     on the hint line; a fuzzy "f7" narrows to file7.txt, highlighted;
  *   - the buffer list: its keys on the hint line.
  */
 static void
@@ -902,9 +902,21 @@ test_renderer(void)
 	g_assert_nonnull(strstr(hints, "TAB complete"));
 	g_assert_nonnull(strstr(hints, "C-g cancel"));
 	g_clear_pointer(&hints, g_free);
-	/* Narrowed to one: one row. */
-	type_text("file7");
+	/* Narrowed fuzzily to one ("f7": file7.txt): one row, its matched
+	 * characters highlighted (bold red, as fzf). */
+	type_text("f7");
 	spin_until(rows_shown, GUINT_TO_POINTER(1), "one match row");
+	{
+		g_autoptr(GPtrArray) rows = children_of(part("gsurf-minibuffer-list"));
+		g_autoptr(GPtrArray) cells = children_of(g_ptr_array_index(rows, 0));
+		GtkWidget *name = g_ptr_array_index(cells, cells->len - 1);
+
+		g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(name)), ==, "file7.txt");
+		g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(name)),
+			"<span foreground=\"#f38ba8\"><b>f</b></span>"));
+		g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(name)),
+			"<span foreground=\"#f38ba8\"><b>7</b></span>"));
+	}
 	press("C-g");
 	g_assert_cmpuint(visible_rows(), ==, 0);
 
@@ -952,9 +964,27 @@ overlay_hints_have(gpointer data)
 	return text != NULL && strstr(text, data) != NULL;
 }
 
+/* Whether the overlay's highlighted characters (class fz), joined,
+ * read @data. */
+static gboolean
+overlay_highlights_are(gpointer data)
+{
+	g_autofree gchar *text = gsurf_webkit_test_eval(gsurf_webkit_test_native(
+		gsurf_window_get_active_view(h.window)),
+		"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
+		"if(!h)return '';var o='';h.__root.querySelectorAll('.fz')"
+		".forEach(function(n){o+=n.textContent;});return o;})()");
+
+	return g_strcmp0(text, data) == 0;
+}
+
 static void
 test_overlay(void)
 {
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *file = NULL;
+	g_autofree gchar *input = NULL;
+
 	if (!gsurf_webkit_test_init())
 		return;
 	harness();
@@ -970,6 +1000,14 @@ test_overlay(void)
 	press_keys("C-f");
 	g_assert_cmpint(state(), ==, GSURF_MINIBUFFER_PROMPT);
 	spin_until(overlay_is, "true", "the overlay (prompt)");
+	/* Fuzzy matches highlighted there too: "f7" in file7.txt. */
+	dir = g_build_filename(h.tmp, "overlay", NULL);
+	file = g_build_filename(dir, "file7.txt", NULL);
+	g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+	g_assert_true(g_file_set_contents(file, "x", 1, NULL));
+	input = g_strconcat(dir, "/f7", NULL);
+	gsurf_minibuffer_set_input(mb(), input);
+	spin_until(overlay_highlights_are, "f7", "the overlay's highlights");
 	press("C-g");
 	/* The message stays a moment, then the overlay goes. */
 	spin_until(overlay_is, "false", "the overlay to go");

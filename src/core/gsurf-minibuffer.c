@@ -657,8 +657,10 @@ move_selection(GsurfMinibuffer *self, gint delta)
 	self->selected = CLAMP(self->selected + delta, 0, n - 1);
 }
 
-/* TAB: the only match, or the longest common prefix of the matches'
- * values when it is longer than the input. */
+/* TAB: the only match; else the longest common prefix of the matches'
+ * values when it extends the input; else (fuzzy matches rarely share
+ * one) the selected match, as vertico's insert: TAB on a directory in
+ * find-file descends into it. */
 static void
 complete(GsurfMinibuffer *self)
 {
@@ -685,8 +687,13 @@ complete(GsurfMinibuffer *self)
 			n--;
 		prefix[n] = '\0';
 	}
-	if (strlen(prefix) > self->input->len && g_str_has_prefix(prefix, self->input->str))
+	if (strlen(prefix) > self->input->len && g_str_has_prefix(prefix, self->input->str)) {
 		set_input(self, prefix);
+		return;
+	}
+	if (selected_match(self) != NULL &&
+	    g_strcmp0(selected_match(self)->value, self->input->str) != 0)
+		set_input(self, selected_match(self)->value);
 }
 
 /* RET in a prompt: the selected match, else the input when allowed. */
@@ -869,6 +876,21 @@ gsurf_minibuffer_handle_key(GsurfMinibuffer *self, guint keyval, guint state)
 
 static const gchar *const state_names[] = { "hidden", "echo", "message", "prompt" };
 
+/* Member @name: the character offsets of @text the input matched (see
+ * gsurf_prompt_match_positions()), for the renderers to highlight. */
+static void
+add_positions(JsonBuilder *b, const gchar *name, const gchar *text, const gchar *input)
+{
+	g_autoptr(GArray) pos = gsurf_prompt_match_positions(text, input);
+	guint i;
+
+	json_builder_set_member_name(b, name);
+	json_builder_begin_array(b);
+	for (i = 0; i < pos->len; i++)
+		json_builder_add_int_value(b, g_array_index(pos, guint, i));
+	json_builder_end_array(b);
+}
+
 gchar *
 gsurf_minibuffer_render_json(GsurfMinibuffer *self)
 {
@@ -908,6 +930,8 @@ gsurf_minibuffer_render_json(GsurfMinibuffer *self)
 		json_builder_add_string_value(b, c->color != NULL ? c->color : "");
 		json_builder_set_member_name(b, "marked");
 		json_builder_add_boolean_value(b, gsurf_minibuffer_is_marked(self, i));
+		add_positions(b, "label_hl", c->label, self->input->str);
+		add_positions(b, "detail_hl", c->detail, self->input->str);
 		json_builder_end_object(b);
 	}
 	json_builder_end_array(b);
@@ -979,6 +1003,14 @@ static const gchar overlay_js[] =
 	"var r=host.__root;"
 	"function e(t,c,x){var n=document.createElement(t);if(c)n.className=c;"
 	"if(x!==undefined)n.textContent=x;return n;}"
+	/* hl(): t into n, the characters at offsets p (code points, as the
+	 * core counts them) in runs of class fz */
+	"function hl(n,t,p){var c=Array.from(t),on={},i,run='',f=false;"
+	"(p||[]).forEach(function(k){on[k]=1;});"
+	"for(i=0;i<=c.length;i++){var h=i<c.length&&!!on[i];"
+	"if(i===c.length||h!==f){if(run)n.appendChild(f?e('span','fz',run):"
+	"document.createTextNode(run));run='';f=h;}if(i<c.length)run+=c[i];}"
+	"return n;}"
 	"r.textContent='';"
 	"var st=e('style');st.textContent="
 	"'.mb{font:13px/1.45 monospace;color:#cdd6f4}"
@@ -990,7 +1022,7 @@ static const gchar overlay_js[] =
 	".solo{width:auto;flex:1 1 auto}"
 	".det{color:#a6adc8;margin-left:2ch;flex:1 1 auto;min-width:0;overflow:hidden;"
 	"text-overflow:ellipsis}"
-	".mark{color:#f38ba8}.sw{margin-right:1ch}"
+	".mark{color:#f38ba8}.sw{margin-right:1ch}.fz{color:#f38ba8;font-weight:bold}"
 	".status{background:#181825;padding:0 8px;white-space:pre;overflow:hidden;"
 	"text-overflow:ellipsis}"
 	".lbl{color:#cba6f7;font-weight:bold}.caret{color:#cba6f7}"
@@ -1007,8 +1039,8 @@ static const gchar overlay_js[] =
 	"var row=e('div','row'+(i===s.selected?' sel':''));"
 	"if(m.marked)row.appendChild(e('span','mark','D '));"
 	"if(m.color){var sw=e('span','sw','\\u258c');sw.style.color=m.color;row.appendChild(sw);}"
-	"row.appendChild(e('span',m.detail?'name':'name solo',m.label));"
-	"if(m.detail)row.appendChild(e('span','det',m.detail));"
+	"row.appendChild(hl(e('span',m.detail?'name':'name solo'),m.label,m.label_hl));"
+	"if(m.detail)row.appendChild(hl(e('span','det'),m.detail,m.detail_hl));"
 	"list.appendChild(row);}"
 	"mb.appendChild(list);}"
 	"var line=e('div','status');"

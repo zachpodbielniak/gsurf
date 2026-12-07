@@ -72,23 +72,61 @@ void                  gsurf_prompt_candidate_free(GsurfPromptCandidate *candidat
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(GsurfPromptCandidate, gsurf_prompt_candidate_free)
 
 /**
+ * gsurf_prompt_fuzzy_match:
+ * @text: (nullable): the text to search
+ * @pattern: (nullable): the characters to find
+ * @positions: (nullable) (element-type guint): appended with the
+ *   character offsets in @text of the matched characters
+ *
+ * Fuzzy matching, as fzf: @pattern matches when its characters occur
+ * in @text in order, ignoring case, with anything between them ("dl"
+ * matches "Downloads", "gsr" matches "gsurf-prompt.c"). The score
+ * rewards characters at the start of a word (the text's start, after a
+ * separator such as "/", ".", "-", "_" or a space, a capital after a
+ * lower-case letter) and runs of consecutive characters, and costs a
+ * little per skipped character, so the tightest, most word-like match
+ * scores highest.
+ *
+ * Returns: the score (above 0), 0 for an empty @pattern, or -1 when
+ *   @pattern does not match (or @text is %NULL)
+ */
+gint gsurf_prompt_fuzzy_match(const gchar *text, const gchar *pattern, GArray *positions);
+
+/**
  * gsurf_prompt_filter:
  * @candidates: (element-type GsurfPromptCandidate): the candidates
  * @input: (nullable): what the user typed
  *
- * Orderless matching, as Emacs's orderless completion style: @input is
- * split on spaces into terms, and a candidate matches when every term
- * occurs, ignoring case, in its label or its detail, in any order. An
+ * Orderless fuzzy matching: @input is split on spaces into terms, and a
+ * candidate matches when every term matches fuzzily (see
+ * gsurf_prompt_fuzzy_match()) its label or its detail, in any order. An
  * empty input matches everything, in order. Otherwise the matches are
- * ranked by their label: the label equal to the input first, then labels
- * starting with it, then labels holding every term, then candidates that
- * match only through their detail; the original order stays within each
- * rank.
+ * ranked: the label equal to the input first, then labels starting with
+ * it, then candidates whose label matches every term, then those that
+ * match only through their detail; by score within each rank (a match
+ * in the detail counts half), then the shorter label, then the original
+ * order.
  *
  * Returns: (transfer full) (element-type guint): indices into
  *   @candidates of the matches
  */
 GArray *gsurf_prompt_filter(GPtrArray *candidates, const gchar *input);
+
+/**
+ * gsurf_prompt_match_positions:
+ * @text: (nullable): a label or a detail
+ * @input: (nullable): what the user typed
+ *
+ * The characters of @text that @input matched, for highlighting: each
+ * space-separated term of @input that matches @text fuzzily marks its
+ * characters; a term that does not, but holds a "/", is tried again
+ * from after its last "/" (how file names complete: "~/dl" against
+ * "Downloads/").
+ *
+ * Returns: (transfer full) (element-type guint): the character offsets,
+ *   ascending, without repeats; empty when nothing matched
+ */
+GArray *gsurf_prompt_match_positions(const gchar *text, const gchar *input);
 
 /* ------------------------------------------------------------------ */
 /* Requests                                                            */

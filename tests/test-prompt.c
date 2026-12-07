@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Headless (no window, no display):
- *   - candidates and orderless matching with its ranking;
+ *   - candidates, fuzzy orderless matching, its ranking and highlights;
  *   - requests: answering once, cancelling, list actions, completers;
  *   - the provider chain: the embedder's provider, then modules, then the
  *     core minibuffer (which cancels without a window);
@@ -197,6 +197,92 @@ test_filter(void)
 	g_assert_cmpstr(e, ==, "");
 	g_assert_cmpstr(f, ==, "Mail");
 	g_assert_cmpuint(none->len, ==, 0);
+}
+
+/* fzf-style matching: characters in order with gaps, case ignored;
+ * word starts and runs score higher; the positions are characters. */
+static void
+test_fuzzy(void)
+{
+	g_autoptr(GArray) pos = g_array_new(FALSE, FALSE, sizeof(guint));
+	g_autoptr(GPtrArray) files = candidates(
+		"gsurf-minibuffer.c", NULL,
+		"gsurf-prompt.c", NULL,
+		"GsurfPromptRequest.h", NULL,
+		"README", NULL,
+		"désordre.txt", NULL, NULL);
+	g_autoptr(GPtrArray) sites = candidates(
+		"GitHub", "https://github.com/",
+		"GitLab", "https://gitlab.com/",
+		"Hacker News", "https://news.ycombinator.com/", NULL);
+	g_autofree gchar *a = NULL, *b = NULL, *c = NULL, *d = NULL, *e = NULL;
+
+	/* Matches and misses. */
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("Downloads", "dl", NULL), >, 0);
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("Downloads", "DWN", NULL), >, 0);
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("Downloads", "sd", NULL), <, 0);
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("ab", "abc", NULL), <, 0);
+	g_assert_cmpint(gsurf_prompt_fuzzy_match(NULL, "a", NULL), <, 0);
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("x", "", NULL), ==, 0);
+	/* A file name that is not UTF-8 still matches, without overruns. */
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("bad\xff\xc3name", "bn", NULL), >, 0);
+
+	/* Word starts beat the middle of words; a run beats a gap. */
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("gsurf-prompt.c", "gp", NULL), >,
+		gsurf_prompt_fuzzy_match("gsurf-minibuffer.c", "gp", NULL) < 0 ? 0 :
+		gsurf_prompt_fuzzy_match("gsurf-minibuffer.c", "gp", NULL));
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("abcdef", "abc", NULL), >,
+		gsurf_prompt_fuzzy_match("axbxcx", "abc", NULL));
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("GsurfPromptRequest", "gpr", NULL), >,
+		gsurf_prompt_fuzzy_match("gsurfpromptrequest", "gpr", NULL));
+
+	/* Positions: the tightest, most word-like place. */
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("a_xab", "ab", pos), >, 0);
+	g_assert_cmpuint(pos->len, ==, 2);
+	g_assert_cmpuint(g_array_index(pos, guint, 0), ==, 3);
+	g_assert_cmpuint(g_array_index(pos, guint, 1), ==, 4);
+	g_array_set_size(pos, 0);
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("gsurf-prompt.c", "gpc", pos), >, 0);
+	g_assert_cmpuint(g_array_index(pos, guint, 0), ==, 0);
+	g_assert_cmpuint(g_array_index(pos, guint, 1), ==, 6);
+	g_assert_cmpuint(g_array_index(pos, guint, 2), ==, 13);
+	/* Characters, not bytes: "é" is one. */
+	g_array_set_size(pos, 0);
+	g_assert_cmpint(gsurf_prompt_fuzzy_match("désordre.txt", "SO", pos), >, 0);
+	g_assert_cmpuint(g_array_index(pos, guint, 0), ==, 2);
+
+	/* The filter ranks by score: "gpr" best at word starts. */
+	a = filtered(files, "gpr");
+	g_assert_cmpstr(a, ==, "GsurfPromptRequest.h,gsurf-prompt.c");
+	b = filtered(files, "mini");
+	g_assert_cmpstr(b, ==, "gsurf-minibuffer.c");
+	c = filtered(sites, "gh");
+	g_assert_cmpstr(c, ==, "GitHub");
+	/* Terms in any order, each fuzzily; the detail too. */
+	d = filtered(sites, "ycomb hn");
+	g_assert_cmpstr(d, ==, "Hacker News");
+	e = filtered(sites, "gtl");
+	g_assert_cmpstr(e, ==, "GitLab");
+}
+
+/* The characters to highlight: every term's, a path's last part. */
+static void
+test_match_positions(void)
+{
+	g_autoptr(GArray) a = gsurf_prompt_match_positions("Downloads/", "~/dl");
+	g_autoptr(GArray) b = gsurf_prompt_match_positions("Hacker News", "news ha");
+	g_autoptr(GArray) c = gsurf_prompt_match_positions("Hacker News", "zzz");
+	g_autoptr(GArray) d = gsurf_prompt_match_positions("x", NULL);
+
+	g_assert_cmpuint(a->len, ==, 2);
+	g_assert_cmpuint(g_array_index(a, guint, 0), ==, 0);
+	g_assert_cmpuint(g_array_index(a, guint, 1), ==, 4);
+	/* ascending, "news" then "ha" merged */
+	g_assert_cmpuint(b->len, ==, 6);
+	g_assert_cmpuint(g_array_index(b, guint, 0), ==, 0);
+	g_assert_cmpuint(g_array_index(b, guint, 2), ==, 7);
+	g_assert_cmpuint(c->len, ==, 0);
+	g_assert_cmpuint(d->len, ==, 0);
 }
 
 /* ================================================================== */
@@ -546,9 +632,15 @@ test_minibuffer_completion(void)
 		key(mb, "Page_Down");
 		g_assert_cmpstr(selected_label(mb), ==, "scroll-down");
 
-		/* Typing filters; TAB completes the common prefix, then the
-		 * only match. */
+		/* Typing filters fuzzily: "sw" is in scroll-doWn too, after the
+		 * two names starting with it. TAB completes the common prefix,
+		 * then the only match. */
 		type(mb, "sw");
+		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 3);
+		g_assert_cmpstr(selected_label(mb), ==, "switch-buffer");
+		key(mb, "C-a");
+		key(mb, "C-k");
+		type(mb, "swi");
 		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 2);
 		key(mb, "TAB");
 		g_assert_cmpstr(gsurf_minibuffer_get_input(mb), ==, "switch-");
@@ -557,6 +649,23 @@ test_minibuffer_completion(void)
 		g_assert_cmpstr(gsurf_minibuffer_get_input(mb), ==, "switch-buffer");
 		key(mb, "RET");
 		g_assert_cmpstr(a.value, ==, "switch-buffer");
+		answer_clear(&a);
+	}
+	{
+		g_autoptr(GsurfPromptRequest) req = request_with(&a, "M-x ", cands);
+
+		/* No common prefix to add: TAB takes the selected match. */
+		gsurf_minibuffer_read(mb, req);
+		type(mb, "sdn");
+		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 1);
+		key(mb, "C-a");
+		key(mb, "C-k");
+		type(mb, "p");
+		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, >=, 2);
+		key(mb, "C-n");
+		key(mb, "TAB");
+		g_assert_cmpstr(gsurf_minibuffer_get_input(mb), ==, selected_label(mb));
+		key(mb, "C-g");
 		answer_clear(&a);
 	}
 	{
@@ -831,6 +940,22 @@ test_complete_file(void)
 	e = gsurf_commands_complete_file("~/Documents/");
 	g_assert_cmpuint(e->len, ==, 0);
 	g_clear_pointer(&e, g_ptr_array_unref);
+	/* Fuzzy: "dl" is in Downloads only; "dt" best in dog.txt (both at
+	 * word starts) before Documents (t mid-word). */
+	e = gsurf_commands_complete_file("~/dl");
+	{
+		g_autofree gchar *le = labels_of(e);
+
+		g_assert_cmpstr(le, ==, "Downloads/");
+	}
+	g_clear_pointer(&e, g_ptr_array_unref);
+	e = gsurf_commands_complete_file("~/dt");
+	{
+		g_autofree gchar *le = labels_of(e);
+
+		g_assert_cmpstr(le, ==, "dog.txt,Documents/");
+	}
+	g_clear_pointer(&e, g_ptr_array_unref);
 	/* Not a path, or no such directory: nothing. */
 	e = gsurf_commands_complete_file("example.com");
 	g_assert_cmpuint(e->len, ==, 0);
@@ -901,6 +1026,8 @@ main(int argc, char *argv[])
 
 	g_test_add_func("/gsurf/prompt/candidate", test_candidate);
 	g_test_add_func("/gsurf/prompt/filter", test_filter);
+	g_test_add_func("/gsurf/prompt/fuzzy", test_fuzzy);
+	g_test_add_func("/gsurf/prompt/match-positions", test_match_positions);
 	g_test_add_func("/gsurf/prompt/request", test_request);
 	g_test_add_func("/gsurf/prompt/provider-chain", test_provider_chain);
 	g_test_add_func("/gsurf/prompt/minibuffer/editing", test_minibuffer_editing);

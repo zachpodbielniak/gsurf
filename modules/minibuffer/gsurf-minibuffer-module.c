@@ -97,17 +97,42 @@ markup_label(const gchar *markup, PangoEllipsizeMode ellipsize)
 	return label;
 }
 
+/* Pango markup of @text in @color, the characters the input matched
+ * (gsurf_prompt_match_positions()) in bold red, as fzf highlights. */
+static gchar *
+highlighted(const gchar *text, const gchar *input, const gchar *color)
+{
+	g_autoptr(GArray) pos = gsurf_prompt_match_positions(text, input);
+	GString *out = g_string_new(NULL);
+	const gchar *p;
+	guint ci = 0, next = 0;
+
+	g_string_append_printf(out, "<span foreground=\"%s\">", color);
+	for (p = text; *p != '\0'; p = g_utf8_next_char(p), ci++) {
+		g_autofree gchar *ch = g_markup_escape_text(p, g_utf8_next_char(p) - p);
+		gboolean on = next < pos->len && g_array_index(pos, guint, next) == ci;
+
+		if (on) {
+			g_string_append_printf(out, "<span foreground=\"" C_ERROR "\"><b>%s</b></span>", ch);
+			next++;
+		} else {
+			g_string_append(out, ch);
+		}
+	}
+	g_string_append(out, "</span>");
+	return g_string_free(out, FALSE);
+}
+
 /* One match: a mark, the container colour, the label in the accent
  * colour in a column of label_width characters, then the detail dimmed.
  * A match without a detail gives its label the whole row. */
 static GtkWidget *
 match_row(GsurfMinibufferModule *self, GsurfPromptCandidate *c, gboolean selected,
-          gboolean marked)
+          gboolean marked, const gchar *input)
 {
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gboolean has_detail = c->detail != NULL && *c->detail != '\0';
-	g_autofree gchar *label = g_markup_printf_escaped(
-		"<span foreground=\"" C_ACCENT "\">%s</span>", c->label);
+	g_autofree gchar *label = highlighted(c->label, input, C_ACCENT);
 	GtkWidget *name = markup_label(label, PANGO_ELLIPSIZE_END);
 
 	gsurf_chrome_widget_add_class(row, "mb-row");
@@ -123,8 +148,7 @@ match_row(GsurfMinibufferModule *self, GsurfPromptCandidate *c, gboolean selecte
 		gsurf_chrome_box_pack(row, markup_label(swatch, PANGO_ELLIPSIZE_NONE), FALSE, 0);
 	}
 	if (has_detail) {
-		g_autofree gchar *detail = g_markup_printf_escaped(
-			"<span foreground=\"" C_SUBTEXT0 "\">%s</span>", c->detail);
+		g_autofree gchar *detail = highlighted(c->detail, input, C_SUBTEXT0);
 		GtkWidget *rest = markup_label(detail, PANGO_ELLIPSIZE_END);
 
 		gtk_label_set_width_chars(GTK_LABEL(name), self->label_width);
@@ -152,7 +176,7 @@ draw_matches(GsurfMinibufferModule *self, GsurfMinibuffer *mb)
 
 	for (i = first; i < n && i < first + self->max_rows; i++) {
 		GtkWidget *row = match_row(self, g_ptr_array_index(matches, i), i == selected,
-			gsurf_minibuffer_is_marked(mb, (guint)i));
+			gsurf_minibuffer_is_marked(mb, (guint)i), gsurf_minibuffer_get_input(mb));
 
 		/* Shown one by one: on GTK3 the root is no-show-all (it starts
 		 * hidden), so a show-all of it never reaches rows packed later. */

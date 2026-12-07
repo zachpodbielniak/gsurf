@@ -4,14 +4,14 @@
 #+categories: gsurf docs keys
 #+created: 2026-12-06T00:00:00-05:00
 #+updated: 2026-12-06T00:00:00-05:00
-#+version: 0.7.1
+#+version: 0.7.2
 
 * Overview
 
 Since 0.7.0 every gsurf window has a *minibuffer* at its bottom edge, as Emacs has. It does three things:
 
 - *The echo area.* While a key sequence is half typed (=C-x=, =SPC b=), it shows the keys so far and, on the hint line under them, every key that may follow with what it does, as which-key and szzl's hint line do. Messages (=Quit=, =C-x C-z is undefined=, =Wrote ~/page.mhtml=) show there for three seconds.
-- *Prompts.* Commands that ask for something (find-file, switch-buffer, M-x, ...) read it here with completion: a list of candidates above an input line, narrowed as you type (orderless matching), the selected one highlighted.
+- *Prompts.* Commands that ask for something (find-file, switch-buffer, M-x, ...) read it here with completion: a list of candidates above an input line, narrowed as you type (fuzzy, orderless matching, the matched characters highlighted), the selected one highlighted.
 - *The buffer list.* =list-buffers= shows every tab in a list where keys mark and kill tabs, as Emacs's ibuffer.
 
 The keys that open prompts come from the keymap profile ([[file:keymap.org][keymap.org]]): =C-x C-f= in doom and emacs, =o= in vim, and so on. Every prompt is also an action, so any profile, =keybinds:=, =gsurfctl action find-file= or MCP =run_action= can open it.
@@ -47,7 +47,7 @@ While a prompt is open it owns every key, even with a page field focused.
 | =C-u=                        | clear the input                                                              |
 | =C-w=, =M-DEL=               | delete the word before the cursor (a path component counts as a word)        |
 | =C-y=                        | yank: paste the clipboard (newlines become spaces)                           |
-| =TAB=                        | complete: the only match, or the longest common start of the matches          |
+| =TAB=                        | complete: the only match; else the longest common start of the matches when it adds to the input; else the selected match (on a directory in find-file: descend into it) |
 | =C-n= / =Down=, =C-p= / =Up= | the next / previous candidate                                                |
 | =Page_Down= / =C-v=, =Page_Up= / =M-v= | ten candidates down / up                                         |
 | =M-<=, =M->=                 | the first / last candidate                                                   |
@@ -55,7 +55,9 @@ While a prompt is open it owns every key, even with a page field focused.
 | =M-RET=, =C-j=               | answer with the input exactly as typed (a new file name, words to search for) |
 | =C-g=, =ESC=                 | quit: close the prompt without answering (=Quit=)                             |
 
-*Matching* is orderless, as Emacs's orderless completion style: the input is split on spaces, and a candidate matches when every word occurs, ignoring case, in its name or its detail column, in any order (=mail inbox= finds "Mail — https://mail.example.org/inbox"). The best matches come first: a name equal to the input, then names starting with it, then names holding every word, then candidates that match only through their detail; within each group the original order stays.
+*Matching* is fuzzy and orderless, as fzf with Emacs's orderless style: the input is split on spaces into terms, and a candidate matches when every term's characters occur in order, ignoring case, with anything between them, in its name or its detail column, terms in any order (=dl= finds =Downloads/=, =gh= finds "GitHub", =mail inbox= finds "Mail — https://mail.example.org/inbox"). Each match is scored as fzf scores it: a character at the start of a word (the start, after =/=, =.=, =-=, =_=, a space and other separators, a capital after a lower-case letter) and a run of consecutive characters score higher, and every skipped character costs a little, so =gpr= puts =GsurfPromptRequest.h= before =gsurf-prompt.c=. The best matches come first: a name equal to the input, then names starting with it, then names matching every term, then candidates that match only through their detail (a detail match counts half); within each group by score, then the shorter name, then the original order. Both renderers draw the matched characters in bold red (Catppuccin /red/, as fzf's =hl=); =gsurf_prompt_match_positions()= gives them, and =minibuffer.get= returns them as =label_hl= and =detail_hl=.
+
+*find-file's file names* match the same way, against the part after the last =/= of the input: =~/dl= offers =~/Downloads/=, =~/Documents/sr= its =src/= and =scripts/=, best first (with nothing after the =/=, directories first, then files, by name). Hidden entries show only once that part starts with =.= (and then only hidden ones). Since 0.7.2; 0.7.1 matched substrings, and file names by their start only.
 
 ** Keys in the buffer list
 
@@ -188,10 +190,10 @@ An embedder that keeps gsurf's minibuffer but draws it itself (a terminal, a 3D 
 
 * From scripts and agents
 
-- =gsurfctl call minibuffer.get= (control method =minibuffer.get=) returns the active window's minibuffer: =state= (=hidden=, =echo=, =message=, =prompt=), =prompt=, =input=, =cursor=, =list=, =selected=, =matches= (=label=, =detail=, =color=, =marked=), =sequence=, =entries= (=key=, =description=, =prefix=) and =message=.
+- =gsurfctl call minibuffer.get= (control method =minibuffer.get=) returns the active window's minibuffer: =state= (=hidden=, =echo=, =message=, =prompt=), =prompt=, =input=, =cursor=, =list=, =selected=, =matches= (=label=, =detail=, =color=, =marked=, and =label_hl= / =detail_hl=: the character offsets the input matched), =sequence=, =entries= (=key=, =description=, =prefix=) and =message=.
 - =gsurfctl keymap press 'C-x b'= (=keymap.press=, MCP =press_keys=) types keys as the keyboard would: an open prompt gets them first, then the keymap profile. =gsurfctl keymap press 'C-x b' && gsurfctl keymap press 'm a i l RET'= switches to the tab named "mail".
 - Events: the =keymap= topic carries =keymap.pending= (the echo area) and =keymap.message=.
 
 * Tests
 
-=tests/test-prompt.c= (headless): matching and ranking, requests, the provider chain (embedder, module, core), every key of the prompt and the buffer list, the echo area and messages, the JSON, file name completion, history and path detection. =tests/test-keymap-webkit.c= (=make test-gui=, GTK3 and GTK4) drives a real window per keymap profile: the echo area after each key, find-file loading a page, switch-buffer, kill-buffer, the buffer list's marks, M-x with an argument prompt, save-page writing MHTML, print-pdf writing a PDF, print opening the dialog, chords in a focused field, the HTML overlay, and switch-buffer across wmux windows.
+=tests/test-prompt.c= (headless): fuzzy matching, scores, positions and ranking, requests, the provider chain (embedder, module, core), every key of the prompt and the buffer list, the echo area and messages, the JSON, file name completion, history and path detection. =tests/test-keymap-webkit.c= (=make test-gui=, GTK3 and GTK4) drives a real window per keymap profile: the echo area after each key, the matched characters highlighted in both renderers, find-file loading a page, switch-buffer, kill-buffer, the buffer list's marks, M-x with an argument prompt, save-page writing MHTML, print-pdf writing a PDF, print opening the dialog, chords in a focused field, the HTML overlay, and switch-buffer across wmux windows.
