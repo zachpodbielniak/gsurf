@@ -11,7 +11,7 @@
  *   |  label of a match (32 chars)    its detail, dimmed       |  matches
  *   |  the selected match             (lighter row, bold)      |  (max_rows)
  *   | Find file: ~/src/gsurf/docs▏                             |  status line
- *   | RET accept  TAB complete  C-n/C-p move  C-g cancel       |  hint line
+ *   | RET accept  TAB complete  C-j/C-k move  C-g cancel       |  hint line
  *   +----------------------------------------------------------+
  *
  * The status line holds the prompt and its input with a thin caret at the

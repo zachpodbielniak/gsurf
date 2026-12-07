@@ -82,7 +82,7 @@ static void render_overlay(GsurfMinibuffer *self);
 static const gchar *const prompt_hints[][2] = {
 	{ "RET",     "accept" },
 	{ "TAB",     "complete" },
-	{ "C-n/C-p", "move" },
+	{ "C-j/C-k", "move" },
 	{ "M-RET",   "as typed" },
 	{ "C-g",     "cancel" },
 };
@@ -744,10 +744,12 @@ list_key(GsurfMinibuffer *self, const gchar *key)
 	GsurfPromptCandidate *c = selected_match(self);
 
 	if (g_strcmp0(key, "n") == 0 || g_strcmp0(key, "j") == 0 ||
-	    g_strcmp0(key, "C-n") == 0 || g_strcmp0(key, "Down") == 0)
+	    g_strcmp0(key, "C-n") == 0 || g_strcmp0(key, "C-j") == 0 ||
+	    g_strcmp0(key, "Down") == 0)
 		move_selection(self, 1);
 	else if (g_strcmp0(key, "p") == 0 || g_strcmp0(key, "k") == 0 ||
-	         g_strcmp0(key, "C-p") == 0 || g_strcmp0(key, "Up") == 0)
+	         g_strcmp0(key, "C-p") == 0 || g_strcmp0(key, "C-k") == 0 ||
+	         g_strcmp0(key, "Up") == 0)
 		move_selection(self, -1);
 	else if (g_strcmp0(key, "M-<") == 0 || g_strcmp0(key, "g") == 0)
 		move_selection(self, -(gint)self->matches->len);
@@ -808,15 +810,19 @@ gsurf_minibuffer_handle_key(GsurfMinibuffer *self, guint keyval, guint state)
 		accept(self);
 		return TRUE;
 	}
-	if (g_strcmp0(key, "M-RET") == 0 || g_strcmp0(key, "C-j") == 0) {
+	if (g_strcmp0(key, "M-RET") == 0) {
 		answer(self, self->input->str);
 		return TRUE;
 	}
 	if (g_strcmp0(key, "TAB") == 0)
 		complete(self);
-	else if (g_strcmp0(key, "C-n") == 0 || g_strcmp0(key, "Down") == 0)
+	/* C-j / C-k move as in Doom Emacs's vertico (so kill-line is C-K,
+	 * and C-j no longer answers as typed: M-RET does) */
+	else if (g_strcmp0(key, "C-n") == 0 || g_strcmp0(key, "C-j") == 0 ||
+	         g_strcmp0(key, "Down") == 0)
 		move_selection(self, 1);
-	else if (g_strcmp0(key, "C-p") == 0 || g_strcmp0(key, "Up") == 0)
+	else if (g_strcmp0(key, "C-p") == 0 || g_strcmp0(key, "C-k") == 0 ||
+	         g_strcmp0(key, "Up") == 0)
 		move_selection(self, -1);
 	else if (g_strcmp0(key, "Page_Down") == 0 || g_strcmp0(key, "C-v") == 0)
 		move_selection(self, PAGE_STEP);
@@ -843,7 +849,7 @@ gsurf_minibuffer_handle_key(GsurfMinibuffer *self, guint keyval, guint state)
 		self->cursor = 0;
 	} else if (g_strcmp0(key, "End") == 0 || g_strcmp0(key, "C-e") == 0) {
 		self->cursor = len;
-	} else if (g_strcmp0(key, "C-k") == 0) {
+	} else if (g_strcmp0(key, "C-K") == 0) {
 		delete_range(self, self->cursor, len);
 	} else if (g_strcmp0(key, "C-u") == 0) {
 		set_input(self, "");
