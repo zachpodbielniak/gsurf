@@ -274,17 +274,26 @@ expand_path(const gchar *input)
 	return g_strdup(input);
 }
 
-static gint
-compare_candidates(gconstpointer a, gconstpointer b)
-{
-	const GsurfPromptCandidate *ca = *(const GsurfPromptCandidate * const *)a;
-	const GsurfPromptCandidate *cb = *(const GsurfPromptCandidate * const *)b;
-	gboolean da = g_str_has_suffix(ca->value, "/");
-	gboolean db = g_str_has_suffix(cb->value, "/");
+/* A directory entry and how well it matched the partial name. */
+typedef struct {
+	GsurfPromptCandidate *candidate;
+	gint                  score;
+} ScoredEntry;
 
+/* Best score first; then directories before files, then by name. */
+static gint
+compare_entries(gconstpointer a, gconstpointer b)
+{
+	const ScoredEntry *ea = a;
+	const ScoredEntry *eb = b;
+	gboolean da = g_str_has_suffix(ea->candidate->value, "/");
+	gboolean db = g_str_has_suffix(eb->candidate->value, "/");
+
+	if (ea->score != eb->score)
+		return ea->score > eb->score ? -1 : 1;
 	if (da != db)
 		return da ? -1 : 1;
-	return g_utf8_collate(ca->label, cb->label);
+	return g_utf8_collate(ea->candidate->label, eb->candidate->label);
 }
 
 GPtrArray *
@@ -294,8 +303,9 @@ gsurf_commands_complete_file(const gchar *input)
 	g_autofree gchar *typed_dir = NULL;    /* the directory as typed, with its "/" */
 	g_autofree gchar *base = NULL;         /* the partial name after it */
 	g_autofree gchar *dir_path = NULL;
-	g_autofree gchar *folded_base = NULL;
+	g_autoptr(GArray) found = g_array_new(FALSE, FALSE, sizeof(ScoredEntry));
 	const gchar *slash;
+	guint i;
 	const gchar *name;
 	GDir *dir;
 
@@ -312,32 +322,40 @@ gsurf_commands_complete_file(const gchar *input)
 		base = g_strdup(slash + 1);
 	}
 	dir_path = expand_path(typed_dir);
-	folded_base = g_utf8_casefold(base, -1);
 
-	/* 2. The entries that start with the partial name. */
+	/* 2. The entries the partial name matches fuzzily ("dl" finds
+	 * Downloads); hidden ones only, once it starts with ".". */
 	dir = g_dir_open(dir_path, 0, NULL);
 	if (dir == NULL)
 		return out;
 	while ((name = g_dir_read_name(dir)) != NULL) {
-		g_autofree gchar *folded = g_utf8_casefold(name, -1);
 		g_autofree gchar *full = NULL;
 		g_autofree gchar *label = NULL;
 		g_autofree gchar *value = NULL;
 		gboolean is_dir;
+		ScoredEntry entry;
 
-		if (name[0] == '.' && base[0] != '.')
+		/* a leading "." means hidden entries, and only those */
+		if ((name[0] == '.') != (base[0] == '.'))
 			continue;
-		if (!g_str_has_prefix(folded, folded_base))
+		entry.score = gsurf_prompt_fuzzy_match(name, base, NULL);
+		if (entry.score < 0)
 			continue;
 		full = g_build_filename(dir_path, name, NULL);
 		is_dir = g_file_test(full, G_FILE_TEST_IS_DIR);
 		label = is_dir ? g_strconcat(name, "/", NULL) : g_strdup(name);
 		value = g_strconcat(typed_dir, label, NULL);
-		g_ptr_array_add(out, gsurf_prompt_candidate_new(label, NULL, value,
-			is_dir ? "#89b4fa" : NULL));
+		entry.candidate = gsurf_prompt_candidate_new(label, NULL, value,
+			is_dir ? "#89b4fa" : NULL);
+		g_array_append_val(found, entry);
 	}
 	g_dir_close(dir);
-	g_ptr_array_sort(out, compare_candidates);
+
+	/* 3. Best match first (with no partial name every score is 0:
+	 * directories, then files, by name). */
+	g_array_sort(found, compare_entries);
+	for (i = 0; i < found->len; i++)
+		g_ptr_array_add(out, g_array_index(found, ScoredEntry, i).candidate);
 	return out;
 }
 

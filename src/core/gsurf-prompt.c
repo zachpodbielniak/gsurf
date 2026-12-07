@@ -57,21 +57,170 @@ G_DEFINE_BOXED_TYPE(GsurfPromptCandidate, gsurf_prompt_candidate,
                     gsurf_prompt_candidate_copy, gsurf_prompt_candidate_free)
 
 /* Whether @needle (already folded) occurs in @haystack, ignoring case. */
-static gboolean
-contains_folded(const gchar *haystack, const gchar *needle)
+static gint
+compare_guint(gconstpointer a, gconstpointer b)
 {
-	g_autofree gchar *folded = NULL;
+	guint x = *(const guint *)a;
+	guint y = *(const guint *)b;
 
-	if (haystack == NULL)
-		return FALSE;
-	folded = g_utf8_casefold(haystack, -1);
-	return strstr(folded, needle) != NULL;
+	return x < y ? -1 : (x > y);
 }
 
-/* A match and how well its label matches (lower is better). */
+/* ------------------------------------------------------------------ */
+/* Fuzzy matching                                                      */
+/* ------------------------------------------------------------------ */
+
+/* Score weights, after fzf's: every matched character earns
+ * FUZZY_MATCH; one at a word boundary (the text's start, after a
+ * separator, a lower-to-upper case change) earns FUZZY_BOUNDARY more,
+ * the text's very first character FUZZY_FIRST more again; a character
+ * right after the previous match earns FUZZY_CONSECUTIVE. A gap costs
+ * FUZZY_GAP_START plus FUZZY_GAP per skipped character. */
+#define FUZZY_MATCH        16
+#define FUZZY_BOUNDARY     10
+#define FUZZY_FIRST        6
+#define FUZZY_CONSECUTIVE  8
+#define FUZZY_GAP_START    3
+#define FUZZY_GAP          1
+
+/* Characters after which a word starts (ASCII punctuation, spaces). */
+static gboolean
+is_separator(gunichar c)
+{
+	if (g_unichar_isspace(c))
+		return TRUE;
+	return c != 0 && c < 128 && strchr("/\\.-_:?=&#,;()[]{}|+~@", (gint)c) != NULL;
+}
+
+/* Whether the character at @i starts a word. */
+static gboolean
+is_boundary(const gunichar *raw, gint i)
+{
+	if (i == 0)
+		return TRUE;
+	if (is_separator(raw[i - 1]))
+		return TRUE;
+	/* camelCase: a capital after a lower-case letter */
+	return g_unichar_isupper(raw[i]) && g_unichar_islower(raw[i - 1]);
+}
+
+gint
+gsurf_prompt_fuzzy_match(const gchar *text, const gchar *pattern, GArray *positions)
+{
+	g_autofree gunichar *raw = NULL;
+	g_autofree gunichar *low = NULL;
+	g_autofree gunichar *pat = NULL;
+	g_autofree gint *last = NULL;
+	g_autofree gchar *valid_text = NULL;
+	g_autofree gchar *valid_pattern = NULL;
+	glong n = 0, m = 0;
+	gint i, j, start, end, prev, score;
+
+	if (text == NULL)
+		return -1;
+	if (pattern == NULL || *pattern == '\0')
+		return 0;
+
+	/* 1. Both as characters, lower-cased one by one so that offsets
+	 * into the text stay character offsets (casefold may change the
+	 * length: ß becomes ss). A file name need not be valid UTF-8:
+	 * such text is repaired first (the fast decoder trusts its input). */
+	if (!g_utf8_validate(text, -1, NULL))
+		text = valid_text = g_utf8_make_valid(text, -1);
+	if (!g_utf8_validate(pattern, -1, NULL))
+		pattern = valid_pattern = g_utf8_make_valid(pattern, -1);
+	raw = g_utf8_to_ucs4_fast(text, -1, &n);
+	pat = g_utf8_to_ucs4_fast(pattern, -1, &m);
+	low = g_new(gunichar, n + 1);
+	for (i = 0; i < n; i++)
+		low[i] = g_unichar_tolower(raw[i]);
+	for (j = 0; j < m; j++)
+		pat[j] = g_unichar_tolower(pat[j]);
+	if (m > n)
+		return -1;
+
+	/* 2. Forward: the first place the whole pattern occurs in order;
+	 * none means no match. */
+	for (i = 0, j = 0; i < n && j < m; i++)
+		if (low[i] == pat[j])
+			j++;
+	if (j < m)
+		return -1;
+	end = i - 1;
+
+	/* 3. Backward from that end: last[j], the latest place pattern
+	 * character j can sit with the rest still fitting after it. The
+	 * earliest of them, last[0], also gives the tightest start. */
+	last = g_new(gint, m);
+	for (i = end, j = (gint)m - 1; i >= 0 && j >= 0; i--)
+		if (low[i] == pat[j])
+			last[j--] = i;
+	start = last[0];
+
+	/* 4. Forward through the window, each character at its best place
+	 * up to last[j]: right after the previous match (a run), else the
+	 * first word boundary, else the first occurrence. Any place up to
+	 * last[j] leaves room for the rest. Score what was picked. */
+	score = 0;
+	prev = -1;
+	for (i = start, j = 0; j < m; j++) {
+		gint pick = -1, boundary = -1, k;
+
+		for (k = i; k <= last[j]; k++) {
+			if (low[k] != pat[j])
+				continue;
+			if (pick < 0)
+				pick = k;
+			if (prev >= 0 && k == prev + 1) {
+				boundary = k;
+				break;
+			}
+			if (boundary < 0 && is_boundary(raw, k))
+				boundary = k;
+		}
+		if (boundary >= 0 && !(prev >= 0 && pick == prev + 1))
+			pick = boundary;
+
+		score += FUZZY_MATCH;
+		if (is_boundary(raw, pick))
+			score += FUZZY_BOUNDARY;
+		if (pick == 0)
+			score += FUZZY_FIRST;
+		if (prev >= 0 && pick == prev + 1)
+			score += FUZZY_CONSECUTIVE;
+		else if (prev >= 0)
+			score -= FUZZY_GAP_START + FUZZY_GAP * (pick - prev - 1);
+		if (positions != NULL) {
+			guint pos = (guint)pick;
+
+			g_array_append_val(positions, pos);
+		}
+		prev = pick;
+		i = pick + 1;
+	}
+	return MAX(score, 1);
+}
+
+/* The best score of @term in the label or the detail (a detail match
+ * scores lower), or -1; *in_label says where it matched. */
+static gint
+term_score(const GsurfPromptCandidate *c, const gchar *term, gboolean *in_label)
+{
+	gint label = gsurf_prompt_fuzzy_match(c->label, term, NULL);
+	gint detail = gsurf_prompt_fuzzy_match(c->detail, term, NULL);
+
+	*in_label = label >= 0;
+	if (label >= 0 && label >= detail / 2)
+		return label;
+	return detail >= 0 ? detail / 2 : label;
+}
+
+/* A match: its rank (lower is better), its score (higher is better). */
 typedef struct {
 	guint index;
 	guint rank;
+	gint  score;
+	gsize length;
 } Ranked;
 
 static gint
@@ -82,25 +231,11 @@ compare_ranked(gconstpointer a, gconstpointer b)
 
 	if (ra->rank != rb->rank)
 		return ra->rank < rb->rank ? -1 : 1;
+	if (ra->score != rb->score)
+		return ra->score > rb->score ? -1 : 1;
+	if (ra->length != rb->length)
+		return ra->length < rb->length ? -1 : 1;
 	return ra->index < rb->index ? -1 : (ra->index > rb->index);
-}
-
-/* 0: the label is the input; 1: it starts with it; 2: it holds every
- * term; 3: some term is only in the detail. */
-static guint
-rank_of(const GsurfPromptCandidate *c, const gchar *folded_input, gchar **terms)
-{
-	g_autofree gchar *label = g_utf8_casefold(c->label, -1);
-	guint t;
-
-	if (*folded_input != '\0' && g_strcmp0(label, folded_input) == 0)
-		return 0;
-	if (*folded_input != '\0' && g_str_has_prefix(label, folded_input))
-		return 1;
-	for (t = 0; terms[t] != NULL; t++)
-		if (*terms[t] != '\0' && strstr(label, terms[t]) == NULL)
-			return 3;
-	return 2;
 }
 
 GArray *
@@ -116,36 +251,101 @@ gsurf_prompt_filter(GPtrArray *candidates, const gchar *input)
 	if (candidates == NULL)
 		return out;
 
-	/* 1. The terms, case-folded once. */
-	folded = g_utf8_casefold(input != NULL ? input : "", -1);
+	/* 1. The terms; matching ignores case itself. */
+	folded = g_utf8_strdown(input != NULL ? input : "", -1);
 	g_strstrip(folded);
 	terms = g_strsplit_set(folded, " \t", -1);
 	for (t = 0; terms[t] != NULL; t++)
 		if (*terms[t] != '\0')
 			empty = FALSE;
 
-	/* 2. Every term in the label or the detail. */
+	/* 2. Every term fuzzily in the label or the detail; the scores add
+	 * up. */
 	for (i = 0; i < candidates->len; i++) {
 		GsurfPromptCandidate *c = g_ptr_array_index(candidates, i);
-		gboolean all = TRUE;
+		g_autofree gchar *label = NULL;
+		gboolean all = TRUE, all_label = TRUE;
 		Ranked r;
 
+		r.score = 0;
 		for (t = 0; terms[t] != NULL && all; t++) {
+			gboolean in_label = FALSE;
+			gint s;
+
 			if (*terms[t] == '\0')
 				continue;
-			all = contains_folded(c->label, terms[t]) || contains_folded(c->detail, terms[t]);
+			s = term_score(c, terms[t], &in_label);
+			all = s >= 0;
+			all_label = all_label && in_label;
+			r.score += MAX(s, 0);
 		}
 		if (!all)
 			continue;
 		r.index = i;
-		r.rank = empty ? 0 : rank_of(c, folded, terms);
+		r.length = strlen(c->label);
+
+		/* 3. The rank: 0 the label is the input, 1 it starts with it,
+		 * 2 every term in the label, 3 some term only in the detail. */
+		label = g_utf8_strdown(c->label, -1);
+		if (empty)
+			r.rank = 0;
+		else if (g_strcmp0(label, folded) == 0)
+			r.rank = 0;
+		else if (g_str_has_prefix(label, folded))
+			r.rank = 1;
+		else
+			r.rank = all_label ? 2 : 3;
+		if (empty)
+			r.score = 0, r.length = 0;
 		g_array_append_val(ranked, r);
 	}
 
-	/* 3. Better label matches first; the original order otherwise. */
+	/* 4. Best first; the original order among equals. */
 	g_array_sort(ranked, compare_ranked);
 	for (i = 0; i < ranked->len; i++)
 		g_array_append_val(out, g_array_index(ranked, Ranked, i).index);
+	return out;
+}
+
+GArray *
+gsurf_prompt_match_positions(const gchar *text, const gchar *input)
+{
+	GArray *out = g_array_new(FALSE, FALSE, sizeof(guint));
+	g_auto(GStrv) terms = NULL;
+	g_autoptr(GHashTable) seen = g_hash_table_new(NULL, NULL);
+	const gchar *slash;
+	guint t, i;
+
+	if (text == NULL || input == NULL || *input == '\0')
+		return out;
+
+	/* 1. Each term's characters; a term that does not match is
+	 * skipped (it matched the other column). */
+	terms = g_strsplit_set(input, " \t", -1);
+	for (t = 0; terms[t] != NULL; t++) {
+		g_autoptr(GArray) pos = g_array_new(FALSE, FALSE, sizeof(guint));
+
+		if (*terms[t] == '\0')
+			continue;
+		if (gsurf_prompt_fuzzy_match(text, terms[t], pos) < 0) {
+			/* 2. A path: the part after its last "/", as file-name
+			 * completion matches it ("~/dl" against "Downloads/"). */
+			slash = strrchr(terms[t], '/');
+			g_array_set_size(pos, 0);
+			if (slash == NULL || slash[1] == '\0' ||
+			    gsurf_prompt_fuzzy_match(text, slash + 1, pos) < 0)
+				continue;
+		}
+		for (i = 0; i < pos->len; i++) {
+			guint p = g_array_index(pos, guint, i);
+
+			if (!g_hash_table_contains(seen, GUINT_TO_POINTER(p + 1))) {
+				g_hash_table_add(seen, GUINT_TO_POINTER(p + 1));
+				g_array_append_val(out, p);
+			}
+		}
+	}
+	g_array_sort(out, (GCompareFunc)compare_guint);
 	return out;
 }
 

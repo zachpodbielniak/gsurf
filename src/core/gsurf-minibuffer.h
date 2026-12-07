@@ -295,7 +295,7 @@ gboolean gsurf_minibuffer_get_claimed(GsurfMinibuffer *self);
  *
  * The state as JSON, what the HTML overlay draws (and what a renderer in
  * another process may use): {state, prompt, input, cursor, matches:
- * [{label, detail, color, marked}], selected, list, sequence, entries:
+ * [{label, detail, color, marked, label_hl, detail_hl}], selected, list, sequence, entries:
  * [{key, description, prefix}], hints: [{key, description, prefix}],
  * message}.
  *
