@@ -16,7 +16,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
   - `key_focus` (`Ctrl+l`), `mode_indicator` (`true`), `mode_hide_normal` (`false`), `mode_normal_color` (`#89b4fa`), `mode_insert_color` (`#a6e3a1`), `mode_follow_color` (`#f9e2af`).
   - *Unread:* `position`, `bg_color`, `fg_color`, `accent_color`.
 - **modal** (on). Vim NORMAL/INSERT modes and vimium link hints; claims the highest priority. `normal_keys: false` drops its NORMAL keys (hints and modes stay); keymap profiles set it (emacs).
-- **minibuffer** (on, 0.7.0). Draws the core minibuffer (find-file, switch-buffer, list-buffers, M-x, save/print prompts) and the which-key echo area as GTK widgets at the bottom; `max_rows` (12), `columns` (4). Without it, or under `--lrg`, the core draws the same in the page.
+- **minibuffer** (on, 0.7.0). Draws the core minibuffer (find-file, switch-buffer, list-buffers, M-x, save/print prompts) as GTK widgets at the bottom in szzl's layout: matches, a `Prompt: input▏` status line, and a hint line of keys and what they do (which-key continuations while a sequence is half typed); `max_rows` (8), `label_width` (32; `columns` is ignored since 0.7.1). Without it, or under `--lrg`, the core draws the same in the page.
   - `start_mode` (`normal` | `insert`), `insert_keys` (`[i, a]`; `[]` = only the action), `scroll_step` (`40` px), `hint_key` (`f`), `hint_key_newview` (`F`), `hint_chars` (`asdfghjkl`), `hint_bg` (`#ffd700`), `hint_fg` (`#000000`), `hint_font_size` (`11`, positive integer, CSS px).
   - *Unread:* `hint_alpha`.
 - **find_bar** (on). Find in page; performs `find`.

@@ -323,13 +323,15 @@ modules:
 
   # ---------- Tier 2: important ----------
 
-  # The minibuffer and which-key echo area as GTK widgets at the bottom of
-  # the window (docs/minibuffer.org). Without it (or under --lrg) the core
-  # draws the same minibuffer as an overlay in the page.
+  # The minibuffer as GTK widgets at the bottom of the window, szzl's
+  # layout: matches, the status line, a hint line of keys and what they
+  # do (which-key while a sequence is half typed; docs/minibuffer.org).
+  # Without it (or under --lrg) the core draws the same as an overlay in
+  # the page.
   minibuffer:
     enabled: true
-    max_rows: 12                   # candidates shown at once
-    columns: 4                     # which-key columns
+    max_rows: 8                    # matches shown at once
+    label_width: 32                # characters of the name column
 
   modal:
     enabled: true                  # vim-style navigation by default

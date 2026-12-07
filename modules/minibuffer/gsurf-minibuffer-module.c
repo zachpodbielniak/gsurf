@@ -5,16 +5,29 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Draws the window's core #GsurfMinibuffer (src/core/gsurf-minibuffer.h)
- * at the bottom of the window, Emacs style: the candidate list (vertico
- * like) above the input line, the which-key grid of a half-typed key
- * sequence, and messages. All state and keys live in the core minibuffer;
- * this module only follows #GsurfMinibuffer::changed and claims the
- * window, so the HTML overlay the core draws otherwise stays off. A
- * window without GTK chrome (the --lrg backends) is left to the overlay.
- * Builds against GTK3 and GTK4 through modules/include/gsurf-chrome-compat.h.
+ * at the bottom of the window, laid out as szzl's bottom rows:
  *
- * Options (modules.minibuffer): max_rows (candidates shown, default 12),
- * columns (which-key columns, default 4). See docs/minibuffer.org.
+ *   +----------------------------------------------------------+
+ *   |  label of a match (32 chars)    its detail, dimmed       |  matches
+ *   |  the selected match             (lighter row, bold)      |  (max_rows)
+ *   | Find file: ~/src/gsurf/docs▏                             |  status line
+ *   | RET accept  TAB complete  C-n/C-p move  C-g cancel       |  hint line
+ *   +----------------------------------------------------------+
+ *
+ * The status line holds the prompt and its input with a thin caret at the
+ * cursor, the keys of a half-typed sequence ("C-x-"), or a message. The
+ * hint line names keys and what they do: the prompt's keys while one is
+ * open, and while a key sequence is half typed every key that may follow
+ * it (which-key), wrapping onto more lines when they do not fit. All
+ * state and keys live in the core minibuffer; this module only follows
+ * #GsurfMinibuffer::changed and claims the window, so the HTML overlay
+ * the core draws otherwise (in the same layout) stays off. A window
+ * without GTK chrome (the --lrg backends) is left to the overlay. Builds
+ * against GTK3 and GTK4 through modules/include/gsurf-chrome-compat.h.
+ *
+ * Options (modules.minibuffer): max_rows (matches shown, default 8),
+ * label_width (characters of the label column, default 32). See
+ * docs/minibuffer.org.
  */
 
 #include <gsurf/gsurf.h>
@@ -24,8 +37,18 @@
 
 #include "modules/include/gsurf-chrome-compat.h"
 
-#define DEFAULT_MAX_ROWS 12
-#define DEFAULT_COLUMNS  4
+#define DEFAULT_MAX_ROWS    GSURF_MINIBUFFER_ROWS
+#define DEFAULT_LABEL_WIDTH GSURF_MINIBUFFER_LABEL_CHARS
+
+/* Catppuccin Mocha, szzl's default theme and gsurf's chrome colours. */
+#define C_TEXT     "#cdd6f4"
+#define C_SUBTEXT0 "#a6adc8"
+#define C_SUBTEXT1 "#bac2de"
+#define C_OVERLAY1 "#7f849c"
+#define C_ACCENT   "#cba6f7"   /* mauve: szzl's accent */
+#define C_ACCENT2  "#89b4fa"   /* blue: prefixes */
+#define C_WARNING  "#f9e2af"
+#define C_ERROR    "#f38ba8"
 
 #define GSURF_TYPE_MINIBUFFER_MODULE (gsurf_minibuffer_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfMinibufferModule, gsurf_minibuffer_module,
@@ -36,87 +59,89 @@ struct _GsurfMinibufferModule
 	GsurfModule      parent_instance;
 
 	gint             max_rows;
-	gint             columns;
+	gint             label_width;
 
 	GsurfWindow     *window;      /* weak */
 	GsurfMinibuffer *minibuffer;  /* ref */
 	gulong           changed_id;
 	GtkWidget       *root;        /* owned (ref_sink): the whole area */
-	GtkWidget       *list;        /* candidate rows */
-	GtkWidget       *grid;        /* which-key */
-	GtkWidget       *line;        /* prompt + input, or the message */
+	GtkWidget       *list;        /* the matches */
+	GtkWidget       *line;        /* the status line */
+	GtkWidget       *hints;       /* the hint line */
 	GtkCssProvider  *css;
 };
 
 G_DEFINE_FINAL_TYPE(GsurfMinibufferModule, gsurf_minibuffer_module, GSURF_TYPE_MODULE)
 
-/* Catppuccin Mocha, as the rest of gsurf's chrome. */
+/* szzl's rows: the matches on surface0 (the selected one on surface1, in
+ * bold), the status line on mantle, the hint line on crust. */
 static const gchar module_css[] =
-	".gsurf-minibuffer { background-color: #181825; color: #cdd6f4; "
-	"  border-top: 1px solid #45475a; padding: 2px 6px; font-family: monospace; }"
-	".gsurf-minibuffer label { color: #cdd6f4; }"
-	".gsurf-minibuffer .mb-selected { background-color: #313244; }"
-	".gsurf-minibuffer .mb-row { padding: 0 4px; }";
+	".gsurf-minibuffer { font-family: monospace; color: " C_TEXT "; }"
+	".gsurf-minibuffer label { color: " C_TEXT "; }"
+	".gsurf-minibuffer .mb-list { background-color: #313244; padding: 2px 0; }"
+	".gsurf-minibuffer .mb-row { padding: 0 16px; }"
+	".gsurf-minibuffer .mb-selected { background-color: #45475a; font-weight: bold; }"
+	".gsurf-minibuffer .mb-status { background-color: #181825; padding: 1px 8px; }"
+	".gsurf-minibuffer .mb-hints { background-color: #11111b; padding: 1px 8px; }";
 
 /* --- Drawing --- */
 
-/* "label  detail" with the label coloured by the candidate's colour. */
-static gchar *
-row_markup(GsurfPromptCandidate *c, gboolean selected, gboolean marked)
-{
-	g_autofree gchar *label = g_markup_printf_escaped("%s", c->label);
-	g_autofree gchar *detail = c->detail != NULL ? g_markup_printf_escaped("%s", c->detail)
-	                                             : g_strdup("");
-	const gchar *fg = selected ? "#89b4fa" : (c->color != NULL ? c->color : "#cdd6f4");
-
-	return g_strdup_printf("%s<span foreground=\"%s\">%s</span>"
-		"<span foreground=\"#6c7086\">  %s</span>",
-		marked ? "<span foreground=\"#f38ba8\">D </span>" : "", fg, label, detail);
-}
-
-/* The prompt, the input with a block cursor, and a message beside it. */
-static gchar *
-line_markup(GsurfMinibuffer *mb)
-{
-	GsurfPromptRequest *req = gsurf_minibuffer_get_request(mb);
-	const gchar *input = gsurf_minibuffer_get_input(mb);
-	const gchar *message = gsurf_minibuffer_get_message(mb);
-	guint cursor = gsurf_minibuffer_get_cursor(mb);
-	const gchar *at = g_utf8_offset_to_pointer(input, cursor);
-	const gchar *after = *at != '\0' ? g_utf8_next_char(at) : at;
-	g_autofree gchar *before = g_strndup(input, (gsize)(at - input));
-	g_autofree gchar *under = *at != '\0' ? g_strndup(at, (gsize)(after - at)) : g_strdup(" ");
-	g_autofree gchar *prompt = NULL;
-	g_autofree gchar *msg = NULL;
-
-	if (gsurf_prompt_request_get_list_mode(req))
-		prompt = g_markup_printf_escaped("<span foreground=\"#89b4fa\">%s</span>"
-			"<span foreground=\"#6c7086\">  RET choose  d mark  u unmark  x kill  q quit</span>",
-			gsurf_prompt_request_get_prompt(req));
-	else
-		prompt = g_markup_printf_escaped("<span foreground=\"#89b4fa\">%s</span>%s"
-			"<span background=\"#cdd6f4\" foreground=\"#181825\">%s</span>%s",
-			gsurf_prompt_request_get_prompt(req), before, under, after);
-	msg = message != NULL
-		? g_markup_printf_escaped("<span foreground=\"#f9e2af\">  %s</span>", message)
-		: g_strdup("");
-	return g_strconcat(prompt, msg, NULL);
-}
-
 static GtkWidget *
-markup_label(const gchar *markup)
+markup_label(const gchar *markup, PangoEllipsizeMode ellipsize)
 {
 	GtkWidget *label = gtk_label_new(NULL);
 
 	gtk_label_set_markup(GTK_LABEL(label), markup);
 	gtk_label_set_xalign(GTK_LABEL(label), 0.0);
-	gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-	gsurf_chrome_widget_add_class(label, "mb-row");
+	gtk_label_set_ellipsize(GTK_LABEL(label), ellipsize);
 	return label;
 }
 
-/* Rows of the candidate list: a window of max_rows around the selection. */
-static void
+/* One match: a mark, the container colour, the label in the accent
+ * colour in a column of label_width characters, then the detail dimmed.
+ * A match without a detail gives its label the whole row. */
+static GtkWidget *
+match_row(GsurfMinibufferModule *self, GsurfPromptCandidate *c, gboolean selected,
+          gboolean marked)
+{
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gboolean has_detail = c->detail != NULL && *c->detail != '\0';
+	g_autofree gchar *label = g_markup_printf_escaped(
+		"<span foreground=\"" C_ACCENT "\">%s</span>", c->label);
+	GtkWidget *name = markup_label(label, PANGO_ELLIPSIZE_END);
+
+	gsurf_chrome_widget_add_class(row, "mb-row");
+	if (selected)
+		gsurf_chrome_widget_add_class(row, "mb-selected");
+	if (marked)
+		gsurf_chrome_box_pack(row, markup_label(
+			"<span foreground=\"" C_ERROR "\">D </span>", PANGO_ELLIPSIZE_NONE), FALSE, 0);
+	if (c->color != NULL && *c->color != '\0') {
+		g_autofree gchar *swatch = g_markup_printf_escaped(
+			"<span foreground=\"%s\">\u258C </span>", c->color);
+
+		gsurf_chrome_box_pack(row, markup_label(swatch, PANGO_ELLIPSIZE_NONE), FALSE, 0);
+	}
+	if (has_detail) {
+		g_autofree gchar *detail = g_markup_printf_escaped(
+			"<span foreground=\"" C_SUBTEXT0 "\">%s</span>", c->detail);
+		GtkWidget *rest = markup_label(detail, PANGO_ELLIPSIZE_END);
+
+		gtk_label_set_width_chars(GTK_LABEL(name), self->label_width);
+		gtk_label_set_max_width_chars(GTK_LABEL(name), self->label_width);
+		gsurf_chrome_box_pack(row, name, FALSE, 0);
+		gtk_widget_set_margin_start(rest, 16);
+		gtk_widget_set_hexpand(rest, TRUE);
+		gsurf_chrome_box_pack(row, rest, TRUE, 0);
+	} else {
+		gtk_widget_set_hexpand(name, TRUE);
+		gsurf_chrome_box_pack(row, name, TRUE, 0);
+	}
+	return row;
+}
+
+/* The matches: a window of max_rows around the selection. */
+static gboolean
 draw_matches(GsurfMinibufferModule *self, GsurfMinibuffer *mb)
 {
 	GPtrArray *matches = gsurf_minibuffer_get_matches(mb);
@@ -126,36 +151,83 @@ draw_matches(GsurfMinibufferModule *self, GsurfMinibuffer *mb)
 	gint i;
 
 	for (i = first; i < n && i < first + self->max_rows; i++) {
-		g_autofree gchar *markup = row_markup(g_ptr_array_index(matches, i), i == selected,
+		GtkWidget *row = match_row(self, g_ptr_array_index(matches, i), i == selected,
 			gsurf_minibuffer_is_marked(mb, (guint)i));
-		GtkWidget *row = markup_label(markup);
 
-		if (i == selected)
-			gsurf_chrome_widget_add_class(row, "mb-selected");
+		/* Shown one by one: on GTK3 the root is no-show-all (it starts
+		 * hidden), so a show-all of it never reaches rows packed later. */
+		gsurf_chrome_widget_show_all(row);
 		gsurf_chrome_box_pack(self->list, row, FALSE, 0);
 	}
+	return n > 0;
 }
 
-/* which-key: "C-x-" then a grid of "key  description". */
-static void
-draw_echo(GsurfMinibufferModule *self, GsurfMinibuffer *mb)
+/* The status line of a prompt: "Prompt: " in the accent colour, the
+ * input with a thin caret at the cursor (none in a buffer list), and a
+ * message beside it. */
+static gchar *
+prompt_markup(GsurfMinibuffer *mb)
 {
-	GPtrArray *entries = gsurf_minibuffer_get_echo_entries(mb);
-	g_autofree gchar *head = g_markup_printf_escaped("<span foreground=\"#89b4fa\">%s-</span>",
-		gsurf_minibuffer_get_echo_sequence(mb));
+	GsurfPromptRequest *req = gsurf_minibuffer_get_request(mb);
+	const gchar *input = gsurf_minibuffer_get_input(mb);
+	const gchar *message = gsurf_minibuffer_get_message(mb);
+	const gchar *at = g_utf8_offset_to_pointer(input, gsurf_minibuffer_get_cursor(mb));
+	g_autofree gchar *before = g_strndup(input, (gsize)(at - input));
+	g_autofree gchar *prompt = NULL;
+	g_autofree gchar *msg = NULL;
+
+	if (gsurf_prompt_request_get_list_mode(req))
+		prompt = g_markup_printf_escaped("<span foreground=\"" C_ACCENT "\"><b>%s</b></span>",
+			gsurf_prompt_request_get_prompt(req));
+	else
+		prompt = g_markup_printf_escaped("<span foreground=\"" C_ACCENT "\"><b>%s</b></span>"
+			"%s<span foreground=\"" C_ACCENT "\">\u258F</span>%s",
+			gsurf_prompt_request_get_prompt(req), before, at);
+	msg = message != NULL
+		? g_markup_printf_escaped("<span foreground=\"" C_WARNING "\">  %s</span>", message)
+		: g_strdup("");
+	return g_strconcat(prompt, msg, NULL);
+}
+
+/* Keep a "key what-it-does" pair whole on a wrapped hint line: spaces
+ * become no-break spaces, and a word joiner follows each hyphen (Pango
+ * would break "C-w" after its "C-"). */
+static gchar *
+no_break(const gchar *text)
+{
+	g_auto(GStrv) words = g_strsplit(text, " ", -1);
+	g_autofree gchar *joined = g_strjoinv("\u00A0", words);
+	g_auto(GStrv) parts = g_strsplit(joined, "-", -1);
+
+	return g_strjoinv("-\u2060", parts);
+}
+
+/* The hint line: "key what-it-does" pairs, the key in the accent colour
+ * and bold, what it does dimmed (a prefix in blue); %NULL when empty. */
+static gchar *
+hints_markup(GsurfMinibuffer *mb)
+{
+	GPtrArray *hints = gsurf_minibuffer_get_hints(mb);
+	g_autoptr(GString) out = g_string_new(NULL);
 	guint i;
 
-	gtk_label_set_markup(GTK_LABEL(self->line), head);
-	for (i = 0; entries != NULL && i < entries->len; i++) {
-		GsurfKeymapEntry *e = g_ptr_array_index(entries, i);
+	if (hints->len == 0)
+		return NULL;
+	for (i = 0; i < hints->len; i++) {
+		GsurfKeymapEntry *e = g_ptr_array_index(hints, i);
 		g_autofree gchar *description = gsurf_keymap_entry_describe(e);
-		g_autofree gchar *markup = g_markup_printf_escaped(
-			"<span foreground=\"#f9e2af\">%s</span>  <span foreground=\"%s\">%s</span>",
-			e->key, e->is_prefix ? "#cba6f7" : "#a6adc8", description);
+		g_autofree gchar *key = no_break(e->key);
+		g_autofree gchar *what = no_break(description);
+		g_autofree gchar *pair = g_markup_printf_escaped(
+			"<span foreground=\"" C_ACCENT "\"><b>%s</b></span>"
+			"\u00A0<span foreground=\"%s\">%s</span>",
+			key, e->is_prefix ? C_ACCENT2 : C_OVERLAY1, what);
 
-		gtk_grid_attach(GTK_GRID(self->grid), markup_label(markup),
-			(gint)(i % (guint)self->columns), (gint)(i / (guint)self->columns), 1, 1);
+		if (i > 0)
+			g_string_append(out, "   ");
+		g_string_append(out, pair);
 	}
+	return g_string_free(g_steal_pointer(&out), FALSE);
 }
 
 /* Redraw from the minibuffer's state. */
@@ -164,37 +236,39 @@ redraw(GsurfMinibufferModule *self)
 {
 	GsurfMinibuffer *mb = self->minibuffer;
 	GsurfMinibufferState state;
+	g_autofree gchar *line = NULL;
+	g_autofree gchar *hints = NULL;
+	gboolean has_matches = FALSE;
 
 	if (mb == NULL || self->root == NULL)
 		return;
 	state = gsurf_minibuffer_get_state(mb);
 	gsurf_chrome_box_clear(self->list);
-	gsurf_chrome_grid_clear(self->grid);
 
 	switch (state) {
-	case GSURF_MINIBUFFER_PROMPT: {
-		g_autofree gchar *markup = line_markup(mb);
-
-		draw_matches(self, mb);
-		gtk_label_set_markup(GTK_LABEL(self->line), markup);
+	case GSURF_MINIBUFFER_PROMPT:
+		has_matches = draw_matches(self, mb);
+		line = prompt_markup(mb);
 		break;
-	}
 	case GSURF_MINIBUFFER_ECHO:
-		draw_echo(self, mb);
+		line = g_markup_printf_escaped("<span foreground=\"" C_ACCENT "\"><b>%s-</b></span>",
+			gsurf_minibuffer_get_echo_sequence(mb));
 		break;
-	case GSURF_MINIBUFFER_MESSAGE: {
-		g_autofree gchar *markup = g_markup_printf_escaped(
-			"<span foreground=\"#f9e2af\">%s</span>", gsurf_minibuffer_get_message(mb));
-
-		gtk_label_set_markup(GTK_LABEL(self->line), markup);
+	case GSURF_MINIBUFFER_MESSAGE:
+		line = g_markup_printf_escaped("<span foreground=\"" C_SUBTEXT1 "\">%s</span>",
+			gsurf_minibuffer_get_message(mb));
 		break;
-	}
 	case GSURF_MINIBUFFER_HIDDEN:
 	default:
 		gtk_widget_set_visible(self->root, FALSE);
 		return;
 	}
-	gsurf_chrome_widget_show_all(self->root);
+	hints = hints_markup(mb);
+	gtk_label_set_markup(GTK_LABEL(self->line), line);
+	gtk_label_set_markup(GTK_LABEL(self->hints), hints != NULL ? hints : "");
+	gtk_widget_set_visible(self->line, TRUE);
+	gtk_widget_set_visible(self->list, has_matches);
+	gtk_widget_set_visible(self->hints, hints != NULL);
 	gtk_widget_set_visible(self->root, TRUE);
 }
 
@@ -210,7 +284,8 @@ on_changed(GsurfMinibuffer *mb, gpointer user_data)
 static const gchar *gsurf_minibuffer_get_name(GsurfModule *m) { return "minibuffer"; }
 static const gchar *gsurf_minibuffer_get_description(GsurfModule *m)
 {
-	return "Emacs-style minibuffer and which-key echo area at the bottom of the window";
+	return "Emacs-style minibuffer at the bottom of the window, szzl style: matches, "
+	       "the prompt line and a hint line of keys and what they do";
 }
 
 static gboolean
@@ -232,15 +307,21 @@ gsurf_minibuffer_activate(GsurfModule *module)
 	g_object_ref_sink(self->root);
 	gsurf_chrome_widget_add_class(self->root, "gsurf-minibuffer");
 	self->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	self->grid = gtk_grid_new();
-	gtk_grid_set_column_spacing(GTK_GRID(self->grid), 24);
-	gtk_grid_set_column_homogeneous(GTK_GRID(self->grid), TRUE);
+	gtk_widget_set_name(self->list, "gsurf-minibuffer-list");
+	gsurf_chrome_widget_add_class(self->list, "mb-list");
 	self->line = gtk_label_new(NULL);
+	gtk_widget_set_name(self->line, "gsurf-minibuffer-status");
+	gsurf_chrome_widget_add_class(self->line, "mb-status");
 	gtk_label_set_xalign(GTK_LABEL(self->line), 0.0);
 	gtk_label_set_ellipsize(GTK_LABEL(self->line), PANGO_ELLIPSIZE_END);
+	self->hints = gtk_label_new(NULL);
+	gtk_widget_set_name(self->hints, "gsurf-minibuffer-hints");
+	gsurf_chrome_widget_add_class(self->hints, "mb-hints");
+	gtk_label_set_xalign(GTK_LABEL(self->hints), 0.0);
+	gsurf_chrome_label_set_wrap(self->hints, TRUE);
 	gsurf_chrome_box_pack(self->root, self->list, FALSE, 0);
 	gsurf_chrome_box_pack(self->root, self->line, FALSE, 0);
-	gsurf_chrome_box_pack(self->root, self->grid, FALSE, 0);
+	gsurf_chrome_box_pack(self->root, self->hints, FALSE, 0);
 	gsurf_chrome_widget_start_hidden(self->root);
 	self->css = gsurf_chrome_css_provider_new(module_css);
 	gsurf_window_add_bottom_widget(window, self->root);
@@ -273,7 +354,7 @@ gsurf_minibuffer_deactivate(GsurfModule *module)
 	if (self->root != NULL) {
 		gsurf_chrome_widget_detach(self->root);
 		g_clear_object(&self->root);
-		self->list = self->grid = self->line = NULL;
+		self->list = self->line = self->hints = NULL;
 	}
 	if (self->css != NULL) {
 		gsurf_chrome_css_provider_remove(self->css);
@@ -289,7 +370,7 @@ gsurf_minibuffer_configure(GsurfModule *module, gpointer config_ptr)
 	YamlMapping *m;
 
 	self->max_rows = DEFAULT_MAX_ROWS;
-	self->columns = DEFAULT_COLUMNS;
+	self->label_width = DEFAULT_LABEL_WIDTH;
 	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
 		return;
 	m = yaml_node_get_mapping(node);
@@ -301,14 +382,17 @@ gsurf_minibuffer_configure(GsurfModule *module, gpointer config_ptr)
 		else
 			self->max_rows = (gint)v;
 	}
-	if (yaml_mapping_has_member(m, "columns")) {
-		gint64 v = yaml_mapping_get_int_member(m, "columns");
+	if (yaml_mapping_has_member(m, "label_width")) {
+		gint64 v = yaml_mapping_get_int_member(m, "label_width");
 
-		if (v < 1 || v > 12)
-			g_warning("minibuffer.columns must be 1 to 12; keeping %d", self->columns);
+		if (v < 8 || v > 200)
+			g_warning("minibuffer.label_width must be 8 to 200; keeping %d",
+				self->label_width);
 		else
-			self->columns = (gint)v;
+			self->label_width = (gint)v;
 	}
+	/* columns (0.7.0, the which-key grid) is accepted and has no effect:
+	 * the hint line wraps instead. */
 }
 
 static void
@@ -336,7 +420,7 @@ static void
 gsurf_minibuffer_module_init(GsurfMinibufferModule *self)
 {
 	self->max_rows = DEFAULT_MAX_ROWS;
-	self->columns = DEFAULT_COLUMNS;
+	self->label_width = DEFAULT_LABEL_WIDTH;
 }
 
 G_MODULE_EXPORT GType

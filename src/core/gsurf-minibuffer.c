@@ -54,6 +54,10 @@ struct _GsurfMinibuffer
 	gchar              *sequence;
 	GPtrArray          *entries;     /* GsurfKeymapEntry*, owned, or NULL */
 
+	/* The key hints under the status line: the prompt's keys, or the
+	 * keys that may follow a half-typed sequence (szzl's hint line). */
+	GPtrArray          *hints;       /* GsurfKeymapEntry*, owned */
+
 	/* MESSAGE (also beside an open prompt) */
 	gchar              *message;
 	guint               message_id;
@@ -73,6 +77,70 @@ static guint signals[N_SIGNALS];
 
 static void render_overlay(GsurfMinibuffer *self);
 
+/* The keys of a prompt and of a buffer list, as the hint line names them:
+ * { key, what it does }. */
+static const gchar *const prompt_hints[][2] = {
+	{ "RET",     "accept" },
+	{ "TAB",     "complete" },
+	{ "C-n/C-p", "move" },
+	{ "M-RET",   "as typed" },
+	{ "C-g",     "cancel" },
+};
+
+static const gchar *const list_hints[][2] = {
+	{ "RET", "choose" },
+	{ "j/k", "move" },
+	{ "d",   "mark" },
+	{ "u",   "unmark" },
+	{ "x",   "kill marked" },
+	{ "q",   "quit" },
+};
+
+/* A hint: a keymap entry with only a key and a label. */
+static GsurfKeymapEntry *
+hint_new(const gchar *key, const gchar *label)
+{
+	GsurfKeymapEntry *e = g_new0(GsurfKeymapEntry, 1);
+
+	e->sequence = g_strdup(key);
+	e->key = g_strdup(key);
+	e->label = g_strdup(label);
+	return e;
+}
+
+/* Rebuild the hint line for the state: the prompt's or the list's keys,
+ * the continuations of a half-typed sequence, or nothing. */
+static void
+update_hints(GsurfMinibuffer *self)
+{
+	guint i;
+
+	g_ptr_array_set_size(self->hints, 0);
+	if (self->state == GSURF_MINIBUFFER_PROMPT) {
+		gboolean list = gsurf_prompt_request_get_list_mode(self->request);
+		const gchar *const (*table)[2] = list ? list_hints : prompt_hints;
+		guint n = list ? G_N_ELEMENTS(list_hints) : G_N_ELEMENTS(prompt_hints);
+
+		for (i = 0; i < n; i++)
+			g_ptr_array_add(self->hints, hint_new(table[i][0], table[i][1]));
+	} else if (self->state == GSURF_MINIBUFFER_ECHO && self->entries != NULL) {
+		/* Terse, as which-key and szzl's hint line: the binding's label,
+		 * else the command it runs ("find-file", "layout-command
+		 * split-window -h"), else "+prefix". */
+		for (i = 0; i < self->entries->len; i++) {
+			GsurfKeymapEntry *e = gsurf_keymap_entry_copy(
+				g_ptr_array_index(self->entries, i));
+
+			if (e->label == NULL || *e->label == '\0') {
+				g_free(e->label);
+				e->label = g_strdup(e->is_prefix || e->command == NULL
+					? "+prefix" : e->command);
+			}
+			g_ptr_array_add(self->hints, e);
+		}
+	}
+}
+
 /* Recompute the state and tell renderers. */
 static void
 changed(GsurfMinibuffer *self)
@@ -85,6 +153,7 @@ changed(GsurfMinibuffer *self)
 		self->state = GSURF_MINIBUFFER_MESSAGE;
 	else
 		self->state = GSURF_MINIBUFFER_HIDDEN;
+	update_hints(self);
 	g_signal_emit(self, signals[SIG_CHANGED], 0);
 	if (!self->claimed)
 		render_overlay(self);
@@ -129,6 +198,7 @@ gsurf_minibuffer_finalize(GObject *object)
 	g_clear_pointer(&self->marks, g_hash_table_unref);
 	g_free(self->sequence);
 	g_clear_pointer(&self->entries, g_ptr_array_unref);
+	g_clear_pointer(&self->hints, g_ptr_array_unref);
 	g_free(self->message);
 	G_OBJECT_CLASS(gsurf_minibuffer_parent_class)->finalize(object);
 }
@@ -156,6 +226,7 @@ gsurf_minibuffer_init(GsurfMinibuffer *self)
 	self->input = g_string_new(NULL);
 	self->matches = g_ptr_array_new_with_free_func((GDestroyNotify)gsurf_prompt_candidate_free);
 	self->marks = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	self->hints = g_ptr_array_new_with_free_func((GDestroyNotify)gsurf_keymap_entry_free);
 	self->selected = -1;
 }
 
@@ -265,6 +336,13 @@ gsurf_minibuffer_get_echo_entries(GsurfMinibuffer *self)
 {
 	g_return_val_if_fail(GSURF_IS_MINIBUFFER(self), NULL);
 	return self->entries;
+}
+
+GPtrArray *
+gsurf_minibuffer_get_hints(GsurfMinibuffer *self)
+{
+	g_return_val_if_fail(GSURF_IS_MINIBUFFER(self), NULL);
+	return self->hints;
 }
 
 const gchar *
@@ -851,6 +929,22 @@ gsurf_minibuffer_render_json(GsurfMinibuffer *self)
 		json_builder_end_object(b);
 	}
 	json_builder_end_array(b);
+	json_builder_set_member_name(b, "hints");
+	json_builder_begin_array(b);
+	for (i = 0; i < self->hints->len; i++) {
+		GsurfKeymapEntry *e = g_ptr_array_index(self->hints, i);
+		g_autofree gchar *description = gsurf_keymap_entry_describe(e);
+
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "key");
+		json_builder_add_string_value(b, e->key);
+		json_builder_set_member_name(b, "description");
+		json_builder_add_string_value(b, description);
+		json_builder_set_member_name(b, "prefix");
+		json_builder_add_boolean_value(b, e->is_prefix);
+		json_builder_end_object(b);
+	}
+	json_builder_end_array(b);
 	json_builder_set_member_name(b, "message");
 	json_builder_add_string_value(b, self->message != NULL ? self->message : "");
 	json_builder_end_object(b);
@@ -861,8 +955,17 @@ gsurf_minibuffer_render_json(GsurfMinibuffer *self)
 }
 
 /* The overlay: a host element with a closed shadow root at the bottom of
- * the page, redrawn from the JSON state; removed when hidden. Catppuccin
- * Mocha colours, as the rest of gsurf's chrome. */
+ * the page, redrawn from the JSON state; removed when hidden. It is laid
+ * out as szzl's bottom rows (and the minibuffer module's widgets):
+ *   - the matches in a box above the status line, at most
+ *     GSURF_MINIBUFFER_ROWS of them around the selection: the label in
+ *     the accent colour in a 32 character column, the detail dimmed after
+ *     it, the selected row on a lighter background in bold;
+ *   - the status line: "Prompt: input" with a thin caret at the cursor,
+ *     the keys of a half-typed sequence ("C-x-"), or a message;
+ *   - the hint line: "key what-it-does" pairs, the key in the accent
+ *     colour, wrapping onto more lines when they do not fit.
+ * Catppuccin Mocha colours, as szzl's default theme and gsurf's chrome. */
 static const gchar overlay_js[] =
 	"(function(s){"
 	"var id='__gsurf_minibuffer__';"
@@ -878,41 +981,50 @@ static const gchar overlay_js[] =
 	"if(x!==undefined)n.textContent=x;return n;}"
 	"r.textContent='';"
 	"var st=e('style');st.textContent="
-	"'.mb{font:13px monospace;background:#181825;color:#cdd6f4;"
-	"border-top:1px solid #45475a;padding:3px 8px;max-height:45vh;overflow:hidden}"
-	".row{white-space:pre;overflow:hidden;text-overflow:ellipsis;padding:1px 4px}"
-	".sel{background:#313244;color:#89b4fa}.det{color:#6c7086;margin-left:12px}"
-	".mark{color:#f38ba8}.pr{color:#89b4fa}.cur{background:#cdd6f4;color:#181825}"
-	".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0 16px}"
-	".k{color:#f9e2af}.pf{color:#cba6f7}.msg{color:#f9e2af}';"
+	"'.mb{font:13px/1.45 monospace;color:#cdd6f4}"
+	".list{background:#313244;padding:2px 0;overflow:hidden}"
+	".row{display:flex;white-space:pre;padding:0 16px;overflow:hidden}"
+	".sel{background:#45475a;font-weight:bold}"
+	".name{color:#cba6f7;flex:none;width:" G_STRINGIFY(GSURF_MINIBUFFER_LABEL_CHARS) "ch;"
+	"overflow:hidden;text-overflow:ellipsis}"
+	".solo{width:auto;flex:1 1 auto}"
+	".det{color:#a6adc8;margin-left:2ch;flex:1 1 auto;min-width:0;overflow:hidden;"
+	"text-overflow:ellipsis}"
+	".mark{color:#f38ba8}.sw{margin-right:1ch}"
+	".status{background:#181825;padding:0 8px;white-space:pre;overflow:hidden;"
+	"text-overflow:ellipsis}"
+	".lbl{color:#cba6f7;font-weight:bold}.caret{color:#cba6f7}"
+	".warn{color:#f9e2af}.msg{color:#bac2de}"
+	".hints{background:#11111b;padding:0 8px}"
+	".pair{display:inline-block;white-space:pre;margin-right:2ch}"
+	".hk{color:#cba6f7;font-weight:bold}.hl{color:#7f849c}.hp{color:#89b4fa}';"
 	"r.appendChild(st);"
 	"var mb=e('div','mb');r.appendChild(mb);"
-	"if(s.state==='prompt'){"
-	"var list=e('div');"
-	"var first=Math.max(0,Math.min(s.selected-5,s.matches.length-12));"
-	"for(var i=first;i<s.matches.length&&i<first+12;i++){var m=s.matches[i];"
+	"var i,n=" G_STRINGIFY(GSURF_MINIBUFFER_ROWS) ";"
+	"if(s.state==='prompt'&&s.matches.length){var list=e('div','list');"
+	"var first=Math.max(0,Math.min(s.selected-(n>>1),s.matches.length-n));"
+	"for(i=first;i<s.matches.length&&i<first+n;i++){var m=s.matches[i];"
 	"var row=e('div','row'+(i===s.selected?' sel':''));"
 	"if(m.marked)row.appendChild(e('span','mark','D '));"
-	"var l=e('span',null,m.label);if(m.color)l.style.borderLeft='3px solid '+m.color;"
-	"row.appendChild(l);if(m.detail)row.appendChild(e('span','det',m.detail));"
+	"if(m.color){var sw=e('span','sw','\\u258c');sw.style.color=m.color;row.appendChild(sw);}"
+	"row.appendChild(e('span',m.detail?'name':'name solo',m.label));"
+	"if(m.detail)row.appendChild(e('span','det',m.detail));"
 	"list.appendChild(row);}"
-	"mb.appendChild(list);"
-	"if(!s.list){var line=e('div','row');line.appendChild(e('span','pr',s.prompt));"
-	"var chars=Array.from(s.input);"
-	"line.appendChild(e('span',null,chars.slice(0,s.cursor).join('')));"
-	"line.appendChild(e('span','cur',chars[s.cursor]||' '));"
-	"line.appendChild(e('span',null,chars.slice(s.cursor+1).join('')));"
-	"if(s.message)line.appendChild(e('span','msg','  '+s.message));"
-	"mb.appendChild(line);}"
-	"else{mb.appendChild(e('div','row pr',s.prompt+"
-	"'  RET choose  d mark  u unmark  x kill  q quit'+(s.message?'  '+s.message:'')));}"
-	"}else if(s.state==='echo'){"
-	"mb.appendChild(e('div','row pr',s.sequence+'-'));"
-	"var g=e('div','grid');"
-	"s.entries.forEach(function(x){var c=e('div','row');c.appendChild(e('span','k',x.key));"
-	"c.appendChild(e('span',x.prefix?'pf':'det',' '+x.description));g.appendChild(c);});"
-	"mb.appendChild(g);"
-	"}else{mb.appendChild(e('div','row msg',s.message));}"
+	"mb.appendChild(list);}"
+	"var line=e('div','status');"
+	"if(s.state==='prompt'){line.appendChild(e('span','lbl',s.prompt));"
+	"if(!s.list){var ch=Array.from(s.input);"
+	"line.appendChild(e('span','in',ch.slice(0,s.cursor).join('')));"
+	"line.appendChild(e('span','caret','\\u258f'));"
+	"line.appendChild(e('span','in',ch.slice(s.cursor).join('')));}"
+	"if(s.message)line.appendChild(e('span','warn','  '+s.message));}"
+	"else if(s.state==='echo')line.appendChild(e('span','lbl',s.sequence+'-'));"
+	"else line.appendChild(e('span','msg',s.message));"
+	"mb.appendChild(line);"
+	"if(s.hints&&s.hints.length){var h=e('div','hints');"
+	"s.hints.forEach(function(x){var p=e('span','pair');p.appendChild(e('span','hk',x.key));"
+	"p.appendChild(e('span',x.prefix?'hp':'hl',' '+x.description));h.appendChild(p);});"
+	"mb.appendChild(h);}"
 	"})(%s);";
 
 static void

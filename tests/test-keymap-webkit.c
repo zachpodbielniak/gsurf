@@ -26,7 +26,9 @@
  * The default profile binds none of these: its row checks that its keys
  * are left alone and drives the same minibuffer through the actions.
  *
- * Then the HTML overlay (no renderer claims the window: the core draws
+ * Then the minibuffer module's widgets in szzl's layout (the status line,
+ * the hint line with the keys that may follow, every match row visible),
+ * the HTML overlay (no renderer claims the window: the core draws
  * into the page), and wmux under profiles: emacs moves the prefix to
  * C-z, doom keeps C-b, and switch-buffer selects another wmux window.
  *
@@ -742,6 +744,183 @@ test_profile(gconstpointer data)
 }
 
 /* ================================================================== */
+/* The minibuffer module's widgets (szzl's layout)                     */
+/* ================================================================== */
+
+/* The children of @widget, either toolkit. */
+static GPtrArray *
+children_of(GtkWidget *widget)
+{
+	GPtrArray *out = g_ptr_array_new();
+
+#ifdef GSURF_BACKEND_GTK4
+	GtkWidget *child;
+
+	for (child = gtk_widget_get_first_child(widget); child != NULL;
+	     child = gtk_widget_get_next_sibling(child))
+		g_ptr_array_add(out, child);
+#else
+	if (GTK_IS_CONTAINER(widget)) {
+		GList *children = gtk_container_get_children(GTK_CONTAINER(widget));
+		GList *l;
+
+		for (l = children; l != NULL; l = l->next)
+			g_ptr_array_add(out, l->data);
+		g_list_free(children);
+	}
+#endif
+	return out;
+}
+
+/* The widget named @name under @widget (the module names its parts). */
+static GtkWidget *
+find_named(GtkWidget *widget, const gchar *name)
+{
+	g_autoptr(GPtrArray) children = NULL;
+	guint i;
+
+	if (g_strcmp0(gtk_widget_get_name(widget), name) == 0)
+		return widget;
+	children = children_of(widget);
+	for (i = 0; i < children->len; i++) {
+		GtkWidget *found = find_named(g_ptr_array_index(children, i), name);
+
+		if (found != NULL)
+			return found;
+	}
+	return NULL;
+}
+
+static GtkWidget *
+part(const gchar *name)
+{
+	GtkWidget *w = find_named(h.toplevel, name);
+
+	g_assert_nonnull(w);
+	return w;
+}
+
+/* A label's text with the hint line's no-break spaces and word joiners
+ * turned back into plain spaces and nothing. */
+static gchar *
+plain_text(GtkWidget *label)
+{
+	g_autoptr(GString) out = g_string_new(NULL);
+	const gchar *p;
+
+	for (p = gtk_label_get_text(GTK_LABEL(label)); *p != '\0'; p = g_utf8_next_char(p)) {
+		gunichar c = g_utf8_get_char(p);
+
+		if (c == 0x00A0)
+			g_string_append_c(out, ' ');
+		else if (c != 0x2060)
+			g_string_append_unichar(out, c);
+	}
+	return g_string_free(g_steal_pointer(&out), FALSE);
+}
+
+/* How many match rows are visible, each one checked to be shown. */
+static guint
+visible_rows(void)
+{
+	GtkWidget *list = part("gsurf-minibuffer-list");
+	g_autoptr(GPtrArray) rows = NULL;
+	guint i;
+
+	if (!gtk_widget_is_visible(list))
+		return 0;
+	rows = children_of(list);
+	for (i = 0; i < rows->len; i++)
+		g_assert_true(gtk_widget_is_visible(g_ptr_array_index(rows, i)));
+	return rows->len;
+}
+
+static gboolean
+rows_shown(gpointer data)
+{
+	return visible_rows() == GPOINTER_TO_UINT(data);
+}
+
+/*
+ * The minibuffer module draws szzl's rows, and every part it shows is
+ * really visible (on GTK3 its root starts hidden with no-show-all, and
+ * rows packed later were never shown in 0.7.0):
+ *   - a half-typed C-x: the status line "C-x-", the hint line "C-f
+ *     find-file", "C-s save-page", ... and no match rows;
+ *   - find-file on a directory: one visible row per entry (at most
+ *     max_rows), the status line "Find file: <input>", the prompt's keys
+ *     on the hint line;
+ *   - the buffer list: its keys on the hint line.
+ */
+static void
+test_renderer(void)
+{
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *line = NULL;
+	g_autofree gchar *hints = NULL;
+	guint i;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	harness();
+	reset("doom");
+	g_assert_true(gsurf_minibuffer_get_claimed(mb()));
+
+	/* The echo area: the keys so far, then what may follow. */
+	press("C-x");
+	line = plain_text(part("gsurf-minibuffer-status"));
+	g_assert_cmpstr(line, ==, "C-x-");
+	g_assert_true(gtk_widget_is_visible(part("gsurf-minibuffer-hints")));
+	hints = plain_text(part("gsurf-minibuffer-hints"));
+	g_assert_nonnull(strstr(hints, "C-f find-file"));
+	g_assert_nonnull(strstr(hints, "C-s save-page"));
+	g_assert_nonnull(strstr(hints, "C-p print-pdf"));
+	g_assert_nonnull(strstr(hints, "b switch-buffer"));
+	g_assert_cmpuint(visible_rows(), ==, 0);
+	g_clear_pointer(&line, g_free);
+	g_clear_pointer(&hints, g_free);
+
+	/* find-file on a directory of ten files: max_rows (8) rows shown. */
+	dir = g_build_filename(h.tmp, "rows", NULL);
+	g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+	for (i = 0; i < 10; i++) {
+		g_autofree gchar *name = g_strdup_printf("%s/file%u.txt", dir, i);
+
+		g_assert_true(g_file_set_contents(name, "x", 1, NULL));
+	}
+	press("C-f");
+	g_assert_cmpint(state(), ==, GSURF_MINIBUFFER_PROMPT);
+	gsurf_minibuffer_set_input(mb(), "");
+	type_text(dir);
+	type_text("/");
+	spin_until(rows_shown, GUINT_TO_POINTER(GSURF_MINIBUFFER_ROWS), "eight match rows");
+	line = plain_text(part("gsurf-minibuffer-status"));
+	g_assert_true(g_str_has_prefix(line, "Find file: "));
+	g_assert_nonnull(strstr(line, dir));
+	hints = plain_text(part("gsurf-minibuffer-hints"));
+	g_assert_nonnull(strstr(hints, "RET accept"));
+	g_assert_nonnull(strstr(hints, "TAB complete"));
+	g_assert_nonnull(strstr(hints, "C-g cancel"));
+	g_clear_pointer(&hints, g_free);
+	/* Narrowed to one: one row. */
+	type_text("file7");
+	spin_until(rows_shown, GUINT_TO_POINTER(1), "one match row");
+	press("C-g");
+	g_assert_cmpuint(visible_rows(), ==, 0);
+
+	/* The buffer list names its own keys. */
+	press_keys("C-x C-b");
+	g_assert_true(gsurf_prompt_request_get_list_mode(gsurf_minibuffer_get_request(mb())));
+	g_assert_cmpuint(visible_rows(), ==, 2);
+	hints = plain_text(part("gsurf-minibuffer-hints"));
+	g_assert_nonnull(strstr(hints, "d mark"));
+	g_assert_nonnull(strstr(hints, "x kill marked"));
+	press("q");
+	g_assert_cmpint(state(), !=, GSURF_MINIBUFFER_PROMPT);
+	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
+}
+
+/* ================================================================== */
 /* The HTML overlay                                                    */
 /* ================================================================== */
 
@@ -761,6 +940,18 @@ overlay_is(gpointer data)
 	return g_strcmp0(present, data) == 0;
 }
 
+/* Whether the overlay's hint line (in its shadow root) reads @data. */
+static gboolean
+overlay_hints_have(gpointer data)
+{
+	g_autofree gchar *text = gsurf_webkit_test_eval(gsurf_webkit_test_native(
+		gsurf_window_get_active_view(h.window)),
+		"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
+		"var n=h&&h.__root.querySelector('.hints');return n?n.textContent:'';})()");
+
+	return text != NULL && strstr(text, data) != NULL;
+}
+
 static void
 test_overlay(void)
 {
@@ -775,6 +966,7 @@ test_overlay(void)
 	g_assert_false(gsurf_minibuffer_get_claimed(mb()));
 	press_keys("C-x");
 	spin_until(overlay_is, "true", "the overlay (echo)");
+	spin_until(overlay_hints_have, "C-f find-file", "the overlay's hint line");
 	press_keys("C-f");
 	g_assert_cmpint(state(), ==, GSURF_MINIBUFFER_PROMPT);
 	spin_until(overlay_is, "true", "the overlay (prompt)");
@@ -884,6 +1076,7 @@ main(int argc, char *argv[])
 
 		g_test_add_data_func(path, &rows[i], test_profile);
 	}
+	g_test_add_func("/gsurf/keymap/webkit/renderer", test_renderer);
 	g_test_add_func("/gsurf/keymap/webkit/overlay", test_overlay);
 	g_test_add_func("/gsurf/keymap/webkit/wmux", test_wmux);
 

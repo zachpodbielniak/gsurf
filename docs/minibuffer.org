@@ -4,24 +4,31 @@
 #+categories: gsurf docs keys
 #+created: 2026-12-06T00:00:00-05:00
 #+updated: 2026-12-06T00:00:00-05:00
-#+version: 0.7.0
+#+version: 0.7.1
 
 * Overview
 
 Since 0.7.0 every gsurf window has a *minibuffer* at its bottom edge, as Emacs has. It does three things:
 
-- *The echo area.* While a key sequence is half typed (=C-x=, =SPC b=), it shows the keys so far and, like which-key, every key that may follow with what it does. Messages (=Quit=, =C-x C-z is undefined=, =Wrote ~/page.mhtml=) show there for three seconds.
+- *The echo area.* While a key sequence is half typed (=C-x=, =SPC b=), it shows the keys so far and, on the hint line under them, every key that may follow with what it does, as which-key and szzl's hint line do. Messages (=Quit=, =C-x C-z is undefined=, =Wrote ~/page.mhtml=) show there for three seconds.
 - *Prompts.* Commands that ask for something (find-file, switch-buffer, M-x, ...) read it here with completion: a list of candidates above an input line, narrowed as you type (orderless matching), the selected one highlighted.
 - *The buffer list.* =list-buffers= shows every tab in a list where keys mark and kill tabs, as Emacs's ibuffer.
 
 The keys that open prompts come from the keymap profile ([[file:keymap.org][keymap.org]]): =C-x C-f= in doom and emacs, =o= in vim, and so on. Every prompt is also an action, so any profile, =keybinds:=, =gsurfctl action find-file= or MCP =run_action= can open it.
 
+Since 0.7.1 it is laid out as the bottom rows of szzl (the TUI music player), three rows from top to bottom:
+
 #+begin_example
-  GNU Emacs                       https://www.gnu.org/software/emacs/
-▌ emacs-lisp manual               https://www.gnu.org/software/emacs/manual/elisp.html
-  Doom Emacs                      https://github.com/doomemacs/doomemacs
-Find file: emacs█
+  GNU Emacs                         https://www.gnu.org/software/emacs/
+  emacs-lisp manual                 https://www.gnu.org/software/emacs/manual/elisp.html
+  Doom Emacs                        https://github.com/doomemacs/doomemacs
+ Find file: emacs▏
+ RET accept   TAB complete   C-n/C-p move   M-RET as typed   C-g cancel
 #+end_example
+
+- *the matches*, in a box above the status line (Catppuccin Mocha /surface0/), at most =max_rows= (8) of them around the selection. Each match's name is in the accent colour (mauve) in a column of =label_width= (32) characters, ellipsized when longer, and its detail (an address, a description) follows it dimmed. A match without a detail (a file name) gets the whole row. The selected match is on a lighter row (/surface1/) in bold; a directory or a container shows its colour as a bar before its name, and a tab marked in the buffer list a red =D=.
+- *the status line* (/mantle/): the prompt in the accent colour and bold, then the input with a thin caret (=▏=) at the cursor. It holds the keys of a half-typed sequence (=C-x-=) and messages too.
+- *the hint line* (/crust/): =key what-it-does= pairs, the key in the accent colour and bold, what it does dimmed. In a prompt it names the prompt's keys; in the buffer list the list's keys (=RET choose  j/k move  d mark  u unmark  x kill marked  q quit=); while a sequence is half typed every key that may follow. It wraps onto more lines when the pairs do not fit, and never splits a pair.
 
 * Using it
 
@@ -66,7 +73,15 @@ While a prompt is open it owns every key, even with a page field focused.
 
 ** The echo area (which-key)
 
-A key that starts a sequence shows =C-x-= followed by a grid of the keys that may follow and what each does: an action's description, the label the profile gives (="+buffer"=, ="Split the pane: new one below"=), or =+prefix= for a key that starts a longer sequence. It updates at each further key and closes when the sequence completes or ends. =keymap.which_key_delay= (default 0) delays the list; with -1 only the keys typed are echoed.
+A key that starts a sequence shows =C-x-= on the status line, and on the hint line every key that may follow and what it does, tersely as which-key does: the label the profile gives (="+buffer"=, ="Split the pane: new one below"=), else the command the key runs (=find-file=, =save-page=, =layout-command split-window -h=), or =+prefix= (in blue) for a key that starts a longer sequence:
+
+#+begin_example
+ C-x-
+ C-f find-file   C-s save-page   C-w save-page   C-p print-pdf   C-P print   b switch-buffer
+ C-b list-buffers   k kill-buffer   C-c quit   C-= zoom-in   C-- zoom-out   C-0 zoom-reset
+#+end_example
+
+ It updates at each further key and closes when the sequence completes or ends. =keymap.which_key_delay= (default 0) delays the list; with -1 only the keys typed are echoed.
 
 * Commands
 
@@ -92,15 +107,19 @@ The echo area reports the outcome: =Wrote ~/Downloads/page.mhtml=, =Printing fai
 
 Two renderers exist:
 
-- the =minibuffer= module (on by default): GTK3/GTK4 widgets packed below the view area, Catppuccin Mocha colours. Options: =max_rows= (candidates shown at once, default 12) and =columns= (which-key columns, default 4). It claims the window (=gsurf_minibuffer_set_claimed()=);
-- the HTML overlay in the core: a closed shadow root at the bottom of the active page, drawn from =gsurf_minibuffer_render_json()=. Every window no renderer claims gets it: the =--lrg= backends (no GTK chrome), a config with the =minibuffer= module off, an embedder that loads no modules.
+- the =minibuffer= module (on by default): GTK3/GTK4 widgets packed below the view area in the layout above, Catppuccin Mocha colours. Options: =max_rows= (matches shown at once, 1 to 100, default 8) and =label_width= (characters of the name column, 8 to 200, default 32). =columns= (0.7.0's which-key grid) is still accepted and has no effect: the hint line wraps instead. It claims the window (=gsurf_minibuffer_set_claimed()=). Its parts are named =gsurf-minibuffer-list=, =gsurf-minibuffer-status= and =gsurf-minibuffer-hints= (GTK widget names, for tests and themes);
+- the HTML overlay in the core: a closed shadow root at the bottom of the active page, drawn from =gsurf_minibuffer_render_json()= in the same layout and colours (=GSURF_MINIBUFFER_ROWS= matches, a =GSURF_MINIBUFFER_LABEL_CHARS= column).
+
+Both draw the hint line from =gsurf_minibuffer_get_hints()= (=hints= in the JSON): the prompt's or the list's keys, or the continuations of a half-typed sequence labelled tersely.
+
+0.7.0 on GTK3 drew neither the matches nor the which-key entries (the module's root is no-show-all, so rows packed after it started were never shown); 0.7.1 shows each row, and =tests/test-keymap-webkit.c= (=/gsurf/keymap/webkit/renderer=) checks every drawn part is visible on both toolkits. Every window no renderer claims gets it: the =--lrg= backends (no GTK chrome), a config with the =minibuffer= module off, an embedder that loads no modules.
 
 #+begin_src yaml
 modules:
   minibuffer:
     enabled: true
-    max_rows: 12
-    columns: 4
+    max_rows: 8
+    label_width: 32
 #+end_src
 
 ** Requests and the provider chain
