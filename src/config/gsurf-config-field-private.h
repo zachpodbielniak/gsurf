@@ -145,8 +145,6 @@ typedef struct
  * @validate: optional: called after a YAML overlay, to report values the
  *   types allow but the module never will (left to the module's
  *   configure() otherwise)
- * @legacy: the module still reads its raw YAML node: only `enabled` is
- *   loaded and unknown keys are not reported (a port in progress)
  *
  * What the engine knows about one built-in module.
  */
@@ -158,7 +156,6 @@ typedef struct
 	const GsurfConfigField  *fields;
 	void                   (*init)(gpointer config);
 	void                   (*validate)(gpointer config);
-	gboolean                 legacy;
 } GsurfModuleConfigClass;
 
 /* --- the engine (gsurf-config-field.c) --- */

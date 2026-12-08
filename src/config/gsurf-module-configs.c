@@ -116,24 +116,10 @@ gsurf_module_configs_load(GsurfModuleConfigs *configs, YamlMapping *modules)
 		if (section == NULL || yaml_node_is_null(section))
 			continue;          /* `name:` with nothing under it */
 		if (yaml_node_get_node_type(section) != YAML_NODE_MAPPING) {
-			if (klass->legacy)
-				continue;  /* the module reports its own section */
 			g_warning("gsurf: config: modules.%s: expected a mapping; ignored", name);
 			continue;
 		}
 		mapping = yaml_node_get_mapping(section);
-
-		/* A module still reading its own node: only `enabled` here. */
-		if (klass->legacy) {
-			gboolean enabled;
-			g_autofree gchar *where = g_strdup_printf("modules.%s.enabled", name);
-
-			if (yaml_mapping_has_member(mapping, "enabled") &&
-			    gsurf_config_node_bool(yaml_mapping_get_member(mapping, "enabled"),
-			                           where, &enabled))
-				*(gboolean *)MODULE_PTR(configs, klass) = enabled;
-			continue;
-		}
 		gsurf_config_fields_load(klass, MODULE_PTR(configs, klass), mapping);
 	}
 }
@@ -143,7 +129,7 @@ gsurf_module_configs_to_json(GsurfModuleConfigs *configs, const gchar *name)
 {
 	const GsurfModuleConfigClass *klass = gsurf_module_configs_lookup(name);
 
-	if (klass == NULL || klass->legacy)
-		return NULL;   /* a legacy module: its raw YAML is what it has */
+	if (klass == NULL)
+		return NULL;
 	return gsurf_config_fields_to_json(klass, MODULE_PTR(configs, klass));
 }

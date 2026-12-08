@@ -2817,8 +2817,7 @@ m_config_get(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 				gsurf_control_invocation_return_value(inv, g_steal_pointer(&typed));
 				return;
 			}
-			if (gsurf_module_configs_lookup(parts[1]) != NULL &&
-			    !gsurf_module_configs_lookup(parts[1])->legacy)
+			if (gsurf_module_configs_lookup(parts[1]) != NULL)
 				goto not_found;
 		}
 		node = gsurf_config_get_module_node(config, parts[1]);
