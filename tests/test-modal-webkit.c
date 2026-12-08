@@ -126,6 +126,20 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state,
 
 	h->consumed = FALSE;
 	typing = gsurf_module_manager_is_typing(mgr, view) && !has_mod && !is_escape;
+	/* The keymap first, as main.c does (modal's `g` sequences are keymap
+	 * bindings since 0.8.1). */
+	{
+		GsurfKeymapManager *keymaps = gsurf_keymap_manager_get_default();
+		GsurfModePolicy mode = gsurf_module_manager_get_mode(mgr);
+
+		if (gsurf_keymap_manager_is_pending(keymaps) ||
+		    (!gsurf_window_get_key_grab(window) &&
+		     mode != GSURF_MODE_FOLLOW && mode != GSURF_MODE_FIND)) {
+			if (gsurf_keymap_manager_feed_key(keymaps, window, view, keyval, state,
+					gsurf_module_manager_is_typing(mgr, view)) != GSURF_KEYMAP_FEED_NONE)
+				return h->consumed = TRUE;
+		}
+	}
 	if (typing && !gsurf_window_get_key_grab(window))
 		return FALSE;
 	if (gsurf_module_manager_dispatch_key_event(mgr, view, keyval, keycode, state,
@@ -494,9 +508,9 @@ test_modes(void)
 		g_assert_cmpstr(active, !=, "plain");
 	}
 
-	/* 6. `gf` asks the host for the 3D reading view (lrg-reading).  In a 3D
-	 *    window the chord is consumed; elsewhere nothing performs it and
-	 *    `f` falls through to link hints, as after any other `g`. */
+	/* 6. `g f` (read-or-hints) asks the host for the 3D reading view
+	 *    (lrg-reading). In a 3D window that is all; elsewhere nothing
+	 *    performs it and it starts link hints, as `f` alone. */
 	gsurf_module_manager_set_action_executor(mgr, record_action, &h, NULL);
 	h.read_ok = TRUE;
 	press(&h, GDK_KEY_g);

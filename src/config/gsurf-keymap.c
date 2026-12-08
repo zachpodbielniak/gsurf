@@ -972,6 +972,10 @@ struct _GsurfKeymapManager
 	gboolean     use_user_config;
 	gint         which_key_delay;
 	GHashTable  *override_cache;  /* module -> YamlMapping* (merged) */
+	/* Bindings modules contribute in every profile, below the profiles'
+	 * layers (gsurf_keymap_manager_bind_module()): module name ->
+	 * GsurfKeymap*[2], the global and the normal state's. */
+	GHashTable  *module_maps;
 
 	/* The pending sequence. */
 	GsurfWindow *pending_window;  /* weak */
@@ -1006,6 +1010,7 @@ gsurf_keymap_manager_finalize(GObject *object)
 	g_clear_pointer(&self->profiles, g_hash_table_unref);
 	g_clear_pointer(&self->builtin_order, g_ptr_array_unref);
 	g_clear_pointer(&self->override_cache, g_hash_table_unref);
+	g_clear_pointer(&self->module_maps, g_hash_table_unref);
 	g_free(self->active);
 	G_OBJECT_CLASS(gsurf_keymap_manager_parent_class)->finalize(object);
 }
@@ -1132,6 +1137,17 @@ mapping_unref0(gpointer data)
 		yaml_mapping_unref(data);
 }
 
+/* A module's two keymaps (global, normal). */
+static void
+module_maps_free(gpointer data)
+{
+	GsurfKeymap **maps = data;
+
+	g_clear_object(&maps[0]);
+	g_clear_object(&maps[1]);
+	g_free(maps);
+}
+
 static void
 gsurf_keymap_manager_init(GsurfKeymapManager *self)
 {
@@ -1141,6 +1157,8 @@ gsurf_keymap_manager_init(GsurfKeymapManager *self)
 	self->builtin_order = g_ptr_array_new_with_free_func(g_free);
 	self->override_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
 		mapping_unref0);
+	self->module_maps = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+		module_maps_free);
 	self->active = g_strdup(GSURF_KEYMAP_DEFAULT_PROFILE);
 	self->use_user_config = TRUE;
 	self->which_key_delay = 0;
@@ -1491,6 +1509,51 @@ gsurf_keymap_manager_bind(GsurfKeymapManager *self, const gchar *profile, const 
 }
 
 gboolean
+gsurf_keymap_manager_bind_module(GsurfKeymapManager *self, const gchar *module,
+                                 const gchar *state, const gchar *sequence,
+                                 const gchar *command, GError **error)
+{
+	GsurfKeymapState st;
+	GsurfKeymap **maps;
+	guint slot;
+
+	g_return_val_if_fail(GSURF_IS_KEYMAP_MANAGER(self), FALSE);
+	g_return_val_if_fail(module != NULL && *module != '\0', FALSE);
+
+	/* 1. Only the states that are not relative to a profile's keys. */
+	if (!gsurf_keymap_state_from_string(state, &st) ||
+	    (st != GSURF_KEYMAP_STATE_GLOBAL && st != GSURF_KEYMAP_STATE_NORMAL)) {
+		g_set_error(error, GSURF_KEYMAP_ERROR, GSURF_KEYMAP_ERROR_BAD_STATE,
+			"'%s' is not a state a module binds in (global, normal)",
+			state != NULL ? state : "(null)");
+		return FALSE;
+	}
+	slot = (st == GSURF_KEYMAP_STATE_GLOBAL) ? 0 : 1;
+
+	/* 2. The module's keymap for that state, made on first use. */
+	maps = g_hash_table_lookup(self->module_maps, module);
+	if (maps == NULL) {
+		maps = g_new0(GsurfKeymap *, 2);
+		g_hash_table_insert(self->module_maps, g_strdup(module), maps);
+	}
+	if (maps[slot] == NULL)
+		maps[slot] = gsurf_keymap_new();
+	return gsurf_keymap_bind(maps[slot], sequence, command, error);
+}
+
+void
+gsurf_keymap_manager_unbind_module(GsurfKeymapManager *self, const gchar *module)
+{
+	g_return_if_fail(GSURF_IS_KEYMAP_MANAGER(self));
+
+	if (module == NULL || !g_hash_table_remove(self->module_maps, module))
+		return;
+	/* The pending sequence may have started in a map built with them. */
+	if (self->pending_keys != NULL)
+		gsurf_keymap_manager_cancel(self);
+}
+
+gboolean
 gsurf_keymap_manager_bind_site(GsurfKeymapManager *self, const gchar *profile,
                                const gchar *match, const gchar *sequence,
                                const gchar *command, GError **error)
@@ -1577,9 +1640,26 @@ gsurf_keymap_manager_build_keymap(GsurfKeymapManager *self, const gchar *profile
 	localleader = resolve_keys(chain, G_STRUCT_OFFSET(Layer, localleader));
 	localleader_alt = resolve_keys(chain, G_STRUCT_OFFSET(Layer, localleader_alt));
 
-	/* 2. Root profile first, each in layer order; inside a layer the
-	 *    global keys first, so the normal state's own keys win there. */
+	/* 2. The modules' bindings first, so every profile layer goes over
+	 *    them (global, then normal, as inside a layer). */
 	eff = gsurf_keymap_new();
+	{
+		GHashTableIter iter;
+		gpointer value;
+
+		g_hash_table_iter_init(&iter, self->module_maps);
+		while (g_hash_table_iter_next(&iter, NULL, &value)) {
+			GsurfKeymap **maps = value;
+
+			if (maps[0] != NULL)
+				gsurf_keymap_merge(eff, maps[0], NULL, 0);
+			if (normal && maps[1] != NULL)
+				gsurf_keymap_merge(eff, maps[1], NULL, 0);
+		}
+	}
+
+	/* 3. Root profile first, each in layer order; inside a layer the
+	 *    global keys first, so the normal state's own keys win there. */
 	for (i = 0; i < chain->len; i++) {
 		Profile *p = g_ptr_array_index(chain, i);
 

@@ -19,6 +19,15 @@
  * set and a unique match is clicked. `F` opens the match in a new view.
  * A mouse click, another active view, or the page navigating or crashing
  * ends FOLLOW (and removes the labels), so it never outlives its hints.
+ *
+ * Two-key sequences (g g, g t, g T, g i, g f) are not parsed here: they
+ * are bound in the keymap manager's module layer
+ * (gsurf_keymap_manager_bind_module(), since 0.8.1) while the NORMAL keys
+ * are on, so they share the `g` prefix with any profile or config
+ * binding (a user's "g h"), get the which-key echo, and show in the help.
+ * The two that are no plain action are commands this module registers:
+ * focus-first-field (g i) and read-or-hints (g f).
+ *
  * Ports surf's modal patch and adds vim navigation + hinting.
  */
 
@@ -44,7 +53,6 @@ struct _GsurfModalModule
 {
 	GsurfModule parent_instance;
 	GsurfModePolicy mode;
-	gboolean pending_g;       /* saw 'g', waiting for the second */
 	gboolean hint_newview;    /* current FOLLOW session opens in a new view */
 	gint scroll_step;
 	GStrv insert_keys;        /* keys that enter INSERT, default {i, a} */
@@ -370,33 +378,6 @@ is_modifier_name(const gchar *name)
 	       g_strcmp0(name, "ISO_Level3_Shift") == 0;
 }
 
-/* Rotate the active view in the active window by @delta (vim gt/gT). Works
- * directly on the window's view list, so it does not depend on the tabs
- * module being loaded. No-op with fewer than two views. */
-static void
-modal_switch_view(gint delta)
-{
-	GsurfWindow *window = gsurf_module_manager_get_active_window(
-		gsurf_module_manager_get_default());
-	GsurfView *active;
-	gint n, cur = -1, i, next;
-
-	if (window == NULL)
-		return;
-	n = (gint)gsurf_window_get_n_views(window);
-	if (n <= 1)
-		return;
-
-	active = gsurf_window_get_active_view(window);
-	for (i = 0; i < n; i++)
-		if (gsurf_window_get_nth_view(window, i) == active) { cur = i; break; }
-	if (cur < 0)
-		return;
-
-	next = ((cur + delta) % n + n) % n;
-	gsurf_window_set_active_view(window, gsurf_window_get_nth_view(window, next));
-}
-
 static gboolean
 gsurf_modal_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
                              guint keyval, guint keycode, guint state,
@@ -458,57 +439,12 @@ gsurf_modal_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 		return FALSE;
 	}
 
-	/* Chords beginning with 'g': gg -> top, gt -> next tab, gT -> prev
-	 * tab, gi -> first text field + INSERT, gf -> read the tab full-frame
-	 * in --lrg=3d (toggle). */
+	/* The `g` sequences are keymap bindings (sync_sequences()). */
 	/* A keymap profile with its own NORMAL keys (emacs) turns modal's off;
 	 * hints still work through their actions, and FOLLOW above. */
-	if (!self->normal_keys) {
-		self->pending_g = FALSE;
+	if (!self->normal_keys)
 		return FALSE;
-	}
 
-	if (self->pending_g) {
-		self->pending_g = FALSE;
-		/* Escape after `g` only cancels the chord (docs/keybindings.org);
-		 * it must not reach the core Escape (stop). */
-		if (g_strcmp0(name, "Escape") == 0)
-			return TRUE;
-		if (g_strcmp0(name, "g") == 0) {
-			scroll(view, "window.scrollTo(0,0)");
-			return TRUE;
-		}
-		if (g_strcmp0(name, "i") == 0) {
-			g_autofree gchar *res = run_js_sync(view, FOCUS_FIRST_INPUT_JS);
-
-			/* The field has the focus now (the script checked), but the
-			 * page reports it asynchronously: record it at once, so the
-			 * very next key is text and the indicator reads INSERT. It
-			 * stays the field's until it loses the focus (Escape, a
-			 * click elsewhere, a submit that loads the next page), as
-			 * any focused field: no sticky INSERT to leave by hand. */
-			if (g_strcmp0(res, "ok") == 0)
-				gsurf_view_set_editing(view, TRUE);
-			return TRUE;
-		}
-		if (g_strcmp0(name, "t") == 0) {
-			modal_switch_view(+1);
-			return TRUE;
-		}
-		if (g_strcmp0(name, "T") == 0) {
-			modal_switch_view(-1);
-			return TRUE;
-		}
-		/* gf: the 3D reading view (fly head-on, full-frame, then the flat
-		 * pixel-exact page; again to fly back).  Outside a 3D window
-		 * nothing performs the action, so 'f' falls through to hints. */
-		if (g_strcmp0(name, "f") == 0
-		    && gsurf_module_manager_execute_action(
-		           gsurf_module_manager_get_default(), NULL, view,
-		           GSURF_ACTION_LRG_READING, NULL))
-			return TRUE;
-		/* fall through: 'g' then other key — treat the new key normally */
-	}
 
 	/* Link hinting. */
 	if (self->hint_key != NULL && g_strcmp0(name, self->hint_key) == 0) {
@@ -521,15 +457,8 @@ gsurf_modal_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 	}
 
 	if (is_insert_key(self, name)) { set_mode(self, GSURF_MODE_INSERT); return TRUE; }
-	/* Escape cancels a pending `g` chord; otherwise it falls through to the
-	 * core keymap (Escape: stop). */
-	if (g_strcmp0(name, "Escape") == 0) {
-		gboolean had_chord = self->pending_g;
-
-		self->pending_g = FALSE;
-		return had_chord;
-	}
-	if (g_strcmp0(name, "g") == 0) { self->pending_g = TRUE; return TRUE; }
+	/* Escape falls through to the core keymap (Escape: stop); after `g`
+	 * the keymap manager has already taken it (Quit). */
 	if (g_strcmp0(name, "G") == 0) { scroll(view, "window.scrollTo(0,document.body.scrollHeight)"); return TRUE; }
 	if (g_strcmp0(name, "H") == 0) { gsurf_view_go_back(view); return TRUE; }
 	if (g_strcmp0(name, "L") == 0) { gsurf_view_go_forward(view); return TRUE; }
@@ -629,8 +558,6 @@ gsurf_modal_list_keybinds(GsurfKeybindProvider *provider, GPtrArray *entries)
 			gsurf_keybind_help_append(entries, *k,
 				"Enter insert mode", "modal", "enter-insert-mode");
 	}
-	gsurf_keybind_help_append(entries, "gi",
-		"Focus the first text field (type until it loses focus)", "modal", "focus-input");
 	gsurf_keybind_help_append(entries, "Escape",
 		"Return to normal mode and leave the field", "modal", "enter-normal-mode");
 	gsurf_keybind_help_append(entries, "h", "Scroll left", "modal", "scroll-left");
@@ -639,15 +566,11 @@ gsurf_modal_list_keybinds(GsurfKeybindProvider *provider, GPtrArray *entries)
 	gsurf_keybind_help_append(entries, "l", "Scroll right", "modal", "scroll-right");
 	gsurf_keybind_help_append(entries, "d", "Half-page down", "modal", "half-page-down");
 	gsurf_keybind_help_append(entries, "u", "Half-page up", "modal", "half-page-up");
-	gsurf_keybind_help_append(entries, "gg", "Scroll to the top", "modal", "scroll-top");
 	gsurf_keybind_help_append(entries, "G", "Scroll to the bottom", "modal", "scroll-bottom");
 	gsurf_keybind_help_append(entries, "H", "Go back", "modal", "back");
 	gsurf_keybind_help_append(entries, "L", "Go forward", "modal", "forward");
 	gsurf_keybind_help_append(entries, "r", "Reload the page", "modal", "reload");
-	gsurf_keybind_help_append(entries, "gt", "Next tab", "modal", "tab-next");
-	gsurf_keybind_help_append(entries, "gT", "Previous tab", "modal", "tab-prev");
-	gsurf_keybind_help_append(entries, "gf",
-		"3D: read the tab full-frame (again: back out)", "modal", "lrg-reading");
+	/* g g, g t, g T, g i, g f: listed by the keymap (module layer). */
 }
 
 static void
@@ -688,8 +611,82 @@ apply_profile(GsurfModalModule *self, gboolean switching)
 		set_mode(self, g_strcmp0(opts->start_mode, "insert") == 0
 			? GSURF_MODE_INSERT : GSURF_MODE_NORMAL);
 	gsurf_config_free_module_config("modal", opts);
-	if (!self->normal_keys)
-		self->pending_g = FALSE;
+}
+
+/* The `g` sequences, as keymap bindings in the module layer: bound while
+ * the module runs with its NORMAL keys on, removed otherwise (the emacs
+ * profile's normal_keys: false, deactivation). */
+static const struct {
+	const gchar *sequence;
+	const gchar *command;
+} g_sequences[] = {
+	{ "g g", "scroll-top" },
+	{ "g t", "next-buffer" },
+	{ "g T", "previous-buffer" },
+	{ "g i", "focus-first-field" },
+	{ "g f", "read-or-hints" },
+};
+
+static void
+sync_sequences(GsurfModalModule *self, gboolean running)
+{
+	GsurfKeymapManager *keymaps = gsurf_keymap_manager_get_default();
+	guint i;
+
+	gsurf_keymap_manager_unbind_module(keymaps, "modal");
+	if (!self->normal_keys || !running)
+		return;
+	for (i = 0; i < G_N_ELEMENTS(g_sequences); i++) {
+		g_autoptr(GError) error = NULL;
+
+		if (!gsurf_keymap_manager_bind_module(keymaps, "modal", "normal",
+				g_sequences[i].sequence, g_sequences[i].command, &error))
+			g_warning("modal: cannot bind '%s': %s", g_sequences[i].sequence,
+				error->message);
+	}
+}
+
+/* g i: focus the first visible text field (vimium); its keys are then
+ * the field's until it loses the focus. */
+static gboolean
+cmd_focus_first_field(GsurfWindow *window, GsurfView *view, const gchar *args,
+                      gpointer user_data, GError **error)
+{
+	g_autofree gchar *res = NULL;
+
+	(void)window;
+	(void)args;
+	(void)user_data;
+	if (view == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "no view");
+		return FALSE;
+	}
+	res = run_js_sync(view, FOCUS_FIRST_INPUT_JS);
+	/* The field has the focus now (the script checked), but the page
+	 * reports it asynchronously: record it at once, so the very next key
+	 * is text and the indicator reads INSERT. It stays the field's until
+	 * it loses the focus (Escape, a click elsewhere, a submit that loads
+	 * the next page), as any focused field: no sticky INSERT. */
+	if (g_strcmp0(res, "ok") == 0)
+		gsurf_view_set_editing(view, TRUE);
+	return TRUE;
+}
+
+/* g f: the 3D reading view (fly head-on, full-frame, then the flat page;
+ * again to fly back); outside a 3D window nothing performs it, and the
+ * key is link hints, as `f` alone. */
+static gboolean
+cmd_read_or_hints(GsurfWindow *window, GsurfView *view, const gchar *args,
+                  gpointer user_data, GError **error)
+{
+	(void)args;
+	(void)error;
+	if (gsurf_module_manager_execute_action(gsurf_module_manager_get_default(), window,
+			view, GSURF_ACTION_LRG_READING, NULL))
+		return TRUE;
+	if (view != NULL)
+		start_hints(GSURF_MODAL_MODULE(user_data), view, FALSE);
+	return TRUE;
 }
 
 static void
@@ -698,6 +695,7 @@ on_profile_changed(GsurfKeymapManager *keymaps, const gchar *profile, gpointer u
 	(void)keymaps;
 	(void)profile;
 	apply_profile(GSURF_MODAL_MODULE(user_data), TRUE);
+	sync_sequences(GSURF_MODAL_MODULE(user_data), TRUE);
 }
 
 static gboolean
@@ -712,6 +710,13 @@ gsurf_modal_activate(GsurfModule *module)
 		self->profile_handler = g_signal_connect(gsurf_keymap_manager_get_default(),
 			"profile-changed", G_CALLBACK(on_profile_changed), self);
 	apply_profile(self, FALSE);
+	gsurf_module_manager_register_command(gsurf_module_manager_get_default(),
+		"focus-first-field", "Focus the first text field (type until it loses focus)",
+		GSURF_COMMAND_NONE, cmd_focus_first_field, self, NULL);
+	gsurf_module_manager_register_command(gsurf_module_manager_get_default(),
+		"read-or-hints", "3D: read the tab full-frame (again: back out); else link hints",
+		GSURF_COMMAND_NONE, cmd_read_or_hints, self, NULL);
+	sync_sequences(self, TRUE);   /* not yet "active" while activate() runs */
 	return TRUE;
 }
 
@@ -723,6 +728,11 @@ gsurf_modal_deactivate(GsurfModule *module)
 	GsurfModalModule *self = GSURF_MODAL_MODULE(module);
 
 	g_clear_signal_handler(&self->profile_handler, gsurf_keymap_manager_get_default());
+	gsurf_keymap_manager_unbind_module(gsurf_keymap_manager_get_default(), "modal");
+	gsurf_module_manager_unregister_command(gsurf_module_manager_get_default(),
+		"focus-first-field");
+	gsurf_module_manager_unregister_command(gsurf_module_manager_get_default(),
+		"read-or-hints");
 	set_mode(self, GSURF_MODE_NORMAL);
 }
 
@@ -788,8 +798,13 @@ gsurf_modal_configure(GsurfModule *module, gpointer config_ptr)
 
 	/* 1. The defaults; without a config they are the configuration. */
 	reset_config(self);
-	if (config == NULL)
+	if (config == NULL) {
+		if (gsurf_module_is_active(module)) {
+			apply_profile(self, FALSE);
+			sync_sequences(self, TRUE);
+		}
 		return;
+	}
 	opts = &config->modules.modal;
 
 	/* 2. Modes and keys. */
@@ -812,6 +827,12 @@ gsurf_modal_configure(GsurfModule *module, gpointer config_ptr)
 	else
 		g_warning("modal.hint_font_size must be a positive integer <= %d; keeping %dpx",
 		          G_MAXINT, self->hint_font_size);
+
+	/* 4. Reconfigured while running: normal_keys may have changed. */
+	if (gsurf_module_is_active(module)) {
+		apply_profile(self, FALSE);
+		sync_sequences(self, TRUE);
+	}
 }
 
 static void
@@ -849,7 +870,6 @@ static void
 gsurf_modal_module_init(GsurfModalModule *self)
 {
 	self->mode = GSURF_MODE_NORMAL;
-	self->pending_g = FALSE;
 	reset_config(self);
 	self->normal_keys = TRUE;
 }
