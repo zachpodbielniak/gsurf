@@ -10,7 +10,8 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
+
+#define DEFAULT_KEY_CYCLE "Ctrl+Shift+p"
 
 #define GSURF_TYPE_PROXY_SWITCH_MODULE (gsurf_proxy_switch_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfProxySwitchModule, gsurf_proxy_switch_module,
@@ -78,31 +79,41 @@ static const gchar *gsurf_proxy_switch_get_description(GsurfModule *m)
 	return "Cycle through proxy presets at runtime";
 }
 
+/**
+ * gsurf_proxy_switch_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.proxy_switch,
+ * #GsurfProxySwitchConfig), from YAML or a C config alike. Every call
+ * replaces the previous presets and starts the cycle again at the
+ * first one; with no preset the key only selects "no proxy". An empty
+ * `key_cycle` unbinds the key.
+ */
 static void
 gsurf_proxy_switch_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfProxySwitchModule *self = GSURF_PROXY_SWITCH_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m, *presets;
+	const GsurfProxySwitchConfig *opts = (config != NULL) ? &config->modules.proxy_switch : NULL;
+	guint i;
 
-	node = gsurf_config_get_module_node(config, "proxy_switch");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
+	/* 1. The defaults. */
+	g_ptr_array_set_size(self->uris, 0);
+	self->current = 0;
+	g_free(self->key);
+	self->key = g_strdup(DEFAULT_KEY_CYCLE);
 
-	if (yaml_mapping_has_member(m, "key_cycle")) {
+	/* 2. The typed options over them. */
+	if (opts != NULL) {
 		g_free(self->key);
-		self->key = g_strdup(yaml_mapping_get_string_member(m, "key_cycle"));
-	}
+		self->key = (opts->key_cycle != NULL && *opts->key_cycle != '\0')
+			? g_strdup(opts->key_cycle) : NULL;
+		for (i = 0; opts->presets != NULL && i < opts->presets->len; i++) {
+			const GsurfProxySwitchConfigPreset *preset = g_ptr_array_index(opts->presets, i);
 
-	presets = yaml_mapping_get_mapping_member(m, "presets");
-	if (presets != NULL) {
-		GList *names = yaml_mapping_get_members(presets), *l;
-		for (l = names; l != NULL; l = l->next)
-			g_ptr_array_add(self->uris,
-				g_strdup(yaml_mapping_get_string_member(presets, l->data)));
-		g_list_free(names);
+			g_ptr_array_add(self->uris, g_strdup(preset->uri != NULL ? preset->uri : ""));
+		}
 	}
 	if (self->uris->len == 0)
 		g_ptr_array_add(self->uris, g_strdup(""));
@@ -136,7 +147,7 @@ static void
 gsurf_proxy_switch_module_init(GsurfProxySwitchModule *self)
 {
 	self->uris = g_ptr_array_new_with_free_func(g_free);
-	self->key = g_strdup("Ctrl+Shift+p");
+	self->key = g_strdup(DEFAULT_KEY_CYCLE);
 }
 
 G_MODULE_EXPORT GType

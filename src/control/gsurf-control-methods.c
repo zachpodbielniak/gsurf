@@ -1713,23 +1713,15 @@ tree_index(Tree *t, guint64 id)
 	return -1;
 }
 
-/* The tabs module's label for the background group. */
+/* The tabs module's label for the background group (modules.tabs). */
 static gchar *
 background_label(void)
 {
 	GsurfConfig *config = gsurf_config_get_default();
-	YamlNode *node = config != NULL ? gsurf_config_get_module_node(config, "tabs") : NULL;
-	YamlMapping *m;
+	const gchar *label = config != NULL ? config->modules.tabs.background_label : NULL;
 
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING) {
-		m = yaml_node_get_mapping(node);
-		if (yaml_mapping_has_member(m, "background_label")) {
-			const gchar *label = yaml_mapping_get_string_member(m, "background_label");
-
-			if (label != NULL && *label != '\0')
-				return g_strdup(label);
-		}
-	}
+	if (label != NULL && *label != '\0' && g_utf8_validate(label, -1, NULL))
+		return g_strdup(label);
 	return g_strdup("Background");
 }
 
@@ -1993,38 +1985,23 @@ m_tree_collapse(GsurfControlServer *server, GsurfControlInvocation *inv, gpointe
 /* containers.*                                                        */
 /* ------------------------------------------------------------------ */
 
-/* The containers module's configured entry for @container. */
-static YamlMapping *
+/* The containers module's configured entry for @container
+ * (modules.containers.containers): the one with its id, or without an
+ * id but with its name. */
+static const GsurfContainersConfigEntry *
 container_config(GsurfContainer *container)
 {
 	GsurfConfig *config = gsurf_config_get_default();
-	YamlNode *node = config != NULL ? gsurf_config_get_module_node(config, "containers") : NULL;
-	YamlMapping *m;
-	YamlSequence *list;
+	GPtrArray *list = config != NULL ? config->modules.containers.containers : NULL;
 	guint i;
 
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return NULL;
-	m = yaml_node_get_mapping(node);
-	if (!yaml_mapping_has_member(m, "containers"))
-		return NULL;
-	list = yaml_mapping_get_sequence_member(m, "containers");
-	for (i = 0; list != NULL && i < yaml_sequence_get_length(list); i++) {
-		YamlNode *item = yaml_sequence_get_element(list, i);
-		YamlMapping *entry;
-		const gchar *id = NULL;
-		const gchar *cname = NULL;
+	for (i = 0; list != NULL && i < list->len; i++) {
+		const GsurfContainersConfigEntry *entry = g_ptr_array_index(list, i);
+		const gchar *id = (entry->id != NULL && *entry->id != '\0') ? entry->id : NULL;
 
-		if (item == NULL || yaml_node_get_node_type(item) != YAML_NODE_MAPPING)
-			continue;
-		entry = yaml_node_get_mapping(item);
-		if (yaml_mapping_has_member(entry, "id"))
-			id = yaml_mapping_get_string_member(entry, "id");
-		if (yaml_mapping_has_member(entry, "name"))
-			cname = yaml_mapping_get_string_member(entry, "name");
 		if ((id != NULL && g_strcmp0(id, gsurf_container_get_id(container)) == 0) ||
-		    (id == NULL && cname != NULL &&
-		     g_strcmp0(cname, gsurf_container_get_name(container)) == 0))
+		    (id == NULL && entry->name != NULL &&
+		     g_strcmp0(entry->name, gsurf_container_get_name(container)) == 0))
 			return entry;
 	}
 	return NULL;
@@ -2033,8 +2010,8 @@ container_config(GsurfContainer *container)
 static void
 add_container(JsonBuilder *b, GsurfContainer *c, guint n_default, gboolean rules_active)
 {
-	YamlMapping *entry = c != NULL ? container_config(c) : NULL;
-	YamlSequence *hosts = NULL;
+	const GsurfContainersConfigEntry *entry = c != NULL ? container_config(c) : NULL;
+	gchar **hosts = entry != NULL ? entry->hosts : NULL;
 	guint i;
 
 	json_builder_begin_object(b);
@@ -2052,13 +2029,9 @@ add_container(JsonBuilder *b, GsurfContainer *c, guint n_default, gboolean rules
 	json_builder_add_int_value(b, c != NULL ? gsurf_container_get_n_views(c) : n_default);
 	json_builder_set_member_name(b, "rules");
 	json_builder_begin_array(b);
-	if (entry != NULL && yaml_mapping_has_member(entry, "hosts"))
-		hosts = yaml_mapping_get_sequence_member(entry, "hosts");
-	for (i = 0; hosts != NULL && i < yaml_sequence_get_length(hosts); i++) {
-		YamlNode *item = yaml_sequence_get_element(hosts, i);
-
-		if (item != NULL && yaml_node_get_node_type(item) == YAML_NODE_SCALAR)
-			json_builder_add_string_value(b, yaml_node_get_string(item));
+	for (i = 0; hosts != NULL && hosts[i] != NULL; i++) {
+		if (*hosts[i] != '\0')
+			json_builder_add_string_value(b, hosts[i]);
 	}
 	json_builder_end_array(b);
 	json_builder_set_member_name(b, "rules_active");

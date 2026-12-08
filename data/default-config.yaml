@@ -273,7 +273,6 @@ modules:
     enabled: true
     policy: no-third-party         # always, never, no-third-party
     key_toggle: "Ctrl+Shift+at"
-    per_site: {}
 
   # Tab strip + tree-style tab sidebar (docs/tabs.org).
   tabs:
@@ -391,11 +390,7 @@ modules:
 
   cert_manager:
     enabled: false
-    store: "~/.config/gsurf/certs"
-    strict: true
-    key_show: "Ctrl+Shift+x"
-    allow_exceptions: true
-    pins: {}
+    pins: {}                       # host: pin; listed hosts proceed past TLS errors
 
   useragent:
     enabled: false

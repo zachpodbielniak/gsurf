@@ -82,6 +82,24 @@ Every problem is reported on stderr as a warning naming the entry, and the modul
 
 =configure()= replaces the whole configuration, including going back to the defaults for omitted keys. Containers the old configuration defined and the new one does not are removed from the registry; one that still has open tabs cannot be removed, so it stays (without host rules; only tabs opened from its remaining tabs join it) and is removed when its last tab closes. A container that stays in the configuration keeps its session and tabs; only its name and colour change. Setting =enabled: false= removes the placement policy and every container the module defined (again, in-use ones once their tabs close). Data on disk is never deleted.
 
+** From C
+
+A C config (=~/.config/gsurf/config.c=) sets the same options on the typed struct =GsurfContainersConfig=, =config->modules.containers=: each member is named like its YAML key (=config->modules.containers.new_tab=, =.temp_cleanup_delay=, =.temp_proxy_ignore=, ...). Strings are owned: replace them with =GSURF_CONFIG_SET_STRING()= and string lists with =GSURF_CONFIG_SET_STRV()=. The =containers= member is a =GPtrArray= of =GsurfContainersConfigEntry= (=name=, =id=, =color=, =hosts=, =proxy=, =proxy_ignore=, =user_agent=, all owned and =NULL= when unset) that frees its elements: add entries made by =gsurf_containers_config_entry_new()=, remove them with =g_ptr_array_remove_index()= or empty the list with =g_ptr_array_set_size(list, 0)=. The module checks an entry made in C exactly like one from YAML (names, ids, host patterns, proxies; the warnings above), when it is configured.
+
+#+begin_src c
+GsurfContainersConfigEntry *media = gsurf_containers_config_entry_new("Media");
+static const gchar *const media_hosts[] = { "(^|\\.)youtube\\.com$", "(^|\\.)twitch\\.tv$", NULL };
+
+config->modules.containers.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.containers.new_tab, "default");
+media->color = g_strdup("#f9e2af");
+media->hosts = g_strdupv((gchar **)media_hosts);
+media->proxy = g_strdup("socks5://127.0.0.1:1080");
+g_ptr_array_add(config->modules.containers.containers, media);
+#+end_src
+
+The shape of the YAML list is checked when the config loads: an element that is not a mapping is skipped (=entry N is not a mapping=, N its place in the YAML list), a member of the wrong type or an unknown member is reported, and =hosts= / =proxy_ignore= that is not a list is ignored (=entry N ('Name'): `hosts` must be a list=). The module's own warnings (=entry N has no `name`=, an invalid or duplicate id) count N in the loaded list. =gsurfctl config get modules.containers= shows the struct, with every entry's seven members.
+
 * Proxies and user agents
 
 Each container has its own network session, so it can have its own proxy and user agent, the way Sidebery configures Firefox containers:

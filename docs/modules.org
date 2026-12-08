@@ -146,6 +146,67 @@ g_ptr_array_add(config->modules.uri_params.rules, params);
 
 =gsurfctl config get modules.<name>= shows a struct as JSON in its YAML shape (=userscripts.rules= as a mapping), which loads back as YAML unchanged.
 
+* Cookie policy (=cookie_policy=)
+
+#+begin_src yaml
+modules:
+  cookie_policy:
+    enabled: true
+    policy: no-third-party         # always | never | no-third-party
+    key_toggle: "Ctrl+Shift+at"    # cycles the policy; "" unbinds
+#+end_src
+
+The policy is applied to the active view at activation; the key cycles always, never, no-third-party for the current session. An unknown or empty =policy= is reported and =no-third-party= is used (before 0.8.0 it silently meant =always=). Every =configure()= starts from these defaults. The old =per_site= key was never read and is now reported as an unknown option.
+
+*From C:* =config->modules.cookie_policy= (=GsurfCookiePolicyConfig=), =policy= and =key_toggle= as owned strings:
+
+#+begin_src c
+config->modules.cookie_policy.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.policy, "never");
+GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.key_toggle, "Ctrl+Alt+k");
+#+end_src
+
+* Certificate exceptions (=cert_manager=)
+
+#+begin_src yaml
+modules:
+  cert_manager:
+    enabled: true
+    pins:
+      self-signed.lan: ""          # the key is the host; the value is kept but not checked yet
+#+end_src
+
+Each key of =pins= is a host whose TLS errors are ignored (=GSURF_TLS_PROCEED=); every other host is left to the core prompt. Each =configure()= replaces the exceptions (before 0.8.0 a reconfigure kept the hosts it dropped). The keys =store=, =strict=, =key_show= and =allow_exceptions= were never read; they are gone from =data/default-config.yaml= and now reported as unknown options.
+
+*From C:* =config->modules.cert_manager.pins= is a =GHashTable= (host -> pin, both owned strings, never =NULL=):
+
+#+begin_src c
+config->modules.cert_manager.enabled = TRUE;
+g_hash_table_replace(config->modules.cert_manager.pins, g_strdup("self-signed.lan"), g_strdup(""));
+#+end_src
+
+* Proxy switch (=proxy_switch=)
+
+#+begin_src yaml
+modules:
+  proxy_switch:
+    enabled: true
+    key_cycle: "Ctrl+Shift+p"      # "" unbinds
+    presets:                       # cycled in this order
+      direct: ""                   # "" = no proxy
+      tor: socks5://127.0.0.1:9050
+#+end_src
+
+The key moves the active view's session to the next preset (wrapping), starting after the first one; with no preset it only selects "no proxy". The global =network.proxy= sets the proxy at startup, and the switch lasts until the next reconfigure or restart. Each =configure()= replaces the presets and starts the cycle again (before 0.8.0 a reconfigure appended them to the old ones).
+
+*From C:* =config->modules.proxy_switch= (=GsurfProxySwitchConfig=). =presets= is an ordered =GPtrArray= of =GsurfProxySwitchConfigPreset= (=name=, =uri=) that frees its elements; =gsurfctl config get modules.proxy_switch= shows it as a =NAME: URI= object in order.
+
+#+begin_src c
+config->modules.proxy_switch.enabled = TRUE;
+g_ptr_array_add(config->modules.proxy_switch.presets, gsurf_proxy_switch_config_preset_new("direct", ""));
+g_ptr_array_add(config->modules.proxy_switch.presets, gsurf_proxy_switch_config_preset_new("tor", "socks5://127.0.0.1:9050"));
+#+end_src
+
 * Reconfiguring settings modules
 
 Every =gsurf_module_configure()= call rebuilds these modules from the whole =config->modules.<name>= struct it is given: the rules, presets and defaults of an earlier call do not linger, and an empty list (=rules: []=) removes every rule. New user-agent rules take effect immediately instead of being masked by earlier first-match rules. Presets are resolved when the rules are configured. Unrecognized preset names remain literal user-agent strings. To change one option and keep the others, overlay a YAML document on the same =GsurfConfig= (documents merge key by key) or set the struct member, then configure again; a fresh =GsurfConfig= holding only the changed keys takes the defaults for the rest. (Before 0.8.0 an omitted =rules=, =presets= or =default= kept its earlier value.)

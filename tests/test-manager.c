@@ -15,6 +15,7 @@
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include <gdk/gdk.h>
 
 static char *
 module_so_path(const char *name)
@@ -832,6 +833,228 @@ test_notifications(void)
 	g_object_unref(mgr);
 }
 
+/* ---- typed options set from C (config->modules.<name>) ----
+ *
+ * A headless view that remembers the proxy and cookie policy the
+ * modules give it, so their keys can be checked without WebKit. */
+
+typedef struct {
+	GsurfView  parent;
+	gchar     *proxy;
+	gint       cookie_policy;
+} RecView;
+typedef struct { GsurfViewClass parent; } RecViewClass;
+
+GType rec_view_get_type(void);
+G_DEFINE_TYPE(RecView, rec_view, GSURF_TYPE_VIEW)
+
+static void
+rec_view_set_proxy(GsurfView *view, const gchar *uri)
+{
+	RecView *self = (RecView *)view;
+
+	g_free(self->proxy);
+	self->proxy = g_strdup(uri);
+}
+
+static void
+rec_view_set_cookie_accept_policy(GsurfView *view, gint policy)
+{
+	((RecView *)view)->cookie_policy = policy;
+}
+
+static void
+rec_view_finalize(GObject *object)
+{
+	g_free(((RecView *)object)->proxy);
+	G_OBJECT_CLASS(rec_view_parent_class)->finalize(object);
+}
+
+static void
+rec_view_class_init(RecViewClass *klass)
+{
+	GsurfViewClass *view_class = GSURF_VIEW_CLASS(klass);
+
+	G_OBJECT_CLASS(klass)->finalize = rec_view_finalize;
+	view_class->set_proxy = rec_view_set_proxy;
+	view_class->set_cookie_accept_policy = rec_view_set_cookie_accept_policy;
+}
+
+static void rec_view_init(RecView *self) { self->cookie_policy = -1; }
+
+/* A manager with module @name loaded from a config built in C. */
+static GsurfModuleManager *
+mgr_with_config(const char *name, GsurfConfig *config)
+{
+	g_autofree char *so = module_so_path(name);
+	g_autoptr(GError) error = NULL;
+	GsurfModuleManager *mgr;
+
+	if (!g_file_test(so, G_FILE_TEST_EXISTS))
+		return NULL;
+	mgr = gsurf_module_manager_new();
+	gsurf_module_manager_set_config(mgr, config);
+	g_assert_nonnull(gsurf_module_manager_load_module(mgr, so, &error));
+	g_assert_no_error(error);
+	gsurf_module_manager_activate_all(mgr);
+	return mgr;
+}
+
+/* Ctrl+<keyval> through the manager. */
+static gboolean
+press_ctrl(GsurfModuleManager *mgr, GsurfView *view, guint keyval)
+{
+	return gsurf_module_manager_dispatch_key_event(mgr, view, keyval, 0,
+		GSURF_MOD_CTRL, GSURF_MODE_NORMAL);
+}
+
+static void
+test_cert_manager_c_config(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	GsurfModuleManager *mgr;
+	GsurfModule *module;
+
+	config->modules.cert_manager.enabled = TRUE;
+	g_hash_table_replace(config->modules.cert_manager.pins,
+		g_strdup("self.example"), g_strdup(""));
+	mgr = mgr_with_config("cert_manager", config);
+	if (mgr == NULL) { g_test_skip("cert_manager.so not built"); return; }
+	g_assert_cmpint(gsurf_module_manager_dispatch_verify_cert(mgr, "self.example", 0), ==, GSURF_TLS_PROCEED);
+	g_assert_cmpint(gsurf_module_manager_dispatch_verify_cert(mgr, "other.example", 0), ==, GSURF_TLS_PROMPT);
+
+	/* A reconfigure replaces the exceptions (a dropped pin is gone). */
+	module = gsurf_module_manager_get_module(mgr, "cert_manager");
+	g_hash_table_remove_all(config->modules.cert_manager.pins);
+	g_hash_table_replace(config->modules.cert_manager.pins,
+		g_strdup("other.example"), NULL);
+	gsurf_module_configure(module, config);
+	g_assert_cmpint(gsurf_module_manager_dispatch_verify_cert(mgr, "self.example", 0), ==, GSURF_TLS_PROMPT);
+	g_assert_cmpint(gsurf_module_manager_dispatch_verify_cert(mgr, "other.example", 0), ==, GSURF_TLS_PROCEED);
+	g_object_unref(mgr);
+}
+
+static void
+test_cookie_policy_c_config(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfView) view = g_object_new(rec_view_get_type(), NULL);
+	RecView *rec = (RecView *)view;
+	GsurfModuleManager *mgr;
+	GsurfModule *module;
+
+	config->modules.cookie_policy.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.policy, "never");
+	GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.key_toggle, "Ctrl+k");
+	mgr = mgr_with_config("cookie_policy", config);
+	if (mgr == NULL) { g_test_skip("cookie_policy.so not built"); return; }
+
+	/* never (1) -> no-third-party (2) -> always (0). */
+	g_assert_false(press_ctrl(mgr, view, GDK_KEY_j));
+	g_assert_true(press_ctrl(mgr, view, GDK_KEY_k));
+	g_assert_cmpint(rec->cookie_policy, ==, 2);
+	g_assert_true(press_ctrl(mgr, view, GDK_KEY_k));
+	g_assert_cmpint(rec->cookie_policy, ==, 0);
+
+	/* An unknown policy from C is reported and the default used; an
+	 * empty key unbinds. */
+	module = gsurf_module_manager_get_module(mgr, "cookie_policy");
+	GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.policy, "sometimes");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*unknown policy 'sometimes'*");
+	gsurf_module_configure(module, config);
+	g_test_assert_expected_messages();
+	g_assert_true(press_ctrl(mgr, view, GDK_KEY_k));
+	g_assert_cmpint(rec->cookie_policy, ==, 0);   /* 2 -> 0 */
+	GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.policy, "always");
+	GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.key_toggle, "");
+	gsurf_module_configure(module, config);
+	g_assert_false(press_ctrl(mgr, view, GDK_KEY_k));
+	g_object_unref(mgr);
+}
+
+static void
+test_proxy_switch_c_config(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfView) view = g_object_new(rec_view_get_type(), NULL);
+	RecView *rec = (RecView *)view;
+	GsurfModuleManager *mgr;
+	GsurfModule *module;
+
+	config->modules.proxy_switch.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(config->modules.proxy_switch.key_cycle, "Ctrl+y");
+	g_ptr_array_add(config->modules.proxy_switch.presets,
+		gsurf_proxy_switch_config_preset_new("direct", ""));
+	g_ptr_array_add(config->modules.proxy_switch.presets,
+		gsurf_proxy_switch_config_preset_new("tor", "socks5://127.0.0.1:9050"));
+	g_ptr_array_add(config->modules.proxy_switch.presets,
+		gsurf_proxy_switch_config_preset_new("corp", "http://proxy.corp:3128"));
+	mgr = mgr_with_config("proxy_switch", config);
+	if (mgr == NULL) { g_test_skip("proxy_switch.so not built"); return; }
+
+	/* The key moves to the next preset, in list order, and wraps. */
+	g_assert_true(press_ctrl(mgr, view, GDK_KEY_y));
+	g_assert_cmpstr(rec->proxy, ==, "socks5://127.0.0.1:9050");
+	g_assert_true(press_ctrl(mgr, view, GDK_KEY_y));
+	g_assert_cmpstr(rec->proxy, ==, "http://proxy.corp:3128");
+	g_assert_true(press_ctrl(mgr, view, GDK_KEY_y));
+	g_assert_cmpstr(rec->proxy, ==, "");
+
+	/* A reconfigure replaces the presets (it used to append them). */
+	module = gsurf_module_manager_get_module(mgr, "proxy_switch");
+	g_ptr_array_remove_index(config->modules.proxy_switch.presets, 2);
+	gsurf_module_configure(module, config);
+	g_assert_true(press_ctrl(mgr, view, GDK_KEY_y));
+	g_assert_cmpstr(rec->proxy, ==, "socks5://127.0.0.1:9050");
+	g_assert_true(press_ctrl(mgr, view, GDK_KEY_y));
+	g_assert_cmpstr(rec->proxy, ==, "");
+	g_object_unref(mgr);
+}
+
+/* `presets` round-trips YAML -> list (in order) -> JSON object. */
+static void
+test_proxy_switch_presets_json(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *json = NULL;
+	GsurfProxySwitchConfigPreset *preset;
+	GsurfProxySwitchConfig *copy;
+
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  proxy_switch:\n    presets:\n"
+		"      tor: socks5://127.0.0.1:9050\n"
+		"      none: ''\n"
+		"      alpha: http://a:1\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_cmpuint(config->modules.proxy_switch.presets->len, ==, 3);
+	preset = g_ptr_array_index(config->modules.proxy_switch.presets, 1);
+	g_assert_cmpstr(preset->name, ==, "none");
+	g_assert_cmpstr(preset->uri, ==, "");
+	preset = g_ptr_array_index(config->modules.proxy_switch.presets, 2);
+	g_assert_cmpstr(preset->name, ==, "alpha");
+	json = gsurf_config_dup_module_json(config, "proxy_switch");
+	g_assert_cmpstr(json, ==, "{\"enabled\":false,\"key_cycle\":\"Ctrl+Shift+p\","
+		"\"presets\":{\"tor\":\"socks5://127.0.0.1:9050\",\"none\":\"\","
+		"\"alpha\":\"http://a:1\"}}");
+
+	copy = gsurf_config_dup_module_config(config, "proxy_switch", NULL);
+	g_assert_cmpuint(copy->presets->len, ==, 3);
+	g_assert_true(g_ptr_array_index(copy->presets, 0) !=
+		g_ptr_array_index(config->modules.proxy_switch.presets, 0));
+	g_assert_cmpstr(((GsurfProxySwitchConfigPreset *)g_ptr_array_index(copy->presets, 0))->uri,
+		==, "socks5://127.0.0.1:9050");
+	gsurf_config_free_module_config("proxy_switch", copy);
+
+	/* Not a mapping: reported, the list kept. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.proxy_switch.presets: expected a mapping*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  proxy_switch:\n    presets: [a, b]\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpuint(config->modules.proxy_switch.presets->len, ==, 3);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -856,6 +1079,10 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/manager/useragent", test_useragent);
 	g_test_add_func("/gsurf/manager/downloads", test_downloads);
 	g_test_add_func("/gsurf/manager/cert-manager", test_cert_manager);
+	g_test_add_func("/gsurf/manager/cert-manager-c-config", test_cert_manager_c_config);
+	g_test_add_func("/gsurf/manager/cookie-policy-c-config", test_cookie_policy_c_config);
+	g_test_add_func("/gsurf/manager/proxy-switch-c-config", test_proxy_switch_c_config);
+	g_test_add_func("/gsurf/manager/proxy-switch-presets-json", test_proxy_switch_presets_json);
 	g_test_add_func("/gsurf/manager/geolocation", test_geolocation);
 	g_test_add_func("/gsurf/manager/notifications", test_notifications);
 	return g_test_run();

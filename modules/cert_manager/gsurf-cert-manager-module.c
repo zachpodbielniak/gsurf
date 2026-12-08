@@ -10,7 +10,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 
 #define GSURF_TYPE_CERT_MANAGER_MODULE (gsurf_cert_manager_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfCertManagerModule, gsurf_cert_manager_module,
@@ -50,25 +49,31 @@ static const gchar *gsurf_cert_manager_get_description(GsurfModule *m)
 	return "Per-host TLS certificate exceptions";
 }
 
+/**
+ * gsurf_cert_manager_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.cert_manager,
+ * #GsurfCertManagerConfig), from YAML or a C config alike: every key of
+ * `pins` is a host allowed past certificate errors. Every call replaces
+ * the previous exceptions; without a config there are none.
+ */
 static void
 gsurf_cert_manager_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfCertManagerModule *self = GSURF_CERT_MANAGER_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m, *pins;
+	GHashTableIter iter;
+	gpointer host;
 
-	node = gsurf_config_get_module_node(config, "cert_manager");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	g_hash_table_remove_all(self->exceptions);
+	if (config == NULL || config->modules.cert_manager.pins == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
-
-	pins = yaml_mapping_get_mapping_member(m, "pins");
-	if (pins != NULL) {
-		GList *hosts = yaml_mapping_get_members(pins), *l;
-		for (l = hosts; l != NULL; l = l->next)
-			g_hash_table_add(self->exceptions, g_strdup(l->data));
-		g_list_free(hosts);
+	g_hash_table_iter_init(&iter, config->modules.cert_manager.pins);
+	while (g_hash_table_iter_next(&iter, &host, NULL)) {
+		if (host != NULL && *(const gchar *)host != '\0')
+			g_hash_table_add(self->exceptions, g_strdup(host));
 	}
 }
 

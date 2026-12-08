@@ -15,6 +15,7 @@
 
 #include <gsurf.h>
 #include <glib/gstdio.h>
+#include <json-glib/json-glib.h>
 #include <string.h>
 
 /* --- headless view: remembers the URI it was asked to load --- */
@@ -467,16 +468,20 @@ test_bad_input(void)
 	GsurfModuleManager *mgr;
 	g_autofree gchar *id = NULL;
 
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*temp_cleanup_delay -5 is out of range*");
+	/* The shape is checked when the config loads (the YAML index); the
+	 * rest when the module takes the list (the index in the loaded
+	 * list, which no longer has the string entry). */
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 0 is not a mapping*");
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 1 has no `name`*");
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 2 ('Temporary')*reserved*");
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 3 ('Escape')*may only use*");
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 4 ('Default')*reserved*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*entry 7 ('Listless'): `hosts` must be a list*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*temp_cleanup_delay -5 is out of range*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 0 has no `name`*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 1 ('Temporary')*reserved*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 2 ('Escape')*may only use*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 3 ('Default')*reserved*");
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*'good': bad host pattern '('*");
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*'good': host pattern 2 is empty*");
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*duplicate container id 'good'*");
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*'listless': `hosts` must be a list*");
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*`new_tab` names unknown container 'nowhere'*");
 	mgr = mgr_with(
 		"modules:\n  containers:\n    enabled: true\n"
@@ -743,6 +748,192 @@ test_assignment_decisions(void)
 	mgr_free(mgr, module);
 }
 
+/* ===== typed options (a C config) ===== */
+
+/* A manager with the real module, configured from @config (no YAML). */
+static GsurfModuleManager *
+mgr_with_config(GsurfConfig *config, GsurfModule **module)
+{
+	g_autofree gchar *so = module_so_path("containers");
+	g_autoptr(GError) error = NULL;
+	GsurfModuleManager *mgr;
+
+	if (!g_file_test(so, G_FILE_TEST_EXISTS)) {
+		g_test_skip("containers.so not built");
+		return NULL;
+	}
+	mgr = gsurf_module_manager_new();
+	gsurf_module_manager_set_config(mgr, config);
+	*module = gsurf_module_manager_load_module(mgr, so, &error);
+	g_assert_no_error(error);
+	gsurf_module_manager_activate_all(mgr);
+	return mgr;
+}
+
+/* Options set on config->modules.containers, as a config.c does, reach
+ * the registry and the policy, and are checked like YAML ones. */
+static void
+test_c_config(void)
+{
+	GsurfContainerRegistry *registry = gsurf_container_registry_get_default();
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	GsurfContainersConfig *opts = &config->modules.containers;
+	GsurfContainersConfigEntry *entry;
+	GsurfModule *module = NULL;
+	GsurfModuleManager *mgr;
+	GsurfContainer *c;
+	g_autofree gchar *id = NULL;
+	static const gchar *const hosts[] = { "^c\\.example$", "", NULL };
+	static const gchar *const ignore[] = { "localhost", NULL };
+
+	opts->enabled = TRUE;
+	opts->temp_cleanup_delay = 0;
+	GSURF_CONFIG_SET_STRING(opts->new_tab, "c-side");
+	GSURF_CONFIG_SET_STRING(opts->key_new_temp, "");
+	entry = gsurf_containers_config_entry_new("C Side");
+	entry->color = g_strdup("#abcdef");
+	entry->hosts = g_strdupv((gchar **)hosts);
+	entry->proxy = g_strdup("socks5://127.0.0.1:1080");
+	entry->proxy_ignore = g_strdupv((gchar **)ignore);
+	g_ptr_array_add(opts->containers, entry);
+	/* Checked at configure(), as from YAML. */
+	entry = gsurf_containers_config_entry_new("Bad");
+	entry->id = g_strdup("tmp-1");
+	g_ptr_array_add(opts->containers, entry);
+
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*'c-side': host pattern 1 is empty*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 1 ('Bad')*");
+	mgr = mgr_with_config(config, &module);
+	g_test_assert_expected_messages();
+	if (mgr == NULL)
+		return;
+
+	c = gsurf_container_registry_lookup(registry, "c-side");
+	g_assert_nonnull(c);
+	g_assert_cmpstr(gsurf_container_get_name(c), ==, "C Side");
+	g_assert_cmpstr(gsurf_container_get_color(c), ==, "#abcdef");
+	g_assert_cmpstr(gsurf_container_get_proxy(c), ==, "socks5://127.0.0.1:1080");
+	g_assert_cmpstr(gsurf_container_get_proxy_ignore(c)[0], ==, "localhost");
+	g_assert_null(gsurf_container_registry_lookup(registry, "tmp-1"));
+	id = placed(NULL, NULL, "https://c.example/");
+	g_assert_cmpstr(id, ==, "c-side");
+	g_clear_pointer(&id, g_free);
+	/* new_tab names the C-defined container. */
+	id = placed(NULL, NULL, "https://elsewhere.example/");
+	g_assert_cmpstr(id, ==, "c-side");
+	g_clear_pointer(&id, g_free);
+
+	/* An empty key unbinds; the other keeps its default. */
+	{
+		g_autoptr(GPtrArray) keys = g_ptr_array_new_with_free_func(
+			(GDestroyNotify)gsurf_keybind_help_free);
+		guint i;
+
+		gsurf_keybind_provider_list_keybinds(GSURF_KEYBIND_PROVIDER(module), keys);
+		for (i = 0; i < keys->len; i++) {
+			GsurfKeybindHelp *row = g_ptr_array_index(keys, i);
+
+			g_assert_cmpstr(gsurf_keybind_help_get_action(row), !=, "container-new-temp");
+			if (g_strcmp0(gsurf_keybind_help_get_action(row), "container-reopen-next") == 0)
+				g_assert_cmpstr(gsurf_keybind_help_get_key(row), ==, "Ctrl+Alt+c");
+		}
+	}
+
+	/* A negative delay from C is reported like one from YAML. */
+	opts->temp_cleanup_delay = -1;
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*temp_cleanup_delay -1 is out of range*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*'c-side': host pattern 1 is empty*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*entry 1 ('Bad')*");
+	gsurf_module_configure(module, config);
+	g_test_assert_expected_messages();
+
+	/* Clearing the list in C drops the containers on the next configure. */
+	g_ptr_array_set_size(opts->containers, 0);
+	opts->temp_cleanup_delay = 0;
+	GSURF_CONFIG_SET_STRING(opts->new_tab, "default");
+	gsurf_module_configure(module, config);
+	g_assert_null(gsurf_container_registry_lookup(registry, "c-side"));
+
+	mgr_free(mgr, module);
+}
+
+/* The `containers` list round-trips: YAML -> entries -> JSON (the shape
+ * `gsurfctl config get modules.containers` shows), and a deep copy. */
+static void
+test_config_json(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n"
+		"  containers:\n"
+		"    temp_proxy_ignore: [localhost]\n"
+		"    containers:\n"
+		"      - name: Media\n"
+		"        color: \"#f9e2af\"\n"
+		"        hosts: ['(^|\\.)youtube\\.com$', ~]\n"
+		"      - name: Bank\n"
+		"        id: money\n"
+		"        proxy: none\n"
+		"        proxy_ignore: [localhost]\n"
+		"        user_agent: UA/1\n");
+	g_autofree gchar *json = gsurf_config_dup_module_json(config, "containers");
+	g_autoptr(JsonParser) parser = json_parser_new();
+	JsonObject *root;
+	JsonArray *list;
+	JsonObject *media, *bank;
+	GsurfContainersConfig *copy;
+	GsurfContainersConfigEntry *entry;
+
+	g_assert_nonnull(json);
+	g_assert_true(json_parser_load_from_data(parser, json, -1, NULL));
+	root = json_node_get_object(json_parser_get_root(parser));
+	g_assert_cmpstr(json_object_get_string_member(root, "new_tab"), ==, "temporary");
+	g_assert_cmpint(json_object_get_int_member(root, "temp_cleanup_delay"), ==, 30);
+	g_assert_cmpstr(json_array_get_string_element(
+		json_object_get_array_member(root, "temp_proxy_ignore"), 0), ==, "localhost");
+	list = json_object_get_array_member(root, "containers");
+	g_assert_cmpuint(json_array_get_length(list), ==, 2);
+	media = json_array_get_object_element(list, 0);
+	bank = json_array_get_object_element(list, 1);
+	g_assert_cmpstr(json_object_get_string_member(media, "name"), ==, "Media");
+	g_assert_true(json_object_get_null_member(media, "id"));
+	g_assert_cmpstr(json_object_get_string_member(media, "color"), ==, "#f9e2af");
+	/* A null pattern is kept (as "") so the module reports it by index. */
+	g_assert_cmpuint(json_array_get_length(json_object_get_array_member(media, "hosts")), ==, 2);
+	g_assert_cmpstr(json_array_get_string_element(
+		json_object_get_array_member(media, "hosts"), 1), ==, "");
+	g_assert_cmpstr(json_object_get_string_member(bank, "id"), ==, "money");
+	g_assert_cmpstr(json_object_get_string_member(bank, "proxy"), ==, "none");
+	g_assert_cmpstr(json_object_get_string_member(bank, "user_agent"), ==, "UA/1");
+	g_assert_true(json_object_get_null_member(bank, "hosts"));
+
+	/* The deep copy a keymap profile would get. */
+	copy = gsurf_config_dup_module_config(config, "containers", NULL);
+	g_assert_nonnull(copy);
+	g_assert_cmpuint(copy->containers->len, ==, 2);
+	entry = g_ptr_array_index(copy->containers, 1);
+	g_assert_true(entry != g_ptr_array_index(config->modules.containers.containers, 1));
+	g_assert_cmpstr(entry->id, ==, "money");
+	g_assert_cmpstr(entry->proxy_ignore[0], ==, "localhost");
+	gsurf_config_free_module_config("containers", copy);
+
+	/* Shape errors are reported at load. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.containers.containers[0].colour: unknown option*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*containers[0]: entry 0 ('X'): `proxy_ignore` must be a list*");
+	{
+		g_autoptr(GsurfConfig) bad = config_from(
+			"modules:\n  containers:\n    containers:\n"
+			"      - name: X\n        colour: red\n        proxy_ignore: localhost\n");
+
+		g_test_assert_expected_messages();
+		g_assert_cmpuint(bad->modules.containers.containers->len, ==, 1);
+		entry = g_ptr_array_index(bad->modules.containers.containers, 0);
+		g_assert_null(entry->color);
+		g_assert_null(entry->proxy_ignore);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -755,5 +946,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/containers-module/bad-input", test_bad_input);
 	g_test_add_func("/gsurf/containers-module/reconfigure", test_reconfigure);
 	g_test_add_func("/gsurf/containers-module/assignment-decisions", test_assignment_decisions);
+	g_test_add_func("/gsurf/containers-module/c-config", test_c_config);
+	g_test_add_func("/gsurf/containers-module/config-json", test_config_json);
 	return g_test_run();
 }

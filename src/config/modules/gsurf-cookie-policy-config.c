@@ -10,13 +10,26 @@
 
 /* One row per YAML key (`enabled` is implied). */
 static const GsurfConfigField fields[] = {
+	GSURF_CONFIG_FIELD_ROW(GsurfCookiePolicyConfig, STRING, "policy",     policy),
+	GSURF_CONFIG_FIELD_ROW(GsurfCookiePolicyConfig, STRING, "key_toggle", key_toggle),
 	GSURF_CONFIG_FIELD_END
 };
+
+/* The defaults the module used when a key was absent. */
+static void
+cookie_policy_config_init(gpointer data)
+{
+	GsurfCookiePolicyConfig *config = data;
+
+	config->enabled = FALSE;
+	config->policy = g_strdup("no-third-party");
+	config->key_toggle = g_strdup("Ctrl+Shift+at");
+}
 
 const GsurfModuleConfigClass gsurf_cookie_policy_config_class = {
 	.name = "cookie_policy",
 	.offset = G_STRUCT_OFFSET(GsurfModuleConfigs, cookie_policy),
 	.size = sizeof(GsurfCookiePolicyConfig),
 	.fields = fields,
-	.legacy = TRUE,          /* the module still reads its YAML node itself */
+	.init = cookie_policy_config_init,
 };

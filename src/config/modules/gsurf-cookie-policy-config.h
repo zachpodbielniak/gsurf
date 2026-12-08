@@ -9,6 +9,10 @@
  * a C config assigns it:
  *
  *   config->modules.cookie_policy.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.policy, "never");
+ *   GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.key_toggle, "Ctrl+Alt+k");
+ *
+ * See docs/modules.org, "Cookie policy".
  */
 
 #ifndef GSURF_COOKIE_POLICY_CONFIG_H
@@ -21,6 +25,12 @@ G_BEGIN_DECLS
 /**
  * GsurfCookiePolicyConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @policy: (nullable): the cookie accept policy applied at activation
+ *   (`policy`: "always", "never" or "no-third-party", default
+ *   "no-third-party"; anything else, %NULL or "" is reported and the
+ *   default used)
+ * @key_toggle: (nullable): the key that cycles the policy (`key_toggle`,
+ *   default "Ctrl+Shift+at"; %NULL or "" unbinds it)
  *
  * The options of the cookie_policy module (`modules.cookie_policy:`).
  *
@@ -28,7 +38,9 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfCookiePolicyConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *policy;
+	gchar    *key_toggle;
 } GsurfCookiePolicyConfig;
 
 G_END_DECLS

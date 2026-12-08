@@ -9,6 +9,10 @@
  * a C config assigns it:
  *
  *   config->modules.cert_manager.enabled = TRUE;
+ *   g_hash_table_replace(config->modules.cert_manager.pins,
+ *                        g_strdup("self-signed.lan"), g_strdup(""));
+ *
+ * See docs/modules.org, "Certificate exceptions".
  */
 
 #ifndef GSURF_CERT_MANAGER_CONFIG_H
@@ -21,6 +25,10 @@ G_BEGIN_DECLS
 /**
  * GsurfCertManagerConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @pins: (element-type utf8 utf8): the hosts allowed past TLS
+ *   certificate errors (`pins`, a mapping, default empty). The keys are
+ *   the hosts; the values (e.g. a "sha256//..." pin) are kept but not
+ *   checked yet. Never %NULL: a YAML `pins:` replaces the whole table
  *
  * The options of the cert_manager module (`modules.cert_manager:`).
  *
@@ -28,7 +36,8 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfCertManagerConfig
 {
-	gboolean enabled;
+	gboolean    enabled;
+	GHashTable *pins;
 } GsurfCertManagerConfig;
 
 G_END_DECLS
