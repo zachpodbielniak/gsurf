@@ -105,13 +105,20 @@ module_so_path(void)
 	return g_build_filename(dir, "modules", "form_autofill.so", NULL);
 }
 
+/* The config is loaded with libgsurf's own log (no domain) captured
+ * too: since 0.8.0 the config loader reports unknown options and the
+ * shape of inline profiles (card keys, values that are not text). */
 static GsurfConfig *
 config_from(const gchar *yaml)
 {
 	g_autoptr(GError) error = NULL;
 	GsurfConfig *config = gsurf_config_new();
+	guint handler;
 
+	handler = g_log_set_handler(NULL, G_LOG_LEVEL_MASK | G_LOG_FLAG_FATAL |
+		G_LOG_FLAG_RECURSION, capture_log, NULL);
 	g_assert_true(gsurf_config_load_from_data(config, yaml, -1, &error));
+	g_log_remove_handler(NULL, handler);
 	g_assert_no_error(error);
 	return config;
 }
@@ -456,7 +463,7 @@ test_options_and_reconfigure(void)
 	if (mgr == NULL)
 		return;
 	m = module_of(mgr);
-	assert_logged("unknown key 'bogus_option'");
+	assert_logged("modules.form_autofill.bogus_option: unknown option");
 	g_object_get(m, "key-fill", &key, "file", &file, "suggest-on-focus", &suggest,
 		"n-exclude", &n_exclude, NULL);
 	g_assert_cmpstr(key, ==, "Ctrl+Alt+Shift+a");
@@ -762,6 +769,129 @@ test_inline_card_refused(void)
 	line = summary_line(module_of(mgr), 0);
 	g_assert_cmpstr(line, ==, "home: given_name");
 	assert_no_values_logged();
+}
+
+/* Options set from C, as a config.c does (config->modules.form_autofill):
+ * the module honours them and checks them like YAML. */
+static void
+test_c_config(void)
+{
+	g_autofree gchar *so = module_so_path();
+	g_autoptr(GsurfConfig) config = NULL;
+	g_autoptr(GsurfModuleManager) mgr = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *key = NULL;
+	g_autofree gchar *file = NULL;
+	g_autofree gchar *line = NULL;
+	GsurfFormAutofillConfig *opts;
+	GsurfFormAutofillConfigProfile *home;
+	GsurfFormAutofillConfigProfile *bad;
+	gboolean suggest = TRUE, broken = TRUE;
+	guint n_exclude = 0;
+	GsurfModule *m;
+
+	if (!g_file_test(so, G_FILE_TEST_EXISTS)) {
+		g_test_skip("form_autofill.so not built");
+		return;
+	}
+	config = gsurf_config_new();
+	opts = &config->modules.form_autofill;
+	opts->enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(opts->file, "");
+	opts->suggest_on_focus = FALSE;
+	GSURF_CONFIG_SET_STRING(opts->key_fill, "alt+ctrl+A");
+	GSURF_CONFIG_SET_STRV(opts->exclude, ((const gchar *[]){ "^bank\\.example$", NULL }));
+	home = gsurf_form_autofill_config_profile_new("home");
+	GSURF_CONFIG_SET_STRING(home->given_name, "Zach");
+	GSURF_CONFIG_SET_STRING(home->email, "not-an-email");
+	GSURF_CONFIG_SET_STRV(home->street, ((const gchar *[]){ V_STREET1, V_STREET2, NULL }));
+	g_ptr_array_add(opts->profiles, home);
+	bad = gsurf_form_autofill_config_profile_new(NULL);
+	g_ptr_array_add(opts->profiles, bad);
+
+	capture_reset();
+	mgr = gsurf_module_manager_new();
+	gsurf_module_manager_set_config(mgr, config);
+	g_assert_nonnull(gsurf_module_manager_load_module(mgr, so, &error));
+	g_assert_no_error(error);
+	gsurf_module_manager_activate_all(mgr);
+	m = module_of(mgr);
+	g_object_get(m, "key-fill", &key, "file", &file, "suggest-on-focus", &suggest,
+		"n-exclude", &n_exclude, "exclude-broken", &broken, NULL);
+	g_assert_cmpstr(key, ==, "Ctrl+Alt+Shift+a");
+	g_assert_null(file);
+	g_assert_false(suggest);
+	g_assert_cmpuint(n_exclude, ==, 1);
+	g_assert_false(broken);
+	/* The values are checked like YAML's: the bad e-mail is dropped, the
+	 * profile without a label ignored. */
+	g_assert_cmpuint(n_profiles(m), ==, 1);
+	line = summary_line(m, 0);
+	g_assert_cmpstr(line, ==, "home: given_name street[2]");
+	assert_logged("email is not a valid e-mail address");
+	assert_logged("profile 2 has no label");
+
+	/* A key without a modifier and a bad pattern, set from C. */
+	g_clear_pointer(&key, g_free);
+	GSURF_CONFIG_SET_STRING(opts->key_fill, "f");
+	GSURF_CONFIG_SET_STRV(opts->exclude, ((const gchar *[]){ "(unclosed", NULL }));
+	gsurf_module_configure(m, config);
+	g_object_get(m, "key-fill", &key, "exclude-broken", &broken, NULL);
+	g_assert_null(key);
+	g_assert_true(broken);
+	assert_no_values_logged();
+}
+
+/* Inline profiles load into the struct and read back as JSON (what
+ * `gsurfctl config get modules.form_autofill` shows); card keys and
+ * cc_csc are refused at load, with no value in the warning. */
+static void
+test_profiles_round_trip(void)
+{
+	g_autoptr(GsurfConfig) config = NULL;
+	g_autofree gchar *json = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(GsurfConfig) copy = gsurf_config_new();
+	g_autofree gchar *copy_json = NULL;
+	JsonArray *profiles;
+	JsonObject *home;
+
+	capture_reset();
+	config = config_from("modules:\n  form_autofill:\n"
+		"    profiles:\n"
+		"      - label: home\n"
+		"        given_name: Zach\n"
+		"        street: '" V_STREET1 "'\n"
+		"        cc_number: '" V_CARD "'\n"
+		"        cc_csc: '123'\n"
+		"        city: {nested: map}\n"
+		"      - just a string\n");
+	assert_logged("only read from the private profile file");
+	assert_logged("cc_csc is never stored");
+	assert_logged("city must be a string");
+	assert_logged("profile 2 is not a mapping");
+	assert_no_values_logged();
+
+	g_assert_cmpuint(config->modules.form_autofill.profiles->len, ==, 1);
+	json = gsurf_config_dup_module_json(config, "form_autofill");
+	g_assert_true(json_parser_load_from_data(parser, json, -1, NULL));
+	profiles = json_object_get_array_member(
+		json_node_get_object(json_parser_get_root(parser)), "profiles");
+	g_assert_cmpuint(json_array_get_length(profiles), ==, 1);
+	home = json_array_get_object_element(profiles, 0);
+	g_assert_cmpstr(json_object_get_string_member(home, "label"), ==, "home");
+	g_assert_cmpstr(json_object_get_string_member(home, "given_name"), ==, "Zach");
+	g_assert_cmpstr(json_array_get_string_element(
+		json_object_get_array_member(home, "street"), 0), ==, V_STREET1);
+	g_assert_false(json_object_has_member(home, "cc_number"));
+	g_assert_false(json_object_has_member(home, "city"));
+
+	/* A deep copy reads back the same. */
+	g_ptr_array_add(copy->modules.form_autofill.profiles,
+		gsurf_form_autofill_config_profile_copy(
+			g_ptr_array_index(config->modules.form_autofill.profiles, 0)));
+	copy_json = gsurf_config_dup_module_json(copy, "form_autofill");
+	g_assert_cmpstr(copy_json, ==, json);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1234,6 +1364,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/form-autofill/file/validation", test_validation);
 	g_test_add_func("/form-autofill/file/permissions", test_permissions);
 	g_test_add_func("/form-autofill/file/inline-card-refused", test_inline_card_refused);
+	g_test_add_func("/form-autofill/config/c-config", test_c_config);
+	g_test_add_func("/form-autofill/config/profiles-round-trip", test_profiles_round_trip);
 	g_test_add_func("/form-autofill/page/inject", test_inject);
 	g_test_add_func("/form-autofill/page/arm-labels-only", test_arm_labels_only);
 	g_test_add_func("/form-autofill/page/bad-messages", test_bad_messages_ignored);

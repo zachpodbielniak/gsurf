@@ -571,6 +571,27 @@ parse_profile(YamlNode *node, guint index, const gchar *source,
 	return p;
 }
 
+/* Add @p to @out; a label already in @out is replaced (with a warning
+ * naming @source): within one source the later profile wins. */
+static void
+add_profile(GPtrArray *out, AutofillProfile *p, const gchar *source)
+{
+	guint j;
+
+	for (j = 0; j < out->len; j++) {
+		AutofillProfile *old = g_ptr_array_index(out, j);
+
+		if (g_strcmp0(old->label, p->label) == 0) {
+			g_warning("form_autofill: %s: duplicate profile label '%s'; the later "
+			          "one replaces the earlier", source, p->label);
+			profile_free(old);
+			out->pdata[j] = p;
+			return;
+		}
+	}
+	g_ptr_array_add(out, p);
+}
+
 /* Append the profiles of the sequence @node to @out. A label repeated
  * within one source replaces the earlier profile (with a warning). */
 static void
@@ -578,7 +599,7 @@ parse_profiles(GPtrArray *out, YamlNode *node, const gchar *source,
                gboolean allow_card, gboolean *saw_card)
 {
 	YamlSequence *seq;
-	guint i, n, j;
+	guint i, n;
 
 	if (node == NULL || yaml_node_get_node_type(node) == YAML_NODE_NULL)
 		return;
@@ -591,25 +612,89 @@ parse_profiles(GPtrArray *out, YamlNode *node, const gchar *source,
 	for (i = 0; i < n; i++) {
 		AutofillProfile *p = parse_profile(yaml_sequence_get_element(seq, i), i,
 			source, allow_card, saw_card);
-		gboolean replaced = FALSE;
 
-		if (p == NULL)
-			continue;
-		for (j = 0; j < out->len; j++) {
-			AutofillProfile *old = g_ptr_array_index(out, j);
-
-			if (g_strcmp0(old->label, p->label) == 0) {
-				g_warning("form_autofill: %s: duplicate profile label '%s'; the later "
-				          "one replaces the earlier", source, p->label);
-				profile_free(old);
-				out->pdata[j] = p;
-				replaced = TRUE;
-				break;
-			}
-		}
-		if (!replaced)
-			g_ptr_array_add(out, p);
+		if (p != NULL)
+			add_profile(out, p, source);
 	}
+}
+
+/* The text members of an inline profile (#GsurfFormAutofillConfigProfile)
+ * by YAML key, checked by the same validators as the file's. */
+static const gchar *
+config_profile_text(const GsurfFormAutofillConfigProfile *cp, const gchar *key)
+{
+	if (g_strcmp0(key, "given_name") == 0)   return cp->given_name;
+	if (g_strcmp0(key, "family_name") == 0)  return cp->family_name;
+	if (g_strcmp0(key, "email") == 0)        return cp->email;
+	if (g_strcmp0(key, "tel") == 0)          return cp->tel;
+	if (g_strcmp0(key, "organization") == 0) return cp->organization;
+	if (g_strcmp0(key, "city") == 0)         return cp->city;
+	if (g_strcmp0(key, "region") == 0)       return cp->region;
+	if (g_strcmp0(key, "postal_code") == 0)  return cp->postal_code;
+	if (g_strcmp0(key, "country") == 0)      return cp->country;
+	return NULL;
+}
+
+/* One inline profile from the typed config (YAML or C), validated like
+ * a file profile: every problem is a warning naming the profile and the
+ * key, never the value. NULL for a profile without a usable label. The
+ * config has no card fields (they are refused when YAML is loaded). */
+static AutofillProfile *
+profile_from_config(const GsurfFormAutofillConfigProfile *cp, guint index,
+                    const gchar *source)
+{
+	AutofillProfile *p;
+	guint i, n;
+
+	if (cp == NULL)
+		return NULL;
+	p = profile_new(cp->label);
+	if (p->label == NULL || *g_strstrip(p->label) == '\0') {
+		g_warning("form_autofill: %s: profile %u has no label; ignoring it",
+		          source, index + 1);
+		profile_free(p);
+		return NULL;
+	}
+
+	/* 1. The scalar fields (the card ones never come from the config). */
+	for (i = 0; i < G_N_ELEMENTS(FIELD_SPECS); i++) {
+		const gchar *raw = FIELD_SPECS[i].card ? NULL
+			: config_profile_text(cp, FIELD_SPECS[i].key);
+		const gchar *why = NULL;
+		gchar *norm;
+
+		if (raw == NULL)
+			continue;
+		norm = FIELD_SPECS[i].check(raw, &why);
+		if (norm == NULL) {
+			g_warning("form_autofill: %s: profile '%s': %s %s; ignoring it",
+			          source, p->label, FIELD_SPECS[i].key, why);
+			continue;
+		}
+		p->text[FIELD_SPECS[i].field] = norm;
+	}
+
+	/* 2. street: one to three lines of text. */
+	if (cp->street != NULL) {
+		g_autoptr(GStrvBuilder) builder = g_strv_builder_new();
+		const gchar *why = NULL;
+
+		n = g_strv_length(cp->street);
+		if (n < 1 || n > 3)
+			why = "must have one to three lines";
+		for (i = 0; why == NULL && i < n; i++) {
+			gchar *line = check_text(cp->street[i], &why);
+
+			if (line != NULL)
+				g_strv_builder_take(builder, line);
+		}
+		if (why != NULL)
+			g_warning("form_autofill: %s: profile '%s': street %s; ignoring it",
+			          source, p->label, why);
+		else
+			p->street = g_strv_builder_end(builder);
+	}
+	return p;
 }
 
 /* Overlay the inline profile @src onto the file profile @dst: every
@@ -726,85 +811,82 @@ parse_key(const gchar *raw)
 	return g_steal_pointer(&norm);
 }
 
-static const gchar *const CONFIG_KEYS[] = {
-	"enabled", "file", "suggest_on_focus", "key_fill", "exclude", "profiles", NULL
-};
-
+/**
+ * gsurf_form_autofill_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.form_autofill,
+ * #GsurfFormAutofillConfig), from YAML or a C config alike, and checks
+ * what the types allow but the module does not: a fill key without
+ * Ctrl, Alt or Super, a bad exclude pattern (fail closed), inline
+ * profile values. Then reads the private profile file and merges the
+ * inline profiles over it. Without a config every option is its default.
+ */
 static void
 gsurf_form_autofill_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfFormAutofillModule *self = GSURF_FORM_AUTOFILL_MODULE(module);
 	GsurfConfig *config = config_ptr;
+	const GsurfFormAutofillConfig *opts = (config != NULL) ? &config->modules.form_autofill
+		: NULL;
 	g_autoptr(GPtrArray) inline_profiles = g_ptr_array_new_with_free_func(profile_free);
 	g_autoptr(GError) error = NULL;
-	YamlNode *node;
-	YamlMapping *m = NULL;
-	gboolean explicit_file = FALSE, saw_card = FALSE;
-	guint i, n;
+	gboolean explicit_file = FALSE;
+	guint i;
 
-	/* Every configure() starts from the defaults, so a second call
-	 * (reload) replaces the whole state, including going back to it. */
+	/* 1. Every configure() starts from the defaults, so a second call
+	 *    (reload) replaces the whole state, including going back to it. */
 	reset_config(self);
 
-	node = config != NULL ? gsurf_config_get_module_node(config, "form_autofill") : NULL;
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING)
-		m = yaml_node_get_mapping(node);
-
-	/* Unknown keys are reported, not fatal. */
-	if (m != NULL) {
-		n = yaml_mapping_get_size(m);
-		for (i = 0; i < n; i++) {
-			const gchar *key = yaml_mapping_get_key(m, i);
-
-			if (!g_strv_contains(CONFIG_KEYS, key))
-				g_warning("form_autofill: unknown key '%s'; ignoring it", key);
-		}
-	}
-
-	/* The profile file: configured, or the XDG default. */
-	if (m != NULL && yaml_mapping_has_member(m, "file")) {
-		const gchar *raw = scalar_of(yaml_mapping_get_member(m, "file"));
-
+	/* 2. The profile file: configured ("" turns it off), or the XDG
+	 *    default. */
+	if (opts != NULL && opts->file != NULL) {
 		explicit_file = TRUE;
-		if (raw != NULL && *raw != '\0')
-			self->file = gsurf_expand_home(raw);
+		if (*opts->file != '\0')
+			self->file = gsurf_expand_home(opts->file);
 	} else {
 		self->file = g_build_filename(g_get_user_config_dir(), "gsurf",
 			"autofill.yaml", NULL);
 	}
-
-	if (m != NULL && yaml_mapping_has_member(m, "suggest_on_focus"))
-		self->suggest_on_focus = yaml_mapping_get_boolean_member(m, "suggest_on_focus");
-
-	if (m != NULL && yaml_mapping_has_member(m, "key_fill")) {
-		g_free(self->key_fill);
-		self->key_fill = parse_key(scalar_of(yaml_mapping_get_member(m, "key_fill")));
+	if (opts == NULL) {
+		load_file(self, self->profiles, FALSE);
+		return;
 	}
 
-	/* Exclude rules fail closed: a bad pattern disables autofill on every
-	 * host until fixed, rather than filling where the user said not to. */
-	if (m != NULL && yaml_mapping_has_member(m, "exclude") &&
-	    !gsurf_host_rules_load(self->exclude, yaml_mapping_get_member(m, "exclude"),
-	                           "match", &error)) {
-		g_warning("form_autofill: exclude: %s; autofill is disabled on every host "
-		          "until this is fixed", error->message);
-		gsurf_host_rules_clear(self->exclude);
-		self->exclude_broken = TRUE;
+	/* 3. Suggestions and the fill key. */
+	self->suggest_on_focus = opts->suggest_on_focus;
+	g_free(self->key_fill);
+	self->key_fill = parse_key(opts->key_fill);
+
+	/* 4. Exclude rules fail closed: a bad pattern disables autofill on
+	 *    every host until fixed, rather than filling where the user said
+	 *    not to. */
+	for (i = 0; opts->exclude != NULL && opts->exclude[i] != NULL; i++) {
+		if (!gsurf_host_rules_add(self->exclude, opts->exclude[i], NULL, &error)) {
+			g_warning("form_autofill: exclude: %s; autofill is disabled on every host "
+			          "until this is fixed", error->message);
+			gsurf_host_rules_clear(self->exclude);
+			self->exclude_broken = TRUE;
+			break;
+		}
 	}
 
-	/* Profiles: the file first, then the inline list. Inline card data
-	 * is refused: config.yaml is often shared or kept in a dotfiles
-	 * repository, so card data lives only in the private file. */
+	/* 5. Profiles: the file first, then the inline list. Inline card data
+	 *    never gets here: config.yaml is often shared or kept in a
+	 *    dotfiles repository, so card data lives only in the private file
+	 *    (the YAML loader refuses it). */
 	load_file(self, self->profiles, explicit_file);
-	if (m != NULL && yaml_mapping_has_member(m, "profiles"))
-		parse_profiles(inline_profiles, yaml_mapping_get_member(m, "profiles"),
-			"config.yaml", FALSE, &saw_card);
-	if (saw_card)
-		g_warning("form_autofill: config.yaml: card data (cc_*) is only read from "
-		          "the private profile file (form_autofill.file); ignoring it");
+	for (i = 0; opts->profiles != NULL && i < opts->profiles->len; i++) {
+		AutofillProfile *p = profile_from_config(g_ptr_array_index(opts->profiles, i),
+			i, "config");
 
-	/* Merge: an inline profile with a file profile's label overlays it
-	 * field by field (inline wins); new labels are appended. */
+		if (p != NULL)
+			add_profile(inline_profiles, p, "config");
+	}
+
+	/* 6. Merge: an inline profile with a file profile's label overlays it
+	 *    field by field (inline wins); new labels are appended. */
 	for (i = 0; i < inline_profiles->len; i++) {
 		AutofillProfile *ip = g_ptr_array_index(inline_profiles, i);
 		AutofillProfile *fp = find_profile(self->profiles, ip->label);
