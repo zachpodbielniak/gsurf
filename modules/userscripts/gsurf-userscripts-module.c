@@ -9,12 +9,12 @@
  *   - every *.js file in a scripts directory (config `dir`) into every view;
  *   - per-domain scripts from the `rules` mapping (URL-pattern -> file),
  *     each scoped to its pattern via WebKit's user-script allow-list.
+ * Its options are config->modules.userscripts (#GsurfUserscriptsConfig).
  * Ports surf's script.js behavior plus per-site scoping.
  */
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 
 #define GSURF_TYPE_USERSCRIPTS_MODULE (gsurf_userscripts_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfUserscriptsModule, gsurf_userscripts_module,
@@ -123,48 +123,53 @@ load_dir(GsurfUserscriptsModule *self, const gchar *path)
 	}
 }
 
+/**
+ * gsurf_userscripts_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Rebuilds the scripts from config->modules.userscripts
+ * (#GsurfUserscriptsConfig, YAML and C configs alike): `global`, every
+ * `*.js` in `dir`, then each rule's file limited to its URL pattern.
+ * An `inject_time` other than start or end, and a rule without a
+ * pattern, are reported (end is used; the rule is skipped). Unreadable
+ * files are skipped. Without a config there are no scripts.
+ */
 static void
 gsurf_userscripts_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfUserscriptsModule *self = GSURF_USERSCRIPTS_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const GsurfUserscriptsConfig *opts = (config != NULL) ? &config->modules.userscripts : NULL;
+	guint i;
 
-	node = gsurf_config_get_module_node(config, "userscripts");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
-	if (yaml_mapping_has_member(m, "inject_time"))
-		self->at_end = g_strcmp0(yaml_mapping_get_string_member(m, "inject_time"), "start") != 0;
-
-	/* Reset any previously-loaded scripts. */
+	/* 1. Every configure() starts from the defaults. */
+	self->at_end = TRUE;
 	g_ptr_array_set_size(self->rules, 0);
+	if (opts == NULL)
+		return;
 
-	if (yaml_mapping_has_member(m, "global")) {
-		const gchar *path = yaml_mapping_get_string_member(m, "global");
-		if (path != NULL && *path != '\0')
-			add_rule_from_file(self, NULL, path);
-	}
-	if (yaml_mapping_has_member(m, "dir")) {
-		const gchar *path = yaml_mapping_get_string_member(m, "dir");
-		if (path != NULL && *path != '\0')
-			load_dir(self, path);
-	}
-	if (yaml_mapping_has_member(m, "rules")) {
-		YamlNode *rn = yaml_mapping_get_member(m, "rules");
-		if (rn != NULL && yaml_node_get_node_type(rn) == YAML_NODE_MAPPING) {
-			YamlMapping *rm = yaml_node_get_mapping(rn);
-			GList *keys = yaml_mapping_get_members(rm), *l;
-			for (l = keys; l != NULL; l = l->next) {
-				const gchar *pattern = l->data;
-				const gchar *path = yaml_mapping_get_string_member(rm, pattern);
-				if (path != NULL && *path != '\0')
-					add_rule_from_file(self, pattern, path);
-			}
-			g_list_free(keys);
+	/* 2. When to inject. */
+	if (g_strcmp0(opts->inject_time, "start") == 0)
+		self->at_end = FALSE;
+	else if (opts->inject_time != NULL && g_strcmp0(opts->inject_time, "end") != 0)
+		g_warning("gsurf: userscripts: inject_time '%s' is not start or end; using end",
+			opts->inject_time);
+
+	/* 3. Scripts for every page, then the per-site ones in order. */
+	if (opts->global != NULL && *opts->global != '\0')
+		add_rule_from_file(self, NULL, opts->global);
+	if (opts->dir != NULL && *opts->dir != '\0')
+		load_dir(self, opts->dir);
+	for (i = 0; opts->rules != NULL && i < opts->rules->len; i++) {
+		const GsurfUserscriptsConfigRule *rule = g_ptr_array_index(opts->rules, i);
+
+		if (rule->match == NULL || *rule->match == '\0') {
+			g_warning("gsurf: userscripts: rules[%u]: no URL pattern; skipped", i);
+			continue;
 		}
+		if (rule->file != NULL && *rule->file != '\0')
+			add_rule_from_file(self, rule->match, rule->file);
 	}
 }
 

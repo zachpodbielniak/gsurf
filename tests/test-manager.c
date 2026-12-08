@@ -693,7 +693,9 @@ test_uri_params_reconfigure(void)
 }
 
 /* Replaced rules must win immediately, and empty collections remove both
- * cached rules and named presets instead of retaining earlier values. */
+ * cached rules and named presets instead of retaining earlier values.
+ * Every configure() takes the whole config->modules.useragent, so each
+ * new config repeats the default it keeps. */
 static void
 test_useragent_reconfigure(void)
 {
@@ -710,19 +712,20 @@ test_useragent_reconfigure(void)
 	}
 	settings = gsurf_settings_new();
 	reconfigure_module(mgr, "useragent",
-		"modules:\n  useragent:\n    presets: {desktop: NewAgent}\n"
+		"modules:\n  useragent:\n    default: Baseline\n    presets: {desktop: NewAgent}\n"
 		"    rules:\n      - {regex: example, ua: desktop}\n");
 	gsurf_module_manager_dispatch_apply_settings(mgr, NULL, settings, "https://example.test");
 	g_assert_cmpstr(settings->user_agent, ==, "NewAgent");
 
 	reconfigure_module(mgr, "useragent",
-		"modules:\n  useragent:\n    presets: {}\n"
+		"modules:\n  useragent:\n    default: Baseline\n    presets: {}\n"
 		"    rules:\n      - {regex: example, ua: desktop}\n");
 	gsurf_module_manager_dispatch_apply_settings(mgr, NULL, settings, "https://example.test");
 	/* Unknown preset names are documented literal user-agent strings. */
 	g_assert_cmpstr(settings->user_agent, ==, "desktop");
 
-	reconfigure_module(mgr, "useragent", "modules:\n  useragent:\n    rules: []\n");
+	reconfigure_module(mgr, "useragent",
+		"modules:\n  useragent:\n    default: Baseline\n    rules: []\n");
 	gsurf_module_manager_dispatch_apply_settings(mgr, NULL, settings, "https://example.test");
 	g_assert_cmpstr(settings->user_agent, ==, "Baseline");
 }

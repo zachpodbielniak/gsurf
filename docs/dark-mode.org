@@ -52,6 +52,25 @@ modules:
 | =key_toggle_site= | key string           | =Ctrl+Alt+Shift+d= | Current site on/off, persisted. =""= or =null= unbinds it.                                    |
 | =sites=           | list of rules        | empty              | Per-site rules ([[*Per-site rules][below]]).                                                   |
 
+** From C
+
+The options are a plain struct, =GsurfDarkModeConfig=, at =config->modules.dark_mode= in a C config (one member per key above, same name; strings are set with =GSURF_CONFIG_SET_STRING()=). =sites= is a =GPtrArray= of =GsurfDarkModeConfigSite= (=match=, =mode=, =force_dark_css= and the four adjustments): make one with =gsurf_dark_mode_config_site_new(match)=, which inherits everything (=NULL= mode, adjustments -1), set what it changes and append it; the array owns and frees it.
+
+#+begin_src c
+GsurfDarkModeConfigSite *site;
+
+config->modules.dark_mode.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.dark_mode.mode, "filter");
+config->modules.dark_mode.sepia = 10;
+GSURF_CONFIG_SET_STRING(config->modules.dark_mode.key_toggle_site, NULL);   /* unbound */
+
+site = gsurf_dark_mode_config_site_new("(^|\\.)github\\.com$");
+GSURF_CONFIG_SET_STRING(site->mode, "native");
+g_ptr_array_add(config->modules.dark_mode.sites, site);
+#+end_src
+
+=gsurfctl config get modules.dark_mode= shows the struct as JSON; =sites= lists each rule with =match= and only the keys it sets.
+
 =Ctrl+Shift+d= is the bookmarks module's "open bookmark" key, which is why the toggles moved to =Ctrl+Alt+…=. Both actions can also be bound in the core =keybinds:= table (="Ctrl+F12": dark-mode-toggle=, =dark-mode-toggle-site=); the core forwards them to this module.
 
 ** Legacy values
@@ -69,15 +88,12 @@ Configs written before per-site rules keep working:
 
 ** Validation
 
-Every problem is reported as a warning (log domain =gsurf-dark-mode=) and only the bad part is dropped; the rest of the section still applies:
+Every problem is reported as a warning and only the bad part is dropped; the rest of the section still applies. Shapes and types are reported when the config loads (no log domain, messages start with =gsurf: config: modules.dark_mode=); values the types allow but the module does not are reported when it is configured (log domain =gsurf-dark-mode=, messages start with =dark_mode=), so a value set from a C config is checked the same way:
 
-- an unknown =mode=, a non-integer or out-of-range adjustment, a non-boolean =force_dark_css=: the key keeps its default (or, in a rule, inherits);
-- a key binding that is not a string: the default key;
-- an unknown key, top-level or in a rule: warned about and ignored (typo guard);
-- =sites= not a list: no rules;
-- a rule without a =match= pattern, or of the wrong shape: that rule is skipped;
-- a =match= that is not a valid regular expression: that rule is skipped;
-- =dark_mode= itself not a mapping: all defaults.
+- at load: a non-boolean =force_dark_css=, a non-integer adjustment, a key binding that is not a single string, an unknown key (top-level or in a rule): the key keeps its default (or, in a rule, inherits); =sites= not a list: no rules; a rule without a =match= pattern, or of the wrong shape: that rule is skipped; =dark_mode= itself not a mapping: all defaults;
+- at configure: an unknown =mode=, an adjustment out of range: the default (or, in a rule, the global value); a rule whose =match= is empty or not a valid regular expression: that rule is skipped.
+
+Rule numbers in load messages count the YAML list; those in configure messages count the rules that loaded.
 
 Calling =configure()= again (a config reload) rebuilds everything from defaults, so removed rules and keys do not linger; the global switch keeps its runtime value and the state file is re-read.
 
@@ -175,7 +191,7 @@ The module exposes read-only GObject properties used by the tests and handy for 
 
 * Tests
 
-- =tests/test-dark-mode.c= (headless, the real =dark_mode.so=): defaults, the legacy mapping, every key and each validation warning, the rules JSON, reconfiguration back to defaults, the state file (load, normalization, bad entries, loose permissions, malformed file kept as =.bad=, unwritable path), both toggles through the action, key and keybind-help hooks, injection into a recording headless view (world, message handler, live updates, on-demand Dark Reader, weak view tracking, a view outliving the module), and the toggles module forwarding its =dark_mode= key.
+- =tests/test-dark-mode.c= (headless, the real =dark_mode.so=): defaults, the legacy mapping, every key and each validation warning (at load and at configure), the struct set from C, the =sites= JSON round trip, the rules JSON, reconfiguration back to defaults, the state file (load, normalization, bad entries, loose permissions, malformed file kept as =.bad=, unwritable path), both toggles through the action, key and keybind-help hooks, injection into a recording headless view (world, message handler, live updates, on-demand Dark Reader, weak view tracking, a view outliving the module), and the toggles module forwarding its =dark_mode= key.
 - =tests/test-dark-mode-webkit.c= (=make test-gui=, both backends): a loopback server under the host names =127.0.0.1= and =localhost=; computed =filter= and =color-scheme= per host rule, the page's own dark theme in native mode, =off= leaving the page untouched, the page world not seeing the engine, =decide()= evaluated in the world, Dark Reader preloaded and on demand, a cross-origin child frame following its top page, and the toggles (per-site flipping every open view of the host and persisting 0600, global, and a navigation in a view created before a toggle).
 
 * Vendored Dark Reader
