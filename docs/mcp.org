@@ -41,7 +41,18 @@ modules:
       # execute_javascript: true    # powerful; enable deliberately
 #+end_src
 
-On activation the module prints the socket path it is listening on. =data/default-config.yaml= lists every tool (all =false=). A reconfigure (=configure()= again) applies the new flags to the next session and to in-process calls at once.
+On activation the module prints the socket path it is listening on. =data/default-config.yaml= lists every tool (all =false=). A reconfigure (=configure()= again) applies the new flags to the next session and to in-process calls at once; it replaces the whole set, so a tool no longer listed is off. =transport= other than =unix-socket= serves nothing in-process (the module says so and listens on nothing).
+
+** From C
+
+A C config (=config.c=) sets the same options in =config->modules.mcp=, a =GsurfMcpConfig=: =transport= and =socket_name= are strings (=GSURF_CONFIG_SET_STRING()=), and =tools= is a =GHashTable= from tool name to a boolean (=GINT_TO_POINTER(TRUE)= / =FALSE=), never =NULL=. A tool not in the table is off. =gsurfctl config get modules.mcp.tools= lists the enabled tools only.
+
+#+begin_src c
+config->modules.mcp.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.mcp.socket_name, "myproject");
+g_hash_table_replace(config->modules.mcp.tools, g_strdup("get_current_uri"), GINT_TO_POINTER(TRUE));
+g_hash_table_replace(config->modules.mcp.tools, g_strdup("navigate"), GINT_TO_POINTER(TRUE));
+#+end_src
 
 * Concepts
 

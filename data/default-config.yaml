@@ -419,10 +419,8 @@ modules:
 
   mcp:
     enabled: false
-    transport: unix-socket          # unix-socket, http, stdio
+    transport: unix-socket          # the only in-process transport
     # socket_name: myproject        # gsurf-mcp-NAME.sock (default: PID-based)
-    # port: 8808                     # only used with transport: http
-    # host: "127.0.0.1"              # only used with transport: http
 
     # Per-tool enable/disable (all default to false for safety)
     tools:

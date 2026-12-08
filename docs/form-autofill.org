@@ -48,7 +48,23 @@ modules:
 | =exclude=          | =[]=                                  | Host rules (regular expressions) for top-level hosts where autofill does nothing.             |
 | =profiles=         | =[]=                                  | Inline profiles. Card keys are refused here.                                                 |
 
-The module reports unknown keys with a warning and ignores them. A second =configure()= (a config reload) replaces the whole state: profiles, file, key, rules. A reload without a =form_autofill= section restores every default.
+Loading the config reports unknown keys with a warning and ignores them, as for every module (=modules.form_autofill.<key>: unknown option=). =exclude= is a list of patterns (one string is a list of one); a value of another shape is reported when the config is loaded and the list keeps its previous value. In inline =profiles=, a key that is not a profile field, a value that is not text, and card keys are reported when the config is loaded, never with the value. A second =configure()= (a config reload) replaces the whole state: profiles, file, key, rules. A reload without a =form_autofill= section restores every default.
+
+** From C
+
+A C config (=config.c=) sets the same options in =config->modules.form_autofill=, a =GsurfFormAutofillConfig=: each member is named like its YAML key. =file= and =key_fill= are strings (=GSURF_CONFIG_SET_STRING()=; a =NULL= =file= is the default path, =""= turns the file off), =exclude= is a =gchar **= (=GSURF_CONFIG_SET_STRV()=). =profiles= is a =GPtrArray= of =GsurfFormAutofillConfigProfile=: make one with =gsurf_form_autofill_config_profile_new()= and set its fields (=given_name=, =email=, =street= as a =gchar **=, ...). The profile has no card fields: card data stays in the private profile file. The module checks every value from C as it checks YAML (fill key modifiers, exclude patterns, e-mail, telephone, country, ...).
+
+#+begin_src c
+GsurfFormAutofillConfigProfile *home = gsurf_form_autofill_config_profile_new("home");
+
+config->modules.form_autofill.enabled = TRUE;
+GSURF_CONFIG_SET_STRV(config->modules.form_autofill.exclude,
+	((const gchar *[]){ "(^|\\.)paypal\\.com$", NULL }));
+GSURF_CONFIG_SET_STRING(home->given_name, "Zach");
+GSURF_CONFIG_SET_STRING(home->email, "zach@example.org");
+GSURF_CONFIG_SET_STRV(home->street, ((const gchar *[]){ "742 Evergreen Terrace", NULL }));
+g_ptr_array_add(config->modules.form_autofill.profiles, home);
+#+end_src
 
 ** Fill key
 

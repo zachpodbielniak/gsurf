@@ -399,6 +399,11 @@ static const gchar *const allowed_differences[] = {
 	/* The shipped config exempts localhost and *.lan from https_only;
 	 * the library exempts nothing. */
 	"hardening.exempt",
+	/* The shipped config lists the files `make adblock-lists` fetches and
+	 * an example filter; the library default has no list at all. */
+	"adblock.filter_lists",
+	"adblock.filters",
+	"adblock.host_files",
 	NULL
 };
 

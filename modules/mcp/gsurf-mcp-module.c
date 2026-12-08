@@ -1376,41 +1376,49 @@ on_session_created(McpUnixSocketServer *server, McpServer *session, gpointer use
 
 /* ===== module lifecycle ===== */
 
+/**
+ * gsurf_mcp_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.mcp, #GsurfMcpConfig), from
+ * YAML or a C config alike: the transport, the socket name and the tool
+ * flags. Every configure() starts from the defaults, so a reload replaces
+ * the flags (a tool no longer listed is off). Without a config every
+ * option is its default (every tool off).
+ */
 static void
 gsurf_mcp_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfMcpModule *self = GSURF_MCP_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m, *tools;
+	const GsurfMcpConfig *opts = (config != NULL) ? &config->modules.mcp : NULL;
+	GHashTableIter iter;
+	gpointer name, on;
 
-	/* The in-process server follows the new flags. */
+	/* 1. The in-process server follows the new flags. */
 	g_clear_object(&self->local_server);
 
-	node = gsurf_config_get_module_node(config, "mcp");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	/* 2. The defaults. */
+	g_free(self->transport);
+	self->transport = g_strdup("unix-socket");
+	g_clear_pointer(&self->socket_name, g_free);
+	g_hash_table_remove_all(self->tools);
+	if (opts == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
 
-	if (yaml_mapping_has_member(m, "transport")) {
+	/* 3. The typed options over them; "" is the default too. */
+	if (opts->transport != NULL && *opts->transport != '\0') {
 		g_free(self->transport);
-		self->transport = g_strdup(yaml_mapping_get_string_member(m, "transport"));
+		self->transport = g_strdup(opts->transport);
 	}
-	if (yaml_mapping_has_member(m, "socket_name")) {
-		g_free(self->socket_name);
-		self->socket_name = g_strdup(yaml_mapping_get_string_member(m, "socket_name"));
-	}
-
-	tools = yaml_mapping_get_mapping_member(m, "tools");
-	if (tools != NULL) {
-		GList *names = yaml_mapping_get_members(tools), *l;
-		for (l = names; l != NULL; l = l->next) {
-			const gchar *tname = l->data;
-			gboolean on = yaml_mapping_get_boolean_member(tools, tname);
-			g_hash_table_replace(self->tools, g_strdup(tname),
-				GINT_TO_POINTER(on ? 1 : 0));
-		}
-		g_list_free(names);
+	if (opts->socket_name != NULL && *opts->socket_name != '\0')
+		self->socket_name = g_strdup(opts->socket_name);
+	if (opts->tools != NULL) {
+		g_hash_table_iter_init(&iter, opts->tools);
+		while (g_hash_table_iter_next(&iter, &name, &on))
+			g_hash_table_replace(self->tools, g_strdup(name),
+				GINT_TO_POINTER(GPOINTER_TO_INT(on) != 0 ? 1 : 0));
 	}
 }
 
