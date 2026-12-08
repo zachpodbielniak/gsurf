@@ -118,6 +118,10 @@ void                            gsurf_form_autofill_config_profile_free (GsurfFo
  * @exclude: (nullable) (array zero-terminated=1): regular expressions
  *   for top-level hosts where autofill does nothing (`exclude`, default
  *   empty; one bad pattern turns autofill off on every host)
+ * @exclude_invalid: set by the YAML loader when `exclude` was not a list
+ *   of patterns (a mapping, or list items that are not text): the module
+ *   then fails closed, autofill off on every host, as for a bad pattern.
+ *   Not a YAML key; a C config leaves it %FALSE
  * @profiles: (element-type GsurfFormAutofillConfigProfile): inline
  *   profiles, merged over the file's by label (`profiles`, default
  *   empty; never %NULL from YAML; frees its entries)
@@ -133,6 +137,7 @@ typedef struct _GsurfFormAutofillConfig
 	gboolean    suggest_on_focus;
 	gchar      *key_fill;
 	gchar     **exclude;
+	gboolean    exclude_invalid;
 	GPtrArray  *profiles;
 } GsurfFormAutofillConfig;
 

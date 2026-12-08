@@ -282,6 +282,73 @@ profiles_to_json(gconstpointer field)
 }
 
 /* ===================================================================
+ * exclude: a list of patterns that fails closed
+ * =================================================================== */
+
+/* The struct an `exclude` member belongs to. */
+#define CONFIG_OF_EXCLUDE(member) \
+	((GsurfFormAutofillConfig *)((guint8 *)(member) - G_STRUCT_OFFSET(GsurfFormAutofillConfig, exclude)))
+
+/* A list (or one pattern) replaces the patterns. Any other shape, or a
+ * list item that is not text, is reported and marks the struct
+ * exclude_invalid: the module then disables autofill everywhere rather
+ * than ignore an exclusion the user wrote (fail closed, like a bad
+ * pattern). */
+static void
+exclude_load(gpointer field, YamlNode *node, const gchar *where)
+{
+	GsurfFormAutofillConfig *config = CONFIG_OF_EXCLUDE(field);
+	gchar **patterns = NULL;
+	gboolean ok = TRUE;
+	guint i, n;
+
+	if (yaml_node_get_node_type(node) == YAML_NODE_SEQUENCE) {
+		YamlSequence *seq = yaml_node_get_sequence(node);
+
+		n = yaml_sequence_get_length(seq);
+		for (i = 0; i < n; i++) {
+			YamlNode *item = yaml_sequence_get_element(seq, i);
+
+			if (item == NULL || yaml_node_get_node_type(item) != YAML_NODE_SCALAR)
+				ok = FALSE;
+		}
+	} else if (yaml_node_get_node_type(node) == YAML_NODE_MAPPING) {
+		ok = FALSE;
+	}
+	if (!ok || !gsurf_config_node_strv(node, where, &patterns)) {
+		g_warning("gsurf: config: %s: expected a list of host patterns; autofill is "
+			"disabled on every host until this is fixed", where);
+		g_strfreev(patterns);
+		config->exclude_invalid = TRUE;
+		return;
+	}
+	g_strfreev(config->exclude);
+	config->exclude = patterns != NULL ? patterns : g_new0(gchar *, 1);
+	config->exclude_invalid = FALSE;
+}
+
+static void
+exclude_clear(gpointer field)
+{
+	g_clear_pointer((gchar ***)field, g_strfreev);
+	CONFIG_OF_EXCLUDE(field)->exclude_invalid = FALSE;
+}
+
+static JsonNode *
+exclude_to_json(gconstpointer field)
+{
+	return gsurf_config_json_strv((const gchar * const *)*(gchar ** const *)field);
+}
+
+static void
+exclude_copy(gpointer dest, gconstpointer src)
+{
+	*(gchar ***)dest = g_strdupv(*(gchar ** const *)src);
+	CONFIG_OF_EXCLUDE(dest)->exclude_invalid =
+		CONFIG_OF_EXCLUDE((gpointer)src)->exclude_invalid;
+}
+
+/* ===================================================================
  * The struct
  * =================================================================== */
 
@@ -290,7 +357,8 @@ static const GsurfConfigField fields[] = {
 	GSURF_CONFIG_FIELD_ROW(GsurfFormAutofillConfig, STRING, "file",             file),
 	GSURF_CONFIG_FIELD_ROW(GsurfFormAutofillConfig, BOOL,   "suggest_on_focus", suggest_on_focus),
 	GSURF_CONFIG_FIELD_ROW(GsurfFormAutofillConfig, STRING, "key_fill",         key_fill),
-	GSURF_CONFIG_FIELD_ROW(GsurfFormAutofillConfig, STRV,   "exclude",          exclude),
+	GSURF_CONFIG_FIELD_CUSTOM_ROW(GsurfFormAutofillConfig, "exclude", exclude,
+		exclude_load, exclude_clear, exclude_to_json, exclude_copy),
 	GSURF_CONFIG_FIELD_CUSTOM_ROW(GsurfFormAutofillConfig, "profiles", profiles,
 		profiles_load, profiles_clear, profiles_to_json, profiles_copy),
 	GSURF_CONFIG_FIELD_END

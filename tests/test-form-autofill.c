@@ -511,6 +511,33 @@ test_bad_key_and_exclude(void)
 	gsurf_module_configure(m, fixed);
 	g_object_get(m, "exclude-broken", &broken, NULL);
 	g_assert_false(broken);
+
+	/* An `exclude` of the wrong shape (a mapping, or list items that are
+	 * not text) cannot be read: it fails closed too, reported at load. */
+	{
+		static const gchar *const shapes[] = {
+			"    exclude: { match: 'bank\\.example' }\n",
+			"    exclude: [ { match: 'bank\\.example' } ]\n",
+			NULL
+		};
+		guint i;
+
+		for (i = 0; shapes[i] != NULL; i++) {
+			g_autofree gchar *yaml = g_strconcat("modules:\n  form_autofill:\n", shapes[i], NULL);
+			g_autoptr(GsurfConfig) bad = NULL;
+
+			capture_reset();
+			bad = config_from(yaml);
+			assert_logged("modules.form_autofill.exclude: expected a list of host patterns");
+			g_assert_true(bad->modules.form_autofill.exclude_invalid);
+			gsurf_module_configure(m, bad);
+			g_object_get(m, "exclude-broken", &broken, NULL);
+			g_assert_true(broken);
+			gsurf_module_configure(m, fixed);
+			g_object_get(m, "exclude-broken", &broken, NULL);
+			g_assert_false(broken);
+		}
+	}
 }
 
 /* The shipped configs configure the module silently (no `file:` set, so

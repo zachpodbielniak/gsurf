@@ -106,20 +106,18 @@ gsurf_omnibar_configure(GsurfModule *module, gpointer config_ptr)
 	GsurfOmnibarModule *self = GSURF_OMNIBAR_MODULE(module);
 	GsurfConfig *config = config_ptr;
 	const gchar *key = (config != NULL) ? config->modules.omnibar.key : DEFAULT_KEY;
-	YamlNode *hist;
-	const gchar *hf = NULL;
+	const gchar *hf = (config != NULL) ? config->modules.history.file : NULL;
 
 	/* 1. The key: "" or NULL unbinds it. */
 	g_free(self->key);
 	self->key = (key != NULL && *key != '\0') ? g_strdup(key) : NULL;
 
-	/* 2. Reuse the history module's file if configured (that module
-	 *    still reads its own YAML section). */
-	hist = (config != NULL) ? gsurf_config_get_module_node(config, "history") : NULL;
-	if (hist != NULL && yaml_node_get_node_type(hist) == YAML_NODE_MAPPING)
-		hf = yaml_mapping_get_string_member(yaml_node_get_mapping(hist), "file");
+	/* 2. Reuse the history module's file (config->modules.history.file):
+	 *    NULL is its default, "" means history is off (nothing to read). */
 	g_free(self->history_file);
-	if (hf != NULL && hf[0] == '~' && hf[1] == '/')
+	if (hf != NULL && *hf == '\0')
+		self->history_file = NULL;
+	else if (hf != NULL && hf[0] == '~' && hf[1] == '/')
 		self->history_file = g_build_filename(g_get_home_dir(), hf + 2, NULL);
 	else if (hf != NULL)
 		self->history_file = g_strdup(hf);

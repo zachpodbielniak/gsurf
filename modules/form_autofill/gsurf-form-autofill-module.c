@@ -861,8 +861,10 @@ gsurf_form_autofill_configure(GsurfModule *module, gpointer config_ptr)
 
 	/* 4. Exclude rules fail closed: a bad pattern disables autofill on
 	 *    every host until fixed, rather than filling where the user said
-	 *    not to. */
-	for (i = 0; opts->exclude != NULL && opts->exclude[i] != NULL; i++) {
+	 *    not to. An `exclude` the loader could not read counts too. */
+	if (opts->exclude_invalid)
+		self->exclude_broken = TRUE;
+	for (i = 0; !self->exclude_broken && opts->exclude != NULL && opts->exclude[i] != NULL; i++) {
 		if (!gsurf_host_rules_add(self->exclude, opts->exclude[i], NULL, &error)) {
 			g_warning("form_autofill: exclude: %s; autofill is disabled on every host "
 			          "until this is fixed", error->message);

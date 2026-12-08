@@ -756,8 +756,7 @@ static McpToolResult *
 tool_get_history(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 {
 	GsurfConfig *config = gsurf_config_get_default();
-	YamlNode *node;
-	const gchar *file = NULL;
+	const gchar *file;
 	g_autofree gchar *expanded = NULL;
 	g_autofree gchar *contents = NULL;
 	gint64 limit = (args && json_object_has_member(args, "limit"))
@@ -765,16 +764,12 @@ tool_get_history(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 
 	if (config == NULL)
 		return error_result("no config");
-	node = gsurf_config_get_module_node(config, "history");
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING) {
-		YamlMapping *m = yaml_node_get_mapping(node);
-		if (yaml_mapping_has_member(m, "file"))
-			file = yaml_mapping_get_string_member(m, "file");
-	}
-	if (file == NULL)
-		return error_result("history file not configured");
-
-	expanded = gsurf_resolve_path(file);
+	/* The history module's file: NULL is its default, "" means off. */
+	file = config->modules.history.file;
+	if (file != NULL && *file == '\0')
+		return error_result("history is off (modules.history.file is empty)");
+	expanded = (file != NULL) ? gsurf_resolve_path(file)
+		: g_build_filename(g_get_user_data_dir(), "gsurf", "history", NULL);
 	if (!g_file_get_contents(expanded, &contents, NULL, NULL))
 		return text_result("");
 

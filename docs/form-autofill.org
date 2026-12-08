@@ -48,7 +48,7 @@ modules:
 | =exclude=          | =[]=                                  | Host rules (regular expressions) for top-level hosts where autofill does nothing.             |
 | =profiles=         | =[]=                                  | Inline profiles. Card keys are refused here.                                                 |
 
-Loading the config reports unknown keys with a warning and ignores them, as for every module (=modules.form_autofill.<key>: unknown option=). =exclude= is a list of patterns (one string is a list of one); a value of another shape is reported when the config is loaded and the list keeps its previous value. In inline =profiles=, a key that is not a profile field, a value that is not text, and card keys are reported when the config is loaded, never with the value. A second =configure()= (a config reload) replaces the whole state: profiles, file, key, rules. A reload without a =form_autofill= section restores every default.
+Loading the config reports unknown keys with a warning and ignores them, as for every module (=modules.form_autofill.<key>: unknown option=). =exclude= is a list of patterns (one string is a list of one); a value of another shape (a mapping, or list items that are not text) is reported when the config is loaded and fails closed like a bad pattern: autofill is off on every host until it is fixed (the loader sets =exclude_invalid= in the struct). In inline =profiles=, a key that is not a profile field, a value that is not text, and card keys are reported when the config is loaded, never with the value. A second =configure()= (a config reload) replaces the whole state: profiles, file, key, rules. A reload without a =form_autofill= section restores every default.
 
 ** From C
 
