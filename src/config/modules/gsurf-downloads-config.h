@@ -9,6 +9,7 @@
  * a C config assigns it:
  *
  *   config->modules.downloads.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.downloads.dir, "~/Downloads/web");
  */
 
 #ifndef GSURF_DOWNLOADS_CONFIG_H
@@ -21,6 +22,9 @@ G_BEGIN_DECLS
 /**
  * GsurfDownloadsConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @dir: (nullable): where downloads are saved (`dir`, default
+ *   "~/Downloads"; `~/` is expanded, a relative directory is relative to
+ *   the launch directory; %NULL or "" is the default)
  *
  * The options of the downloads module (`modules.downloads:`).
  *
@@ -28,7 +32,8 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfDownloadsConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *dir;
 } GsurfDownloadsConfig;
 
 G_END_DECLS

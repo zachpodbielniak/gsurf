@@ -10,13 +10,24 @@
 
 /* One row per YAML key (`enabled` is implied). */
 static const GsurfConfigField fields[] = {
+	GSURF_CONFIG_FIELD_ROW(GsurfInspectorConfig, STRING, "key", key),
 	GSURF_CONFIG_FIELD_END
 };
+
+/* The defaults: what the module uses when a key is absent. */
+static void
+inspector_config_init(gpointer data)
+{
+	GsurfInspectorConfig *config = data;
+
+	config->enabled = FALSE;
+	config->key = g_strdup("Ctrl+Shift+i");
+}
 
 const GsurfModuleConfigClass gsurf_inspector_config_class = {
 	.name = "inspector",
 	.offset = G_STRUCT_OFFSET(GsurfModuleConfigs, inspector),
 	.size = sizeof(GsurfInspectorConfig),
 	.fields = fields,
-	.legacy = TRUE,          /* the module still reads its YAML node itself */
+	.init = inspector_config_init,
 };

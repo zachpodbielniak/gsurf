@@ -9,6 +9,8 @@
  * a C config assigns it:
  *
  *   config->modules.history.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.history.file, "~/notes/history");
+ *   config->modules.history.log_titles = FALSE;
  */
 
 #ifndef GSURF_HISTORY_CONFIG_H
@@ -21,6 +23,11 @@ G_BEGIN_DECLS
 /**
  * GsurfHistoryConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @file: (nullable): the history file (`file`; %NULL: the default,
+ *   `$XDG_DATA_HOME/gsurf/history`; `~/` is expanded, a relative path is
+ *   relative to the launch directory; "" turns logging off)
+ * @log_titles: append the page title to each record (`log_titles`,
+ *   default %TRUE)
  *
  * The options of the history module (`modules.history:`).
  *
@@ -28,7 +35,9 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfHistoryConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *file;
+	gboolean  log_titles;
 } GsurfHistoryConfig;
 
 G_END_DECLS

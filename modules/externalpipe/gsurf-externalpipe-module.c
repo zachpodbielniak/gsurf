@@ -11,7 +11,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <gio/gio.h>
 #include <unistd.h>
 
@@ -161,41 +160,55 @@ pipe_cmd_free(gpointer p)
 	g_free(c);
 }
 
+/* TRUE for an `input` the module knows; %NULL and "" mean "html". */
+static gboolean
+input_is_known(const gchar *input)
+{
+	return input == NULL || *input == '\0' || g_strcmp0(input, "html") == 0 ||
+		g_strcmp0(input, "text") == 0 || g_strcmp0(input, "uri") == 0 ||
+		g_strcmp0(input, "selection") == 0;
+}
+
+/**
+ * gsurf_externalpipe_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.externalpipe,
+ * #GsurfExternalpipeConfig), from YAML or a C config alike, replacing
+ * every command. An entry without a key or a command is reported and
+ * skipped; an unknown `input` is reported and pipes the HTML. Without a
+ * config there is no command.
+ */
 static void
 gsurf_externalpipe_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfExternalpipeModule *self = GSURF_EXTERNALPIPE_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
-	YamlSequence *cmds;
-	guint i, n;
+	GPtrArray *commands = (config != NULL) ? config->modules.externalpipe.commands : NULL;
+	guint i;
 
-	node = gsurf_config_get_module_node(config, "externalpipe");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
-	cmds = yaml_mapping_get_sequence_member(m, "commands");
-	if (cmds == NULL)
-		return;
-	n = yaml_sequence_get_length(cmds);
-	for (i = 0; i < n; i++) {
-		YamlNode *en = yaml_sequence_get_element(cmds, i);
-		YamlMapping *cm;
+	/* configure() receives a complete snapshot: commands a previous
+	 * configuration bound do not survive it. */
+	g_ptr_array_set_size(self->commands, 0);
+	for (i = 0; commands != NULL && i < commands->len; i++) {
+		const GsurfExternalpipeConfigCommand *entry = g_ptr_array_index(commands, i);
 		PipeCmd *pc;
 
-		if (en == NULL || yaml_node_get_node_type(en) != YAML_NODE_MAPPING)
+		if (entry == NULL || entry->key == NULL || *entry->key == '\0' ||
+		    entry->command == NULL || *entry->command == '\0') {
+			g_warning("gsurf externalpipe: commands[%u] needs a key and a command; ignored", i);
 			continue;
-		cm = yaml_node_get_mapping(en);
+		}
 		pc = g_new0(PipeCmd, 1);
-		pc->key = g_strdup(yaml_mapping_get_string_member(cm, "key"));
-		pc->command = g_strdup(yaml_mapping_get_string_member(cm, "command"));
-		pc->input = g_strdup(yaml_mapping_get_string_member(cm, "input"));
-		if (pc->key != NULL && pc->command != NULL)
-			g_ptr_array_add(self->commands, pc);
-		else
-			pipe_cmd_free(pc);
+		pc->key = g_strdup(entry->key);
+		pc->command = g_strdup(entry->command);
+		if (!input_is_known(entry->input))
+			g_warning("gsurf externalpipe: commands[%u]: unknown input '%s' (want html, "
+				"text, uri or selection); using html", i, entry->input);
+		else if (entry->input != NULL && *entry->input != '\0')
+			pc->input = g_strdup(entry->input);
+		g_ptr_array_add(self->commands, pc);
 	}
 }
 

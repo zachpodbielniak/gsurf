@@ -11,8 +11,10 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <string.h>
+
+/* The search URL when `url` is not set. */
+#define DEFAULT_URL "https://duckduckgo.com/?q=%s"
 
 #define GSURF_TYPE_SPACESEARCH_MODULE (gsurf_spacesearch_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfSpacesearchModule, gsurf_spacesearch_module,
@@ -70,23 +72,25 @@ static const gchar *gsurf_spacesearch_get_description(GsurfModule *m)
 	return "Leading space in the bar forces a search";
 }
 
+/**
+ * gsurf_spacesearch_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.spacesearch,
+ * #GsurfSpacesearchConfig), from YAML or a C config alike. A %NULL or
+ * empty `url` turns the rewriting off; without a config the URL is the
+ * default.
+ */
 static void
 gsurf_spacesearch_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfSpacesearchModule *self = GSURF_SPACESEARCH_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const gchar *url = (config != NULL) ? config->modules.spacesearch.url : DEFAULT_URL;
 
-	node = gsurf_config_get_module_node(config, "spacesearch");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
-	if (yaml_mapping_has_member(m, "url")) {
-		g_free(self->url);
-		self->url = g_strdup(yaml_mapping_get_string_member(m, "url"));
-	}
+	g_free(self->url);
+	self->url = (url != NULL && *url != '\0') ? g_strdup(url) : NULL;
 }
 
 static gboolean gsurf_spacesearch_activate(GsurfModule *m) { return TRUE; }
@@ -117,7 +121,7 @@ gsurf_spacesearch_module_class_init(GsurfSpacesearchModuleClass *klass)
 static void
 gsurf_spacesearch_module_init(GsurfSpacesearchModule *self)
 {
-	self->url = g_strdup("https://duckduckgo.com/?q=%s");
+	self->url = g_strdup(DEFAULT_URL);
 }
 
 G_MODULE_EXPORT GType

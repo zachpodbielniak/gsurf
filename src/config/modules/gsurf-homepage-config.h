@@ -9,6 +9,8 @@
  * a C config assigns it:
  *
  *   config->modules.homepage.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.homepage.uri, "https://example.org/");
+ *   GSURF_CONFIG_SET_STRING(config->modules.homepage.key_home, "Alt+Home");
  */
 
 #ifndef GSURF_HOMEPAGE_CONFIG_H
@@ -21,6 +23,10 @@ G_BEGIN_DECLS
 /**
  * GsurfHomepageConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @uri: (nullable): the page the go-home key loads (`uri`, default
+ *   "about:blank"; %NULL or "" is "about:blank")
+ * @key_home: (nullable): the go-home key (`key_home`, default
+ *   "Ctrl+Home"; %NULL or "" unbinds it)
  *
  * The options of the homepage module (`modules.homepage:`).
  *
@@ -28,7 +34,9 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfHomepageConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *uri;
+	gchar    *key_home;
 } GsurfHomepageConfig;
 
 G_END_DECLS

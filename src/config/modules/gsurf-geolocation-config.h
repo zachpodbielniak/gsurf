@@ -9,6 +9,7 @@
  * a C config assigns it:
  *
  *   config->modules.geolocation.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.geolocation.default_policy, "ask");
  */
 
 #ifndef GSURF_GEOLOCATION_CONFIG_H
@@ -21,6 +22,9 @@ G_BEGIN_DECLS
 /**
  * GsurfGeolocationConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @default_policy: (nullable): the answer to every geolocation request (YAML key
+ *   `default`, a C keyword: "allow", "deny" or "ask"; default "deny";
+ *   %NULL or "" is "deny", anything else is reported and denied)
  *
  * The options of the geolocation module (`modules.geolocation:`).
  *
@@ -28,7 +32,8 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfGeolocationConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *default_policy;
 } GsurfGeolocationConfig;
 
 G_END_DECLS

@@ -87,11 +87,57 @@ Module priorities are signed integers, ordered from lowest to highest when modul
 
 * History records and storage
 
-History defaults to =$XDG_DATA_HOME/gsurf/history= (normally =~/.local/share/gsurf/history=). The shipped configurations leave =file= unset to honor that default; a custom =file= still supports =~/=. Reconfiguring =log_titles= without =file= preserves the selected destination. An explicitly empty =file: ""= disables writes. Storage is created only on the first eligible visit, with mode =0700= for new directories and =0600= for new files, subject to the process umask; existing permissions are preserved.
+History defaults to =$XDG_DATA_HOME/gsurf/history= (normally =~/.local/share/gsurf/history=). The shipped configurations leave =file= unset to honor that default; a custom =file= still supports =~/=. A later config document that sets only =log_titles= keeps the =file= an earlier one chose (documents merge key by key); a =configure()= with a config whose =file= is unset uses the default again. An explicitly empty =file: ""= disables writes. Storage is created only on the first eligible visit, with mode =0700= for new directories and =0600= for new files, subject to the process umask; existing permissions are preserved.
 
 Each visit appends one line: URI, an optional tab and title, then a newline. ASCII control bytes in URIs are percent-encoded, while ASCII controls in titles become spaces. Existing percent escapes and UTF-8 text are preserved. This keeps page titles from injecting additional records or terminal control bytes. =about:= and =data:= visits are excluded regardless of scheme casing. Existing log contents are not rewritten or sanitized retroactively.
 
 Directory creation, opening, writing and closing failures produce warnings containing the affected path and error. Later visits retry normally after a storage failure; failed records are not queued for replay. This remains an append-only text log, not a transactional database or a guarantee against disk loss. =tests/test-history.c= covers the real module with temporary XDG storage and a model-only view, without a display or network access.
+
+* Module options from C
+
+Each module's options are a plain struct in =GsurfConfig::modules= (=src/config/modules/gsurf-<name>-config.h=), so a C config (=~/.config/gsurf/config.c=) sets them as =config->modules.<name>.<key>=, each member named like its YAML key, and the module checks them in =configure()= exactly as it checks YAML. Strings are replaced with =GSURF_CONFIG_SET_STRING()=; for keys, =NULL= or =""= unbinds. The ones below are the struct members of these modules (=hardening= and =frames= are in [[file:hardening.org][hardening.org]] and [[file:frames.org][frames.org]]):
+
+| Module           | Struct                     | Members                                                                                   |
+|------------------+----------------------------+-------------------------------------------------------------------------------------------|
+| =search_engines= | =GsurfSearchEnginesConfig= | =default_engine= (the =default= key, a C keyword), =default_is_search=, =engines=        |
+| =toggles=        | =GsurfTogglesConfig=       | =notify_on_toggle=, =keys= (setting -> key)                                               |
+| =externalpipe=   | =GsurfExternalpipeConfig=  | =commands=                                                                                |
+| =bookmarks=      | =GsurfBookmarksConfig=     | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/bookmarks=, =""=: off), =dmenu_cmd=, =key_add=, =key_open= |
+| =playexternal=   | =GsurfPlayexternalConfig=  | =command=, =key=                                                                          |
+| =homepage=       | =GsurfHomepageConfig=      | =uri=, =key_home=                                                                         |
+| =history=        | =GsurfHistoryConfig=       | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/history=, =""=: off), =log_titles=                   |
+| =spacesearch=    | =GsurfSpacesearchConfig=   | =url= (=NULL= or =""=: off)                                                               |
+| =inspector=      | =GsurfInspectorConfig=     | =key=                                                                                     |
+| =notifications=  | =GsurfNotificationsConfig= | =allow_web_notifications= (=allow=, =deny=, =ask=)                                        |
+| =geolocation=    | =GsurfGeolocationConfig=   | =default_policy= (the =default= key: =allow=, =deny=, =ask=)                              |
+| =downloads=      | =GsurfDownloadsConfig=     | =dir=                                                                                     |
+
+The list and map members are never =NULL= and a YAML value replaces them whole:
+
+- =search_engines.engines= is a =GPtrArray= of =GsurfSearchEnginesConfigEngine= (=name=, =prefix=, =url=), in the YAML mapping's order; add one made by =gsurf_search_engines_config_engine_new()=. The library default has no engine and no =default=; =data/default-config.yaml= adds =ddg= and =google=.
+- =toggles.keys= is a =GHashTable= of setting name -> key; =g_hash_table_replace()= it with =g_strdup()=ed strings. The library default binds nothing; the shipped config binds the usual keys.
+- =externalpipe.commands= is a =GPtrArray= of =GsurfExternalpipeConfigCommand= (=key=, =command=, =input=) made by =gsurf_externalpipe_config_command_new()=.
+
+#+begin_src c
+config->modules.search_engines.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.search_engines.default_engine, "ddg");
+g_ptr_array_set_size(config->modules.search_engines.engines, 0);
+g_ptr_array_add(config->modules.search_engines.engines,
+	gsurf_search_engines_config_engine_new("ddg", "d ", "https://duckduckgo.com/?q=%s"));
+
+g_hash_table_replace(config->modules.toggles.keys, g_strdup("javascript"), g_strdup("Ctrl+Shift+s"));
+
+config->modules.externalpipe.enabled = TRUE;
+g_ptr_array_add(config->modules.externalpipe.commands,
+	gsurf_externalpipe_config_command_new("Ctrl+Shift+l", "linkextract | dmenu -l 20", "html"));
+
+GSURF_CONFIG_SET_STRING(config->modules.history.file, "~/notes/history");
+GSURF_CONFIG_SET_STRING(config->modules.geolocation.default_policy, "ask");
+#+end_src
+
+Since 0.8.0 these modules reject keys they never read: =history.max_entries= and =dmenu_cmd=, =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.
+
+=tests/test-module-structs.c= sets every one of these modules from C, without YAML, and checks the module follows it; it also loads =engines= and =commands= from YAML and checks their JSON (=gsurfctl config modules.<name>=) and deep copies.
 
 * Hosts-file parsing and download destinations
 

@@ -60,7 +60,7 @@ modules:
 | =strip_params=          | the list above      | per site | Glob names of query parameters to remove from every request. =[]= strips nothing.           |
 | =referer=               | =trim_cross_origin= | per site | =off=, =trim_cross_origin= (origin only to other origins) or =strip_cross_origin= (no Referer to other origins). |
 | =gpc=                   | =true=              | per site | Sends =Sec-GPC: 1= and makes =navigator.globalPrivacyControl= =true=.                        |
-| =dnt=                   | =network.do_not_track= | per site | Sends =DNT: 1=.                                                                          |
+| =dnt=                   | =network.do_not_track= | per site | Sends =DNT: 1=. Absent or =~=: follow the core =network.do_not_track=.                   |
 | =no_prefetch=           | =true=              | per site | Cancels hyperlink-auditing pings and link prefetches; DNS-prefetch setting off.              |
 | =third_party_cookies=   | =block=             | session  | =allow=, =block= (no third-party cookies) or =block_all= (no cookies). =true= / =false= mean =block= / =allow=. |
 | =itp=                   | =true=              | session  | WebKit's intelligent tracking prevention.                                                    |
@@ -70,7 +70,23 @@ modules:
 
 "Per site" options can be exempted for chosen sites; "session" options apply to whole browsing sessions (the default session and every container) and cannot vary by site.
 
-Bad values never stop gsurf: an unknown =referer= or =third_party_cookies= value falls back to the default with a warning on stderr, a =strip_params= that is not a list falls back to the default list, and a list element that is not a name is skipped with a warning.
+Bad values never stop gsurf: an unknown =referer= or =third_party_cookies= value falls back to the default with a warning on stderr, a =strip_params= that is not a list is reported when the config is read and leaves the list as it was (the default list unless an earlier file set one), and a list element that is not a name is skipped with a warning. A key the module does not know is reported when the config is read (since 0.8.0).
+
+** From C
+
+The options are =GsurfHardeningConfig=, =config->modules.hardening.<key>= in a C config (=src/config/modules/gsurf-hardening-config.h=), each member named like its YAML key. =strip_params= is a =NULL=-terminated string list (=GSURF_CONFIG_SET_STRV()=; =NULL= is the default list), =referer= and =third_party_cookies= are strings (=GSURF_CONFIG_SET_STRING()=), =dnt= is =-1= (follow =network.do_not_track=, the default), =0= or =1=, and =exempt= is a =GPtrArray= of =GsurfHardeningConfigExemption= (=match=, =skip=) made with =gsurf_hardening_config_exemption_new()=, where a =NULL= skip list is a full site exception. The module checks C-set values exactly like YAML ones (enum strings, empty parameter names, patterns, skip names).
+
+#+begin_src c
+const gchar *skip[] = { "https_only", NULL };
+
+config->modules.hardening.enabled = TRUE;
+config->modules.hardening.dnt = 1;
+GSURF_CONFIG_SET_STRING(config->modules.hardening.third_party_cookies, "block_all");
+g_ptr_array_add(config->modules.hardening.exempt,
+	gsurf_hardening_config_exemption_new("^(localhost|.*\\.lan)$", skip));
+#+end_src
+
+The library default exempts nothing; =data/default-config.yaml= exempts localhost, 127.0.0.1 and =*.lan= from =https_only=.
 
 * Exemptions
 
@@ -88,7 +104,7 @@ exempt:
 - *skip names* are the per-site options: =https_only=, =strip_params=, =referer=, =gpc=, =dnt=, =no_prefetch=, =webrtc=, plus =all=. A single name may be written without brackets (=skip: gpc=).
 - *A rule without =skip:=* exempts the site from every per-site feature. An empty list (=skip: []=) exempts it from nothing and is reported.
 - *Several matching rules* combine: the site skips the union of their lists.
-- *Validation.* An unknown skip name is reported on stderr and ignored. =third_party_cookies= and =itp= are reported as session-wide and ignored. A pattern that is not a valid regular expression rejects the whole =exempt:= list (with a warning) rather than leaving half of it in force; the other options still apply.
+- *Validation.* An unknown skip name is reported on stderr and ignored. =third_party_cookies= and =itp= are reported as session-wide and ignored. A pattern that is not a valid regular expression, or a rule without =match:=, rejects the whole =exempt:= list (with a warning) rather than leaving half of it in force; the other options still apply. =skip: ~= (null) is an empty list, not a full exception. A rule that is neither a pattern nor a mapping, and a key other than =match= and =skip=, are reported when the config is read and skipped.
 
 How the top-level host is known:
 
@@ -185,5 +201,5 @@ LibreWolf changes hundreds of Firefox preferences. Many have no equivalent in We
 
 * Tests
 
-- =tests/test-hardening.c= (=make test=) compiles =gsurf-hardening-rules.c= in and covers parameter stripping, Referer trimming, the upgrade and downgrade-loop decisions, local hosts, speculative-request detection, exemption matching and the policy #GVariant; then it loads the real =hardening.so= and checks defaults, every option, the setting provider (including exemptions), the #GVariant registered for the extension, the session policy (through a fake session backend), =network.do_not_track= inheritance, reconfigure (other options, no section, disabled, enabled again), bad input warnings, a missing extension, and that finalizing the module unregisters the extension and restores the session defaults.
+- =tests/test-hardening.c= (=make test=) compiles =gsurf-hardening-rules.c= in and covers parameter stripping, Referer trimming, the upgrade and downgrade-loop decisions, local hosts, speculative-request detection, exemption matching and the policy #GVariant; then it loads the real =hardening.so= and checks defaults, every option, the setting provider (including exemptions), the #GVariant registered for the extension, the session policy (through a fake session backend), =network.do_not_track= inheritance, reconfigure (other options, a section with only =enabled=, disabled, enabled again), bad input warnings, a missing extension, every option set from C (=config->modules.hardening=), the YAML-to-JSON shape of =exempt=, =dnt= and =strip_params= and deep copies, and that finalizing the module unregisters the extension and restores the session defaults.
 - =tests/test-hardening-webkit.c= (=make test-gui=, both backends) runs real WebKit against a loopback libsoup server listening for plain HTTP and for HTTPS (the committed TLS fixture, with =tls.strict= off), reachable as =127.0.0.1= and =localhost=. It asserts what the *server* receives: the =http://= page arriving over TLS with its tracking parameters gone, =Sec-GPC= and =DNT=, the cross-origin Referer trimmed and the same-origin one kept, no ping, an upgraded redirect followed and a downgrade loop refused after one request, =navigator.globalPrivacyControl=; and that a page on an exempt top-level host gets every skipped feature untouched (plain http, parameters, full Referer, no GPC/DNT headers, its ping sent) even for requests to the non-exempt host. Separate scenarios check that loopback is not upgraded by default, the =strip_cross_origin= policy, and that a disabled module changes nothing. Each scenario runs in its own subprocess because the extension's policy is fixed per web process.

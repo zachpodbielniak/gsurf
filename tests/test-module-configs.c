@@ -379,6 +379,16 @@ static const gchar *const allowed_differences[] = {
 	/* Paths: the shipped config spells out ~/.local/share/gsurf/..., the
 	 * library default follows $XDG_DATA_HOME. */
 	"session.file",
+	"bookmarks.file",
+	/* The library routes no search and binds no toggle (a config
+	 * without them gets none, which tests/test-modules.c relies on); the
+	 * shipped config adds ddg/google and the usual toggle keys. */
+	"search_engines.default",
+	"search_engines.engines",
+	"toggles.keys",
+	/* The shipped config exempts localhost and *.lan from https_only;
+	 * the library exempts nothing. */
+	"hardening.exempt",
 	NULL
 };
 
