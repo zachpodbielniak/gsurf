@@ -19,7 +19,11 @@
 #include <glib/gstdio.h>
 #include <yaml-glib.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "test-util.h"
 #include "webkit-test-util.h"
@@ -268,11 +272,13 @@ config_from(const gchar *yaml)
 	return config;
 }
 
-/* The standard module section for @host, plus @extra lines. */
+/* The standard module section for @host, plus @extra lines: one file
+ * (`slots: false`), so the format tests read host->file; the slot
+ * tests configure slots themselves. */
 static gchar *
 section(Host *host, gboolean auto_restore, const gchar *extra)
 {
-	return g_strdup_printf("modules:\n  session:\n    enabled: true\n"
+	return g_strdup_printf("modules:\n  session:\n    enabled: true\n    slots: false\n"
 		"    auto_restore: %s\n    file: '%s'\n%s",
 		auto_restore ? "true" : "false", host->file, extra != NULL ? extra : "");
 }
@@ -678,17 +684,20 @@ test_migration(void)
 	g_autofree gchar *legacy = NULL;
 	g_autofree gchar *yaml = NULL;
 	g_autofree gchar *legacy_after = NULL;
+	g_autofree gchar *slot0 = NULL;
 	Host host;
 	Saved saved = { 0 };
 
 	host_init(&host, g_object_new(test_window_get_type(), NULL));
 	legacy = g_build_filename(host.dir, "session", NULL);
+	slot0 = g_build_filename(host.dir, "session-0.yaml", NULL);
 	g_assert_true(g_file_set_contents(legacy,
 		"https://old-one.example/\n\n  https://old-two.example/  \n", -1, NULL));
 
 	/* The old default `file:` (no .yaml suffix) names the legacy file;
-	 * the YAML session goes next to it. Migration happens at activation
-	 * even without auto_restore. */
+	 * the YAML session goes next to it — in slot 0 (slots are on by
+	 * default). Migration happens at activation even without
+	 * auto_restore. */
 	yaml = g_strdup_printf("modules:\n  session:\n    enabled: true\n    file: '%s'\n", legacy);
 	g_test_expect_message(NULL, G_LOG_LEVEL_MESSAGE, "*migrated*");
 	if (!host_load(&host, yaml)) {
@@ -696,9 +705,9 @@ test_migration(void)
 		return;
 	}
 	g_test_assert_expected_messages();
-	g_assert_true(g_file_test(host.file, G_FILE_TEST_IS_REGULAR));
-	g_assert_cmpuint(file_mode(host.file), ==, 0600);
-	saved_load(&saved, host.file);
+	g_assert_true(g_file_test(slot0, G_FILE_TEST_IS_REGULAR));
+	g_assert_cmpuint(file_mode(slot0), ==, 0600);
+	saved_load(&saved, slot0);
 	g_assert_cmpuint(saved_n_tabs(&saved, 0), ==, 2);
 	g_assert_cmpstr(tab_string(saved_tab(&saved, 0, 0), "uri"), ==, "https://old-one.example/");
 	g_assert_cmpstr(tab_string(saved_tab(&saved, 0, 1), "uri"), ==, "https://old-two.example/");
@@ -713,7 +722,7 @@ test_migration(void)
 	g_assert_true(g_file_set_contents(legacy, "https://ignored.example/\n", -1, NULL));
 	gsurf_module_deactivate(host.module);
 	g_assert_true(gsurf_module_activate(host.module));
-	saved_load(&saved, host.file);
+	saved_load(&saved, slot0);
 	g_assert_cmpuint(saved_n_tabs(&saved, 0), ==, 2);
 	saved_clear(&saved);
 
@@ -792,26 +801,239 @@ test_bad_files(void)
 	host_free(&host);
 }
 
-/* ===== headless: a URI on the command line wins ===== */
+/* ===== headless: slots ===== */
 
+/* Hold slot @n of the session stem @stem the way another gsurf would.
+ * Returns: the descriptor holding the lock, or -1 when it is taken */
+static gint
+hold_slot(const gchar *stem, gint n)
+{
+	g_autofree gchar *lock = g_strdup_printf("%s-%d.lock", stem, n);
+	gint fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+
+	g_assert_cmpint(fd, >=, 0);
+	if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+		g_assert_cmpint(errno, ==, EWOULDBLOCK);
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+/* `slots: true` (the default): every process takes the lowest slot no
+ * other one holds and saves to <stem>-N.yaml; its lock goes when the
+ * module does; slot 0 migrates the single file of earlier versions. */
 static void
-test_cli_precedence(void)
+test_slots(void)
 {
 	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *stem = NULL;
+	g_autofree gchar *slot0 = NULL;
+	g_autofree gchar *slot1 = NULL;
+	Host host;
+	Saved saved = { 0 };
+	gint other, fd;
+
+	host_init(&host, g_object_new(test_window_get_type(), NULL));
+	stem = g_build_filename(host.dir, "session", NULL);
+	slot0 = g_strconcat(stem, "-0.yaml", NULL);
+	slot1 = g_strconcat(stem, "-1.yaml", NULL);
+	yaml = g_strdup_printf("modules:\n  session:\n    enabled: true\n    file: '%s'\n",
+		host.file);
+
+	/* 1. Another gsurf holds slot 0: this one takes slot 1. */
+	other = hold_slot(stem, 0);
+	g_assert_cmpint(other, >=, 0);
+	if (!host_load(&host, yaml)) {
+		close(other);
+		host_free(&host);
+		return;
+	}
+	add_view(host.window, NULL, NULL, "https://one.example/");
+	g_assert_true(press_save(&host));
+	g_assert_true(g_file_test(slot1, G_FILE_TEST_IS_REGULAR));
+	g_assert_false(g_file_test(slot0, G_FILE_TEST_EXISTS));
+	g_assert_false(g_file_test(host.file, G_FILE_TEST_EXISTS));
+	g_assert_cmpuint(file_mode(slot1), ==, 0600);
+	g_assert_cmpint(hold_slot(stem, 1), ==, -1);     /* held while active */
+
+	/* 2. Deactivating lets go of the slot. */
+	gsurf_module_deactivate(host.module);
+	fd = hold_slot(stem, 1);
+	g_assert_cmpint(fd, >=, 0);
+	close(fd);
+
+	/* 3. Slot 0 free again: it migrates the single file of gsurf <= 0.7
+	 *    (kept in place) and restores nothing without auto_restore. */
+	close(other);
+	g_assert_true(g_file_set_contents(host.file,
+		"version: 1\nwindows:\n  - tabs:\n      - uri: https://old.example/\n", -1, NULL));
+	g_test_expect_message(NULL, G_LOG_LEVEL_MESSAGE, "*migrated*session.yaml*session-0.yaml*");
+	g_assert_true(gsurf_module_activate(host.module));
+	g_test_assert_expected_messages();
+	g_assert_true(g_file_test(host.file, G_FILE_TEST_IS_REGULAR));
+	saved_load(&saved, slot0);
+	g_assert_cmpstr(tab_string(saved_tab(&saved, 0, 0), "uri"), ==, "https://old.example/");
+	saved_clear(&saved);
+	g_assert_cmpint(hold_slot(stem, 0), ==, -1);
+
+	/* 4. Its own saves go to slot 0 from now on. */
+	gsurf_navigation_hook_after_navigate(GSURF_NAVIGATION_HOOK(host.module), NULL, NULL);
+	saved_load(&saved, slot0);
+	g_assert_cmpstr(tab_string(saved_tab(&saved, 0, 0), "uri"), ==, "https://one.example/");
+	saved_clear(&saved);
+
+	/* 5. A slot other than 0 never migrates: it starts empty. */
+	gsurf_module_deactivate(host.module);
+	g_assert_true(g_unlink(slot1) == 0);
+	other = hold_slot(stem, 0);
+	g_assert_true(gsurf_module_activate(host.module));
+	g_assert_false(g_file_test(slot1, G_FILE_TEST_EXISTS));
+	close(other);
+	host_free(&host);
+}
+
+/* Run the main loop for @ms milliseconds. */
+static void
+spin_ms(guint ms)
+{
+	gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
+
+	while (g_get_monotonic_time() < end) {
+		g_main_context_iteration(NULL, FALSE);
+		g_usleep(5000);
+	}
+}
+
+/* ===== headless: kiosk (PWA) windows have no session ===== */
+
+static void
+test_kiosk(void)
+{
+	g_autofree gchar *yaml = NULL;
+	g_autoptr(GDir) dir = NULL;
 	Host host;
 
 	host_init(&host, g_object_new(test_window_get_type(), NULL));
+	host.config->kiosk = TRUE;
 	g_assert_true(g_file_set_contents(host.file,
 		"version: 1\nwindows:\n  - tabs:\n      - uri: https://saved.example/\n", -1, NULL));
-	g_object_set_data(G_OBJECT(host.app), "gsurf-cli-uri", (gpointer)"https://cli.example/");
-	yaml = section(&host, TRUE, NULL);
+	yaml = g_strdup_printf("modules:\n  session:\n    enabled: true\n    auto_restore: true\n"
+		"    autosave_interval: 1\n    file: '%s'\n", host.file);
 	if (!host_load(&host, yaml)) {
 		host_free(&host);
 		return;
 	}
-	/* Nothing restored (that would have created views), not handled. */
+
+	/* Nothing restored. */
 	g_assert_cmpuint(gsurf_window_get_n_views(host.window), ==, 0);
 	g_assert_null(g_object_get_data(G_OBJECT(host.app), "gsurf-startup-handled"));
+
+	/* Nothing saved: not on navigation, the key or a reconfigure. */
+	add_view(host.window, NULL, NULL, "https://pwa.example/");
+	gsurf_navigation_hook_after_navigate(GSURF_NAVIGATION_HOOK(host.module), NULL, NULL);
+	press_save(&host);
+	gsurf_module_configure(host.module, host.config);
+	spin_ms(1300);                                 /* no autosave either */
+	/* No slot was taken (no lock file) and nothing written. */
+	dir = g_dir_open(host.dir, 0, NULL);
+	g_assert_nonnull(dir);
+	g_assert_cmpstr(g_dir_read_name(dir), ==, "session.yaml");  /* the fixture only */
+	g_assert_null(g_dir_read_name(dir));
+	host_free(&host);
+}
+
+/* ===== headless: autosave ===== */
+
+/* The timer saves what no signal announces (a page changing its URL in
+ * place: the headless view's load_uri emits nothing); an unchanged
+ * session is not written again; 0 turns it off;
+ * an interval out of range is reported. */
+static void
+test_autosave(void)
+{
+	g_autofree gchar *yaml = NULL;
+	g_autoptr(GsurfConfig) config = NULL;
+	Host host;
+	Saved saved = { 0 };
+	GsurfView *view;
+
+	host_init(&host, g_object_new(test_window_get_type(), NULL));
+	yaml = section(&host, FALSE, "    autosave_interval: 1\n");
+	if (!host_load(&host, yaml)) {
+		host_free(&host);
+		return;
+	}
+
+	/* 1. A first tab (made active: saved in an idle). */
+	view = add_view(host.window, NULL, NULL, "https://a.example/");
+	spin_ms(1300);
+	saved_load(&saved, host.file);
+	g_assert_cmpstr(tab_string(saved_tab(&saved, 0, 0), "uri"), ==, "https://a.example/");
+	saved_clear(&saved);
+
+	/* 2. Unchanged: not written again (the file stays gone). */
+	g_assert_cmpint(g_unlink(host.file), ==, 0);
+	spin_ms(1300);
+	g_assert_false(g_file_test(host.file, G_FILE_TEST_EXISTS));
+
+	/* 3. The URL changed without a navigation: saved. */
+	gsurf_view_load_uri(view, "https://a.example/#pushed");
+	spin_ms(1300);
+	saved_load(&saved, host.file);
+	g_assert_cmpstr(tab_string(saved_tab(&saved, 0, 0), "uri"), ==,
+		"https://a.example/#pushed");
+	saved_clear(&saved);
+
+	/* 4. 0 turns the timer off. */
+	g_clear_pointer(&yaml, g_free);
+	yaml = section(&host, FALSE, "    autosave_interval: 0\n");
+	config = config_from(yaml);
+	gsurf_module_configure(host.module, config);
+	g_clear_object(&config);
+	gsurf_view_load_uri(view, "https://b.example/");
+	spin_ms(1300);
+	saved_load(&saved, host.file);
+	g_assert_cmpstr(tab_string(saved_tab(&saved, 0, 0), "uri"), ==,
+		"https://a.example/#pushed");
+	saved_clear(&saved);
+
+	/* 5. Out of range: reported, the default (30 s) is used. */
+	g_clear_pointer(&yaml, g_free);
+	yaml = section(&host, FALSE, "    autosave_interval: -5\n");
+	config = config_from(yaml);
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*autosave_interval -5 is out of range*");
+	gsurf_module_configure(host.module, config);
+	g_test_assert_expected_messages();
+	host_free(&host);
+}
+
+/* ===== headless: the active tab ===== */
+
+/* Switching tabs saves `active` (in an idle), with no layout at all. */
+static void
+test_active_tab(void)
+{
+	g_autofree gchar *yaml = NULL;
+	Host host;
+	Saved saved = { 0 };
+	GsurfView *b;
+
+	host_init(&host, g_object_new(test_window_get_type(), NULL));
+	yaml = section(&host, FALSE, "    autosave_interval: 0\n");
+	if (!host_load(&host, yaml)) {
+		host_free(&host);
+		return;
+	}
+	add_view(host.window, NULL, NULL, "https://a.example/");
+	b = add_view(host.window, NULL, NULL, "https://b.example/");
+	drain_idles();
+	g_assert_true(press_save(&host));
+	gsurf_window_set_active_view(host.window, b);
+	drain_idles();
+	saved_load(&saved, host.file);
+	g_assert_cmpint(yaml_mapping_get_int_member(saved_window(&saved, 0), "active"), ==, 1);
+	saved_clear(&saved);
 	host_free(&host);
 }
 
@@ -824,6 +1046,7 @@ test_reconfigure(void)
 	g_autoptr(GPtrArray) keys = NULL;
 	g_autoptr(GsurfConfig) config = NULL;
 	g_autofree gchar *yml = NULL;
+	g_autofree gchar *yml_slot = NULL;
 	g_autofree gchar *legacy_yaml = NULL;
 	g_autofree gchar *default_file = NULL;
 	Host host;
@@ -844,17 +1067,20 @@ test_reconfigure(void)
 
 	/* ".yml" is used as is. */
 	yml = g_build_filename(host.dir, "s.yml", NULL);
+	yml_slot = g_build_filename(host.dir, "s-0.yml", NULL);
 	g_clear_pointer(&yaml, g_free);
 	yaml = g_strdup_printf("modules:\n  session:\n    enabled: true\n    file: '%s'\n", yml);
 	config = config_from(yaml);
 	gsurf_module_configure(host.module, config);
 	g_clear_object(&config);
 	g_assert_true(press_save(&host));          /* back to the default key */
-	g_assert_true(g_file_test(yml, G_FILE_TEST_IS_REGULAR));
+	/* Slots are on by default: the file of slot 0, with the ".yml". */
+	g_assert_false(g_file_test(yml, G_FILE_TEST_EXISTS));
+	g_assert_true(g_file_test(yml_slot, G_FILE_TEST_IS_REGULAR));
 
 	/* A path without the suffix is the legacy name: YAML goes to
 	 * <path>.yaml. An empty key unbinds; an empty file is reported. */
-	legacy_yaml = g_build_filename(host.dir, "old.yaml", NULL);
+	legacy_yaml = g_build_filename(host.dir, "old-0.yaml", NULL);
 	g_clear_pointer(&yaml, g_free);
 	yaml = g_strdup_printf("modules:\n  session:\n    enabled: true\n    file: '%s/old'\n"
 		"    key_save: ''\n", host.dir);
@@ -874,13 +1100,13 @@ test_reconfigure(void)
 	g_clear_object(&config);
 	g_test_assert_expected_messages();
 
-	/* No section: defaults ($XDG_DATA_HOME/gsurf/session.yaml, the
-	 * default key). */
+	/* No section: defaults ($XDG_DATA_HOME/gsurf/session.yaml, slot 0
+	 * of it, the default key). */
 	config = config_from("browser:\n  homepage: about:blank\n");
 	gsurf_module_configure(host.module, config);
 	g_clear_object(&config);
 	g_assert_true(press_save(&host));
-	default_file = g_build_filename(g_get_user_data_dir(), "gsurf", "session.yaml", NULL);
+	default_file = g_build_filename(g_get_user_data_dir(), "gsurf", "session-0.yaml", NULL);
 	g_assert_true(g_file_test(default_file, G_FILE_TEST_IS_REGULAR));
 	g_assert_cmpuint(file_mode(default_file), ==, 0600);
 
@@ -1276,6 +1502,41 @@ test_restore_layout_fallbacks(void)
 	host_free(&host);
 }
 
+/* A URI on the command line joins the restored session instead of
+ * replacing it: the saved tabs come back first, the startup view (the
+ * command line's page) stays, last and active, and is never reused for
+ * a saved tab even in the right container. */
+static void
+test_cli_uri_joins(void)
+{
+	g_autofree gchar *yaml = NULL;
+	Host host;
+	GsurfView *initial;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	initial = gui_host_init(&host, NULL);
+	g_object_set_data(G_OBJECT(host.app), "gsurf-cli-uri", (gpointer)"http://127.0.0.1:9/cli");
+	g_assert_true(g_file_set_contents(host.file,
+		"version: 1\nwindows:\n  - active: 0\n    tabs:\n"
+		"      - uri: http://127.0.0.1:9/a\n"
+		"      - uri: http://127.0.0.1:9/b\n", -1, NULL));
+	yaml = section(&host, TRUE, NULL);
+	if (!host_load(&host, yaml)) {
+		host_free(&host);
+		return;
+	}
+	g_assert_cmpuint(gsurf_window_get_n_views(host.window), ==, 3);
+	g_assert_cmpstr(uri_of(gsurf_window_get_nth_view(host.window, 0)), ==,
+		"http://127.0.0.1:9/a");
+	g_assert_cmpstr(uri_of(gsurf_window_get_nth_view(host.window, 1)), ==,
+		"http://127.0.0.1:9/b");
+	g_assert_true(gsurf_window_get_nth_view(host.window, 2) == initial);
+	g_assert_true(gsurf_window_get_active_view(host.window) == initial);
+	g_assert_nonnull(g_object_get_data(G_OBJECT(host.app), "gsurf-startup-handled"));
+	host_free(&host);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1295,7 +1556,10 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/session/save-triggers", test_save_triggers);
 	g_test_add_func("/gsurf/session/migration", test_migration);
 	g_test_add_func("/gsurf/session/bad-files", test_bad_files);
-	g_test_add_func("/gsurf/session/cli-precedence", test_cli_precedence);
+	g_test_add_func("/gsurf/session/slots", test_slots);
+	g_test_add_func("/gsurf/session/kiosk", test_kiosk);
+	g_test_add_func("/gsurf/session/autosave", test_autosave);
+	g_test_add_func("/gsurf/session/active-tab", test_active_tab);
 	g_test_add_func("/gsurf/session/reconfigure", test_reconfigure);
 	g_test_add_func("/gsurf/session/save-layout", test_save_layout);
 	g_test_add_func("/gsurf/session/layout-field-errors", test_layout_field_errors);
@@ -1305,6 +1569,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/session/webkit/restore-temporary-and-legacy",
 		test_restore_temporary_initial_and_legacy);
 	g_test_add_func("/gsurf/session/webkit/restore-layout", test_restore_layout);
+	g_test_add_func("/gsurf/session/webkit/cli-uri-joins", test_cli_uri_joins);
 	g_test_add_func("/gsurf/session/webkit/restore-layout-fallbacks",
 		test_restore_layout_fallbacks);
 	result = g_test_run();
