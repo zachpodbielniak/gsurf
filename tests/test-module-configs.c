@@ -1,0 +1,461 @@
+/*
+ * test-module-configs.c - The typed module configs (GsurfConfig::modules)
+ *
+ * Copyright (C) 2026 Zach Podbielniak
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Two halves:
+ *
+ *   - the field engine (gsurf-config-field.c, compiled in): every field
+ *     type loads, keeps its value on a bad one (reported), copies,
+ *     frees and turns into JSON, on a fake module struct;
+ *   - the real registry through the public API: defaults, YAML overlay
+ *     across documents, a C config assigning fields, reload, dup with
+ *     overrides, and that the shipped configs (data/default-config.yaml,
+ *     data/sensible-config.yaml) load without a warning and leave every
+ *     ported module at its defaults where they agree.
+ */
+
+#include <gsurf.h>
+#include <string.h>
+
+#include "test-util.h"
+#include "../src/config/gsurf-config-field.c"
+
+/* ===================================================================
+ * The engine, on a fake module
+ * =================================================================== */
+
+typedef struct {
+	gchar *name;
+	gint   weight;
+} FakeEntry;
+
+typedef struct {
+	gboolean    enabled;
+	gboolean    flag;
+	gint        count;
+	gdouble     ratio;
+	gchar      *text;
+	gchar     **list;
+	GHashTable *map;
+	GPtrArray  *entries;   /* FakeEntry*: a CUSTOM field */
+} FakeConfig;
+
+static void
+fake_entry_free(gpointer data)
+{
+	FakeEntry *entry = data;
+
+	g_free(entry->name);
+	g_free(entry);
+}
+
+/* entries: a list of { name, weight } mappings. */
+static void
+entries_load(gpointer field, YamlNode *node, const gchar *where)
+{
+	GPtrArray **entries = field;
+	YamlSequence *seq;
+	guint i;
+
+	if (yaml_node_get_node_type(node) != YAML_NODE_SEQUENCE) {
+		g_warning("gsurf: config: %s: expected a list; ignored", where);
+		return;
+	}
+	g_ptr_array_set_size(*entries, 0);
+	seq = yaml_node_get_sequence(node);
+	for (i = 0; i < yaml_sequence_get_length(seq); i++) {
+		YamlMapping *m = yaml_node_get_mapping(yaml_sequence_get_element(seq, i));
+		FakeEntry *entry = g_new0(FakeEntry, 1);
+
+		entry->name = g_strdup(yaml_mapping_get_string_member(m, "name"));
+		entry->weight = (gint)yaml_mapping_get_int_member(m, "weight");
+		g_ptr_array_add(*entries, entry);
+	}
+}
+
+static void
+entries_clear(gpointer field)
+{
+	g_clear_pointer((GPtrArray **)field, g_ptr_array_unref);
+}
+
+static JsonNode *
+entries_to_json(gconstpointer field)
+{
+	GPtrArray *entries = *(GPtrArray * const *)field;
+	JsonArray *array = json_array_new();
+	JsonNode *node = json_node_new(JSON_NODE_ARRAY);
+	guint i;
+
+	for (i = 0; entries != NULL && i < entries->len; i++)
+		json_array_add_string_element(array, ((FakeEntry *)g_ptr_array_index(entries, i))->name);
+	json_node_take_array(node, array);
+	return node;
+}
+
+static void
+entries_copy(gpointer dest, gconstpointer src)
+{
+	GPtrArray *from = *(GPtrArray * const *)src;
+	GPtrArray *to = g_ptr_array_new_with_free_func(fake_entry_free);
+	guint i;
+
+	for (i = 0; from != NULL && i < from->len; i++) {
+		FakeEntry *entry = g_new0(FakeEntry, 1);
+
+		entry->name = g_strdup(((FakeEntry *)g_ptr_array_index(from, i))->name);
+		entry->weight = ((FakeEntry *)g_ptr_array_index(from, i))->weight;
+		g_ptr_array_add(to, entry);
+	}
+	*(GPtrArray **)dest = to;
+}
+
+static const GsurfConfigField fake_fields[] = {
+	GSURF_CONFIG_FIELD_ROW(FakeConfig, BOOL,   "flag",  flag),
+	GSURF_CONFIG_FIELD_ROW(FakeConfig, INT,    "count", count),
+	GSURF_CONFIG_FIELD_ROW(FakeConfig, DOUBLE, "ratio", ratio),
+	GSURF_CONFIG_FIELD_ROW(FakeConfig, STRING, "text",  text),
+	GSURF_CONFIG_FIELD_ROW(FakeConfig, STRV,   "list",  list),
+	GSURF_CONFIG_FIELD_ROW(FakeConfig, STRMAP, "map",   map),
+	GSURF_CONFIG_FIELD_CUSTOM_ROW(FakeConfig, "entries", entries,
+		entries_load, entries_clear, entries_to_json, entries_copy),
+	GSURF_CONFIG_FIELD_END
+};
+
+static void
+fake_init(gpointer data)
+{
+	FakeConfig *config = data;
+
+	config->flag = TRUE;
+	config->count = 7;
+	config->ratio = 0.5;
+	config->text = g_strdup("default");
+	config->map = gsurf_config_strmap_new();
+	config->entries = g_ptr_array_new_with_free_func(fake_entry_free);
+}
+
+static const GsurfModuleConfigClass fake_class = {
+	.name = "fake",
+	.offset = 0,
+	.size = sizeof(FakeConfig),
+	.fields = fake_fields,
+	.init = fake_init,
+};
+
+static YamlMapping *
+mapping_from(const gchar *yaml, YamlParser **parser_out)
+{
+	g_autoptr(GError) error = NULL;
+	YamlParser *parser = yaml_parser_new();
+
+	g_assert_true(yaml_parser_load_from_data(parser, yaml, -1, &error));
+	g_assert_no_error(error);
+	*parser_out = parser;
+	return yaml_node_get_mapping(yaml_parser_get_root(parser));
+}
+
+static gchar *
+json_text(JsonNode *node)
+{
+	g_autoptr(JsonGenerator) generator = json_generator_new();
+
+	json_generator_set_root(generator, node);
+	return json_generator_to_data(generator, NULL);
+}
+
+static void
+test_engine_load(void)
+{
+	FakeConfig config = { 0 };
+	g_autoptr(YamlParser) parser = NULL;
+	YamlMapping *m;
+
+	gsurf_config_fields_init(&fake_class, &config);
+	g_assert_true(config.flag);
+	g_assert_cmpint(config.count, ==, 7);
+
+	/* 1. Every type, and only the keys present change. */
+	m = mapping_from("enabled: yes\nflag: off\ncount: -3\nratio: 1.25\n"
+		"list: [a, b]\nmap: {x: one, y: ~}\n"
+		"entries:\n  - {name: first, weight: 2}\n  - {name: second, weight: 5}\n",
+		&parser);
+	gsurf_config_fields_load(&fake_class, &config, m);
+	g_assert_true(config.enabled);
+	g_assert_false(config.flag);
+	g_assert_cmpint(config.count, ==, -3);
+	g_assert_cmpfloat(config.ratio, ==, 1.25);
+	g_assert_cmpstr(config.text, ==, "default");          /* absent: kept */
+	g_assert_cmpuint(g_strv_length(config.list), ==, 2);
+	g_assert_cmpstr(config.list[1], ==, "b");
+	g_assert_cmpstr(g_hash_table_lookup(config.map, "x"), ==, "one");
+	g_assert_true(g_hash_table_contains(config.map, "y"));   /* null: unbind */
+	g_assert_null(g_hash_table_lookup(config.map, "y"));
+	g_assert_cmpuint(config.entries->len, ==, 2);
+	g_clear_object(&parser);
+
+	/* 2. A scalar is a list of one; null and '' strings are "". */
+	m = mapping_from("list: solo\ntext: ''\n", &parser);
+	gsurf_config_fields_load(&fake_class, &config, m);
+	g_assert_cmpuint(g_strv_length(config.list), ==, 1);
+	g_assert_cmpstr(config.list[0], ==, "solo");
+	g_assert_cmpstr(config.text, ==, "");
+	g_clear_object(&parser);
+	m = mapping_from("text: ~\nlist: ~\n", &parser);
+	gsurf_config_fields_load(&fake_class, &config, m);
+	g_assert_cmpstr(config.text, ==, "");
+	g_assert_null(config.list);
+	g_clear_object(&parser);
+
+	/* 3. Bad values are reported and change nothing; so is an unknown key. */
+	m = mapping_from("flag: maybe\ncount: 1.5\nratio: lots\ntext: [a]\nmap: [a]\n"
+		"list: {a: b}\nbogus: 1\n", &parser);
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.fake.flag: expected true or false, not 'maybe'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.fake.count: expected a whole number, not '1.5'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.fake.ratio: expected a number, not 'lots'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.fake.text: expected a single value, not a list*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.fake.map: expected a mapping*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.fake.list: expected a list, not a mapping*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.fake.bogus: unknown option*");
+	gsurf_config_fields_load(&fake_class, &config, m);
+	g_test_assert_expected_messages();
+	g_assert_false(config.flag);
+	g_assert_cmpint(config.count, ==, -3);
+	g_assert_cmpfloat(config.ratio, ==, 1.25);
+	g_assert_cmpstr(config.text, ==, "");
+	g_assert_null(config.list);
+	g_assert_cmpuint(g_hash_table_size(config.map), ==, 2);
+	g_clear_object(&parser);
+
+	gsurf_config_fields_clear(&fake_class, &config);
+	g_assert_null(config.text);
+	g_assert_null(config.map);
+	g_assert_null(config.entries);
+}
+
+static void
+test_engine_copy_json(void)
+{
+	FakeConfig config = { 0 };
+	FakeConfig copy = { 0 };
+	g_autoptr(YamlParser) parser = NULL;
+	g_autoptr(JsonNode) a = NULL;
+	g_autoptr(JsonNode) b = NULL;
+	g_autofree gchar *text_a = NULL;
+	g_autofree gchar *text_b = NULL;
+	YamlMapping *m;
+
+	gsurf_config_fields_init(&fake_class, &config);
+	m = mapping_from("list: [p, q]\nmap: {b: 2, a: 1}\nentries:\n  - {name: e, weight: 1}\n",
+		&parser);
+	gsurf_config_fields_load(&fake_class, &config, m);
+
+	/* A deep copy: equal JSON, separate memory. */
+	gsurf_config_fields_copy(&fake_class, &copy, &config);
+	a = gsurf_config_fields_to_json(&fake_class, &config);
+	b = gsurf_config_fields_to_json(&fake_class, &copy);
+	text_a = json_text(a);
+	text_b = json_text(b);
+	g_assert_cmpstr(text_a, ==, text_b);
+	g_assert_true(copy.list != config.list && copy.map != config.map &&
+	              copy.entries != config.entries && copy.text != config.text);
+	/* JSON: every key, maps sorted. */
+	g_assert_cmpstr(text_a, ==, "{\"enabled\":false,\"flag\":true,\"count\":7,\"ratio\":0.5,"
+		"\"text\":\"default\",\"list\":[\"p\",\"q\"],\"map\":{\"a\":\"1\",\"b\":\"2\"},"
+		"\"entries\":[\"e\"]}");
+
+	gsurf_config_fields_clear(&fake_class, &config);
+	gsurf_config_fields_clear(&fake_class, &copy);
+}
+
+/* ===================================================================
+ * The registry, through GsurfConfig
+ * =================================================================== */
+
+static GsurfConfig *
+config_from(const gchar *yaml)
+{
+	g_autoptr(GError) error = NULL;
+	GsurfConfig *config = gsurf_config_new();
+
+	if (yaml != NULL) {
+		g_assert_true(gsurf_config_load_from_data(config, yaml, -1, &error));
+		g_assert_no_error(error);
+	}
+	return config;
+}
+
+/* Documents overlay key by key; other modules keep their defaults. */
+static void
+test_overlay(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n  session:\n    enabled: true\n    autosave_interval: 5\n");
+
+	g_assert_true(config->modules.session.enabled);
+	g_assert_cmpint(config->modules.session.autosave_interval, ==, 5);
+	g_assert_cmpstr(config->modules.session.key_save, ==, "Ctrl+Shift+s");
+	g_assert_true(config->modules.session.slots);
+
+	/* A second document changes only what it names. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  session:\n    key_save: Ctrl+Alt+s\n", -1, NULL));
+	g_assert_true(config->modules.session.enabled);
+	g_assert_cmpint(config->modules.session.autosave_interval, ==, 5);
+	g_assert_cmpstr(config->modules.session.key_save, ==, "Ctrl+Alt+s");
+
+	/* A section that is not a mapping, of a ported module, is reported. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.session: expected a mapping*");
+	g_assert_true(gsurf_config_load_from_data(config, "modules:\n  session: [1]\n", -1, NULL));
+	g_test_assert_expected_messages();
+
+	/* A module gsurf does not ship stays raw YAML. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  thirdparty:\n    enabled: true\n    knob: 3\n", -1, NULL));
+	g_assert_nonnull(gsurf_config_get_module_node(config, "thirdparty"));
+}
+
+/* What a C config does: assign the struct. */
+static void
+test_c_assignment(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	static const gchar *const list[] = { "a", NULL };
+
+	config->modules.session.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s");
+	GSURF_CONFIG_SET_STRING(config->modules.session.key_save,
+		config->modules.session.key_save);           /* self-assignment is safe */
+	g_assert_cmpstr(config->modules.session.key_save, ==, "Ctrl+Alt+s");
+	{
+		gchar **strv = NULL;
+
+		GSURF_CONFIG_SET_STRV(strv, list);
+		g_assert_cmpstr(strv[0], ==, "a");
+		GSURF_CONFIG_SET_STRV(strv, NULL);
+		g_assert_null(strv);
+	}
+}
+
+/* config-reload: the fresh config's structs move to the live one. */
+static void
+test_reload(void)
+{
+	g_autoptr(GsurfConfig) live = config_from("modules:\n  session:\n    autosave_interval: 5\n");
+	g_autoptr(GsurfConfig) fresh = config_from("modules:\n  session:\n    autosave_interval: 9\n");
+
+	gsurf_config_reload_from(live, fresh);
+	g_assert_cmpint(live->modules.session.autosave_interval, ==, 9);
+	/* The source is left with defaults, not dangling pointers. */
+	g_assert_cmpint(fresh->modules.session.autosave_interval, ==, 30);
+	g_assert_cmpstr(fresh->modules.session.key_save, ==, "Ctrl+Shift+s");
+}
+
+/* A copy with a keymap profile's overrides overlaid. */
+static void
+test_dup_overrides(void)
+{
+	g_autoptr(GsurfConfig) config = config_from("modules:\n  session:\n    autosave_interval: 5\n");
+	g_autoptr(YamlParser) parser = NULL;
+	YamlMapping *overrides = mapping_from("key_save: F5\n", &parser);
+	GsurfSessionConfig *copy;
+
+	copy = gsurf_config_dup_module_config(config, "session", overrides);
+	g_assert_nonnull(copy);
+	g_assert_cmpint(copy->autosave_interval, ==, 5);
+	g_assert_cmpstr(copy->key_save, ==, "F5");
+	g_assert_cmpstr(config->modules.session.key_save, ==, "Ctrl+Shift+s");
+	gsurf_config_free_module_config("session", copy);
+	g_assert_null(gsurf_config_dup_module_config(config, "thirdparty", NULL));
+	gsurf_config_free_module_config("session", NULL);
+}
+
+/* Options the shipped config may set to something other than the
+ * compiled default, each with its reason. Keep this short: anything
+ * else is drift between data/default-config.yaml and the structs. */
+static const gchar *const allowed_differences[] = {
+	/* Paths: the shipped config spells out ~/.local/share/gsurf/..., the
+	 * library default follows $XDG_DATA_HOME. */
+	"session.file",
+	NULL
+};
+
+/* A module's options as JSON without `enabled` (the shipped config
+ * turns modules on that the library leaves off) and without the
+ * allowed differences. */
+static gchar *
+options_json(GsurfConfig *config, const gchar *name)
+{
+	guint i;
+
+	g_autofree gchar *text = gsurf_config_dup_module_json(config, name);
+	g_autoptr(JsonParser) parser = json_parser_new();
+	JsonNode *root;
+
+	g_assert_nonnull(text);
+	g_assert_true(json_parser_load_from_data(parser, text, -1, NULL));
+	root = json_parser_get_root(parser);
+	json_object_remove_member(json_node_get_object(root), "enabled");
+	for (i = 0; allowed_differences[i] != NULL; i++) {
+		gsize len = strlen(name);
+
+		if (strncmp(allowed_differences[i], name, len) == 0 &&
+		    allowed_differences[i][len] == '.')
+			json_object_remove_member(json_node_get_object(root),
+				allowed_differences[i] + len + 1);
+	}
+	return json_text(root);
+}
+
+/* The shipped YAML configs load without a single warning (no unknown
+ * option, no bad value), and data/default-config.yaml leaves every
+ * module's options (all but `enabled`, which it turns on for many)
+ * exactly at the compiled defaults: the YAML and the structs agree. */
+static void
+test_shipped_configs(void)
+{
+	static const gchar *const files[] = {
+		"data/default-config.yaml", "data/sensible-config.yaml", NULL
+	};
+	g_autoptr(GsurfConfig) defaults = config_from(NULL);
+	guint i;
+
+	for (i = 0; files[i] != NULL; i++) {
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
+		g_autoptr(GError) error = NULL;
+
+		/* Any g_warning is fatal under g_test: a warning fails here. */
+		g_assert_true(gsurf_config_load_from_file(config, files[i], &error));
+		g_assert_no_error(error);
+		if (i == 0) {
+			g_auto(GStrv) names = gsurf_config_list_builtin_modules();
+			guint n;
+
+			g_assert_cmpuint(g_strv_length(names), >=, 30);
+			for (n = 0; names[n] != NULL; n++) {
+				g_autofree gchar *want = options_json(defaults, names[n]);
+				g_autofree gchar *got = options_json(config, names[n]);
+
+				g_test_message("%s: %s", names[n], got);
+				g_assert_cmpstr(got, ==, want);
+			}
+		}
+	}
+}
+
+int
+main(int argc, char **argv)
+{
+	g_test_init(&argc, &argv, NULL);
+
+	g_test_add_func("/gsurf/module-configs/engine/load", test_engine_load);
+	g_test_add_func("/gsurf/module-configs/engine/copy-json", test_engine_copy_json);
+	g_test_add_func("/gsurf/module-configs/overlay", test_overlay);
+	g_test_add_func("/gsurf/module-configs/c-assignment", test_c_assignment);
+	g_test_add_func("/gsurf/module-configs/reload", test_reload);
+	g_test_add_func("/gsurf/module-configs/dup-overrides", test_dup_overrides);
+	g_test_add_func("/gsurf/module-configs/shipped-configs", test_shipped_configs);
+	return g_test_run();
+}

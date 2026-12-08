@@ -6,6 +6,7 @@
  */
 
 #include "config/gsurf-config.h"
+#include "config/gsurf-module-configs-private.h"
 #include "util/gsurf-keys.h"
 #include "util/gsurf-runtime-dir.h"
 
@@ -387,9 +388,12 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 				yaml_mapping_get_boolean_member(m, "reading-single-tab");
 	}
 
-	/* modules: (retained for module code to parse its own section) */
+	/* modules: each built-in module's section overlays its typed struct
+	 * (only the keys this document sets change). The raw mapping is
+	 * retained for modules gsurf does not ship. */
 	m = yaml_mapping_get_mapping_member(root, "modules");
 	if (m != NULL) {
+		gsurf_module_configs_load(&self->modules, m);
 		g_clear_pointer(&self->modules_mapping, yaml_mapping_unref);
 		self->modules_mapping = yaml_mapping_ref(m);
 	}
@@ -594,6 +598,63 @@ gsurf_config_set_default(GsurfConfig *config)
 	g_set_object(&default_config, config);
 }
 
+gpointer
+gsurf_config_dup_module_config(GsurfConfig *self, const gchar *module_name, gpointer overrides)
+{
+	const GsurfModuleConfigClass *klass = gsurf_module_configs_lookup(module_name);
+	gpointer copy;
+
+	g_return_val_if_fail(GSURF_IS_CONFIG(self), NULL);
+	if (klass == NULL)
+		return NULL;
+	copy = g_malloc0(klass->size);
+	gsurf_config_fields_copy(klass, copy, gsurf_module_configs_get(&self->modules, module_name));
+	if (overrides != NULL)
+		gsurf_config_fields_load(klass, copy, overrides);
+	return copy;
+}
+
+gchar **
+gsurf_config_list_builtin_modules(void)
+{
+	const GsurfModuleConfigClass *const *classes = gsurf_module_configs_get_classes();
+	GStrvBuilder *builder = g_strv_builder_new();
+	guint i;
+
+	for (i = 0; classes[i] != NULL; i++)
+		g_strv_builder_add(builder, classes[i]->name);
+	return g_strv_builder_unref_to_strv(builder);
+}
+
+gchar *
+gsurf_config_dup_module_json(GsurfConfig *self, const gchar *module_name)
+{
+	const GsurfModuleConfigClass *klass = gsurf_module_configs_lookup(module_name);
+	g_autoptr(JsonNode) node = NULL;
+	g_autoptr(JsonGenerator) generator = NULL;
+
+	g_return_val_if_fail(GSURF_IS_CONFIG(self), NULL);
+	if (klass == NULL)
+		return NULL;
+	node = gsurf_config_fields_to_json(klass, gsurf_module_configs_get(&self->modules,
+		module_name));
+	generator = json_generator_new();
+	json_generator_set_root(generator, node);
+	return json_generator_to_data(generator, NULL);
+}
+
+void
+gsurf_config_free_module_config(const gchar *module_name, gpointer module_config)
+{
+	const GsurfModuleConfigClass *klass = gsurf_module_configs_lookup(module_name);
+
+	if (module_config == NULL)
+		return;
+	g_return_if_fail(klass != NULL);
+	gsurf_config_fields_clear(klass, module_config);
+	g_free(module_config);
+}
+
 static void
 gsurf_config_finalize(GObject *object)
 {
@@ -616,6 +677,7 @@ gsurf_config_finalize(GObject *object)
 	g_clear_pointer(&self->lrg_environment, g_free);
 	g_clear_pointer(&self->languages, g_strfreev);
 	g_clear_pointer(&self->modules_mapping, yaml_mapping_unref);
+	gsurf_module_configs_clear(&self->modules);
 	g_clear_pointer(&self->keymap_profile, g_free);
 	g_clear_pointer(&self->keymap_profile_nodes, g_ptr_array_unref);
 	g_clear_object(&self->settings);
@@ -679,7 +741,11 @@ gsurf_config_reload_from(GsurfConfig *self, GsurfConfig *source)
 	g_clear_pointer(&self->keymap_profile_nodes, g_ptr_array_unref);
 	self->keymap_profile_nodes = g_ptr_array_ref(source->keymap_profile_nodes);
 
-	/* 3. Module options, for modules that read them as they go. */
+	/* 3. Module options: the typed structs move over (@source gets fresh
+	 *    defaults), and the raw mapping for modules gsurf does not ship. */
+	gsurf_module_configs_clear(&self->modules);
+	self->modules = source->modules;
+	gsurf_module_configs_init(&source->modules);
 	g_clear_pointer(&self->modules_mapping, yaml_mapping_unref);
 	if (source->modules_mapping != NULL)
 		self->modules_mapping = yaml_mapping_ref(source->modules_mapping);
@@ -709,6 +775,7 @@ gsurf_config_init(GsurfConfig *self)
 	self->keybinds = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	self->mousebinds = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	self->modules_mapping = NULL;
+	gsurf_module_configs_init(&self->modules);
 	self->config_path = NULL;
 
 	self->cookie_jar = NULL;

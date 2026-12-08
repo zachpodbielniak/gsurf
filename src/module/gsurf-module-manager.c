@@ -6,6 +6,7 @@
  */
 
 #include "module/gsurf-module-manager.h"
+#include "config/gsurf-module-configs-private.h"
 
 #include "interfaces/gsurf-input-handler.h"
 #include "interfaces/gsurf-action-handler.h"
@@ -319,8 +320,15 @@ gsurf_module_manager_add_module(GsurfModuleManager *self, GsurfModule *module)
 		g_hash_table_replace(self->by_name, g_strdup(name), module);
 
 	if (self->config != NULL) {
-		/* Read the module's `enabled:` flag from its config section. */
-		if (name != NULL) {
+		/* The module's `enabled` option: a built-in module's typed struct
+		 * (every one starts with `gboolean enabled`), else the raw YAML
+		 * section of a module gsurf does not ship. */
+		gboolean *builtin = name != NULL
+			? gsurf_module_configs_get(&self->config->modules, name) : NULL;
+
+		if (builtin != NULL) {
+			gsurf_module_set_enabled(module, *builtin);
+		} else if (name != NULL) {
 			YamlNode *node = gsurf_config_get_module_node(self->config, name);
 			if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING) {
 				YamlMapping *m = yaml_node_get_mapping(node);

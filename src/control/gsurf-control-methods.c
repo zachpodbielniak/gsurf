@@ -19,6 +19,7 @@
  */
 
 #include "control/gsurf-control-private.h"
+#include "config/gsurf-module-configs-private.h"
 
 #include <math.h>
 #include <string.h>
@@ -2816,12 +2817,36 @@ m_config_get(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 			for (i = 0; modules != NULL && i < modules->len; i++) {
 				const gchar *name = gsurf_module_get_name(g_ptr_array_index(modules, i));
 
-				json_object_set_member(object, name, gsurf_control_yaml_to_json(
-					gsurf_config_get_module_node(config, name)));
+				JsonNode *typed = gsurf_module_configs_to_json(&config->modules, name);
+
+				json_object_set_member(object, name, typed != NULL ? typed
+					: gsurf_control_yaml_to_json(gsurf_config_get_module_node(config, name)));
 			}
 			json_node_take_object(out, object);
 			gsurf_control_invocation_return_value(inv, out);
 			return;
+		}
+		/* A built-in module: its typed options (what a C config set too). */
+		{
+			g_autoptr(JsonNode) typed = gsurf_module_configs_to_json(&config->modules,
+				parts[1]);
+
+			for (i = 2; typed != NULL && parts[i] != NULL; i++) {
+				JsonObject *object = JSON_NODE_HOLDS_OBJECT(typed)
+					? json_node_get_object(typed) : NULL;
+				JsonNode *member = (object != NULL && json_object_has_member(object, parts[i]))
+					? json_node_copy(json_object_get_member(object, parts[i])) : NULL;
+
+				json_node_unref(typed);
+				typed = member;
+			}
+			if (typed != NULL) {
+				gsurf_control_invocation_return_value(inv, g_steal_pointer(&typed));
+				return;
+			}
+			if (gsurf_module_configs_lookup(parts[1]) != NULL &&
+			    !gsurf_module_configs_lookup(parts[1])->legacy)
+				goto not_found;
 		}
 		node = gsurf_config_get_module_node(config, parts[1]);
 		for (i = 2; node != NULL && parts[i] != NULL; i++) {
@@ -2840,6 +2865,7 @@ m_config_get(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 			return;
 		}
 	}
+not_found:
 	gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_NOT_FOUND,
 		"unknown config key '%s' (config.get without a key lists the core keys; "
 		"modules.<name>.<key> reads a module's section)", key);
