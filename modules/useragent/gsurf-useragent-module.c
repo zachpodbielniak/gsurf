@@ -6,12 +6,12 @@
  *
  * Implements #GsurfSettingProvider: sets the user agent for the URI about
  * to load, from regex rules (resolving named presets) or a default.
+ * Its options are config->modules.useragent (#GsurfUseragentConfig).
  * Ports surf's useragent patch.
  */
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 
 #define GSURF_TYPE_USERAGENT_MODULE (gsurf_useragent_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfUseragentModule, gsurf_useragent_module,
@@ -79,62 +79,69 @@ ua_rule_free(gpointer p)
 	g_free(r);
 }
 
+/**
+ * gsurf_useragent_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Rebuilds the module from config->modules.useragent
+ * (#GsurfUseragentConfig, YAML and C configs alike): the default user
+ * agent, the presets, and the rules with their `ua` resolved through the
+ * presets (an unknown name is a literal user agent). A rule without a
+ * regex or ua, or whose regex does not compile, is reported and
+ * skipped. Without a config there is no default and no rule.
+ */
 static void
 gsurf_useragent_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfUseragentModule *self = GSURF_USERAGENT_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m, *presets;
-	YamlSequence *rules;
-	guint i, n;
+	const GsurfUseragentConfig *opts = (config != NULL) ? &config->modules.useragent : NULL;
+	GHashTableIter iter;
+	gpointer key, value;
+	guint i;
 
-	node = gsurf_config_get_module_node(config, "useragent");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	/* 1. Every configure() starts from nothing: removed presets and
+	 *    rules must not linger (matching is first-wins). */
+	g_clear_pointer(&self->default_ua, g_free);
+	g_hash_table_remove_all(self->presets);
+	g_ptr_array_set_size(self->rules, 0);
+	if (opts == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
 
-	if (yaml_mapping_has_member(m, "default")) {
-		g_free(self->default_ua);
-		self->default_ua = g_strdup(yaml_mapping_get_string_member(m, "default"));
+	/* 2. The default and the presets. */
+	self->default_ua = g_strdup(opts->default_ua);
+	if (opts->presets != NULL) {
+		g_hash_table_iter_init(&iter, opts->presets);
+		while (g_hash_table_iter_next(&iter, &key, &value))
+			g_hash_table_replace(self->presets, g_strdup(key), g_strdup(value));
 	}
 
-	presets = yaml_mapping_get_mapping_member(m, "presets");
-	if (presets != NULL) {
-		GList *names = yaml_mapping_get_members(presets), *l;
-		/* Removed names must no longer resolve to a cached preset. */
-		g_hash_table_remove_all(self->presets);
-		for (l = names; l != NULL; l = l->next)
-			g_hash_table_replace(self->presets, g_strdup(l->data),
-				g_strdup(yaml_mapping_get_string_member(presets, l->data)));
-		g_list_free(names);
-	}
+	/* 3. The rules, presets resolved, in order. */
+	for (i = 0; opts->rules != NULL && i < opts->rules->len; i++) {
+		const GsurfUseragentConfigRule *rule = g_ptr_array_index(opts->rules, i);
+		g_autoptr(GError) error = NULL;
+		const gchar *ua;
+		UaRule *compiled;
+		GRegex *regex;
 
-	rules = yaml_mapping_get_sequence_member(m, "rules");
-	if (rules != NULL) {
-		/* Matching is first-wins: retaining old rules masks replacements. */
-		g_ptr_array_set_size(self->rules, 0);
-		n = yaml_sequence_get_length(rules);
-		for (i = 0; i < n; i++) {
-			YamlNode *en = yaml_sequence_get_element(rules, i);
-			YamlMapping *rm;
-			const gchar *regex_str, *ua_ref, *ua;
-			UaRule *rule;
-
-			if (en == NULL || yaml_node_get_node_type(en) != YAML_NODE_MAPPING)
-				continue;
-			rm = yaml_node_get_mapping(en);
-			regex_str = yaml_mapping_get_string_member(rm, "regex");
-			ua_ref = yaml_mapping_get_string_member(rm, "ua");
-			if (regex_str == NULL || ua_ref == NULL)
-				continue;
-			/* Resolve a preset name, else use the literal string. */
-			ua = g_hash_table_lookup(self->presets, ua_ref);
-			rule = g_new0(UaRule, 1);
-			rule->regex = g_regex_new(regex_str, 0, 0, NULL);
-			rule->ua = g_strdup(ua ? ua : ua_ref);
-			g_ptr_array_add(self->rules, rule);
+		if (rule->regex == NULL || *rule->regex == '\0' || rule->ua == NULL) {
+			g_warning("gsurf: useragent: rules[%u]: needs a \"regex\" and a \"ua\"; "
+				"skipped", i);
+			continue;
 		}
+		regex = g_regex_new(rule->regex, 0, 0, &error);
+		if (regex == NULL) {
+			g_warning("gsurf: useragent: rules[%u]: bad regex '%s': %s; skipped",
+				i, rule->regex, error->message);
+			continue;
+		}
+		/* A preset name, else the literal string. */
+		ua = g_hash_table_lookup(self->presets, rule->ua);
+		compiled = g_new0(UaRule, 1);
+		compiled->regex = regex;
+		compiled->ua = g_strdup(ua != NULL ? ua : rule->ua);
+		g_ptr_array_add(self->rules, compiled);
 	}
 }
 

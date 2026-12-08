@@ -51,8 +51,8 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
   - Core `network.do_not_track` only takes effect while this module is enabled.
 - **cookie_policy** (on). `policy` (`always` | `never` | `no-third-party`, default `no-third-party`), `key_toggle` (`Ctrl+Shift+at`, cycles the policy). *Unread:* `per_site`.
 - **cert_manager** (off). TLS exceptions: `pins` is a mapping whose **keys** are hosts allowed past certificate errors (values are ignored). *Unread:* `store`, `strict`, `key_show`, `allow_exceptions`.
-- **uri_params** (off). Per-URI engine settings (surf `uriparams[]`): `rules: [{ regex: "…", settings: { javascript: false } }]`; settings names as in toggles minus `dark_mode`. A given `rules` list replaces the old one; `[]` clears.
-- **useragent** (off). `default` (UA string), `presets` (`NAME: "UA"`), `rules: [{ regex: "…", ua: PRESET_OR_STRING }]` (first match wins). *Unread:* `key_cycle`.
+- **uri_params** (off). Per-URI engine settings (surf `uriparams[]`): `rules: [{ regex: "…", settings: { javascript: false } }]`; settings names as in toggles minus `dark_mode` (an unknown name, a bad regex or a non-boolean value warns). Every matching rule applies. C: `GsurfUriParamsConfig` (`config->modules.uri_params.rules`, add `gsurf_uri_params_config_rule_new()` + `gsurf_uri_params_config_rule_set()`).
+- **useragent** (off). `default` (UA string), `presets` (`NAME: "UA"`), `rules: [{ regex: "…", ua: PRESET_OR_STRING }]` (first match wins; a bad regex warns). C: `GsurfUseragentConfig` (`default_ua`, `presets` hash table, `rules` + `gsurf_useragent_config_rule_new(regex, ua)`). (`key_cycle`, never read, is gone from the default config.)
 - **proxy_switch** (off; not in the default config). Cycles proxies at runtime: `key_cycle` (`Ctrl+Shift+p`), `presets` (`NAME: "socks5://127.0.0.1:9050"`; `""` = no proxy). Core `network.proxy` sets the startup proxy.
 - **geolocation** (off). `default` (`deny` | `allow` | `ask`; default `deny`). *Unread:* `per_site`.
 - **notifications** (on). `allow_web_notifications` (`allow` | `deny` | `ask`, default `ask`). *Unread:* `urgency`, `timeout`, `notify_downloads`.
@@ -62,9 +62,9 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 
 ## Appearance and pages
 
-- **dark_mode** (off). `mode` (`off` | `native` | `filter` | `dynamic` (Dark Reader); legacy `auto`, `light`, `dark` + `force_dark_css`), `brightness`, `contrast` (0-200), `sepia`, `grayscale` (0-100), `key_toggle` (`Ctrl+Alt+d`), `key_toggle_site` (`Ctrl+Alt+Shift+d`, saved in `$XDG_DATA_HOME/gsurf/dark_mode/sites.yaml`), `sites` (rules: `match` plus any of the keys above). Unknown keys warn.
-- **site_styles** (on). Per-site CSS (surf `styles[]`): `default` (a CSS file for every page), `rules: [{ match: "REGEX", file: "path.css" }]` or `{ match: …, css: "body{…}" }`.
-- **userscripts** (off). `global` (`~/.config/gsurf/script.js`), `dir` (every script in it), `inject_time` (`start` | `end`, default `end`), `rules` (`"URI-REGEX": "path.js"` mapping).
+- **dark_mode** (off). `mode` (`off` | `native` | `filter` | `dynamic` (Dark Reader); legacy `auto`, `light`, `dark` + `force_dark_css`), `brightness`, `contrast` (0-200), `sepia`, `grayscale` (0-100), `key_toggle` (`Ctrl+Alt+d`), `key_toggle_site` (`Ctrl+Alt+Shift+d`, saved in `$XDG_DATA_HOME/gsurf/dark_mode/sites.yaml`), `sites` (rules: `match` plus any of the keys above). Unknown keys warn. C: `GsurfDarkModeConfig` (`config->modules.dark_mode.mode`, …; `sites` + `gsurf_dark_mode_config_site_new(match)`; see docs/dark-mode.org).
+- **site_styles** (on). Per-site CSS (surf `styles[]`): `default` (a CSS file for every page), `rules: [{ match: "URL-PATTERN", file: "path.css" }]` or `{ match: …, css: "body{…}" }` (`match` is a WebKit URL pattern such as `https://*.example.org/*`, not a regex; `file` wins over `css`). C: `GsurfSiteStylesConfig` (`default_file`, `rules` + `gsurf_site_styles_config_rule_new(match)`).
+- **userscripts** (off). `global` (the default config names `~/.config/gsurf/script.js`), `dir` (every `*.js` in it; default config `~/.config/gsurf/scripts`), `inject_time` (`start` | `end`, default `end`; anything else warns), `rules` (`"URL-PATTERN": "path.js"` mapping; WebKit URL patterns, not regexes). C: `GsurfUserscriptsConfig` (`rules` + `gsurf_userscripts_config_rule_new(match, file)`).
 - **inspector** (off). `key` (`Ctrl+Shift+i`) opens the web inspector (it turns developer extras on itself; kiosk mode disables it). *Unread:* `detached`.
 
 ## External programs

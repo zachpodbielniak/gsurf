@@ -409,7 +409,6 @@ modules:
   useragent:
     enabled: false
     default: ""
-    key_cycle: "Ctrl+Shift+u"
     presets:
       default: ""
       firefox: "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"

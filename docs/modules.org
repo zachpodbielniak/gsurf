@@ -77,11 +77,78 @@ Empty URL templates are ignored. Empty prefixes do not match every address; an e
 
 The =/gsurf/modules/search-routing= and =/gsurf/modules/search-reconfigure= regressions load the real module and exercise manager dispatch without a display or network connection.
 
+* Per-site rule modules
+
+=site_styles=, =userscripts=, =useragent= and =uri_params= each keep a list of per-site rules. In YAML:
+
+#+begin_src yaml
+modules:
+  site_styles:
+    enabled: true
+    default: ~/.config/gsurf/default.css    # a CSS file for every page
+    rules:                                  # match: a WebKit URL pattern
+      - { match: "https://*.example.org/*", file: ~/.config/gsurf/example.css }
+      - { match: "https://news.test/*", css: "body { font-size: 120%; }" }
+  userscripts:
+    enabled: true
+    global: ~/.config/gsurf/script.js       # every page
+    dir: ~/.config/gsurf/scripts            # every *.js in it, every page
+    inject_time: end                        # start | end
+    rules:                                  # URL pattern: script file
+      "https://*.example.org/*": ~/.config/gsurf/example.js
+  useragent:
+    enabled: true
+    default: ""                             # pages no rule matches ("": unchanged)
+    presets: { firefox: "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0" }
+    rules:                                  # first match wins
+      - { regex: "google\\.", ua: firefox } # a preset name, else a literal user agent
+  uri_params:
+    enabled: true
+    rules:                                  # every matching rule applies, in order
+      - { regex: "^https://([^/]*\\.)?example\\.org/", settings: { javascript: false, images: false } }
+#+end_src
+
+- =site_styles= and =userscripts= patterns are WebKit URL patterns (=scheme://host/path= with =*= wildcards), handed to WebKit's allow-list; =useragent= and =uri_params= use regular expressions matched against the whole URI.
+- A =site_styles= rule takes its =file= when it has one, else its =css=. Unreadable files are skipped silently (a missing =~/.config/gsurf/script.js= is normal).
+- =uri_params= setting names: =javascript=, =images=, =webgl=, =webaudio=, =media_stream=, =webrtc=, =plugins=, =smooth_scrolling=, =caret_browsing=, =site_quirks=, =developer_extras=.
+- Shapes and types are reported when the config loads (=gsurf: config: modules.<name>...=): a list that is not a list, a rule that is not a mapping or lacks its pattern (=match=, =regex=; =useragent= also needs =ua=, =uri_params= =settings=), an unknown key in a rule, a value that is not a string (or, in =settings=, not a boolean). The bad rule or value is dropped, the rest loads.
+- The modules report the rest when they are configured, for C configs too: a rule without a pattern, a =site_styles= rule with neither =file= nor =css=, a regex that does not compile, an unknown =uri_params= setting, an =inject_time= other than =start= or =end= (=end= is used).
+
+** From C
+
+Each module's options are a plain struct in =config->modules=: =GsurfSiteStylesConfig= (=site_styles=), =GsurfUserscriptsConfig= (=userscripts=), =GsurfUseragentConfig= (=useragent=), =GsurfUriParamsConfig= (=uri_params=), one member per YAML key with the key's name, except =default=, a C keyword: =default_file= in =site_styles=, =default_ua= in =useragent=. Strings are set with =GSURF_CONFIG_SET_STRING()=; =useragent.presets= is a =GHashTable= (=g_strdup()= both key and value). Each =rules= member is a =GPtrArray= that owns its elements; make them with the module's =_new()= function (=userscripts= rules too, although its YAML form is a mapping: the list keeps the order scripts are injected in).
+
+#+begin_src c
+GsurfSiteStylesConfigRule *style;
+GsurfUriParamsConfigRule *params;
+
+config->modules.site_styles.enabled = TRUE;
+style = gsurf_site_styles_config_rule_new("https://www.example.org/" "*");
+GSURF_CONFIG_SET_STRING(style->css, "body { font-size: 120%; }");
+g_ptr_array_add(config->modules.site_styles.rules, style);
+
+config->modules.userscripts.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.userscripts.inject_time, "start");
+g_ptr_array_add(config->modules.userscripts.rules,
+	gsurf_userscripts_config_rule_new("https://www.example.org/" "*", "~/.config/gsurf/example.js"));
+
+config->modules.useragent.enabled = TRUE;
+g_hash_table_replace(config->modules.useragent.presets, g_strdup("firefox"),
+	g_strdup("Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"));
+g_ptr_array_add(config->modules.useragent.rules,
+	gsurf_useragent_config_rule_new("google\\.", "firefox"));
+
+config->modules.uri_params.enabled = TRUE;
+params = gsurf_uri_params_config_rule_new("^https://([^/]*\\.)?example\\.org/");
+gsurf_uri_params_config_rule_set(params, "javascript", FALSE);
+g_ptr_array_add(config->modules.uri_params.rules, params);
+#+end_src
+
+=gsurfctl config get modules.<name>= shows a struct as JSON in its YAML shape (=userscripts.rules= as a mapping), which loads back as YAML unchanged.
+
 * Reconfiguring settings modules
 
-When a host calls =gsurf_module_configure()= again, a supplied =uri_params.rules= or =useragent.rules= sequence replaces that module's previous rules. An empty sequence (=rules: []=) removes all rules; omitting the sequence preserves it. New user-agent rules take effect immediately instead of being masked by earlier first-match rules.
-
-A supplied =useragent.presets= mapping likewise replaces the previous mapping, including an empty =presets: {}=. Presets are resolved when rules are configured, so supply the rules again when changing their preset definitions. Unrecognized preset names remain literal user-agent strings. Options omitted from the update retain their previous values.
+Every =gsurf_module_configure()= call rebuilds these modules from the whole =config->modules.<name>= struct it is given: the rules, presets and defaults of an earlier call do not linger, and an empty list (=rules: []=) removes every rule. New user-agent rules take effect immediately instead of being masked by earlier first-match rules. Presets are resolved when the rules are configured. Unrecognized preset names remain literal user-agent strings. To change one option and keep the others, overlay a YAML document on the same =GsurfConfig= (documents merge key by key) or set the struct member, then configure again; a fresh =GsurfConfig= holding only the changed keys takes the defaults for the rest. (Before 0.8.0 an omitted =rules=, =presets= or =default= kept its earlier value.)
 
 Module priorities are signed integers, ordered from lowest to highest when modules are added and when =gsurf_module_manager_activate_all()= runs. The full =gint= range is supported; changing priorities after activation requires another activation pass to reorder dispatch.
 

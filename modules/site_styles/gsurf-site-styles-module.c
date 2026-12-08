@@ -9,12 +9,12 @@
  *   - per-domain stylesheets from the `rules` sequence (each a mapping of
  *     `match` + `file`/`css`), scoped to their pattern via WebKit's
  *     user-style allow-list.
+ * Its options are config->modules.site_styles (#GsurfSiteStylesConfig).
  * Ports surf's styles[] including per-URI rules.
  */
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 
 #define GSURF_TYPE_SITE_STYLES_MODULE (gsurf_site_styles_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfSiteStylesModule, gsurf_site_styles_module,
@@ -108,57 +108,50 @@ static const gchar *gsurf_site_styles_get_description(GsurfModule *m)
 	return "Apply default and per-domain user stylesheets";
 }
 
-static void
-load_rules_sequence(GsurfSiteStylesModule *self, YamlSequence *seq)
-{
-	guint i, n = yaml_sequence_get_length(seq);
-
-	for (i = 0; i < n; i++) {
-		YamlMapping *rm = yaml_sequence_get_mapping_element(seq, i);
-		const gchar *match, *file, *css;
-
-		if (rm == NULL || !yaml_mapping_has_member(rm, "match"))
-			continue;
-		match = yaml_mapping_get_string_member(rm, "match");
-		if (match == NULL || *match == '\0')
-			continue;
-
-		if (yaml_mapping_has_member(rm, "file")) {
-			file = yaml_mapping_get_string_member(rm, "file");
-			if (file != NULL && *file != '\0')
-				add_rule_from_file(self, match, file);
-		} else if (yaml_mapping_has_member(rm, "css")) {
-			css = yaml_mapping_get_string_member(rm, "css");
-			if (css != NULL && *css != '\0')
-				add_rule(self, match, g_strdup(css));
-		}
-	}
-}
-
+/**
+ * gsurf_site_styles_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Rebuilds the stylesheets from config->modules.site_styles
+ * (#GsurfSiteStylesConfig, YAML and C configs alike): the `default` file
+ * for every page, then each rule's file (or, without one, its CSS)
+ * limited to its URL pattern. A rule without a pattern, or with neither
+ * file nor CSS, is reported and skipped; an unreadable file is skipped.
+ * Without a config there are no stylesheets.
+ */
 static void
 gsurf_site_styles_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfSiteStylesModule *self = GSURF_SITE_STYLES_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const GsurfSiteStylesConfig *opts = (config != NULL) ? &config->modules.site_styles : NULL;
+	guint i;
 
-	node = gsurf_config_get_module_node(config, "site_styles");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
+	/* 1. Every configure() starts from nothing. */
 	g_ptr_array_set_size(self->rules, 0);
+	if (opts == NULL)
+		return;
 
-	if (yaml_mapping_has_member(m, "default")) {
-		const gchar *path = yaml_mapping_get_string_member(m, "default");
-		if (path != NULL && *path != '\0')
-			add_rule_from_file(self, NULL, path);
-	}
-	if (yaml_mapping_has_member(m, "rules")) {
-		YamlSequence *seq = yaml_mapping_get_sequence_member(m, "rules");
-		if (seq != NULL)
-			load_rules_sequence(self, seq);
+	/* 2. The stylesheet for every page. */
+	if (opts->default_file != NULL && *opts->default_file != '\0')
+		add_rule_from_file(self, NULL, opts->default_file);
+
+	/* 3. The per-site rules, in order. */
+	for (i = 0; opts->rules != NULL && i < opts->rules->len; i++) {
+		const GsurfSiteStylesConfigRule *rule = g_ptr_array_index(opts->rules, i);
+
+		if (rule->match == NULL || *rule->match == '\0') {
+			g_warning("gsurf: site_styles: rules[%u]: no \"match\" pattern; skipped", i);
+			continue;
+		}
+		if (rule->file != NULL && *rule->file != '\0')
+			add_rule_from_file(self, rule->match, rule->file);
+		else if (rule->css != NULL && *rule->css != '\0')
+			add_rule(self, rule->match, g_strdup(rule->css));
+		else
+			g_warning("gsurf: site_styles: rules[%u] (%s): needs a \"file\" or \"css\"; "
+				"skipped", i, rule->match);
 	}
 }
 

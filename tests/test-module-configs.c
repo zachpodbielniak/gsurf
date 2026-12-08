@@ -379,6 +379,15 @@ static const gchar *const allowed_differences[] = {
 	/* Paths: the shipped config spells out ~/.local/share/gsurf/..., the
 	 * library default follows $XDG_DATA_HOME. */
 	"session.file",
+	/* The shipped config picks filter; a missing mode keeps the module's
+	 * historical legacy auto (docs/dark-mode.org). */
+	"dark_mode.mode",
+	/* Paths: the shipped config names surf's script locations; the
+	 * library injects nothing unless told to. */
+	"userscripts.global",
+	"userscripts.dir",
+	/* Example presets in the shipped config; the module has none built in. */
+	"useragent.presets",
 	NULL
 };
 

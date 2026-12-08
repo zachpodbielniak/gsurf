@@ -6,8 +6,9 @@
  *
  * Headless tests of the real dark_mode.so: defaults, the legacy mode
  * mapping, every key and its validation (bad values are dropped with a
- * warning, the rest of the section still applies), the site rules as the
- * page engine receives them, reconfiguration, the per-site state file
+ * warning, the rest of the section still applies), the typed struct set
+ * from C (config->modules.dark_mode) and the `sites` JSON round trip,
+ * the site rules as the page engine receives them, reconfiguration, the per-site state file
  * (load, save, permissions, malformed input), the toggles through the
  * action, key and keybind-help hooks, and script injection into a
  * recording headless GsurfView (worlds, live updates, on-demand Dark
@@ -361,6 +362,13 @@ expect_warning(const gchar *pattern)
 	g_test_expect_message(DOMAIN, G_LOG_LEVEL_WARNING, pattern);
 }
 
+/* A warning of the config loader (libgsurf, no log domain). */
+static void
+expect_load_warning(const gchar *pattern)
+{
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, pattern);
+}
+
 static void
 test_validation(void)
 {
@@ -371,22 +379,25 @@ test_validation(void)
 	g_autofree gchar *key_site = NULL;
 	g_autofree gchar *want_key = gsurf_keys_normalize("Ctrl+Alt+d");
 
-	/* Expected in the order the module reads the section: force_dark_css
-	 * first, then every key in file order, then the rules. */
-	expect_warning("dark_mode.force_dark_css: expected a boolean");
+	/* Types and shapes are reported when the config loads (log domain
+	 * NULL, in file order); values the types allow but the module does
+	 * not when it is configured (its own domain): the mode name, the
+	 * ranges, the regex. Rules dropped at load leave the list, so the
+	 * bad regex is the first rule the module sees. */
+	expect_load_warning("*modules.dark_mode.force_dark_css: expected true or false*");
+	expect_load_warning("*modules.dark_mode.grayscale: expected a whole number*");
+	expect_load_warning("*modules.dark_mode.colour: unknown option*");
+	expect_load_warning("*modules.dark_mode.key_toggle: expected a single value*");
+	expect_load_warning("*modules.dark_mode.sites[0]: expected a mapping with a \"match\"*");
+	expect_load_warning("*modules.dark_mode.sites[1]: expected a mapping with a \"match\"*");
+	expect_load_warning("*modules.dark_mode.sites[3].brightness: expected an integer percentage*");
+	expect_load_warning("*modules.dark_mode.sites[3]: unknown key 'colour'*");
+	expect_load_warning("*modules.dark_mode.sites[3].mode: expected one of*");
 	expect_warning("dark_mode.mode: unknown mode 'bogus'*");
 	expect_warning("dark_mode.brightness: 201 is outside 0-200");
 	expect_warning("dark_mode.contrast: -1 is outside 0-200");
 	expect_warning("dark_mode.sepia: 101 is outside 0-100");
-	expect_warning("dark_mode.grayscale: expected an integer percentage");
-	expect_warning("dark_mode: unknown key 'colour'");
-	expect_warning("dark_mode.key_toggle: expected a key string*");
-	expect_warning("dark_mode.sites[0]: expected a mapping with a \"match\"*");
-	expect_warning("dark_mode.sites[1]: expected a mapping with a \"match\"*");
-	expect_warning("dark_mode.sites[2]: *");          /* bad regex */
-	expect_warning("dark_mode.sites[3].brightness: expected an integer percentage");
-	expect_warning("dark_mode.sites[3]: unknown key 'colour'");
-	expect_warning("dark_mode.sites[3].mode: expected one of*");
+	expect_warning("dark_mode.sites[0]: *");          /* bad regex */
 	mgr = mgr_with(
 		"    force_dark_css: maybe\n"
 		"    mode: bogus\n"
@@ -431,8 +442,8 @@ test_bad_shapes(void)
 	g_autoptr(GsurfConfig) config = NULL;
 	g_autoptr(GError) error = NULL;
 
-	/* sites must be a list. */
-	expect_warning("dark_mode.sites: expected a list of rules");
+	/* sites must be a list (reported when the config loads). */
+	expect_load_warning("*modules.dark_mode.sites: expected a list of rules*");
 	mgr = mgr_with("    sites: '(^|\\.)example\\.org$'\n");
 	g_test_assert_expected_messages();
 	state = state_of(module_of(mgr));
@@ -440,12 +451,12 @@ test_bad_shapes(void)
 
 	/* The section itself must be a mapping. */
 	config = gsurf_config_new();
+	expect_load_warning("*modules.dark_mode: expected a mapping*");
 	g_assert_true(gsurf_config_load_from_data(config,
 		"modules:\n  dark_mode: on\n", -1, &error));
 	g_assert_no_error(error);
-	expect_warning("dark_mode: expected a mapping; using the defaults");
-	gsurf_module_configure(module_of(mgr), config);
 	g_test_assert_expected_messages();
+	gsurf_module_configure(module_of(mgr), config);
 	g_clear_pointer(&state, g_free);
 	state = state_of(module_of(mgr));
 	g_assert_cmpstr(state, ==, want);
@@ -568,6 +579,99 @@ test_reconfigure(void)
 	state = state_of(module);
 	g_assert_nonnull(strstr(state, "\"enabled\":false"));
 	g_free(state);
+}
+
+/* A C config sets config->modules.dark_mode directly: the module takes
+ * it as it takes YAML, and checks it the same way. */
+static void
+test_c_config(void)
+{
+	g_autoptr(GsurfModuleManager) mgr = mgr_with(NULL);
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	GsurfDarkModeConfig *opts = &config->modules.dark_mode;
+	GsurfDarkModeConfigSite *site;
+	g_autofree gchar *state = NULL;
+	g_autofree gchar *want = NULL;
+	g_autofree gchar *key = NULL;
+	g_autofree gchar *want_key = gsurf_keys_normalize("Ctrl+Alt+F2");
+
+	/* 1. The defaults are in the struct already. */
+	g_assert_cmpstr(opts->mode, ==, "auto");
+	g_assert_cmpint(opts->brightness, ==, 100);
+	g_assert_cmpstr(opts->key_toggle, ==, "Ctrl+Alt+d");
+	g_assert_nonnull(opts->sites);
+	g_assert_cmpuint(opts->sites->len, ==, 0);
+
+	/* 2. Set some, add two rules, configure. */
+	opts->enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(opts->mode, "filter");
+	opts->sepia = 20;
+	GSURF_CONFIG_SET_STRING(opts->key_toggle, "Ctrl+Alt+F2");
+	GSURF_CONFIG_SET_STRING(opts->key_toggle_site, NULL);
+	site = gsurf_dark_mode_config_site_new("(^|\\.)github\\.com$");
+	GSURF_CONFIG_SET_STRING(site->mode, "native");
+	g_ptr_array_add(opts->sites, site);
+	site = gsurf_dark_mode_config_site_new("news");
+	site->brightness = 90;
+	g_ptr_array_add(opts->sites, site);
+	gsurf_module_configure(module_of(mgr), config);
+
+	state = state_of(module_of(mgr));
+	want = expect_state("{\"mode\":\"filter\",\"scheme\":\"dark\",\"brightness\":100,"
+		"\"contrast\":100,\"sepia\":20,\"grayscale\":0}",
+		"[{\"pattern\":\"(^|\\\\.)github\\\\.com$\",\"mode\":\"native\",\"scheme\":\"dark\"},"
+		"{\"pattern\":\"news\",\"brightness\":90}]", "{}");
+	g_assert_cmpstr(state, ==, want);
+	g_object_get(module_of(mgr), "key-toggle", &key, NULL);
+	g_assert_cmpstr(key, ==, want_key);
+
+	/* 3. What YAML could not express is still checked: a rule without a
+	 *    pattern, an adjustment out of range, an unknown mode. */
+	g_ptr_array_add(opts->sites, gsurf_dark_mode_config_site_new(NULL));
+	opts->contrast = 500;
+	GSURF_CONFIG_SET_STRING(opts->mode, "neon");
+	expect_warning("dark_mode.mode: unknown mode 'neon'*");
+	expect_warning("dark_mode.contrast: 500 is outside 0-200");
+	expect_warning("dark_mode.sites[2]: expected a mapping with a \"match\"*");
+	gsurf_module_configure(module_of(mgr), config);
+	g_test_assert_expected_messages();
+}
+
+/* `sites` as gsurfctl config get shows it, which loads back as YAML to
+ * the same list. */
+static void
+test_sites_round_trip(void)
+{
+	g_autoptr(GsurfConfig) config = config_for(
+		"    sites:\n"
+		"      - match: 'one'\n"
+		"        mode: dark\n"
+		"        force_dark_css: true\n"
+		"        sepia: 10\n"
+		"      - 'bare'\n");
+	g_autoptr(GsurfConfig) again = gsurf_config_new();
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(JsonGenerator) gen = json_generator_new();
+	g_autofree gchar *json = gsurf_config_dup_module_json(config, "dark_mode");
+	g_autofree gchar *sites = NULL;
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *json_again = NULL;
+	JsonNode *root;
+
+	g_assert_nonnull(json);
+	g_assert_true(json_parser_load_from_data(parser, json, -1, NULL));
+	root = json_object_get_member(json_node_get_object(json_parser_get_root(parser)), "sites");
+	json_generator_set_root(gen, root);
+	sites = json_generator_to_data(gen, NULL);
+	g_assert_cmpstr(sites, ==,
+		"[{\"match\":\"one\",\"mode\":\"dark\",\"force_dark_css\":true,\"sepia\":10},"
+		"{\"match\":\"bare\"}]");
+
+	/* JSON is YAML: the whole section loads back unchanged. */
+	yaml = g_strdup_printf("modules:\n  dark_mode: %s\n", json);
+	g_assert_true(gsurf_config_load_from_data(again, yaml, -1, NULL));
+	json_again = gsurf_config_dup_module_json(again, "dark_mode");
+	g_assert_cmpstr(json_again, ==, json);
 }
 
 /* --- state file ------------------------------------------------------ */
@@ -1055,6 +1159,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/dark-mode/bad-shapes", test_bad_shapes);
 	g_test_add_func("/gsurf/dark-mode/site-rules-json", test_site_rules_json);
 	g_test_add_func("/gsurf/dark-mode/reconfigure", test_reconfigure);
+	g_test_add_func("/gsurf/dark-mode/c-config", test_c_config);
+	g_test_add_func("/gsurf/dark-mode/sites-round-trip", test_sites_round_trip);
 	g_test_add_func("/gsurf/dark-mode/state-file/load", test_state_file_load);
 	g_test_add_func("/gsurf/dark-mode/state-file/permissions", test_state_file_permissions);
 	g_test_add_func("/gsurf/dark-mode/state-file/malformed", test_state_file_malformed);
