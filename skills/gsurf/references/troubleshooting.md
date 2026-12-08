@@ -8,7 +8,7 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 |---|---|---|
 | A module is on although the config leaves it out | since 0.8.0 `modules:` merges per key: a module the built-in defaults enable stays on unless a file says `enabled: false` (before 0.8.0 a `modules:` block replaced the built-in one) | set `modules.NAME.enabled: false` (C: `config->modules.NAME.enabled = FALSE;`) |
 | A key in a module section does nothing | misspelt or not an option (since 0.8.0 reported: `gsurf: config: modules.NAME.KEY: unknown option`), a value of the wrong type (reported and ignored), or the module is off | read stderr; `gsurfctl modules`; `gsurfctl config modules.NAME` |
-| A `keybinds:` entry does nothing | unknown action names are skipped without a warning; or a module consumed the key first | check the name against `gsurfctl actions`; press `?` to see who owns the key |
+| A `keybinds:` entry does nothing | a module or keymap profile consumed the key first; or the value is no action and no registered command (since 0.8.1 reported on stderr when pressed: `gsurf: key 'K' -> '...': ... is not a command or an action`) | read stderr; check the name against `gsurfctl actions` / M-x; press `?` to see who owns the key |
 | `config.c` changes ignored | compile failed (`C config '<path>': …` on stderr), no `gcc`, `--no-c-config`, or headers not found on an installed gsurf | fix the error; add `#define CRISPY_PARAMS "-I/usr/include/gsurf"` for installed headers |
 | Root `search_engines:` / `uri_params:` / `site_styles:` / `cert_pins:` ignored | only the `modules.<name>` sections are read | move them under `modules:` |
 | `storage.download_dir` ignored | not read by the core | `modules.downloads.dir` |

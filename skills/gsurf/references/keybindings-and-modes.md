@@ -58,7 +58,7 @@ mousebinds:
   "Ctrl+Button5": zoom-out       # Ctrl+wheel down
 ```
 
-The YAML `keybinds:` map is merged over the defaults; there is no YAML way to delete a default binding except rebinding the key. **An unknown action name (or `none`) is skipped without a warning**: check spelling against `gsurfctl actions` or the table below. In C, `gsurf_config_set_keybind(config, "Ctrl+q", GSURF_ACTION_NONE)` removes it.
+The YAML `keybinds:` map is merged over the defaults; there is no YAML way to delete a default binding except rebinding the key. `none` removes a binding. **A value that is not an action's name is a command line** (0.8.1): `"Ctrl+y": "open https://example.org"`, `"Ctrl+j": "js ..."`, `"Ctrl+k": "layout-command split-window -h"`, or a command a C config registered; it runs when the key is pressed, and an unknown command (or a misspelt action) is reported on stderr then. `mousebinds:` works the same. In C: `gsurf_config_set_keybind(config, "Ctrl+q", GSURF_ACTION_NONE)` removes a binding, `gsurf_config_set_keybind_command(config, key, "open ...")` binds a command line, and `gsurf_config_bind_key_func(config, key, "name", "description", func, data, destroy)` / `gsurf_config_bind_mouse_func()` bind a key or button to the config's own C function ([configuration-c.md](configuration-c.md)).
 
 ## Actions
 

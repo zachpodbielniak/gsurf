@@ -31,6 +31,8 @@ Sources: `docs/c-config.org`, `data/default-config.c`, `data/sensible-config.c`,
 
 Key sequences: `gsurf_keymap_manager_bind(gsurf_keymap_manager_get_default(), "doom", "leader", "o g", "open https://gitlab.com", NULL)` binds in any profile and state (`global`, `normal`, `leader`, `localleader`); it sits above the YAML ([keymap-profiles.md](keymap-profiles.md)).
 
+Callbacks (0.8.1): `gsurf_config_bind_key_func(config, "Ctrl+y", "yank-title", "Copy the title", func, data, destroy)` registers a `GsurfCommandFunc` (`gboolean func(GsurfWindow *, GsurfView *, const gchar *args, gpointer data, GError **)`) as a command and binds the key to it; `gsurf_config_bind_mouse_func()` does it for a button. `gsurf_config_set_keybind_command(config, key, "open https://...")` / `_set_mousebind_command()` bind a command line. One binding per key: these and `gsurf_config_set_keybind()` replace each other. See `docs/c-config.org`, "Callbacks".
+
 Bindings: `gsurf_config_set_keybind(config, "Ctrl+r", GSURF_ACTION_RELOAD)` and `gsurf_config_set_mousebind(config, "Button8", GSURF_ACTION_BACK)` normalise the key string like the YAML loader; `GSURF_ACTION_NONE` removes a binding. Do not insert into `config->keybinds` directly: unnormalised keys never match. Action enums: `GSURF_ACTION_` + the action name in upper case with `_` ([keybindings-and-modes.md](keybindings-and-modes.md)).
 
 ## Module options: typed structs (0.8.0)

@@ -93,7 +93,6 @@ parse_keybinds(GsurfConfig *self, YamlMapping *kb)
 		const gchar *keystr = l->data;
 		const gchar *action_str = yaml_mapping_get_string_member(kb, keystr);
 		GsurfAction action;
-		gchar *norm;
 
 		if (action_str == NULL)
 			continue;
@@ -101,20 +100,17 @@ parse_keybinds(GsurfConfig *self, YamlMapping *kb)
 		/* "none" (or "") removes a binding an earlier layer made (the
 		 * built-in defaults); any other unknown name is ignored. */
 		if (binding_is_unbind(action_str)) {
-			norm = gsurf_keys_normalize(keystr);
-			if (norm != NULL)
-				g_hash_table_remove(self->keybinds, norm);
-			g_free(norm);
+			gsurf_config_set_keybind(self, keystr, GSURF_ACTION_NONE);
 			continue;
 		}
+		/* An action's name binds the action; anything else is a
+		 * command line, run when the key is pressed (a command a module
+		 * registers later included; an unknown one is reported then). */
 		action = gsurf_action_from_string(action_str);
 		if (action == GSURF_ACTION_NONE)
-			continue;
-
-		norm = gsurf_keys_normalize(keystr);
-		if (norm != NULL)
-			g_hash_table_replace(self->keybinds, norm,
-				GUINT_TO_POINTER(action));
+			gsurf_config_set_keybind_command(self, keystr, action_str);
+		else
+			gsurf_config_set_keybind(self, keystr, action);
 	}
 	g_list_free(keys);
 }
@@ -161,25 +157,21 @@ parse_mousebinds(GsurfConfig *self, YamlMapping *mb)
 		const gchar *keystr = l->data;
 		const gchar *action_str = yaml_mapping_get_string_member(mb, keystr);
 		GsurfAction action;
-		gchar *norm;
 
 		if (action_str == NULL)
 			continue;
 		/* "none" (or "") removes a default ("Ctrl+Button4": none turns
 		 * Ctrl+wheel zoom off). */
 		if (binding_is_unbind(action_str)) {
-			norm = gsurf_keys_normalize(keystr);
-			if (norm != NULL)
-				g_hash_table_remove(self->mousebinds, norm);
-			g_free(norm);
+			gsurf_config_set_mousebind(self, keystr, GSURF_ACTION_NONE);
 			continue;
 		}
+		/* As for keys: an action, else a command line. */
 		action = gsurf_action_from_string(action_str);
 		if (action == GSURF_ACTION_NONE)
-			continue;
-		norm = gsurf_keys_normalize(keystr);
-		if (norm != NULL)
-			g_hash_table_replace(self->mousebinds, norm, GUINT_TO_POINTER(action));
+			gsurf_config_set_mousebind_command(self, keystr, action_str);
+		else
+			gsurf_config_set_mousebind(self, keystr, action);
 	}
 	g_list_free(keys);
 }
@@ -531,6 +523,8 @@ gsurf_config_set_keybind(GsurfConfig *self, const gchar *keystring, GsurfAction 
 	if (norm == NULL)
 		return;
 
+	/* One binding per key: an action replaces a command there. */
+	g_hash_table_remove(self->keybind_commands, norm);
 	if (action == GSURF_ACTION_NONE) {
 		g_hash_table_remove(self->keybinds, norm);
 		g_free(norm);
@@ -552,12 +546,82 @@ gsurf_config_set_mousebind(GsurfConfig *self, const gchar *binding, GsurfAction 
 	if (norm == NULL)
 		return;
 
+	g_hash_table_remove(self->mousebind_commands, norm);
 	if (action == GSURF_ACTION_NONE) {
 		g_hash_table_remove(self->mousebinds, norm);
 		g_free(norm);
 	} else {
 		g_hash_table_replace(self->mousebinds, norm, GUINT_TO_POINTER(action));
 	}
+}
+
+/* Bind (or, with NULL/"", unbind) @binding to a command line in
+ * @commands, dropping an action bound to it in @actions. */
+static void
+set_binding_command(GHashTable *actions, GHashTable *commands, const gchar *binding,
+                    const gchar *command)
+{
+	gchar *norm;
+
+	if (binding == NULL)
+		return;
+	norm = gsurf_keys_normalize(binding);
+	if (norm == NULL)
+		return;
+	g_hash_table_remove(actions, norm);
+	if (command == NULL || *command == '\0') {
+		g_hash_table_remove(commands, norm);
+		g_free(norm);
+		return;
+	}
+	g_hash_table_replace(commands, norm, g_strstrip(g_strdup(command)));
+}
+
+void
+gsurf_config_set_keybind_command(GsurfConfig *self, const gchar *keystring, const gchar *command)
+{
+	g_return_if_fail(GSURF_IS_CONFIG(self));
+	set_binding_command(self->keybinds, self->keybind_commands, keystring, command);
+}
+
+void
+gsurf_config_set_mousebind_command(GsurfConfig *self, const gchar *binding, const gchar *command)
+{
+	g_return_if_fail(GSURF_IS_CONFIG(self));
+	set_binding_command(self->mousebinds, self->mousebind_commands, binding, command);
+}
+
+/* The command line @binding is bound to in @commands, or NULL. */
+static const gchar *
+get_binding_command(GHashTable *commands, const gchar *binding)
+{
+	g_autofree gchar *norm = NULL;
+
+	if (binding == NULL)
+		return NULL;
+	norm = gsurf_keys_normalize(binding);
+	return norm != NULL ? g_hash_table_lookup(commands, norm) : NULL;
+}
+
+const gchar *
+gsurf_config_get_keybind_command(GsurfConfig *self, const gchar *keystring)
+{
+	g_return_val_if_fail(GSURF_IS_CONFIG(self), NULL);
+	return get_binding_command(self->keybind_commands, keystring);
+}
+
+const gchar *
+gsurf_config_get_mousebind_command(GsurfConfig *self, const gchar *binding)
+{
+	g_return_val_if_fail(GSURF_IS_CONFIG(self), NULL);
+	return get_binding_command(self->mousebind_commands, binding);
+}
+
+GHashTable *
+gsurf_config_list_keybind_commands(GsurfConfig *self)
+{
+	g_return_val_if_fail(GSURF_IS_CONFIG(self), NULL);
+	return g_hash_table_ref(self->keybind_commands);
 }
 
 void
@@ -667,6 +731,8 @@ gsurf_config_finalize(GObject *object)
 	g_clear_pointer(&self->config_path, g_free);
 	g_clear_pointer(&self->keybinds, g_hash_table_unref);
 	g_clear_pointer(&self->mousebinds, g_hash_table_unref);
+	g_clear_pointer(&self->keybind_commands, g_hash_table_unref);
+	g_clear_pointer(&self->mousebind_commands, g_hash_table_unref);
 	g_clear_pointer(&self->cookie_jar, g_free);
 	g_clear_pointer(&self->data_dir, g_free);
 	g_clear_pointer(&self->cache_dir, g_free);
@@ -736,6 +802,10 @@ gsurf_config_reload_from(GsurfConfig *self, GsurfConfig *source)
 	self->keybinds = g_hash_table_ref(source->keybinds);
 	g_clear_pointer(&self->mousebinds, g_hash_table_unref);
 	self->mousebinds = g_hash_table_ref(source->mousebinds);
+	g_clear_pointer(&self->keybind_commands, g_hash_table_unref);
+	self->keybind_commands = g_hash_table_ref(source->keybind_commands);
+	g_clear_pointer(&self->mousebind_commands, g_hash_table_unref);
+	self->mousebind_commands = g_hash_table_ref(source->mousebind_commands);
 	take_string(&self->keymap_profile, source->keymap_profile);
 	self->which_key_delay = source->which_key_delay;
 	g_clear_pointer(&self->keymap_profile_nodes, g_ptr_array_unref);
@@ -774,6 +844,8 @@ gsurf_config_init(GsurfConfig *self)
 	self->settings = gsurf_settings_new();
 	self->keybinds = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	self->mousebinds = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	self->keybind_commands = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	self->mousebind_commands = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	self->modules_mapping = NULL;
 	gsurf_module_configs_init(&self->modules);
 	self->config_path = NULL;

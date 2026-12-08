@@ -288,7 +288,9 @@ test_default_singleton(void)
 }
 
 /* "none" (any case) in a later layer removes a binding an earlier one made
- * (the built-in defaults); an unknown action name leaves it alone. */
+ * (the built-in defaults). Since 0.8.1 a name that is no action is a
+ * command line: it replaces the binding (and is reported if no such
+ * command exists when the key is pressed). */
 static void
 test_yaml_unbind(void)
 {
@@ -306,10 +308,12 @@ test_yaml_unbind(void)
 		"  \"Button8\": bogus\n", -1, &error));
 	g_assert_no_error(error);
 	g_assert_cmpint(gsurf_config_get_keybind_action(c, "Ctrl+r"), ==, GSURF_ACTION_NONE);
-	g_assert_cmpint(gsurf_config_get_keybind_action(c, "Ctrl+l"), ==, GSURF_ACTION_OPEN_PROMPT);
+	g_assert_cmpint(gsurf_config_get_keybind_action(c, "Ctrl+l"), ==, GSURF_ACTION_NONE);
+	g_assert_cmpstr(gsurf_config_get_keybind_command(c, "Ctrl+l"), ==, "not-an-action");
 	g_assert_cmpint(gsurf_config_get_mousebind_action(c, "Ctrl+Button4"), ==, GSURF_ACTION_NONE);
 	g_assert_cmpint(gsurf_config_get_mousebind_action(c, "Ctrl+Button5"), ==, GSURF_ACTION_NONE);
-	g_assert_cmpint(gsurf_config_get_mousebind_action(c, "Button8"), ==, GSURF_ACTION_BACK);
+	g_assert_cmpint(gsurf_config_get_mousebind_action(c, "Button8"), ==, GSURF_ACTION_NONE);
+	g_assert_cmpstr(gsurf_config_get_mousebind_command(c, "Button8"), ==, "bogus");
 }
 
 /* The shipped defaults zoom on Ctrl+wheel (buttons 4 and 5). */

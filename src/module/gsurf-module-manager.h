@@ -453,6 +453,34 @@ gboolean            gsurf_module_manager_execute_command(GsurfModuleManager *sel
                                                          const gchar *command, GError **error);
 
 /**
+ * gsurf_module_manager_dispatch_bound_command:
+ * @self: a #GsurfModuleManager
+ * @config: the config whose bindings to use
+ * @window: (nullable): the window the key or button was pressed in
+ * @view: (nullable): the view to act on
+ * @binding: a normalized key ("Ctrl+y") or button ("Ctrl+Button8")
+ * @mouse: %TRUE for a button binding, %FALSE for a key
+ *
+ * Runs the command line @binding is bound to
+ * (gsurf_config_set_keybind_command(), gsurf_config_bind_key_func(), a
+ * `keybinds:` / `mousebinds:` value that is no action), as the gsurf
+ * binary does for a key or button no module and no keymap profile took.
+ * A command that fails, or that no one registered (its module is off),
+ * is reported naming the binding; the press is consumed either way.
+ *
+ * Returns: %TRUE when @binding is bound to a command (whether it ran or
+ *   not), %FALSE when it is not (an action binding, or none)
+ *
+ * Since: 0.8.1
+ */
+gboolean            gsurf_module_manager_dispatch_bound_command(GsurfModuleManager *self,
+                                                                GsurfConfig *config,
+                                                                GsurfWindow *window,
+                                                                GsurfView *view,
+                                                                const gchar *binding,
+                                                                gboolean mouse);
+
+/**
  * gsurf_module_manager_refresh_active:
  * @self: a #GsurfModuleManager
  *

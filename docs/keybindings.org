@@ -40,7 +40,27 @@ Punctuation follows the same idea. GDK reports a shifted punctuation key as its 
 Values are action nicks (see =gsurf --generate-yaml-config=). Both =-= and =_=
 separators are accepted (=reload-nocache= or =reload_nocache=).
 
-The value =none= removes a binding an earlier layer made: the built-in defaults are loaded first and your file over them, so =keybinds: { "Ctrl+r": none }= unbinds =Ctrl+r= (since 0.5.7). Any other unknown action name is ignored and the earlier binding stays.
+The value =none= removes a binding an earlier layer made: the built-in defaults are loaded first and your file over them, so =keybinds: { "Ctrl+r": none }= unbinds =Ctrl+r= (since 0.5.7).
+
+** Keys that run a command (since 0.8.1)
+
+A value that is not an action's name is a *command line*: a registered command and its arguments, run when the key is pressed. The commands are the ones M-x and keymap profiles run: the core =open=, =tab-open=, =js=, =layout-command=, =keymap-profile=, =action=, the modules' own (=find-file=, =switch-buffer=, ...), and any a C config registers (=gsurf_config_bind_key_func()=, see [[file:c-config.org][c-config.org]], "Callbacks").
+
+#+begin_src yaml
+keybinds:
+  "Ctrl+y": "open http://127.0.0.1:9000/"      # load a page
+  "Ctrl+Shift+y": "tab-open https://github.com" # in a new tab
+  "Ctrl+j": "js document.body.style.zoom = 1.5" # run JavaScript in the page
+  "Ctrl+k": "layout-command split-window -h"    # a wmux command
+mousebinds:
+  Button9: "js history.forward()"
+#+end_src
+
+- A key has one binding: an action or a command line. A later layer's value replaces either, and =none= removes either.
+- The command is looked up when the key is pressed, so it may belong to a module that registers it later. An unknown command, or one that fails, is reported on stderr (=gsurf: key 'Ctrl+y' -> 'opne ...': 'opne' is not a command or an action=) and the key does nothing else. A misspelt action name is therefore reported when pressed; before 0.8.1 it was ignored silently and the earlier binding stayed.
+- A bound key runs its command with no extra input; give the arguments in the line. Kiosk mode (=--pwa=) refuses registered commands.
+- The keybind help (=?=, =SPC h b b=) lists these keys with the command's description, or with the line when it has arguments.
+- Precedence is unchanged: modules and keymap profiles see the key first; the core table, actions and command lines alike, comes after them.
 
 ** Mouse buttons and the wheel
 
