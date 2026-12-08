@@ -43,7 +43,7 @@ An empty key (`""`) unbinds it; the action stays bindable in the core `keybinds:
 | `wmux_groups` | `true` | group the sidebar by wmux window |
 | `background_label` | `Background` | non-empty string |
 
-Each configure starts from the defaults. Layout options apply at the next activation (restart); keys and `on_close_parent` apply at once. The right-click menu offers Reload, Duplicate, Open in Split Right/Below (with wmux), Reopen in Container (with `containers`), Collapse/Expand, Close Children, Close.
+Each configure starts from the defaults. Layout options apply at the next activation (restart); keys and `on_close_parent` apply at once. From a C config (0.8.0) the same options are `config->modules.tabs.<key>` (`GsurfTabsConfig`): booleans and numbers assigned directly, strings (keys, colours, `position`/`sidebar_position`/`on_close_parent`) with `GSURF_CONFIG_SET_STRING()`; they are checked like YAML values. The right-click menu offers Reload, Duplicate, Open in Split Right/Below (with wmux), Reopen in Container (with `containers`), Collapse/Expand, Close Children, Close.
 
 ## Containers (`modules.containers`, off by default)
 
@@ -86,6 +86,7 @@ modules:
 - Actions: `container-new-temp` (new tab, fresh temporary container), `container-reopen-next` (cycle default → persistent in order → new temporary). Kiosk mode refuses both.
 - **Per-container network** (0.5.5): `proxy` overrides the global `network.proxy` for that container (`https://` = TLS to the proxy; `socks4a`/`socks5` resolve names at the proxy; `none` = direct); `user_agent` replaces the global UA from the first request, but a `useragent` module per-site rule still wins. Temporary containers use `temp_proxy`/`temp_user_agent`. Changes apply to live sessions on reload. API: `gsurf_container_registry_set_network()`.
 - Errors (bad id, bad regex, unknown `new_tab`, bad proxy URL) warn and skip only the bad part.
+- **From a C config** (0.8.0): `config->modules.containers` (`GsurfContainersConfig`), members named like the YAML keys. `containers` is a `GPtrArray` of `GsurfContainersConfigEntry` (`name`, `id`, `color`, `hosts`, `proxy`, `proxy_ignore`, `user_agent`; owned, `NULL` = unset): `e = gsurf_containers_config_entry_new("Media"); e->hosts = g_strdupv(...); g_ptr_array_add(config->modules.containers.containers, e);`. The module checks C entries like YAML ones.
 - Removing a container from the config keeps its directories; delete them by hand (`gio trash`) to forget its data.
 
 ## Session (`modules.session`, off by default)

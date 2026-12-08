@@ -10,13 +10,24 @@
 
 /* One row per YAML key (`enabled` is implied). */
 static const GsurfConfigField fields[] = {
+	GSURF_CONFIG_FIELD_ROW(GsurfCertManagerConfig, STRMAP, "pins", pins),
 	GSURF_CONFIG_FIELD_END
 };
+
+/* The defaults: off, no exceptions. */
+static void
+cert_manager_config_init(gpointer data)
+{
+	GsurfCertManagerConfig *config = data;
+
+	config->enabled = FALSE;
+	config->pins = gsurf_config_strmap_new();
+}
 
 const GsurfModuleConfigClass gsurf_cert_manager_config_class = {
 	.name = "cert_manager",
 	.offset = G_STRUCT_OFFSET(GsurfModuleConfigs, cert_manager),
 	.size = sizeof(GsurfCertManagerConfig),
 	.fields = fields,
-	.legacy = TRUE,          /* the module still reads its YAML node itself */
+	.init = cert_manager_config_init,
 };
