@@ -9,6 +9,8 @@
  * a C config assigns it:
  *
  *   config->modules.playexternal.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.playexternal.command, "mpv --no-terminal --");
+ *   GSURF_CONFIG_SET_STRING(config->modules.playexternal.key, "Ctrl+Alt+m");
  */
 
 #ifndef GSURF_PLAYEXTERNAL_CONFIG_H
@@ -21,6 +23,11 @@ G_BEGIN_DECLS
 /**
  * GsurfPlayexternalConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @command: (nullable): the player command, split at spaces, the URI
+ *   appended as the last argument (`command`, default "mpv --"; %NULL
+ *   or "" is the default)
+ * @key: (nullable): the key that plays the current page (`key`,
+ *   default "Ctrl+m"; %NULL or "" unbinds it)
  *
  * The options of the playexternal module (`modules.playexternal:`).
  *
@@ -28,7 +35,9 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfPlayexternalConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *command;
+	gchar    *key;
 } GsurfPlayexternalConfig;
 
 G_END_DECLS

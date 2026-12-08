@@ -22,7 +22,6 @@
 #define _GNU_SOURCE
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <dlfcn.h>
 
 /* Where the web-process extension is built/installed, relative to the
@@ -85,25 +84,27 @@ unregister_webext(GsurfFramesModule *self)
 	self->webext_registered = FALSE;
 }
 
+/**
+ * gsurf_frames_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.frames, #GsurfFramesConfig),
+ * from YAML or a C config alike: a non-empty `web_process_extension` is
+ * the extension to register (`~/` expanded, relative to the launch
+ * directory); %NULL or "" looks next to frames.so.
+ */
 static void
 gsurf_frames_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfFramesModule *self = GSURF_FRAMES_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m = NULL;
+	const gchar *path = (config != NULL) ? config->modules.frames.web_process_extension : NULL;
 
 	/* a reconfigure starts from nothing */
 	g_clear_pointer(&self->webext_path, g_free);
-	node = config != NULL ? gsurf_config_get_module_node(config, "frames") : NULL;
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING)
-		m = yaml_node_get_mapping(node);
-	if (m != NULL && yaml_mapping_has_member(m, "web_process_extension")) {
-		const gchar *path = yaml_mapping_get_string_member(m, "web_process_extension");
-
-		if (path != NULL && *path != '\0')
-			self->webext_path = gsurf_resolve_path(path);
-	}
+	if (path != NULL && *path != '\0')
+		self->webext_path = gsurf_resolve_path(path);
 }
 
 static gboolean

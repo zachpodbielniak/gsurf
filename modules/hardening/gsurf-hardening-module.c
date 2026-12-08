@@ -25,7 +25,6 @@
 #define _GNU_SOURCE
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <dlfcn.h>
 #include "gsurf-hardening-rules.h"
 
@@ -156,14 +155,6 @@ release_effects(GsurfHardeningModule *self)
 
 /* --- configuration --- */
 
-static gboolean
-mapping_bool(YamlMapping *m, const gchar *key, gboolean fallback)
-{
-	if (m == NULL || !yaml_mapping_has_member(m, key))
-		return fallback;
-	return yaml_mapping_get_boolean_member(m, key);
-}
-
 static gchar *
 expand_path(const gchar *path)
 {
@@ -173,84 +164,62 @@ expand_path(const gchar *path)
 	return gsurf_resolve_path(path);
 }
 
-/* `strip_params:` — a sequence of glob names; `[]` strips nothing. */
+/* `strip_params`: glob names; an empty list strips nothing, %NULL is the
+ * default list. An empty name is reported and skipped. */
 static gchar **
-parse_strip_params(YamlMapping *m)
+check_strip_params(gchar * const *params)
 {
-	YamlSequence *seq;
 	GPtrArray *out;
-	guint i, n;
+	guint i;
 
-	if (m == NULL || !yaml_mapping_has_member(m, "strip_params"))
+	if (params == NULL)
 		return g_strdupv((gchar **)default_strip_params);
-	seq = yaml_mapping_get_sequence_member(m, "strip_params");
-	if (seq == NULL) {
-		g_warning("gsurf hardening: strip_params must be a list of parameter names; "
-			"using the defaults");
-		return g_strdupv((gchar **)default_strip_params);
-	}
 	out = g_ptr_array_new();
-	n = yaml_sequence_get_length(seq);
-	for (i = 0; i < n; i++) {
-		YamlNode *e = yaml_sequence_get_element(seq, i);
-		const gchar *name;
-
-		if (e == NULL || yaml_node_get_node_type(e) != YAML_NODE_SCALAR ||
-		    (name = yaml_node_get_string(e)) == NULL || *name == '\0') {
+	for (i = 0; params[i] != NULL; i++) {
+		if (*params[i] == '\0') {
 			g_warning("gsurf hardening: strip_params[%u] is not a parameter name; ignored", i);
 			continue;
 		}
-		g_ptr_array_add(out, g_strdup(name));
+		g_ptr_array_add(out, g_strdup(params[i]));
 	}
 	g_ptr_array_add(out, NULL);
 	return (gchar **)g_ptr_array_free(out, FALSE);
 }
 
-/* `referer:` — off | trim_cross_origin | strip_cross_origin (or false). */
+/* `referer`: off | trim_cross_origin | strip_cross_origin (or false). */
 static GsurfHardeningReferer
-parse_referer(YamlMapping *m)
+parse_referer(const gchar *name)
 {
-	YamlNode *node;
 	GsurfHardeningReferer policy = GSURF_HARDENING_REFERER_TRIM_CROSS_ORIGIN;
-	const gchar *name;
 
-	if (m == NULL || (node = yaml_mapping_get_member(m, "referer")) == NULL)
+	if (name == NULL || *name == '\0')
 		return policy;
-	name = yaml_node_get_node_type(node) == YAML_NODE_SCALAR ? yaml_node_get_string(node) : NULL;
 	/* YAML's `false` / `no` read as "off" too. */
-	if (name != NULL && (g_ascii_strcasecmp(name, "false") == 0 ||
-	                     g_ascii_strcasecmp(name, "no") == 0))
+	if (g_ascii_strcasecmp(name, "false") == 0 || g_ascii_strcasecmp(name, "no") == 0)
 		return GSURF_HARDENING_REFERER_OFF;
 	if (!gsurf_hardening_referer_from_name(name, &policy)) {
 		g_warning("gsurf hardening: unknown referer policy '%s' (want off, "
-			"trim_cross_origin or strip_cross_origin); using trim_cross_origin",
-			name != NULL ? name : "(not a string)");
+			"trim_cross_origin or strip_cross_origin); using trim_cross_origin", name);
 		policy = GSURF_HARDENING_REFERER_TRIM_CROSS_ORIGIN;
 	}
 	return policy;
 }
 
-/* `third_party_cookies:` — allow | block | block_all (or a boolean:
+/* `third_party_cookies`: allow | block | block_all (or a boolean:
  * true = block). Returns the registry's cookie policy number. */
 static gint
-parse_cookie_policy(YamlMapping *m)
+parse_cookie_policy(const gchar *name)
 {
-	YamlNode *node;
-	const gchar *name;
-
-	if (m == NULL || (node = yaml_mapping_get_member(m, "third_party_cookies")) == NULL)
+	if (name == NULL || *name == '\0')
 		return 2;
-	name = yaml_node_get_node_type(node) == YAML_NODE_SCALAR ? yaml_node_get_string(node) : NULL;
-	if (name != NULL) {
-		if (g_ascii_strcasecmp(name, "block") == 0 || g_ascii_strcasecmp(name, "true") == 0)
-			return 2;
-		if (g_ascii_strcasecmp(name, "allow") == 0 || g_ascii_strcasecmp(name, "false") == 0)
-			return 0;
-		if (g_ascii_strcasecmp(name, "block_all") == 0)
-			return 1;
-	}
+	if (g_ascii_strcasecmp(name, "block") == 0 || g_ascii_strcasecmp(name, "true") == 0)
+		return 2;
+	if (g_ascii_strcasecmp(name, "allow") == 0 || g_ascii_strcasecmp(name, "false") == 0)
+		return 0;
+	if (g_ascii_strcasecmp(name, "block_all") == 0)
+		return 1;
 	g_warning("gsurf hardening: unknown third_party_cookies value '%s' (want allow, "
-		"block or block_all); using block", name != NULL ? name : "(not a string)");
+		"block or block_all); using block", name);
 	return 2;
 }
 
@@ -262,69 +231,108 @@ join_names(GPtrArray *names)
 	return g_strjoinv(", ", (gchar **)names->pdata);
 }
 
-/* `exempt:` — host rules whose data carries `skip:`. All or nothing: a
- * bad pattern drops the whole list (with a warning) rather than leaving
- * a half-applied set of exceptions. Unknown `skip:` names are reported
- * and ignored. Returns the a(sa{sv}) rules, or NULL. */
+/* `exempt`: host rules whose data carries `skip`. All or nothing: a
+ * missing or bad pattern drops the whole list (with a warning) rather
+ * than leaving a half-applied set of exceptions. Unknown `skip` names
+ * are reported and ignored. Returns the a(sa{sv}) rules the policy and
+ * the extension read (a rule without `skip` has none in its data), or
+ * NULL. */
 static GVariant *
-parse_exemptions(YamlMapping *m)
+parse_exemptions(GPtrArray *exempt)
 {
-	g_autoptr(GsurfHostRules) rules = NULL;
-	g_autoptr(GError) error = NULL;
-	YamlNode *node;
-	GVariant *variant;
-	GVariantIter it;
-	const gchar *pattern;
-	GVariant *data;
-	guint index = 0;
+	g_autoptr(GVariant) variant = NULL;
+	GVariantBuilder rules;
+	guint i;
 
-	if (m == NULL || (node = yaml_mapping_get_member(m, "exempt")) == NULL)
+	if (exempt == NULL || exempt->len == 0)
 		return NULL;
-	rules = gsurf_host_rules_new();
-	if (!gsurf_host_rules_load(rules, node, "match", &error)) {
-		g_warning("gsurf hardening: exempt: %s; no site exceptions are in force",
-			error->message);
-		return NULL;
+
+	/* 1. Every pattern must compile (as GsurfHostRules compiles them). */
+	for (i = 0; i < exempt->len; i++) {
+		const GsurfHardeningConfigExemption *rule = g_ptr_array_index(exempt, i);
+		g_autoptr(GError) error = NULL;
+		g_autoptr(GRegex) regex = NULL;
+
+		if (rule == NULL || rule->match == NULL) {
+			g_warning("gsurf hardening: exempt: host rule %u has no 'match' pattern; "
+				"no site exceptions are in force", i + 1);
+			return NULL;
+		}
+		if (*rule->match == '\0') {
+			g_warning("gsurf hardening: exempt: empty host pattern; "
+				"no site exceptions are in force");
+			return NULL;
+		}
+		regex = g_regex_new(rule->match, G_REGEX_CASELESS | G_REGEX_OPTIMIZE, 0, &error);
+		if (regex == NULL) {
+			g_warning("gsurf hardening: exempt: invalid host pattern '%s': %s; "
+				"no site exceptions are in force", rule->match, error->message);
+			return NULL;
+		}
 	}
 
-	/* Validate every rule's `skip:` names, with the extension's parser. */
-	variant = g_variant_ref_sink(gsurf_host_rules_to_variant(rules));
-	g_variant_iter_init(&it, variant);
-	while (g_variant_iter_next(&it, "(&s@a{sv})", &pattern, &data)) {
-		g_autoptr(GVariant) skip = g_variant_lookup_value(data, "skip", NULL);
+	/* 2. The rules, then every rule's `skip` names checked with the
+	 *    extension's parser. */
+	g_variant_builder_init(&rules, G_VARIANT_TYPE("a(sa{sv})"));
+	for (i = 0; i < exempt->len; i++) {
+		const GsurfHardeningConfigExemption *rule = g_ptr_array_index(exempt, i);
+		g_autoptr(GVariant) skip = NULL;
 		g_autoptr(GPtrArray) unknown = g_ptr_array_new_with_free_func(g_free);
 		g_autoptr(GPtrArray) session_wide = g_ptr_array_new_with_free_func(g_free);
-		guint mask = gsurf_hardening_skip_mask(skip, unknown, session_wide);
+		GVariantBuilder data;
+		guint mask;
 
+		g_variant_builder_init(&data, G_VARIANT_TYPE("a{sv}"));
+		if (rule->skip != NULL) {
+			skip = g_variant_ref_sink(g_variant_new_strv(
+				(const gchar * const *)rule->skip, -1));
+			g_variant_builder_add(&data, "{sv}", "skip", skip);
+		}
+		g_variant_builder_add(&rules, "(sa{sv})", rule->match, &data);
+
+		mask = gsurf_hardening_skip_mask(skip, unknown, session_wide);
 		if (unknown->len > 0) {
 			g_autofree gchar *names = join_names(unknown);
 
 			g_warning("gsurf hardening: exempt[%u] ('%s'): unknown skip name(s) %s; "
 				"known: https_only, strip_params, referer, gpc, dnt, no_prefetch, webrtc, all",
-				index, pattern, names);
+				i, rule->match, names);
 		}
 		if (session_wide->len > 0) {
 			g_autofree gchar *names = join_names(session_wide);
 
 			g_warning("gsurf hardening: exempt[%u] ('%s'): %s apply to whole sessions "
-				"and cannot be exempted per site; ignored", index, pattern, names);
+				"and cannot be exempted per site; ignored", i, rule->match, names);
 		}
 		if (mask == 0)
-			g_warning("gsurf hardening: exempt[%u] ('%s') skips nothing", index, pattern);
-		g_variant_unref(data);
-		index++;
+			g_warning("gsurf hardening: exempt[%u] ('%s') skips nothing", i, rule->match);
 	}
-	return variant;
+	variant = g_variant_ref_sink(g_variant_builder_end(&rules));
+	return g_steal_pointer(&variant);
 }
 
+/**
+ * gsurf_hardening_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.hardening,
+ * #GsurfHardeningConfig), from YAML or a C config alike, replacing
+ * everything a previous configure() put in force, and checks what the
+ * types allow but the module does not (enum strings, empty parameter
+ * names, exemption patterns and skip names). `enabled` is honoured here
+ * too, so a later configure() can switch the module. Without a config
+ * every option is its default and the module keeps its enabled state.
+ */
 static void
 gsurf_hardening_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfHardeningModule *self = GSURF_HARDENING_MODULE(module);
 	GsurfConfig *config = config_ptr;
+	g_autoptr(GsurfConfig) defaults = NULL;
+	g_autoptr(GVariant) exemptions = NULL;
 	g_autofree gchar *webext = NULL;
-	YamlNode *node;
-	YamlMapping *m = NULL;
+	const GsurfHardeningConfig *opts;
 	GsurfHardeningPolicy *policy;
 
 	/* Start from a clean slate: a reconfigure (including one to a config
@@ -332,38 +340,41 @@ gsurf_hardening_configure(GsurfModule *module, gpointer config_ptr)
 	release_effects(self);
 	g_clear_pointer(&self->webext_path, g_free);
 
-	node = config != NULL ? gsurf_config_get_module_node(config, "hardening") : NULL;
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING)
-		m = yaml_node_get_mapping(node);
-
-	/* `enabled:` is normally applied by the manager before configure();
-	 * honour it here too so a later configure() can switch it. */
-	self->enabled = mapping_bool(m, "enabled", gsurf_module_get_enabled(module));
-	if (m != NULL && yaml_mapping_has_member(m, "enabled"))
+	/* No config: every option its default (a fresh config's struct). */
+	if (config == NULL) {
+		defaults = gsurf_config_new();
+		opts = &defaults->modules.hardening;
+		self->enabled = gsurf_module_get_enabled(module);
+	} else {
+		opts = &config->modules.hardening;
+		/* `enabled` is normally applied by the manager before
+		 * configure(); honour it here too so a later configure() can
+		 * switch it. */
+		self->enabled = opts->enabled;
 		gsurf_module_set_enabled(module, self->enabled);
+	}
 
-	/* Per-site features (defaults: LibreWolf-like). DNT falls back to the
-	 * core `network.do_not_track` key when the module does not set it. */
+	/* Per-site features. DNT follows the core `network.do_not_track` key
+	 * unless the module sets it (dnt -1). */
 	policy = gsurf_hardening_policy_new();
-	policy->https_only = mapping_bool(m, "https_only", TRUE);
-	policy->https_only_local = mapping_bool(m, "https_only_local", FALSE);
+	policy->https_only = opts->https_only;
+	policy->https_only_local = opts->https_only_local;
 	g_strfreev(policy->strip_params);
-	policy->strip_params = parse_strip_params(m);
-	policy->referer = parse_referer(m);
-	policy->gpc = mapping_bool(m, "gpc", TRUE);
-	policy->dnt = mapping_bool(m, "dnt", config != NULL && config->do_not_track);
-	policy->no_prefetch = mapping_bool(m, "no_prefetch", TRUE);
-	policy->webrtc_off = !mapping_bool(m, "webrtc", FALSE);
-	gsurf_hardening_policy_set_exemptions(policy, parse_exemptions(m));
+	policy->strip_params = check_strip_params(opts->strip_params);
+	policy->referer = parse_referer(opts->referer);
+	policy->gpc = opts->gpc;
+	policy->dnt = opts->dnt < 0 ? (config != NULL && config->do_not_track) : opts->dnt != 0;
+	policy->no_prefetch = opts->no_prefetch;
+	policy->webrtc_off = !opts->webrtc;
+	exemptions = parse_exemptions(opts->exempt);
+	gsurf_hardening_policy_set_exemptions(policy, exemptions);
 	g_clear_pointer(&self->policy, gsurf_hardening_policy_free);
 	self->policy = policy;
 
 	/* Session-wide protections. */
-	self->itp = mapping_bool(m, "itp", TRUE);
-	self->cookie_policy = parse_cookie_policy(m);
-	if (m != NULL && yaml_mapping_has_member(m, "web_process_extension"))
-		self->webext_path = expand_path(
-			yaml_mapping_get_string_member(m, "web_process_extension"));
+	self->itp = opts->itp;
+	self->cookie_policy = parse_cookie_policy(opts->third_party_cookies);
+	self->webext_path = expand_path(opts->web_process_extension);
 
 	if (!self->enabled)
 		return;

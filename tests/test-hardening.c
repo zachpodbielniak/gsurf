@@ -489,15 +489,14 @@ config_from(const gchar *yaml)
 	return config;
 }
 
-/* Load hardening.so into a fresh manager with @yaml (mgr_with() of
+/* Load hardening.so into a fresh manager with @config (mgr_with() of
  * test-manager.c). The fake backend is installed first so the policy
  * the module applies is observable. NULL (test skipped) if not built. */
 static GsurfModuleManager *
-mgr_with(const gchar *yaml)
+mgr_with_config(GsurfConfig *config)
 {
 	g_autofree gchar *so = module_so_path();
 	g_autoptr(GError) error = NULL;
-	g_autoptr(GsurfConfig) config = NULL;
 	GsurfModuleManager *mgr;
 
 	if (!g_file_test(so, G_FILE_TEST_EXISTS)) {
@@ -510,13 +509,21 @@ mgr_with(const gchar *yaml)
 		&fake_backend);
 	memset(&fake, 0, sizeof(fake));
 
-	config = config_from(yaml);
 	mgr = gsurf_module_manager_new();
 	gsurf_module_manager_set_config(mgr, config);
 	g_assert_nonnull(gsurf_module_manager_load_module(mgr, so, &error));
 	g_assert_no_error(error);
 	gsurf_module_manager_activate_all(mgr);
 	return mgr;
+}
+
+/* The same with a config loaded from @yaml. */
+static GsurfModuleManager *
+mgr_with(const gchar *yaml)
+{
+	g_autoptr(GsurfConfig) config = config_from(yaml);
+
+	return mgr_with_config(config);
 }
 
 /* Drop the manager and check the module is gone and let go of the
@@ -766,8 +773,10 @@ test_module_reconfigure(void)
 	g_assert_cmpint(fake.cookie_policy, ==, 2);
 	g_clear_pointer(&policy, gsurf_hardening_policy_free);
 
-	/* A config without a hardening section: defaults (still enabled). */
-	bare = config_from("modules: {}\n");
+	/* A section with nothing but `enabled`: every option back to its
+	 * default. (A config without the section is enabled: false, the
+	 * struct's default, and switches the module off.) */
+	bare = config_from("modules:\n  hardening:\n    enabled: true\n");
 	gsurf_module_configure(module, bare);
 	policy = registered_policy();
 	g_assert_nonnull(policy);
@@ -908,6 +917,133 @@ test_module_missing_webext(void)
 	mgr_free(mgr);
 }
 
+/* Options set from C (config->modules.hardening), as a config.c does:
+ * every one reaches the policy, and the C-set exemptions and strings
+ * are checked like YAML ones. */
+static void
+test_module_from_c(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfHardeningPolicy) policy = NULL;
+	const gchar *skip[] = { "referer", NULL };
+	const gchar *params[] = { "ref", "", NULL };
+	GsurfModuleManager *mgr;
+
+	config->modules.hardening.enabled = TRUE;
+	config->modules.hardening.https_only = FALSE;
+	config->modules.hardening.dnt = 1;
+	config->modules.hardening.itp = FALSE;
+	GSURF_CONFIG_SET_STRING(config->modules.hardening.referer, "strip_cross_origin");
+	GSURF_CONFIG_SET_STRING(config->modules.hardening.third_party_cookies, "block_all");
+	GSURF_CONFIG_SET_STRV(config->modules.hardening.strip_params, params);
+	g_ptr_array_add(config->modules.hardening.exempt,
+		gsurf_hardening_config_exemption_new("(^|\\.)bank\\.example$", skip));
+	g_ptr_array_add(config->modules.hardening.exempt,
+		gsurf_hardening_config_exemption_new("^full\\.example$", NULL));
+
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*strip_params[1] is not a parameter name*");
+	mgr = mgr_with_config(config);
+	g_test_assert_expected_messages();
+	if (mgr == NULL)
+		return;
+	policy = registered_policy();
+	g_assert_nonnull(policy);
+	g_assert_false(policy->https_only);
+	g_assert_true(policy->dnt);
+	g_assert_cmpint(policy->referer, ==, GSURF_HARDENING_REFERER_STRIP_CROSS_ORIGIN);
+	g_assert_cmpstr(policy->strip_params[0], ==, "ref");
+	g_assert_null(policy->strip_params[1]);
+	g_assert_cmpuint(gsurf_hardening_exemptions_get_size(policy->exempt), ==, 2);
+	g_assert_cmpuint(gsurf_hardening_exemptions_lookup(policy->exempt, "www.bank.example"), ==,
+		GSURF_HARDENING_REFERER);
+	g_assert_cmpuint(gsurf_hardening_exemptions_lookup(policy->exempt, "full.example"), ==,
+		GSURF_HARDENING_ALL);
+	g_assert_false(fake.itp);
+	g_assert_cmpint(fake.cookie_policy, ==, 1);
+	g_clear_pointer(&policy, gsurf_hardening_policy_free);
+
+	/* An exemption without a pattern drops the whole list; dnt -1
+	 * follows network.do_not_track; NULL strip_params is the default. */
+	g_ptr_array_add(config->modules.hardening.exempt,
+		gsurf_hardening_config_exemption_new(NULL, skip));
+	config->modules.hardening.dnt = -1;
+	config->do_not_track = TRUE;
+	GSURF_CONFIG_SET_STRV(config->modules.hardening.strip_params, NULL);
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*host rule 3 has no 'match'*no site exceptions*");
+	gsurf_module_configure(gsurf_module_manager_get_module(mgr, "hardening"), config);
+	g_test_assert_expected_messages();
+	policy = registered_policy();
+	g_assert_cmpuint(gsurf_hardening_exemptions_get_size(policy->exempt), ==, 0);
+	g_assert_true(policy->dnt);
+	g_assert_cmpstr(policy->strip_params[0], ==, "utm_*");
+	mgr_free(mgr);
+}
+
+/* The list and tri-state options through YAML and out as JSON
+ * (gsurfctl config get modules.hardening), and deep copies. */
+static void
+test_module_yaml_json(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(FULL_YAML);
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *text = NULL;
+	GsurfHardeningConfig *copy;
+	GsurfHardeningConfigExemption *rule;
+	JsonObject *root, *first;
+	JsonArray *exempt;
+
+	g_assert_cmpint(config->modules.hardening.dnt, ==, 1);
+	g_assert_cmpuint(config->modules.hardening.exempt->len, ==, 2);
+	rule = g_ptr_array_index(config->modules.hardening.exempt, 1);
+	g_assert_cmpstr(rule->skip[0], ==, "referer");
+	g_assert_cmpstr(rule->skip[1], ==, "strip_params");
+
+	text = gsurf_config_dup_module_json(config, "hardening");
+	g_assert_true(json_parser_load_from_data(parser, text, -1, NULL));
+	root = json_node_get_object(json_parser_get_root(parser));
+	g_assert_true(json_object_get_boolean_member(root, "dnt"));
+	g_assert_cmpstr(json_object_get_string_member(root, "referer"), ==, "strip_cross_origin");
+	g_assert_cmpuint(json_array_get_length(json_object_get_array_member(root, "strip_params")),
+		==, 2);
+	exempt = json_object_get_array_member(root, "exempt");
+	g_assert_cmpuint(json_array_get_length(exempt), ==, 2);
+	first = json_array_get_object_element(exempt, 0);
+	g_assert_cmpstr(json_object_get_string_member(first, "match"), ==,
+		"^(localhost|127\\.0\\.0\\.1|.*\\.lan)$");
+	g_assert_cmpstr(json_array_get_string_element(json_object_get_array_member(first, "skip"), 0),
+		==, "https_only");
+
+	/* dnt ~ is "follow the core key" again; a bare pattern has no skip;
+	 * skip: ~ is an empty list (skips nothing), not "all". */
+	g_assert_true(gsurf_config_load_from_data(config, "modules:\n  hardening:\n    dnt: ~\n"
+		"    exempt: ['^a$', {match: '^b$', skip: ~}]\n", -1, NULL));
+	g_assert_cmpint(config->modules.hardening.dnt, ==, -1);
+	rule = g_ptr_array_index(config->modules.hardening.exempt, 0);
+	g_assert_null(rule->skip);
+	rule = g_ptr_array_index(config->modules.hardening.exempt, 1);
+	g_assert_nonnull(rule->skip);
+	g_assert_null(rule->skip[0]);
+	g_clear_pointer(&text, g_free);
+	text = gsurf_config_dup_module_json(config, "hardening");
+	g_assert_nonnull(strstr(text, "\"dnt\":null"));
+
+	copy = gsurf_config_dup_module_config(config, "hardening", NULL);
+	g_assert_true(copy->exempt != config->modules.hardening.exempt);
+	g_assert_true(copy->strip_params != config->modules.hardening.strip_params);
+	g_assert_cmpstr(((GsurfHardeningConfigExemption *)g_ptr_array_index(copy->exempt, 0))->match,
+		==, "^a$");
+	g_assert_cmpint(copy->dnt, ==, -1);
+	gsurf_config_free_module_config("hardening", copy);
+
+	/* A rule that is neither a pattern nor a mapping, an unknown key. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*hardening.exempt[0]*host pattern*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*hardening.exempt[1].why*unknown*");
+	g_assert_true(gsurf_config_load_from_data(config, "modules:\n  hardening:\n"
+		"    exempt: [[x], {match: '^c$', why: test}]\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpuint(config->modules.hardening.exempt->len, ==, 1);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -933,5 +1069,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/hardening/module/bad-input", test_module_bad_input);
 	g_test_add_func("/gsurf/hardening/module/cookie-values", test_module_cookie_values);
 	g_test_add_func("/gsurf/hardening/module/missing-webext", test_module_missing_webext);
+	g_test_add_func("/gsurf/hardening/module/from-c", test_module_from_c);
+	g_test_add_func("/gsurf/hardening/module/yaml-json", test_module_yaml_json);
 	return g_test_run();
 }

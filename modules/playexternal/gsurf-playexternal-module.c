@@ -12,7 +12,10 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
+
+/* The defaults of `command` and `key`. */
+#define DEFAULT_COMMAND "mpv --"
+#define DEFAULT_KEY     "Ctrl+m"
 
 #define GSURF_TYPE_PLAYEXTERNAL_MODULE (gsurf_playexternal_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfPlayexternalModule, gsurf_playexternal_module,
@@ -69,7 +72,7 @@ play_external(GsurfPlayexternalModule *self, GsurfView *view)
 
 	/* Build argv from the command words plus the URI. */
 	args = g_ptr_array_new();
-	cmd_parts = g_strsplit(self->command ? self->command : "mpv --", " ", -1);
+	cmd_parts = g_strsplit(self->command ? self->command : DEFAULT_COMMAND, " ", -1);
 	for (i = 0; cmd_parts[i] != NULL; i++)
 		if (*cmd_parts[i] != '\0')
 			g_ptr_array_add(args, cmd_parts[i]);
@@ -143,7 +146,7 @@ gsurf_playexternal_populate(GsurfContextMenuProvider *provider, GsurfHitTest *hi
 		return;
 
 	quoted = g_shell_quote(uri);
-	cmd = g_strdup_printf("%s %s", self->command ? self->command : "mpv --", quoted);
+	cmd = g_strdup_printf("%s %s", self->command ? self->command : DEFAULT_COMMAND, quoted);
 
 	item = gsurf_menu_item_new();
 	gsurf_menu_item_set_label(item, "Play externally");
@@ -164,27 +167,28 @@ static const gchar *gsurf_playexternal_get_description(GsurfModule *m)
 	return "Send the current URI to an external player (mpv)";
 }
 
+/**
+ * gsurf_playexternal_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.playexternal,
+ * #GsurfPlayexternalConfig), from YAML or a C config alike. A %NULL or
+ * empty `command` is the default player; a %NULL or empty `key` unbinds
+ * the key. Without a config both are their defaults.
+ */
 static void
 gsurf_playexternal_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfPlayexternalModule *self = GSURF_PLAYEXTERNAL_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const gchar *command = (config != NULL) ? config->modules.playexternal.command : NULL;
+	const gchar *key = (config != NULL) ? config->modules.playexternal.key : DEFAULT_KEY;
 
-	node = gsurf_config_get_module_node(config, "playexternal");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
-	if (yaml_mapping_has_member(m, "command")) {
-		g_free(self->command);
-		self->command = g_strdup(yaml_mapping_get_string_member(m, "command"));
-	}
-	if (yaml_mapping_has_member(m, "key")) {
-		g_free(self->key);
-		self->key = g_strdup(yaml_mapping_get_string_member(m, "key"));
-	}
+	g_free(self->command);
+	self->command = g_strdup((command != NULL && *command != '\0') ? command : DEFAULT_COMMAND);
+	g_free(self->key);
+	self->key = (key != NULL && *key != '\0') ? g_strdup(key) : NULL;
 }
 
 static gboolean
@@ -232,8 +236,8 @@ gsurf_playexternal_module_class_init(GsurfPlayexternalModuleClass *klass)
 static void
 gsurf_playexternal_module_init(GsurfPlayexternalModule *self)
 {
-	self->command = g_strdup("mpv --");
-	self->key = g_strdup("Ctrl+m");
+	self->command = g_strdup(DEFAULT_COMMAND);
+	self->key = g_strdup(DEFAULT_KEY);
 }
 
 G_MODULE_EXPORT GType

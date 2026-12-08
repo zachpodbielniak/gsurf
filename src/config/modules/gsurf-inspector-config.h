@@ -9,6 +9,7 @@
  * a C config assigns it:
  *
  *   config->modules.inspector.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.inspector.key, "F12");
  */
 
 #ifndef GSURF_INSPECTOR_CONFIG_H
@@ -21,6 +22,8 @@ G_BEGIN_DECLS
 /**
  * GsurfInspectorConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @key: (nullable): the key that opens the web inspector (`key`,
+ *   default "Ctrl+Shift+i"; %NULL or "" unbinds it)
  *
  * The options of the inspector module (`modules.inspector:`).
  *
@@ -28,7 +31,8 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfInspectorConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *key;
 } GsurfInspectorConfig;
 
 G_END_DECLS

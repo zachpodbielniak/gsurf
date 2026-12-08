@@ -134,6 +134,10 @@ history_reconfigure(HistoryFixture *fixture, gconstpointer data)
 	g_assert_no_error(error);
 	gsurf_module_configure(fixture->module, config);
 	gsurf_module_manager_dispatch_after_navigate(fixture->manager, NULL, "https://first.test");
+	/* The update is a later document of the same configuration: the
+	 * documents merge key by key, so `file` stays. */
+	g_assert_true(gsurf_config_load_from_data(update, yaml, -1, &error));
+	g_assert_no_error(error);
 	g_assert_true(gsurf_config_load_from_data(update,
 		"modules:\n  history: {log_titles: false}\n", -1, &error));
 	g_assert_no_error(error);

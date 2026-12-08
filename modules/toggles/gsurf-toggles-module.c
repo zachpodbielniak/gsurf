@@ -13,7 +13,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <string.h>
 
 #define GSURF_TYPE_TOGGLES_MODULE (gsurf_toggles_module_get_type())
@@ -130,37 +129,47 @@ static const gchar *gsurf_toggles_get_description(GsurfModule *m)
 	return "Runtime toggles for JavaScript, images, WebGL, etc.";
 }
 
+/**
+ * gsurf_toggles_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.toggles, #GsurfTogglesConfig),
+ * from YAML or a C config alike, replacing every binding: `keys` maps a
+ * setting to its key; a %NULL or "" key binds nothing and a key that is
+ * not a key (gsurf_keys_normalize()) is reported. Without a config no
+ * key is bound.
+ */
 static void
 gsurf_toggles_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfTogglesModule *self = GSURF_TOGGLES_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m, *keys;
+	const GsurfTogglesConfig *opts = (config != NULL) ? &config->modules.toggles : NULL;
+	GHashTableIter iter;
+	gpointer setting, keystr;
 
-	node = gsurf_config_get_module_node(config, "toggles");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	/* configure() receives a complete snapshot: bindings a previous
+	 * configuration made do not survive it. */
+	g_hash_table_remove_all(self->keys);
+	self->notify = (opts != NULL) ? opts->notify_on_toggle : TRUE;
+	if (opts == NULL || opts->keys == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
 
-	if (yaml_mapping_has_member(m, "notify_on_toggle"))
-		self->notify = yaml_mapping_get_boolean_member(m, "notify_on_toggle");
+	/* Index by the normalized key: that is what a key event looks up. */
+	g_hash_table_iter_init(&iter, opts->keys);
+	while (g_hash_table_iter_next(&iter, &setting, &keystr)) {
+		gchar *norm;
 
-	keys = yaml_mapping_get_mapping_member(m, "keys");
-	if (keys != NULL) {
-		GList *names = yaml_mapping_get_members(keys), *l;
-		for (l = names; l != NULL; l = l->next) {
-			const gchar *setting = l->data;
-			const gchar *keystr = yaml_mapping_get_string_member(keys, setting);
-			gchar *norm;
-
-			if (keystr == NULL)
-				continue;
-			norm = gsurf_keys_normalize(keystr);
-			if (norm != NULL)
-				g_hash_table_replace(self->keys, norm, g_strdup(setting));
+		if (keystr == NULL || *(const gchar *)keystr == '\0')
+			continue;
+		norm = gsurf_keys_normalize(keystr);
+		if (norm == NULL) {
+			g_warning("gsurf: toggles: keys.%s: '%s' is not a key; ignored",
+				(const gchar *)setting, (const gchar *)keystr);
+			continue;
 		}
-		g_list_free(names);
+		g_hash_table_replace(self->keys, norm, g_strdup(setting));
 	}
 }
 

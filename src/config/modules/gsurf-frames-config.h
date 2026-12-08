@@ -9,6 +9,8 @@
  * a C config assigns it:
  *
  *   config->modules.frames.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.frames.web_process_extension,
+ *       "~/lib/gsurf-frames-webext.so");
  */
 
 #ifndef GSURF_FRAMES_CONFIG_H
@@ -21,6 +23,10 @@ G_BEGIN_DECLS
 /**
  * GsurfFramesConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @web_process_extension: (nullable): the frames web-process
+ *   extension (`web_process_extension`; %NULL or "": the one built next
+ *   to frames.so, `frames-webext/gsurf-frames-webext.so`; `~/` is
+ *   expanded, a relative path is relative to the launch directory)
  *
  * The options of the frames module (`modules.frames:`).
  *
@@ -28,7 +34,8 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfFramesConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *web_process_extension;
 } GsurfFramesConfig;
 
 G_END_DECLS

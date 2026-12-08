@@ -10,8 +10,10 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <errno.h>
+
+/* Where downloads go when `dir` is not set. */
+#define DEFAULT_DIR "~/Downloads"
 
 #define GSURF_TYPE_DOWNLOADS_MODULE (gsurf_downloads_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfDownloadsModule, gsurf_downloads_module,
@@ -74,22 +76,24 @@ static const gchar *gsurf_downloads_get_description(GsurfModule *m)
 	return "Save downloads into a configured directory";
 }
 
+/**
+ * gsurf_downloads_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.downloads,
+ * #GsurfDownloadsConfig), from YAML or a C config alike. A %NULL or empty
+ * `dir` is the default, `~/Downloads`; so is a missing config.
+ */
 static void
 gsurf_downloads_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfDownloadsModule *self = GSURF_DOWNLOADS_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
-	const gchar *dir;
+	const gchar *dir = (config != NULL) ? config->modules.downloads.dir : NULL;
 
-	node = gsurf_config_get_module_node(config, "downloads");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-	dir = yaml_mapping_get_string_member(m, "dir");
-	if (dir == NULL)
-		dir = "~/Downloads";
+	if (dir == NULL || *dir == '\0')
+		dir = DEFAULT_DIR;
 	g_free(self->dir);
 	/* "~/" and relative directories (against the launch directory). */
 	self->dir = gsurf_resolve_path(dir);
@@ -121,7 +125,7 @@ gsurf_downloads_module_class_init(GsurfDownloadsModuleClass *klass)
 static void
 gsurf_downloads_module_init(GsurfDownloadsModule *self)
 {
-	self->dir = g_build_filename(g_get_home_dir(), "Downloads", NULL);
+	self->dir = gsurf_resolve_path(DEFAULT_DIR);
 }
 
 G_MODULE_EXPORT GType

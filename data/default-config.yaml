@@ -214,15 +214,12 @@ modules:
 
   history:
     enabled: true
-    # Omit file to use $XDG_DATA_HOME/gsurf/history.
-    max_entries: 10000
+    # Omit file to use $XDG_DATA_HOME/gsurf/history; "" turns logging off.
     log_titles: true
-    dmenu_cmd: "dmenu -l 20 -i"
 
   homepage:
     enabled: true
-    uri: "about:blank"
-    new_tab_uri: "about:blank"
+    uri: "about:blank"             # new views open browser.new_view_uri
     key_home: "Ctrl+Home"
 
   toggles:
@@ -347,7 +344,6 @@ modules:
     file: "~/.local/share/gsurf/bookmarks"
     key_add: "Ctrl+d"
     key_open: "Ctrl+Shift+d"
-    prefix: "b "                   # type "b name" in the bar to recall
     dmenu_cmd: "dmenu -l 20 -i"
 
   externalpipe:
@@ -360,17 +356,11 @@ modules:
   playexternal:
     enabled: false
     command: "mpv --"
-    key: "Ctrl+m"
-    also_links: true
-    context_menu_entry: true
+    key: "Ctrl+m"                  # links and media also get a "Play externally" menu entry
 
   downloads:
     enabled: true
     dir: "~/Downloads"
-    ask_destination: false
-    key_list: "Ctrl+j"
-    notify_complete: true
-    open_when_done: false
 
   userscripts:
     enabled: false
@@ -403,9 +393,6 @@ modules:
   notifications:
     enabled: true
     allow_web_notifications: ask    # allow, deny, ask
-    urgency: normal                 # low, normal, critical
-    timeout: -1
-    notify_downloads: true
 
   # Fill forms from identity/address/card profiles (docs/form-autofill.org).
   # Card data (cc_name, cc_number, cc_exp) is only read from the private
@@ -508,11 +495,10 @@ modules:
   inspector:
     enabled: false
     key: "Ctrl+Shift+i"
-    detached: false
 
   spacesearch:
     enabled: false
-    engine: default
+    url: "https://duckduckgo.com/?q=%s"   # input starting with a space searches here
 
   dark_mode:
     enabled: false
@@ -542,7 +528,6 @@ modules:
   geolocation:
     enabled: false
     default: deny                   # allow, deny, ask
-    per_site: {}
 
   # Containers: separate cookie jars / storage per tab group (like
   # Firefox Multi-Account and Temporary Containers). See docs/containers.org.
@@ -570,7 +555,7 @@ modules:
     strip_params: [utm_*, fbclid, gclid, dclid, mc_eid, igshid, _hsenc, yclid, msclkid]
     referer: trim_cross_origin      # off, trim_cross_origin, strip_cross_origin
     gpc: true                       # Sec-GPC: 1 + navigator.globalPrivacyControl
-    dnt: false                      # DNT: 1 (absent = network.do_not_track)
+    # dnt: true                     # DNT: 1 (absent or ~ = network.do_not_track)
     no_prefetch: true               # DNS prefetch off; cancel prefetches and <a ping>
     third_party_cookies: block      # allow, block, block_all (every container)
     itp: true                       # WebKit intelligent tracking prevention

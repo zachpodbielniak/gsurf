@@ -21,6 +21,8 @@ modules:
 
 The extension reaches the web processes started *after* the module is on, so put it in the config at startup; a view opened before it was switched on reaches its frames once it gets a new web process.
 
+From C the option is =GsurfFramesConfig= (=config->modules.frames=): =GSURF_CONFIG_SET_STRING(config->modules.frames.web_process_extension, "~/lib/gsurf-frames-webext.so");= (=NULL= or =""= looks next to =frames.so=).
+
 * Naming a frame
 
 =frame= is either
@@ -82,5 +84,5 @@ The library API, for embedders and other modules (=core/gsurf-view-frames.h=): =
 
 * Tests
 
-- =tests/test-frames.c= (headless): the module's registration, =web_process_extension:=, reconfiguring; the view API over a fake view (replies, errors, the main-frame path, input without native input).
+- =tests/test-frames.c= (headless): the module's registration, =web_process_extension:=, reconfiguring; =tests/test-module-structs.c= sets =web_process_extension= from C; the view API over a fake view (replies, errors, the main-frame path, input without native input).
 - =tests/test-control-webkit.c= =/gsurf/control/webkit/frames= and =tests/test-mcp-webkit.c= =/gsurf/mcp/webkit/frames= (=make test-gui=): a page on 127.0.0.1 holding a frame from localhost on another port; read its text, find a field and a button, type and click, and read the result inside the frame.

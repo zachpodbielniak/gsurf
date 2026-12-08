@@ -9,6 +9,7 @@
  * a C config assigns it:
  *
  *   config->modules.notifications.enabled = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.notifications.allow_web_notifications, "deny");
  */
 
 #ifndef GSURF_NOTIFICATIONS_CONFIG_H
@@ -21,6 +22,10 @@ G_BEGIN_DECLS
 /**
  * GsurfNotificationsConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @allow_web_notifications: (nullable): the answer to a page's
+ *   Web Notification permission request (`allow_web_notifications`:
+ *   "allow", "deny" or "ask"; default "ask"; %NULL or "" is "ask",
+ *   anything else is reported and asked)
  *
  * The options of the notifications module (`modules.notifications:`).
  *
@@ -28,7 +33,8 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfNotificationsConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *allow_web_notifications;
 } GsurfNotificationsConfig;
 
 G_END_DECLS
