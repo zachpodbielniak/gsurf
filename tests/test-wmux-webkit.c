@@ -1769,7 +1769,8 @@ test_session_round_trip(void)
 	/* 1. First run: three panes (one of them the duplicate of another
 	 *    page), a second window, zoom; save. */
 	extra = g_strdup_printf("  tabs:\n    enabled: true\n"
-		"  session:\n    enabled: true\n    auto_restore: false\n    file: '%s'\n", file);
+		"  session:\n    enabled: true\n    auto_restore: false\n    slots: false\n"
+		"    file: '%s'\n", file);
 	if (!h_init(&h, NULL, extra, modules)) {
 		gsurf_test_rmtree(dir);
 		return;
@@ -1807,7 +1808,8 @@ test_session_round_trip(void)
 	/* 2. Second run: a fresh application and window with a startup view;
 	 *    the session restores the tabs, then hands wmux the layout. */
 	extra = g_strdup_printf("  tabs:\n    enabled: true\n"
-		"  session:\n    enabled: true\n    auto_restore: true\n    file: '%s'\n", file);
+		"  session:\n    enabled: true\n    auto_restore: true\n    slots: false\n"
+		"    file: '%s'\n", file);
 	if (!h_init(&h, NULL, extra, modules)) {
 		gsurf_test_rmtree(dir);
 		return;
@@ -1832,6 +1834,113 @@ test_session_round_trip(void)
 	settle();
 	check_invariants(&h);
 	h_free(&h);
+	gsurf_test_rmtree(dir);
+}
+
+/* Session slots with containers: the default `slots: true` saves to
+ * session-0.yaml (never the single file), every tab keeps its container
+ * (a persistent one and a temporary one, each in its own tmux window),
+ * and the next start takes slot 0 again and brings back the tabs in
+ * their containers and the tmux windows with their panes. */
+static void
+test_session_containers_slots(void)
+{
+	static const gchar *const modules[] = { "tabs", "containers", "session", NULL };
+	GsurfContainerRegistry *registry = gsurf_container_registry_get_default();
+	g_autofree gchar *dir = g_dir_make_tmp("gsurf-wmux-slots-XXXXXX", NULL);
+	g_autofree gchar *base = g_build_filename(dir, "session.yaml", NULL);
+	g_autofree gchar *slot0 = g_build_filename(dir, "session-0.yaml", NULL);
+	g_autofree gchar *slot1 = g_build_filename(dir, "session-1.yaml", NULL);
+	g_autofree gchar *work_uri = page("work");
+	g_autofree gchar *temp_uri = page("temp");
+	g_autofree gchar *extra = NULL;
+	g_autofree gchar *text = NULL;
+	g_autofree gchar *saved = NULL;
+	g_autofree gchar *restored = NULL;
+	GsurfModule *session;
+	GsurfView *work, *temp;
+	guint i, n_work = 0, n_temp = 0;
+	H h;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	g_assert_nonnull(gsurf_container_registry_define(registry, "work", "Work", "#f38ba8", NULL));
+
+	/* 1. First run: a work tab beside the first in window 0, a temporary
+	 *    tab in a second tmux window; save. */
+	extra = g_strdup_printf("  tabs:\n    enabled: true\n"
+		"  containers:\n    enabled: true\n    new_tab: default\n"
+		"  session:\n    enabled: true\n    auto_restore: false\n    file: '%s'\n", base);
+	if (!h_init(&h, "    select_background: active_pane\n", extra, modules)) {
+		gsurf_container_registry_undefine(registry, "work", NULL);
+		gsurf_test_rmtree(dir);
+		return;
+	}
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "first") == 0);
+	cmd(&h, GDK_KEY_percent, SHIFT);
+	work = gsurf_view_new_full(NULL, "work", work_uri, FALSE);
+	gsurf_window_add_view(h.window, work);
+	g_object_unref(work);
+	gsurf_window_set_active_view(h.window, work);
+	gsurf_view_load_uri(work, work_uri);
+	cmd(&h, GDK_KEY_c, 0);
+	temp = gsurf_view_new_full(NULL, GSURF_CONTAINER_TEMPORARY, temp_uri, FALSE);
+	gsurf_window_add_view(h.window, temp);
+	g_object_unref(temp);
+	gsurf_window_set_active_view(h.window, temp);
+	gsurf_view_load_uri(temp, temp_uri);
+	g_assert_true(active_pane_view(&h) == temp);
+	for (i = 0; i < gsurf_window_get_n_views(h.window); i++)
+		WAIT_UNTIL(gsurf_view_get_uri(gsurf_window_get_nth_view(h.window, i)) != NULL &&
+		           g_str_has_prefix(gsurf_view_get_uri(gsurf_window_get_nth_view(h.window, i)),
+		                            "http://"));
+	saved = gsurf_window_layout_serialize(GSURF_WINDOW_LAYOUT(h.module), h.window,
+		map_index, h.window);
+	session = gsurf_module_manager_get_module(h.mgr, "session");
+	g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(session), NULL,
+		'S', 0, GSURF_MOD_CTRL | GSURF_MOD_SHIFT, GSURF_MODE_NORMAL));
+	g_assert_false(g_file_test(base, G_FILE_TEST_EXISTS));
+	g_assert_true(g_file_get_contents(slot0, &text, NULL, NULL));
+	g_assert_nonnull(strstr(text, "container: work"));
+	g_assert_nonnull(strstr(text, "container: temporary:0"));
+	g_assert_nonnull(strstr(text, "layout:"));
+	h_free(&h);
+	g_clear_pointer(&extra, g_free);
+
+	/* 2. Second run: the slot is free again; tabs, containers and the
+	 *    two tmux windows come back. */
+	extra = g_strdup_printf("  tabs:\n    enabled: true\n"
+		"  containers:\n    enabled: true\n    new_tab: default\n"
+		"  session:\n    enabled: true\n    auto_restore: true\n    file: '%s'\n", base);
+	if (!h_init(&h, "    select_background: active_pane\n", extra, modules)) {
+		gsurf_container_registry_undefine(registry, "work", NULL);
+		gsurf_test_rmtree(dir);
+		return;
+	}
+	for (i = 0; i < gsurf_window_get_n_views(h.window); i++) {
+		GsurfView *view = gsurf_window_get_nth_view(h.window, i);
+		const gchar *id = gsurf_view_get_container_id(view);
+		GsurfContainer *container = gsurf_container_registry_lookup(registry, id);
+
+		if (g_strcmp0(id, "work") == 0) {
+			n_work++;
+			g_assert_cmpstr(gsurf_view_get_initial_uri(view), ==, work_uri);
+		} else if (container != NULL && gsurf_container_get_temporary(container)) {
+			n_temp++;
+			g_assert_cmpstr(gsurf_view_get_initial_uri(view), ==, temp_uri);
+		}
+	}
+	g_assert_cmpuint(n_work, ==, 1);
+	g_assert_cmpuint(n_temp, ==, 1);
+	g_assert_cmpuint(h.w->wins->len, ==, 2);
+	restored = gsurf_window_layout_serialize(GSURF_WINDOW_LAYOUT(h.module), h.window,
+		map_index, h.window);
+	g_assert_cmpstr(restored, ==, saved);
+	g_assert_false(g_file_test(slot1, G_FILE_TEST_EXISTS));
+	settle();
+	check_invariants(&h);
+	h_free(&h);
+	gsurf_container_registry_undefine(registry, "work", NULL);
 	gsurf_test_rmtree(dir);
 }
 
@@ -3209,6 +3318,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/wmux/webkit/integration", test_integration);
 	g_test_add_func("/gsurf/wmux/webkit/lifetime", test_lifetime);
 	g_test_add_func("/gsurf/wmux/webkit/session-round-trip", test_session_round_trip);
+	g_test_add_func("/gsurf/wmux/webkit/session-containers-slots",
+		test_session_containers_slots);
 	g_test_add_func("/gsurf/wmux/webkit/stress", test_stress);
 	g_test_add_func("/gsurf/wmux/webkit/drag-into-pane", test_drag_into_pane);
 	g_test_add_func("/gsurf/wmux/webkit/grouped-tree", test_grouped_tree);

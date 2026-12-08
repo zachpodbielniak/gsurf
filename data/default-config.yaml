@@ -602,6 +602,8 @@ modules:
     enabled: false
     auto_restore: false
     file: "~/.local/share/gsurf/session.yaml"   # YAML, 0600; see docs/configuration.org
+    slots: true                    # each running gsurf gets session-N.yaml of its own
+    autosave_interval: 30          # seconds; 0 = off (unchanged sessions are not rewritten)
     key_save: "Ctrl+Shift+s"
 
   # wmux: tmux-style panes, windows and a status line in one browser

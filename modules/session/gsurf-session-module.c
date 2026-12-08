@@ -39,21 +39,44 @@
  * Implements #GsurfNavigationHook (save after each committed
  * navigation), #GsurfInputHandler + #GsurfKeybindProvider (a manual save
  * key). It also saves when a tab closes or moves, and (coalesced in an
- * idle) when the window layout shows other views. The plain-text format
- * of earlier versions (one URI per line) is migrated once. See
- * docs/configuration.org, "Session".
+ * idle) when the active tab changes or the window layout shows other
+ * views; an autosave timer (`autosave_interval`) catches what no signal
+ * announces (a page changing its URL in place). A save that would write
+ * what the file already holds is skipped, so the timer costs no disk
+ * writes while nothing changes.
+ *
+ * Slots: gsurf runs one window per process, so with `slots: true` (the
+ * default) every process claims its own session file. Slot N is
+ * <stem>-N.yaml, claimed by holding flock() on <stem>-N.lock for the
+ * life of the process: the lowest slot no running gsurf holds wins. A
+ * crashed gsurf's lock goes with its process, so its slot (and its
+ * tabs) is the next one handed out. Slot 0 migrates the single-file
+ * session (<stem>.yaml) of earlier versions.
+ *
+ * Kiosk windows (gsurf --kiosk, the --pwa launchers) neither claim a slot
+ * nor restore nor save: a PWA is not part of the browsing session.
+ *
+ * The plain-text format of earlier versions (one URI per line) is
+ * migrated once. See docs/configuration.org, "Session".
  */
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
 #include <yaml-glib.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #define MODULE_NAME        "session"
 #define SESSION_VERSION    (1)
 #define DEFAULT_FILE       "session.yaml"
 #define DEFAULT_KEY_SAVE   "Ctrl+Shift+s"
 #define TEMP_TOKEN_PREFIX  GSURF_CONTAINER_TEMPORARY ":"
+#define DEFAULT_AUTOSAVE   (30)   /* seconds between autosaves; 0 = off */
+#define MAX_AUTOSAVE       (86400)
+#define MAX_SLOTS          (64)   /* gsurf processes with their own session */
 
 #define GSURF_TYPE_SESSION_MODULE (gsurf_session_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfSessionModule, gsurf_session_module,
@@ -63,13 +86,25 @@ struct _GsurfSessionModule
 {
 	GsurfModule parent_instance;
 
-	gchar    *file;         /* YAML session file */
-	gchar    *legacy_file;  /* plain-text file migrated from, if present */
+	gchar    *file;         /* configured YAML session file */
+	gchar    *legacy_file;  /* plain-text file migrated from; also the slot stem */
+	gchar    *ext;          /* ".yaml" or ".yml": the suffix slot files use */
 	gchar    *key_save;     /* NULL = unbound */
 	gboolean  auto_restore;
+	gboolean  slots;        /* one session file per running gsurf */
+	guint     autosave_interval; /* seconds, 0 = no timer */
 	gboolean  restoring;    /* suppress saves while restore builds tabs */
 	gboolean  connected;    /* window/application signals connected */
+	gboolean  kiosk;        /* kiosk/PWA process: no session at all */
 	guint     save_idle;    /* pending coalesced save, 0 = none */
+	guint     autosave_id;  /* autosave timer, 0 = none */
+
+	/* The file in use (bound while active): the claimed slot's file, or
+	 * `file` itself without slots. NULL = nothing is saved. */
+	gchar    *path;
+	gint      slot;         /* the slot held, -1 = none */
+	gint      lock_fd;      /* holds the slot's flock(), -1 = none */
+	gchar    *last_saved;   /* the YAML last written to path */
 };
 
 /* One saved tab. */
@@ -176,13 +211,17 @@ set_file(GsurfSessionModule *self, const gchar *configured)
 		? gsurf_expand_home(configured)
 		: g_build_filename(g_get_user_data_dir(), "gsurf", DEFAULT_FILE, NULL);
 
+	g_clear_pointer(&self->ext, g_free);
 	if (g_str_has_suffix(path, ".yaml")) {
 		self->legacy_file = g_strndup(path, strlen(path) - strlen(".yaml"));
 		self->file = g_steal_pointer(&path);
+		self->ext = g_strdup(".yaml");
 	} else if (g_str_has_suffix(path, ".yml")) {
 		self->legacy_file = g_strndup(path, strlen(path) - strlen(".yml"));
 		self->file = g_steal_pointer(&path);
+		self->ext = g_strdup(".yml");
 	} else {
+		self->ext = g_strdup(".yaml");
 		self->file = g_strconcat(path, ".yaml", NULL);
 		self->legacy_file = g_steal_pointer(&path);
 	}
@@ -594,6 +633,7 @@ session_from_legacy(const gchar *data)
 	return session;
 }
 
+/* Write @session to the file in use (self->path). */
 static gboolean
 session_write(GsurfSessionModule *self, GPtrArray *session, GError **error)
 {
@@ -602,23 +642,122 @@ session_write(GsurfSessionModule *self, GPtrArray *session, GError **error)
 	if (data == NULL)
 		return FALSE;
 	/* The session lists the URLs of open tabs: private (0600 in 0700). */
-	return gsurf_private_write(self->file, data, -1, error);
+	if (!gsurf_private_write(self->path, data, -1, error))
+		return FALSE;
+	g_free(self->last_saved);
+	self->last_saved = g_steal_pointer(&data);
+	return TRUE;
+}
+
+/* ===================================================================
+ * Slots: one session file per running gsurf
+ * =================================================================== */
+
+/* Let go of the slot (its lock goes with the descriptor) and the file. */
+static void
+release_slot(GsurfSessionModule *self)
+{
+	if (self->lock_fd >= 0)
+		close(self->lock_fd);
+	self->lock_fd = -1;
+	self->slot = -1;
+	g_clear_pointer(&self->path, g_free);
+	g_clear_pointer(&self->last_saved, g_free);
+}
+
+/**
+ * claim_slot:
+ * @self: the module
+ *
+ * Takes the lowest slot no other process holds: slot N is held by an
+ * exclusive flock() on <stem>-N.lock (created 0600 next to the session
+ * file), kept until release_slot() or the process ends — a crash
+ * included, so a crashed gsurf's slot is free for the next start. Sets
+ * self->path to <stem>-N<ext>.
+ *
+ * Returns: %TRUE when a slot was claimed; %FALSE (reported) when the
+ *   directory or a lock file cannot be made, or every slot is taken
+ */
+static gboolean
+claim_slot(GsurfSessionModule *self)
+{
+	g_autofree gchar *dir = g_path_get_dirname(self->legacy_file);
+	gint n;
+
+	/* 1. The lock files live next to the session files: 0700 like them. */
+	if (g_mkdir_with_parents(dir, 0700) != 0) {
+		g_warning("gsurf: session: cannot create '%s': %s", dir, g_strerror(errno));
+		return FALSE;
+	}
+
+	/* 2. The first lock nobody holds is ours. */
+	for (n = 0; n < MAX_SLOTS; n++) {
+		g_autofree gchar *lock = g_strdup_printf("%s-%d.lock", self->legacy_file, n);
+		gint fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+		gint err;
+
+		if (fd < 0) {
+			g_warning("gsurf: session: cannot open '%s': %s", lock, g_strerror(errno));
+			return FALSE;
+		}
+		if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+			self->lock_fd = fd;
+			self->slot = n;
+			self->path = g_strdup_printf("%s-%d%s", self->legacy_file, n, self->ext);
+			return TRUE;
+		}
+		err = errno;
+		close(fd);
+		if (err != EWOULDBLOCK) {
+			g_warning("gsurf: session: cannot lock '%s': %s", lock, g_strerror(err));
+			return FALSE;
+		}
+	}
+	g_warning("gsurf: session: all %d session slots are in use; this window's "
+		"session is not saved", MAX_SLOTS);
+	return FALSE;
+}
+
+/* Choose the file this process saves to: a slot of its own, or the
+ * configured file without slots. A kiosk/PWA process gets none. */
+static void
+session_bind(GsurfSessionModule *self)
+{
+	release_slot(self);
+	if (self->kiosk)
+		return;
+	if (!self->slots)
+		self->path = g_strdup(self->file);
+	else if (!claim_slot(self))
+		return;
+	g_debug("gsurf: session: using '%s'", self->path);
 }
 
 /* ===================================================================
  * Save
  * =================================================================== */
 
+/**
+ * session_save:
+ * @self: the module
+ * @force: write even when the file already holds this session
+ *
+ * Captures every window and writes the session to the file in use.
+ * Without @force, a session identical to the last one written is not
+ * written again (the autosave timer and repeated signals cost nothing
+ * while nothing changes); the save key forces a write.
+ */
 static void
-session_save(GsurfSessionModule *self)
+session_save(GsurfSessionModule *self, gboolean force)
 {
 	g_autoptr(GPtrArray) windows = NULL;
 	g_autoptr(GPtrArray) session = NULL;
 	g_autoptr(GHashTable) temps = NULL;
 	g_autoptr(GError) error = NULL;
+	g_autofree gchar *data = NULL;
 	guint i, n_views = 0;
 
-	if (self->file == NULL || self->restoring)
+	if (self->path == NULL || self->restoring)
 		return;
 	windows = host_windows();
 	for (i = 0; i < windows->len; i++)
@@ -632,8 +771,21 @@ session_save(GsurfSessionModule *self)
 	temps = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (i = 0; i < windows->len; i++)
 		capture_window(g_ptr_array_index(windows, i), temps, session);
-	if (!session_write(self, session, &error))
-		g_warning("gsurf: session: cannot save '%s': %s", self->file, error->message);
+
+	/* Unchanged since the last write: nothing to do. */
+	data = session_to_yaml(session, &error);
+	if (data == NULL) {
+		g_warning("gsurf: session: cannot save '%s': %s", self->path, error->message);
+		return;
+	}
+	if (!force && g_strcmp0(data, self->last_saved) == 0)
+		return;
+	if (!gsurf_private_write(self->path, data, -1, &error)) {
+		g_warning("gsurf: session: cannot save '%s': %s", self->path, error->message);
+		return;
+	}
+	g_free(self->last_saved);
+	self->last_saved = g_steal_pointer(&data);
 }
 
 /* ===================================================================
@@ -773,6 +925,8 @@ restore_layout(GsurfWindow *window, SessionWindow *saved, guint number, GsurfVie
  * @self: the module
  * @window: the window to restore into
  * @session: the saved session
+ * @keep_initial: the startup view shows a URI from the command line: it
+ *   stays (after the restored tabs) and ends up the active tab
  *
  * Recreates the saved tabs in @window. gsurf runs one window per
  * process, so the tabs of further saved windows are appended to the
@@ -786,10 +940,15 @@ restore_layout(GsurfWindow *window, SessionWindow *saved, guint number, GsurfVie
  * layouts of further saved windows are dropped with a warning: their
  * tabs were merged into this window, which has one arrangement.
  *
+ * With @keep_initial the startup view is never reused nor removed: the
+ * restored tabs go before it, and once the layout is back it is made the
+ * active tab (a window layout such as wmux shows it in the active pane).
+ *
  * Returns: the number of tabs restored
  */
 static guint
-session_restore(GsurfSessionModule *self, GsurfWindow *window, GPtrArray *session)
+session_restore(GsurfSessionModule *self, GsurfWindow *window, GPtrArray *session,
+                gboolean keep_initial)
 {
 	GsurfConfig *config = gsurf_config_get_default();
 	g_autoptr(GHashTable) groups = g_hash_table_new_full(g_str_hash, g_str_equal,
@@ -834,8 +993,8 @@ session_restore(GsurfSessionModule *self, GsurfWindow *window, GPtrArray *sessio
 			}
 
 			/* The very first root may reuse the startup view. */
-			if (!reused && restored == 0 && initial != NULL && opener == NULL &&
-			    initial_view_matches(initial, request)) {
+			if (!keep_initial && !reused && restored == 0 && initial != NULL &&
+			    opener == NULL && initial_view_matches(initial, request)) {
 				view = initial;
 				reused = TRUE;
 				gsurf_window_move_view(window, view, position);
@@ -877,7 +1036,7 @@ session_restore(GsurfSessionModule *self, GsurfWindow *window, GPtrArray *sessio
 	}
 
 	/* The startup view was not reused: it goes, the restored tabs stay. */
-	if (restored > 0 && initial != NULL && !reused &&
+	if (!keep_initial && restored > 0 && initial != NULL && !reused &&
 	    gsurf_window_get_view_index(window, initial) >= 0)
 		gsurf_window_remove_view(window, initial);
 	if (first_active == NULL && restored > 0)
@@ -890,6 +1049,11 @@ session_restore(GsurfSessionModule *self, GsurfWindow *window, GPtrArray *sessio
 	if (session->len > 0 && first_views != NULL)
 		restore_layout(window, g_ptr_array_index(session, 0), 0, first_views);
 
+	/* The command line's page is what the user asked for: show it. */
+	if (keep_initial && initial != NULL &&
+	    gsurf_window_get_view_index(window, initial) >= 0)
+		gsurf_window_set_active_view(window, initial);
+
 	self->restoring = FALSE;
 	return restored;
 }
@@ -898,14 +1062,35 @@ session_restore(GsurfSessionModule *self, GsurfWindow *window, GPtrArray *sessio
  * Load (YAML, migration)
  * =================================================================== */
 
+/* Read and parse the YAML session at @path; a failure is reported. */
+static GPtrArray *
+read_yaml_session(const gchar *path)
+{
+	g_autofree gchar *data = NULL;
+	g_autoptr(GError) error = NULL;
+	GPtrArray *session;
+
+	if (!g_file_get_contents(path, &data, NULL, &error)) {
+		g_warning("gsurf: session: cannot read '%s': %s", path, error->message);
+		return NULL;
+	}
+	session = session_from_yaml(data, &error);
+	if (session == NULL)
+		g_warning("gsurf: session: '%s' is not a valid session: %s", path, error->message);
+	return session;
+}
+
 /**
  * session_load:
  * @self: the module
  *
- * Reads the YAML session. When there is none but a legacy plain-text
- * session exists, it is read instead and written once in the new
- * format (the old file is kept). A missing session is not an error;
- * an unreadable or malformed one is reported.
+ * Reads the YAML session of the file in use (self->path). When there is
+ * none, slot 0 (or the only file, without slots) migrates what earlier
+ * versions saved: first the single-file YAML session of gsurf <= 0.7
+ * (only with slots: it is `file` itself), then the plain-text session
+ * of gsurf <= 0.2. A migrated session is written once in the file in
+ * use and the old file is kept. Other slots start empty. A missing
+ * session is not an error; an unreadable or malformed one is reported.
  *
  * Returns: (transfer full) (nullable): the session, or %NULL
  */
@@ -915,36 +1100,37 @@ session_load(GsurfSessionModule *self)
 	g_autofree gchar *data = NULL;
 	g_autoptr(GError) error = NULL;
 	GPtrArray *session;
+	const gchar *from;
 
-	if (self->file == NULL)
+	if (self->path == NULL)
+		return NULL;
+	if (g_file_test(self->path, G_FILE_TEST_EXISTS))
+		return read_yaml_session(self->path);
+	if (self->slots && self->slot != 0)
 		return NULL;
 
-	if (g_file_test(self->file, G_FILE_TEST_EXISTS)) {
-		if (!g_file_get_contents(self->file, &data, NULL, &error)) {
-			g_warning("gsurf: session: cannot read '%s': %s", self->file, error->message);
+	/* 1. Slot 0 inherits the single session file of earlier versions. */
+	if (self->slots && g_file_test(self->file, G_FILE_TEST_IS_REGULAR)) {
+		from = self->file;
+		session = read_yaml_session(from);
+		if (session == NULL)
+			return NULL;
+	} else {
+		/* 2. Migration from the one-URI-per-line file. */
+		from = self->legacy_file;
+		if (from == NULL || !g_file_test(from, G_FILE_TEST_IS_REGULAR))
+			return NULL;
+		if (!g_file_get_contents(from, &data, NULL, &error)) {
+			g_warning("gsurf: session: cannot read '%s': %s", from, error->message);
 			return NULL;
 		}
-		session = session_from_yaml(data, &error);
-		if (session == NULL)
-			g_warning("gsurf: session: '%s' is not a valid session: %s",
-				self->file, error->message);
-		return session;
+		session = session_from_legacy(data);
 	}
-
-	/* Migration from the one-URI-per-line file. */
-	if (self->legacy_file == NULL ||
-	    !g_file_test(self->legacy_file, G_FILE_TEST_IS_REGULAR))
-		return NULL;
-	if (!g_file_get_contents(self->legacy_file, &data, NULL, &error)) {
-		g_warning("gsurf: session: cannot read '%s': %s", self->legacy_file, error->message);
-		return NULL;
-	}
-	session = session_from_legacy(data);
 	if (!session_write(self, session, &error))
 		g_warning("gsurf: session: cannot migrate '%s' to '%s': %s",
-			self->legacy_file, self->file, error->message);
+			from, self->path, error->message);
 	else
-		g_message("gsurf: session: migrated '%s' to '%s'", self->legacy_file, self->file);
+		g_message("gsurf: session: migrated '%s' to '%s'", from, self->path);
 	return session;
 }
 
@@ -955,7 +1141,7 @@ session_load(GsurfSessionModule *self)
 static void
 gsurf_session_after_navigate(GsurfNavigationHook *hook, GsurfView *view, const gchar *uri)
 {
-	session_save(GSURF_SESSION_MODULE(hook));
+	session_save(GSURF_SESSION_MODULE(hook), FALSE);
 }
 
 static void
@@ -971,7 +1157,7 @@ gsurf_session_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 	GsurfSessionModule *self = GSURF_SESSION_MODULE(handler);
 
 	if (self->key_save != NULL && gsurf_keys_match(keyval, state, self->key_save)) {
-		session_save(self);
+		session_save(self, TRUE);
 		return TRUE;
 	}
 	return FALSE;
@@ -1005,7 +1191,7 @@ on_view_removed(GsurfWindow *window, GsurfView *view, gpointer data)
 	GsurfSessionModule *self = data;
 
 	if (gsurf_module_is_active(GSURF_MODULE(self)))
-		session_save(self);
+		session_save(self, FALSE);
 }
 
 static void
@@ -1014,7 +1200,7 @@ on_view_moved(GsurfWindow *window, GsurfView *view, guint from, guint to, gpoint
 	GsurfSessionModule *self = data;
 
 	if (gsurf_module_is_active(GSURF_MODULE(self)))
-		session_save(self);
+		session_save(self, FALSE);
 }
 
 static gboolean
@@ -1024,8 +1210,18 @@ save_idle_cb(gpointer data)
 
 	self->save_idle = 0;
 	if (gsurf_module_is_active(GSURF_MODULE(self)))
-		session_save(self);
+		session_save(self, FALSE);
 	return G_SOURCE_REMOVE;
+}
+
+/* Save in an idle, once for a burst of signals. */
+static void
+schedule_save(GsurfSessionModule *self)
+{
+	if (self->save_idle != 0 || self->restoring ||
+	    !gsurf_module_is_active(GSURF_MODULE(self)))
+		return;
+	self->save_idle = g_idle_add(save_idle_cb, self);
 }
 
 /* The window layout changed what is on screen (a split, a closed pane,
@@ -1035,13 +1231,50 @@ save_idle_cb(gpointer data)
 static void
 on_visible_views_changed(GsurfWindow *window, gpointer data)
 {
+	(void)window;
+	schedule_save(data);
+}
+
+/* Another tab is active: save which (`active`), coalesced like the
+ * layout's signal it often comes with. */
+static void
+on_active_view_changed(GsurfWindow *window, GsurfView *view, gpointer data)
+{
+	(void)window;
+	(void)view;
+	schedule_save(data);
+}
+
+/* The autosave timer: catches what no signal announces, such as a page
+ * changing its URL in place (history.pushState). An unchanged session
+ * is not written again. */
+static gboolean
+autosave_cb(gpointer data)
+{
 	GsurfSessionModule *self = data;
 
-	(void)window;
-	if (self->save_idle != 0 || self->restoring ||
-	    !gsurf_module_is_active(GSURF_MODULE(self)))
-		return;
-	self->save_idle = g_idle_add(save_idle_cb, self);
+	if (gsurf_module_is_active(GSURF_MODULE(self)))
+		session_save(self, FALSE);
+	return G_SOURCE_CONTINUE;
+}
+
+static void
+stop_autosave(GsurfSessionModule *self)
+{
+	if (self->autosave_id != 0) {
+		g_source_remove(self->autosave_id);
+		self->autosave_id = 0;
+	}
+}
+
+/* (Re)start the timer for the configured interval, when there is a file. */
+static void
+start_autosave(GsurfSessionModule *self)
+{
+	stop_autosave(self);
+	if (self->autosave_interval > 0 && self->path != NULL)
+		self->autosave_id = g_timeout_add_seconds(self->autosave_interval,
+			autosave_cb, self);
 }
 
 static void
@@ -1061,6 +1294,8 @@ watch_window(GsurfSessionModule *self, GsurfWindow *window)
 	g_signal_connect_object(window, "view-moved", G_CALLBACK(on_view_moved), self, 0);
 	g_signal_connect_object(window, "visible-views-changed",
 		G_CALLBACK(on_visible_views_changed), self, 0);
+	g_signal_connect_object(window, "active-view-changed",
+		G_CALLBACK(on_active_view_changed), self, 0);
 }
 
 static void
@@ -1114,26 +1349,10 @@ static const gchar *gsurf_session_get_description(GsurfModule *m)
 {
 	return "Persist and restore the set of open views";
 }
-
+/* Read the members of the `session:` mapping @m over the defaults. */
 static void
-gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
+configure_members(GsurfSessionModule *self, YamlMapping *m)
 {
-	GsurfSessionModule *self = GSURF_SESSION_MODULE(module);
-	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
-
-	/* Every configure() starts from the defaults. */
-	set_file(self, NULL);
-	self->auto_restore = FALSE;
-	g_free(self->key_save);
-	self->key_save = g_strdup(DEFAULT_KEY_SAVE);
-
-	node = (config != NULL) ? gsurf_config_get_module_node(config, MODULE_NAME) : NULL;
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
 	if (yaml_mapping_has_member(m, "file")) {
 		const gchar *f = member_scalar(m, "file");
 
@@ -1144,11 +1363,55 @@ gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
 	}
 	if (yaml_mapping_has_member(m, "auto_restore"))
 		self->auto_restore = yaml_mapping_get_boolean_member(m, "auto_restore");
+	if (yaml_mapping_has_member(m, "slots"))
+		self->slots = yaml_mapping_get_boolean_member(m, "slots");
+	if (yaml_mapping_has_member(m, "autosave_interval")) {
+		gint64 interval = yaml_mapping_get_int_member(m, "autosave_interval");
+
+		if (interval < 0 || interval > MAX_AUTOSAVE)
+			g_warning("gsurf: session: autosave_interval %" G_GINT64_FORMAT
+				" is out of range (0-%d seconds); using %d", interval,
+				MAX_AUTOSAVE, DEFAULT_AUTOSAVE);
+		else
+			self->autosave_interval = (guint)interval;
+	}
 	if (yaml_mapping_has_member(m, "key_save")) {
 		const gchar *key = member_scalar(m, "key_save");
 
 		g_free(self->key_save);
 		self->key_save = (key != NULL && *key != '\0') ? g_strdup(key) : NULL;
+	}
+}
+
+static void
+gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
+{
+	GsurfSessionModule *self = GSURF_SESSION_MODULE(module);
+	GsurfConfig *config = config_ptr;
+	g_autofree gchar *old_file = g_strdup(self->file);
+	gboolean old_slots = self->slots;
+	YamlNode *node;
+
+	/* 1. Every configure() starts from the defaults. */
+	set_file(self, NULL);
+	self->auto_restore = FALSE;
+	self->slots = TRUE;
+	self->autosave_interval = DEFAULT_AUTOSAVE;
+	g_free(self->key_save);
+	self->key_save = g_strdup(DEFAULT_KEY_SAVE);
+
+	/* 2. The `session:` section over them. */
+	node = (config != NULL) ? gsurf_config_get_module_node(config, MODULE_NAME) : NULL;
+	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING)
+		configure_members(self, yaml_node_get_mapping(node));
+
+	/* 3. Reconfigured while running: another file or slot mode takes
+	 *    effect now (the lowest free slot of the new file; nothing is
+	 *    restored), and the timer follows the new interval. */
+	if (gsurf_module_is_active(module) && !self->kiosk) {
+		if (g_strcmp0(old_file, self->file) != 0 || old_slots != self->slots)
+			session_bind(self);
+		start_autosave(self);
 	}
 }
 
@@ -1160,20 +1423,31 @@ gsurf_session_activate(GsurfModule *module)
 	GsurfApplication *app = gsurf_module_manager_get_application(mgr);
 	GsurfWindow *window = gsurf_module_manager_get_active_window(mgr);
 	g_autoptr(GPtrArray) session = NULL;
+	gboolean cli_uri;
 
+	/* 1. A kiosk window (a --pwa launcher) is not part of the browsing
+	 *    session: no slot, no restore, no save. */
+	self->kiosk = gsurf_kiosk_is_enabled();
+	if (self->kiosk) {
+		g_debug("gsurf: session: kiosk mode; the session is not used");
+		return TRUE;
+	}
+
+	/* 2. This process's file (its slot), the signals and the timer. */
+	session_bind(self);
 	watch_host(self);
+	start_autosave(self);
 
-	/* Read (and migrate) the session even without auto_restore, so the
-	 * old plain-text file is converted once. */
+	/* 3. Read (and migrate) the session even without auto_restore, so
+	 *    an older file is converted once. */
 	session = session_load(self);
-
 	if (!self->auto_restore || window == NULL || app == NULL || session == NULL)
 		return TRUE;
-	/* A URI on the command line takes precedence over the saved session. */
-	if (g_object_get_data(G_OBJECT(app), "gsurf-cli-uri") != NULL)
-		return TRUE;
 
-	if (session_restore(self, window, session) > 0)
+	/* 4. A URI on the command line joins the restored tabs as the active
+	 *    one: the session is not lost to (and overwritten by) one page. */
+	cli_uri = g_object_get_data(G_OBJECT(app), "gsurf-cli-uri") != NULL;
+	if (session_restore(self, window, session, cli_uri) > 0)
 		g_object_set_data(G_OBJECT(app), "gsurf-startup-handled", GINT_TO_POINTER(1));
 	return TRUE;
 }
@@ -1181,7 +1455,11 @@ gsurf_session_activate(GsurfModule *module)
 static void
 gsurf_session_deactivate(GsurfModule *module)
 {
-	unwatch_host(GSURF_SESSION_MODULE(module));
+	GsurfSessionModule *self = GSURF_SESSION_MODULE(module);
+
+	unwatch_host(self);
+	stop_autosave(self);
+	release_slot(self);
 }
 
 static void
@@ -1190,8 +1468,11 @@ gsurf_session_module_finalize(GObject *object)
 	GsurfSessionModule *self = GSURF_SESSION_MODULE(object);
 
 	cancel_save_idle(self);
+	stop_autosave(self);
+	release_slot(self);
 	g_clear_pointer(&self->file, g_free);
 	g_clear_pointer(&self->legacy_file, g_free);
+	g_clear_pointer(&self->ext, g_free);
 	g_clear_pointer(&self->key_save, g_free);
 	G_OBJECT_CLASS(gsurf_session_module_parent_class)->finalize(object);
 }
@@ -1216,6 +1497,10 @@ gsurf_session_module_init(GsurfSessionModule *self)
 	set_file(self, NULL);
 	self->key_save = g_strdup(DEFAULT_KEY_SAVE);
 	self->auto_restore = FALSE;
+	self->slots = TRUE;
+	self->autosave_interval = DEFAULT_AUTOSAVE;
+	self->slot = -1;
+	self->lock_fd = -1;
 }
 
 G_MODULE_EXPORT GType

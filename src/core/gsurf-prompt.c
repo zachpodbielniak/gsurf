@@ -136,7 +136,9 @@ gsurf_prompt_fuzzy_match(const gchar *text, const gchar *pattern, GArray *positi
 		low[i] = g_unichar_tolower(raw[i]);
 	for (j = 0; j < m; j++)
 		pat[j] = g_unichar_tolower(pat[j]);
-	if (m > n)
+	/* A non-empty pattern has m >= 1; saying so also bounds the
+	 * allocations below for the compiler (-Walloc-size-larger-than). */
+	if (m < 1 || m > n)
 		return -1;
 
 	/* 2. Forward: the first place the whole pattern occurs in order;
