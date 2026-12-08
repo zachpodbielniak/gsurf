@@ -19,6 +19,7 @@
  */
 
 #include "control/gsurf-control-private.h"
+#include "config/gsurf-module-configs-private.h"
 
 #include <math.h>
 #include <string.h>
@@ -1712,23 +1713,15 @@ tree_index(Tree *t, guint64 id)
 	return -1;
 }
 
-/* The tabs module's label for the background group. */
+/* The tabs module's label for the background group (modules.tabs). */
 static gchar *
 background_label(void)
 {
 	GsurfConfig *config = gsurf_config_get_default();
-	YamlNode *node = config != NULL ? gsurf_config_get_module_node(config, "tabs") : NULL;
-	YamlMapping *m;
+	const gchar *label = config != NULL ? config->modules.tabs.background_label : NULL;
 
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING) {
-		m = yaml_node_get_mapping(node);
-		if (yaml_mapping_has_member(m, "background_label")) {
-			const gchar *label = yaml_mapping_get_string_member(m, "background_label");
-
-			if (label != NULL && *label != '\0')
-				return g_strdup(label);
-		}
-	}
+	if (label != NULL && *label != '\0' && g_utf8_validate(label, -1, NULL))
+		return g_strdup(label);
 	return g_strdup("Background");
 }
 
@@ -1992,38 +1985,23 @@ m_tree_collapse(GsurfControlServer *server, GsurfControlInvocation *inv, gpointe
 /* containers.*                                                        */
 /* ------------------------------------------------------------------ */
 
-/* The containers module's configured entry for @container. */
-static YamlMapping *
+/* The containers module's configured entry for @container
+ * (modules.containers.containers): the one with its id, or without an
+ * id but with its name. */
+static const GsurfContainersConfigEntry *
 container_config(GsurfContainer *container)
 {
 	GsurfConfig *config = gsurf_config_get_default();
-	YamlNode *node = config != NULL ? gsurf_config_get_module_node(config, "containers") : NULL;
-	YamlMapping *m;
-	YamlSequence *list;
+	GPtrArray *list = config != NULL ? config->modules.containers.containers : NULL;
 	guint i;
 
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return NULL;
-	m = yaml_node_get_mapping(node);
-	if (!yaml_mapping_has_member(m, "containers"))
-		return NULL;
-	list = yaml_mapping_get_sequence_member(m, "containers");
-	for (i = 0; list != NULL && i < yaml_sequence_get_length(list); i++) {
-		YamlNode *item = yaml_sequence_get_element(list, i);
-		YamlMapping *entry;
-		const gchar *id = NULL;
-		const gchar *cname = NULL;
+	for (i = 0; list != NULL && i < list->len; i++) {
+		const GsurfContainersConfigEntry *entry = g_ptr_array_index(list, i);
+		const gchar *id = (entry->id != NULL && *entry->id != '\0') ? entry->id : NULL;
 
-		if (item == NULL || yaml_node_get_node_type(item) != YAML_NODE_MAPPING)
-			continue;
-		entry = yaml_node_get_mapping(item);
-		if (yaml_mapping_has_member(entry, "id"))
-			id = yaml_mapping_get_string_member(entry, "id");
-		if (yaml_mapping_has_member(entry, "name"))
-			cname = yaml_mapping_get_string_member(entry, "name");
 		if ((id != NULL && g_strcmp0(id, gsurf_container_get_id(container)) == 0) ||
-		    (id == NULL && cname != NULL &&
-		     g_strcmp0(cname, gsurf_container_get_name(container)) == 0))
+		    (id == NULL && entry->name != NULL &&
+		     g_strcmp0(entry->name, gsurf_container_get_name(container)) == 0))
 			return entry;
 	}
 	return NULL;
@@ -2032,8 +2010,8 @@ container_config(GsurfContainer *container)
 static void
 add_container(JsonBuilder *b, GsurfContainer *c, guint n_default, gboolean rules_active)
 {
-	YamlMapping *entry = c != NULL ? container_config(c) : NULL;
-	YamlSequence *hosts = NULL;
+	const GsurfContainersConfigEntry *entry = c != NULL ? container_config(c) : NULL;
+	gchar **hosts = entry != NULL ? entry->hosts : NULL;
 	guint i;
 
 	json_builder_begin_object(b);
@@ -2051,13 +2029,9 @@ add_container(JsonBuilder *b, GsurfContainer *c, guint n_default, gboolean rules
 	json_builder_add_int_value(b, c != NULL ? gsurf_container_get_n_views(c) : n_default);
 	json_builder_set_member_name(b, "rules");
 	json_builder_begin_array(b);
-	if (entry != NULL && yaml_mapping_has_member(entry, "hosts"))
-		hosts = yaml_mapping_get_sequence_member(entry, "hosts");
-	for (i = 0; hosts != NULL && i < yaml_sequence_get_length(hosts); i++) {
-		YamlNode *item = yaml_sequence_get_element(hosts, i);
-
-		if (item != NULL && yaml_node_get_node_type(item) == YAML_NODE_SCALAR)
-			json_builder_add_string_value(b, yaml_node_get_string(item));
+	for (i = 0; hosts != NULL && hosts[i] != NULL; i++) {
+		if (*hosts[i] != '\0')
+			json_builder_add_string_value(b, hosts[i]);
 	}
 	json_builder_end_array(b);
 	json_builder_set_member_name(b, "rules_active");
@@ -2816,12 +2790,35 @@ m_config_get(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 			for (i = 0; modules != NULL && i < modules->len; i++) {
 				const gchar *name = gsurf_module_get_name(g_ptr_array_index(modules, i));
 
-				json_object_set_member(object, name, gsurf_control_yaml_to_json(
-					gsurf_config_get_module_node(config, name)));
+				JsonNode *typed = gsurf_module_configs_to_json(&config->modules, name);
+
+				json_object_set_member(object, name, typed != NULL ? typed
+					: gsurf_control_yaml_to_json(gsurf_config_get_module_node(config, name)));
 			}
 			json_node_take_object(out, object);
 			gsurf_control_invocation_return_value(inv, out);
 			return;
+		}
+		/* A built-in module: its typed options (what a C config set too). */
+		{
+			g_autoptr(JsonNode) typed = gsurf_module_configs_to_json(&config->modules,
+				parts[1]);
+
+			for (i = 2; typed != NULL && parts[i] != NULL; i++) {
+				JsonObject *object = JSON_NODE_HOLDS_OBJECT(typed)
+					? json_node_get_object(typed) : NULL;
+				JsonNode *member = (object != NULL && json_object_has_member(object, parts[i]))
+					? json_node_copy(json_object_get_member(object, parts[i])) : NULL;
+
+				json_node_unref(typed);
+				typed = member;
+			}
+			if (typed != NULL) {
+				gsurf_control_invocation_return_value(inv, g_steal_pointer(&typed));
+				return;
+			}
+			if (gsurf_module_configs_lookup(parts[1]) != NULL)
+				goto not_found;
 		}
 		node = gsurf_config_get_module_node(config, parts[1]);
 		for (i = 2; node != NULL && parts[i] != NULL; i++) {
@@ -2840,6 +2837,7 @@ m_config_get(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 			return;
 		}
 	}
+not_found:
 	gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_NOT_FOUND,
 		"unknown config key '%s' (config.get without a key lists the core keys; "
 		"modules.<name>.<key> reads a module's section)", key);

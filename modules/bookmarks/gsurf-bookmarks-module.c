@@ -11,9 +11,13 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <stdio.h>
 #include <string.h>
+
+/* The defaults of `dmenu_cmd`, `key_add` and `key_open`. */
+#define DEFAULT_DMENU_CMD "dmenu -l 20 -i"
+#define DEFAULT_KEY_ADD   "Ctrl+d"
+#define DEFAULT_KEY_OPEN  "Ctrl+Shift+d"
 
 #define GSURF_TYPE_BOOKMARKS_MODULE (gsurf_bookmarks_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfBookmarksModule, gsurf_bookmarks_module,
@@ -35,6 +39,13 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfBookmarksModule, gsurf_bookmarks_module,
 	GSURF_TYPE_MODULE,
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_INPUT_HANDLER, gsurf_bookmarks_input_init)
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_KEYBIND_PROVIDER, gsurf_bookmarks_keybind_init))
+
+/* The bookmarks file when `file` is not set: $XDG_DATA_HOME/gsurf/bookmarks. */
+static gchar *
+default_file(void)
+{
+	return g_build_filename(g_get_user_data_dir(), "gsurf", "bookmarks", NULL);
+}
 
 /* Run "dmenu_cmd < file" and return the selected line, or NULL. */
 static gchar *
@@ -170,37 +181,54 @@ expand(const gchar *p)
 	return gsurf_resolve_path(p);
 }
 
+/* A key option: %NULL or "" unbinds it. */
+static gchar *
+dup_key(const gchar *key)
+{
+	return (key != NULL && *key != '\0') ? g_strdup(key) : NULL;
+}
+
+/**
+ * gsurf_bookmarks_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.bookmarks,
+ * #GsurfBookmarksConfig), from YAML or a C config alike: a %NULL `file` is
+ * the default ($XDG_DATA_HOME/gsurf/bookmarks) and "" turns bookmarks
+ * off; a %NULL or empty `dmenu_cmd` is the default picker; a %NULL or
+ * empty key unbinds it. The file's directory is created. Without a
+ * config every option is its default.
+ */
 static void
 gsurf_bookmarks_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfBookmarksModule *self = GSURF_BOOKMARKS_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const GsurfBookmarksConfig *opts = (config != NULL) ? &config->modules.bookmarks : NULL;
 
-	node = gsurf_config_get_module_node(config, "bookmarks");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
-	if (yaml_mapping_has_member(m, "file")) {
-		g_free(self->file);
-		self->file = expand(yaml_mapping_get_string_member(m, "file"));
+	/* 1. The file: the default, a path, or none at all. */
+	g_free(self->file);
+	if (opts == NULL || opts->file == NULL)
+		self->file = default_file();
+	else if (*opts->file == '\0')
+		self->file = NULL;
+	else
+		self->file = expand(opts->file);
+	if (self->file != NULL) {
 		g_autofree gchar *dir = g_path_get_dirname(self->file);
+
 		g_mkdir_with_parents(dir, 0755);
 	}
-	if (yaml_mapping_has_member(m, "dmenu_cmd")) {
-		g_free(self->dmenu_cmd);
-		self->dmenu_cmd = g_strdup(yaml_mapping_get_string_member(m, "dmenu_cmd"));
-	}
-	if (yaml_mapping_has_member(m, "key_add")) {
-		g_free(self->key_add);
-		self->key_add = g_strdup(yaml_mapping_get_string_member(m, "key_add"));
-	}
-	if (yaml_mapping_has_member(m, "key_open")) {
-		g_free(self->key_open);
-		self->key_open = g_strdup(yaml_mapping_get_string_member(m, "key_open"));
-	}
+
+	/* 2. The picker and the keys. */
+	g_free(self->dmenu_cmd);
+	self->dmenu_cmd = g_strdup((opts != NULL && opts->dmenu_cmd != NULL && *opts->dmenu_cmd != '\0')
+		? opts->dmenu_cmd : DEFAULT_DMENU_CMD);
+	g_free(self->key_add);
+	self->key_add = dup_key(opts != NULL ? opts->key_add : DEFAULT_KEY_ADD);
+	g_free(self->key_open);
+	self->key_open = dup_key(opts != NULL ? opts->key_open : DEFAULT_KEY_OPEN);
 }
 
 static gboolean
@@ -253,10 +281,10 @@ gsurf_bookmarks_module_class_init(GsurfBookmarksModuleClass *klass)
 static void
 gsurf_bookmarks_module_init(GsurfBookmarksModule *self)
 {
-	self->file = g_build_filename(g_get_user_data_dir(), "gsurf", "bookmarks", NULL);
-	self->dmenu_cmd = g_strdup("dmenu -l 20 -i");
-	self->key_add = g_strdup("Ctrl+d");
-	self->key_open = g_strdup("Ctrl+Shift+d");
+	self->file = default_file();
+	self->dmenu_cmd = g_strdup(DEFAULT_DMENU_CMD);
+	self->key_add = g_strdup(DEFAULT_KEY_ADD);
+	self->key_open = g_strdup(DEFAULT_KEY_OPEN);
 }
 
 G_MODULE_EXPORT GType

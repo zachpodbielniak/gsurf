@@ -9,6 +9,8 @@ Configuration is merged in this order (later overrides earlier):
 2. =$XDG_CONFIG_HOME/gsurf/config.yaml= (or =--config PATH=, or =/etc/gsurf/config.yaml=).
 3. =$XDG_CONFIG_HOME/gsurf/config.c= compiled and run (see [[file:c-config.org][C configuration]]).
 
+Each file overlays the ones before it key by key, the =modules:= section included (since 0.8.0): a later file that sets =modules.session.auto_restore= changes only that option, and a module it does not mention keeps what the earlier files gave it. A list or a map (=hosts=, =bindings=, a list of rules) is replaced as a whole. An unknown option or a value of the wrong type under =modules:= is reported (=gsurf: config: modules.<name>.<key>: ...=) and ignored. Every built-in module's options are a typed C struct (=config->modules.<name>=, [[file:c-config.org][C configuration]], "Module options").
+
 Generate a starting point:
 
 #+begin_src sh

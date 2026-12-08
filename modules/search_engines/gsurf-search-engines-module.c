@@ -11,7 +11,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <string.h>
 
 #define GSURF_TYPE_SEARCH_ENGINES_MODULE (gsurf_search_engines_module_get_type())
@@ -122,57 +121,51 @@ gsurf_search_engines_get_description(GsurfModule *module)
 	return "Prefix-based search engines with default-engine fallback";
 }
 
+/**
+ * gsurf_search_engines_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.search_engines,
+ * #GsurfSearchEnginesConfig), from YAML or a C config alike, replacing
+ * all routing state. Engines without a URL are dropped; an engine without
+ * a prefix can only be the default. Without a config nothing is routed.
+ */
 static void
 gsurf_search_engines_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfSearchEnginesModule *self = GSURF_SEARCH_ENGINES_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m, *engines;
-	const gchar *default_name = NULL;
+	const GsurfSearchEnginesConfig *opts =
+		(config != NULL) ? &config->modules.search_engines : NULL;
+	const gchar *default_name;
+	guint i;
 
 	/* configure() receives a complete snapshot, not a delta. Removed
 	 * engines and defaults must not survive a reload, even an absent node. */
 	g_hash_table_remove_all(self->engines);
 	g_clear_pointer(&self->default_url, g_free);
 	self->default_is_search = TRUE;
-
-	node = gsurf_config_get_module_node(config, "search_engines");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	if (opts == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
 
-	if (yaml_mapping_has_member(m, "default_is_search"))
-		self->default_is_search = yaml_mapping_get_boolean_member(m, "default_is_search");
-	if (yaml_mapping_has_member(m, "default"))
-		default_name = yaml_mapping_get_string_member(m, "default");
+	self->default_is_search = opts->default_is_search;
+	default_name = opts->default_engine;
+	for (i = 0; opts->engines != NULL && i < opts->engines->len; i++) {
+		const GsurfSearchEnginesConfigEngine *e = g_ptr_array_index(opts->engines, i);
 
-	engines = yaml_mapping_get_mapping_member(m, "engines");
-	if (engines != NULL) {
-		GList *names = yaml_mapping_get_members(engines), *l;
-		for (l = names; l != NULL; l = l->next) {
-			const gchar *name = l->data;
-			YamlMapping *e = yaml_mapping_get_mapping_member(engines, name);
-			const gchar *prefix, *url;
+		if (e == NULL || e->url == NULL || *e->url == '\0')
+			continue;
 
-			if (e == NULL)
-				continue;
-			prefix = yaml_mapping_get_string_member(e, "prefix");
-			url = yaml_mapping_get_string_member(e, "url");
-			if (url == NULL || *url == '\0')
-				continue;
-
-			/* An empty prefix would capture every address. Default-only
-			 * engines may omit the prefix or explicitly leave it empty. */
-			if (prefix != NULL && *prefix != '\0')
-				g_hash_table_replace(self->engines,
-					g_strdup(prefix), g_strdup(url));
-			if (default_name != NULL && g_strcmp0(name, default_name) == 0) {
-				g_free(self->default_url);
-				self->default_url = g_strdup(url);
-			}
+		/* An empty prefix would capture every address. Default-only
+		 * engines may omit the prefix or explicitly leave it empty. */
+		if (e->prefix != NULL && *e->prefix != '\0')
+			g_hash_table_replace(self->engines, g_strdup(e->prefix), g_strdup(e->url));
+		if (default_name != NULL && *default_name != '\0' &&
+		    g_strcmp0(e->name, default_name) == 0) {
+			g_free(self->default_url);
+			self->default_url = g_strdup(e->url);
 		}
-		g_list_free(names);
 	}
 }
 

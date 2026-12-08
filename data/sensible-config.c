@@ -14,110 +14,123 @@
  *     window) are plain struct assignments — the natural C path.
  *   - Key/mouse bindings use gsurf_config_set_keybind()/_set_mousebind(),
  *     which normalize the binding string exactly like the YAML loader.
- *   - Module options are read by each module from a YAML `modules:` mapping
- *     (gsurf_config_get_module_node()); there is no typed C struct for them,
- *     so the module block is layered in via gsurf_config_load_from_data().
- *     That is a normal, supported technique: a C config may call the library
- *     loader to populate the parts that live in the YAML mapping.
+ *   - Module options are typed structs too (config->modules.<name>, as in
+ *     gst): one assignment per option, named like its YAML key. Strings
+ *     and lists go through GSURF_CONFIG_SET_STRING()/_STRV(), maps through
+ *     g_hash_table_replace(), list entries through the module's _new().
  */
 
 /* #define CRISPY_PARAMS "-I/custom/path -lmylib" */
 
 #include <gsurf/gsurf.h>
 
-/* The module section, identical to the `modules:` block of
- * data/sensible-config.yaml. Layered over the active config below. */
-static const char *SENSIBLE_MODULES_YAML =
-"modules:\n"
-"  modal:\n"
-"    enabled: true\n"
-"    start_mode: normal\n"
-"    scroll_step: 60\n"
-"    hint_key: \"f\"\n"
-"    hint_key_newview: \"F\"\n"
-"    hint_chars: \"asdfghjkl\"\n"
-"    hint_bg: \"#ffd700\"\n"
-"    hint_fg: \"#000000\"\n"
-"    hint_font_size: 11\n"
-"  chromebar:\n"
-"    enabled: true\n"
-"    key_focus: \"Ctrl+l\"\n"
-"  search_engines:\n"
-"    enabled: true\n"
-"    default: ddg\n"
-"    default_is_search: true\n"
-"    engines:\n"
-"      ddg:    { prefix: \"d \",  url: \"https://duckduckgo.com/?q=%s\" }\n"
-"      google: { prefix: \"g \",  url: \"https://www.google.com/search?q=%s\" }\n"
-"      wiki:   { prefix: \"w \",  url: \"https://en.wikipedia.org/w/index.php?search=%s\" }\n"
-"      gh:     { prefix: \"gh \", url: \"https://github.com/search?q=%s\" }\n"
-"  tabs:\n"
-"    enabled: true\n"
-"    key_new: \"Ctrl+t\"\n"
-"    key_close: \"Ctrl+w\"\n"
-"    key_next: \"Ctrl+Tab\"\n"
-"    key_prev: \"Ctrl+Shift+Tab\"\n"
-"    sidebar: false\n"
-"    on_close_parent: promote\n"
-/* tmux-style panes (wmux) are opt-in: add "  wmux:\n    enabled: true\n"
- * here; docs/wmux.org has a cookbook of setups. */
-"  history:\n"
-"    enabled: true\n"
-"    log_titles: true\n"
-"  homepage:\n"
-"    enabled: true\n"
-"    uri: \"https://duckduckgo.com\"\n"
-"    key_home: \"Ctrl+Home\"\n"
-"  toggles:\n"
-"    enabled: true\n"
-"    notify_on_toggle: true\n"
-"    keys:\n"
-"      javascript: \"Ctrl+Shift+s\"\n"
-"      images: \"Ctrl+Shift+m\"\n"
-"      webgl: \"Ctrl+Shift+w\"\n"
-"      caret_browsing: \"Ctrl+i\"\n"
-"      developer_extras: \"Ctrl+Shift+d\"\n"
-"  find_bar:\n"
-"    enabled: true\n"
-"    key_next: \"n\"\n"
-"    key_prev: \"N\"\n"
-"  cookie_policy:\n"
-"    enabled: true\n"
-"    policy: no-third-party\n"
-"    key_toggle: \"Ctrl+Shift+at\"\n"
-"  adblock:\n"
-"    enabled: true\n"
-"    host_files:\n"
-"      - \"~/.config/gsurf/adblock/hosts\"\n"
-"    whitelist: []\n"
-"  downloads:\n"
-"    enabled: true\n"
-"    dir: \"~/Downloads\"\n"
-"  bookmarks:\n"
-"    enabled: true\n"
-"    file: \"~/.local/share/gsurf/bookmarks\"\n"
-"    dmenu_cmd: \"dmenu -l 20 -i\"\n"
-"    key_add: \"Ctrl+d\"\n"
-"    key_open: \"Ctrl+Shift+d\"\n"
-"  playexternal:\n"
-"    enabled: true\n"
-"    command: \"mpv --\"\n"
-"    key: \"Ctrl+m\"\n"
-"  inspector:\n"
-"    enabled: true\n"
-"    key: \"Ctrl+Shift+i\"\n"
-"  dark_mode:\n"
-"    enabled: true\n"
-"    mode: auto\n"
-"    force_dark_css: false\n"
-"  status_bar:\n"
-"    enabled: true\n"
-"  geolocation:\n"
-"    enabled: true\n"
-"    default: deny\n"
-"  notifications:\n"
-"    enabled: true\n"
-"    allow_web_notifications: ask\n";
+/* Every module's options are a typed struct in config->modules
+ * (src/config/gsurf-module-configs.h): one assignment per option,
+ * named like its YAML key. A module not mentioned keeps the built-in
+ * default (data/default-config.yaml). */
+static void
+sensible_modules(GsurfModuleConfigs *m)
+{
+	static const gchar *const insert_keys[] = { "i", "a", NULL };
+	static const gchar *const host_files[] = { "~/.config/gsurf/adblock/hosts", NULL };
+	static const gchar *const none[] = { NULL };
+
+	/* --- modal: vim NORMAL/INSERT modes and link hints --- */
+	m->modal.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->modal.start_mode, "normal");
+	GSURF_CONFIG_SET_STRV(m->modal.insert_keys, insert_keys);
+	m->modal.scroll_step = 60;
+	GSURF_CONFIG_SET_STRING(m->modal.hint_key, "f");
+	GSURF_CONFIG_SET_STRING(m->modal.hint_key_newview, "F");
+	GSURF_CONFIG_SET_STRING(m->modal.hint_chars, "asdfghjkl");
+	GSURF_CONFIG_SET_STRING(m->modal.hint_bg, "#ffd700");
+	GSURF_CONFIG_SET_STRING(m->modal.hint_fg, "#000000");
+	m->modal.hint_font_size = 11;
+
+	/* --- chromebar: the address bar --- */
+	m->chromebar.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->chromebar.key_focus, "Ctrl+l");
+
+	/* --- search_engines: this set replaces the built-in ddg/google --- */
+	m->search_engines.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->search_engines.default_engine, "ddg");
+	m->search_engines.default_is_search = TRUE;
+	g_ptr_array_set_size(m->search_engines.engines, 0);
+	g_ptr_array_add(m->search_engines.engines, gsurf_search_engines_config_engine_new(
+		"ddg", "d ", "https://duckduckgo.com/?q=%s"));
+	g_ptr_array_add(m->search_engines.engines, gsurf_search_engines_config_engine_new(
+		"google", "g ", "https://www.google.com/search?q=%s"));
+	g_ptr_array_add(m->search_engines.engines, gsurf_search_engines_config_engine_new(
+		"wiki", "w ", "https://en.wikipedia.org/w/index.php?search=%s"));
+	g_ptr_array_add(m->search_engines.engines, gsurf_search_engines_config_engine_new(
+		"gh", "gh ", "https://github.com/search?q=%s"));
+
+	/* --- tabs --- */
+	m->tabs.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->tabs.key_new, "Ctrl+t");
+	GSURF_CONFIG_SET_STRING(m->tabs.key_close, "Ctrl+w");
+	GSURF_CONFIG_SET_STRING(m->tabs.key_next, "Ctrl+Tab");
+	GSURF_CONFIG_SET_STRING(m->tabs.key_prev, "Ctrl+Shift+Tab");
+	m->tabs.sidebar = FALSE;
+	GSURF_CONFIG_SET_STRING(m->tabs.on_close_parent, "promote");
+
+	/* tmux-style panes (wmux) are opt-in: m->wmux.enabled = TRUE;
+	 * docs/wmux.org has a cookbook of setups. */
+
+	/* --- history, homepage --- */
+	m->history.enabled = TRUE;
+	m->history.log_titles = TRUE;
+	m->homepage.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->homepage.uri, "https://duckduckgo.com");
+	GSURF_CONFIG_SET_STRING(m->homepage.key_home, "Ctrl+Home");
+
+	/* --- toggles: setting -> key; this set replaces the built-in one --- */
+	m->toggles.enabled = TRUE;
+	m->toggles.notify_on_toggle = TRUE;
+	g_hash_table_remove_all(m->toggles.keys);
+	g_hash_table_replace(m->toggles.keys, g_strdup("javascript"), g_strdup("Ctrl+Shift+s"));
+	g_hash_table_replace(m->toggles.keys, g_strdup("images"), g_strdup("Ctrl+Shift+m"));
+	g_hash_table_replace(m->toggles.keys, g_strdup("webgl"), g_strdup("Ctrl+Shift+w"));
+	g_hash_table_replace(m->toggles.keys, g_strdup("caret_browsing"), g_strdup("Ctrl+i"));
+	g_hash_table_replace(m->toggles.keys, g_strdup("developer_extras"), g_strdup("Ctrl+Shift+d"));
+
+	/* --- find_bar, cookie_policy --- */
+	m->find_bar.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->find_bar.key_next, "n");
+	GSURF_CONFIG_SET_STRING(m->find_bar.key_prev, "N");
+	m->cookie_policy.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->cookie_policy.policy, "no-third-party");
+	GSURF_CONFIG_SET_STRING(m->cookie_policy.key_toggle, "Ctrl+Shift+at");
+
+	/* --- adblock: hosts-format lists only (`make adblock-lists`) --- */
+	m->adblock.enabled = TRUE;
+	GSURF_CONFIG_SET_STRV(m->adblock.host_files, host_files);
+	GSURF_CONFIG_SET_STRV(m->adblock.whitelist, none);
+
+	/* --- downloads, bookmarks, playexternal, inspector --- */
+	m->downloads.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->downloads.dir, "~/Downloads");
+	m->bookmarks.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->bookmarks.file, "~/.local/share/gsurf/bookmarks");
+	GSURF_CONFIG_SET_STRING(m->bookmarks.dmenu_cmd, "dmenu -l 20 -i");
+	GSURF_CONFIG_SET_STRING(m->bookmarks.key_add, "Ctrl+d");
+	GSURF_CONFIG_SET_STRING(m->bookmarks.key_open, "Ctrl+Shift+d");
+	m->playexternal.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->playexternal.command, "mpv --");
+	GSURF_CONFIG_SET_STRING(m->playexternal.key, "Ctrl+m");
+	m->inspector.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->inspector.key, "Ctrl+Shift+i");
+
+	/* --- dark_mode, status_bar, permissions --- */
+	m->dark_mode.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->dark_mode.mode, "auto");
+	m->dark_mode.force_dark_css = FALSE;
+	m->status_bar.enabled = TRUE;
+	m->geolocation.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->geolocation.default_policy, "deny");
+	m->notifications.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->notifications.allow_web_notifications, "ask");
+}
 
 G_MODULE_EXPORT gboolean
 gsurf_config_init(void)
@@ -237,8 +250,8 @@ gsurf_config_init(void)
 	gsurf_config_set_mousebind(config, "Ctrl+Button4", GSURF_ACTION_ZOOM_IN);
 	gsurf_config_set_mousebind(config, "Ctrl+Button5", GSURF_ACTION_ZOOM_OUT);
 
-	/* ===== Modules ===== (read from a YAML mapping; layered via the loader) */
-	gsurf_config_load_from_data(config, SENSIBLE_MODULES_YAML, -1, NULL);
+	/* ===== Modules ===== (typed structs; see sensible_modules()) */
+	sensible_modules(&config->modules);
 
 	return TRUE;
 }

@@ -226,6 +226,21 @@ modules:
     key_sidebar: "Ctrl+Shift+period"
 #+end_src
 
+** From C
+
+A C config sets the same options on =GsurfTabsConfig=, =config->modules.tabs=, one member per key above with the same name. Booleans and numbers are plain fields; strings (keys, colours and the words =position=, =sidebar_position=, =on_close_parent=) are owned, replaced with =GSURF_CONFIG_SET_STRING()=; =NULL= or =""= unbinds a key. The module checks them when it is configured, exactly as from YAML: an unknown word, a colour =GdkRGBA= cannot parse, a number out of range and an empty =background_label= are reported and the default kept. A non-number in YAML (=sidebar_width: wide=) is now reported when the config loads (=modules.tabs.sidebar_width: expected a whole number=).
+
+#+begin_src c
+config->modules.tabs.enabled = TRUE;
+config->modules.tabs.sidebar = TRUE;
+config->modules.tabs.sidebar_width = 280;
+GSURF_CONFIG_SET_STRING(config->modules.tabs.sidebar_position, "right");
+GSURF_CONFIG_SET_STRING(config->modules.tabs.on_close_parent, "close_children");
+GSURF_CONFIG_SET_STRING(config->modules.tabs.key_sidebar, "Ctrl+Shift+period");
+#+end_src
+
+The control socket's =tree.get= (=gsurfctl tree=) reads the background group's heading from =config->modules.tabs.background_label= too.
+
 * Keys and actions
 
 The module matches its own keys (=GsurfInputHandler=) and performs the same actions when the core =keybinds:= table forwards them (=GsurfActionHandler=), so =tab-sidebar-toggle= and friends can also be bound there. All its keys are listed in the =?= overlay (=GsurfKeybindProvider=).

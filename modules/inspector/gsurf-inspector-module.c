@@ -10,7 +10,9 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
+
+/* The inspector key when `key` is not set. */
+#define DEFAULT_KEY "Ctrl+Shift+i"
 
 #define GSURF_TYPE_INSPECTOR_MODULE (gsurf_inspector_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfInspectorModule, gsurf_inspector_module,
@@ -72,22 +74,24 @@ static const gchar *gsurf_inspector_get_description(GsurfModule *m)
 	return "Toggle the web inspector / developer tools";
 }
 
+/**
+ * gsurf_inspector_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.inspector,
+ * #GsurfInspectorConfig), from YAML or a C config alike. A %NULL or empty
+ * `key` unbinds the inspector; without a config the key is the default.
+ */
 static void
 gsurf_inspector_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfInspectorModule *self = GSURF_INSPECTOR_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const gchar *key = (config != NULL) ? config->modules.inspector.key : DEFAULT_KEY;
 
-	node = gsurf_config_get_module_node(config, "inspector");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-	if (yaml_mapping_has_member(m, "key")) {
-		g_free(self->key);
-		self->key = g_strdup(yaml_mapping_get_string_member(m, "key"));
-	}
+	g_free(self->key);
+	self->key = (key != NULL && *key != '\0') ? g_strdup(key) : NULL;
 }
 
 static gboolean gsurf_inspector_activate(GsurfModule *m) { return TRUE; }
@@ -116,7 +120,7 @@ gsurf_inspector_module_class_init(GsurfInspectorModuleClass *klass)
 static void
 gsurf_inspector_module_init(GsurfInspectorModule *self)
 {
-	self->key = g_strdup("Ctrl+Shift+i");
+	self->key = g_strdup(DEFAULT_KEY);
 }
 
 G_MODULE_EXPORT GType

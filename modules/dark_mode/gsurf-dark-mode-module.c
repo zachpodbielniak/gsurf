@@ -255,7 +255,8 @@ scalar_text(YamlNode *node)
 /*
  * parse_mode:
  * @where: "dark_mode" or "dark_mode.sites[N]" for messages
- * @node: the mode value
+ * @text: (nullable): the mode name (config->modules.dark_mode.mode, or a
+ *   rule's)
  * @force_css: legacy force_dark_css (maps "dark" to filter)
  * @out: (out): the settings to update (mode and follow_system)
  *
@@ -265,12 +266,11 @@ scalar_text(YamlNode *node)
  * on anything else.
  */
 static void
-parse_mode(const gchar *where, YamlNode *node, gboolean force_css, DarkSettings *out)
+parse_mode(const gchar *where, const gchar *text, gboolean force_css, DarkSettings *out)
 {
-	const gchar *text = scalar_text(node);
 	guint i;
 
-	if (text == NULL) {
+	if (text == NULL || *text == '\0') {
 		g_warning("%s.mode: expected one of off, native, filter, dynamic", where);
 		return;
 	}
@@ -297,99 +297,45 @@ parse_mode(const gchar *where, YamlNode *node, gboolean force_css, DarkSettings 
 	}
 }
 
-/* Read one adjustment: an integer percentage within its range. */
+/* Take one adjustment if it is within its range; warn otherwise. */
 static void
-parse_adjust(const gchar *where, guint index, YamlNode *node, DarkSettings *out)
+parse_adjust(const gchar *where, guint index, gint value, DarkSettings *out)
 {
-	const gchar *text = scalar_text(node);
-	gint64 value = 0;
-
-	if (text == NULL ||
-	    !g_ascii_string_to_signed(text, 10, G_MININT, G_MAXINT, &value, NULL)) {
-		g_warning("%s.%s: expected an integer percentage", where, adjust_keys[index].key);
-		return;
-	}
 	if (value < adjust_keys[index].min || value > adjust_keys[index].max) {
-		g_warning("%s.%s: %" G_GINT64_FORMAT " is outside %d-%d", where,
-			adjust_keys[index].key, value, adjust_keys[index].min, adjust_keys[index].max);
+		g_warning("%s.%s: %d is outside %d-%d", where, adjust_keys[index].key, value,
+			adjust_keys[index].min, adjust_keys[index].max);
 		return;
 	}
-	out->adjust[index] = (gint)value;
-}
-
-/* Read force_dark_css (legacy) before mode, which depends on it. */
-static gboolean
-read_force_css(const gchar *where, YamlMapping *m)
-{
-	YamlNode *node = yaml_mapping_get_member(m, "force_dark_css");
-	gboolean value = FALSE;
-
-	if (node == NULL)
-		return FALSE;
-	if (!parse_bool(scalar_text(node), &value)) {
-		g_warning("%s.force_dark_css: expected a boolean", where);
-		return FALSE;
-	}
-	return value;
+	out->adjust[index] = value;
 }
 
 /*
- * parse_settings:
- * @where: prefix for messages
- * @m: the mapping (dark_mode itself or one site rule)
- * @out: (inout): settings to update
- * @extra: (array zero-terminated=1): further keys allowed in @m
+ * parse_global:
+ * @opts: config->modules.dark_mode
+ * @out: (inout): the global settings, at their defaults
  *
- * Applies mode, force_dark_css, and the four adjustments from @m,
- * warning on bad values (which are skipped) and on unknown keys.
+ * The global mode and adjustments; bad values are reported and keep
+ * their default. A %NULL mode is the default (legacy auto).
  */
 static void
-parse_settings(const gchar *where, YamlMapping *m, DarkSettings *out,
-               const gchar *const *extra)
+parse_global(const GsurfDarkModeConfig *opts, DarkSettings *out)
 {
-	gboolean force_css = read_force_css(where, m);
-	guint i, j, n = yaml_mapping_get_size(m);
+	const gint adjust[N_ADJUST] = {
+		opts->brightness, opts->contrast, opts->sepia, opts->grayscale
+	};
+	guint i;
 
-	for (i = 0; i < n; i++) {
-		const gchar *key = yaml_mapping_get_key(m, i);
-		YamlNode *value = yaml_mapping_get_value(m, i);
-		gboolean known = FALSE;
-
-		if (g_strcmp0(key, "mode") == 0) {
-			parse_mode(where, value, force_css, out);
-			continue;
-		}
-		if (g_strcmp0(key, "force_dark_css") == 0)
-			continue;
-		for (j = 0; j < N_ADJUST; j++) {
-			if (g_strcmp0(key, adjust_keys[j].key) == 0) {
-				parse_adjust(where, j, value, out);
-				known = TRUE;
-				break;
-			}
-		}
-		if (!known && !g_strv_contains(extra, key))
-			g_warning("%s: unknown key '%s'", where, key);
-	}
+	if (opts->mode != NULL)
+		parse_mode("dark_mode", opts->mode, opts->force_dark_css, out);
+	for (i = 0; i < N_ADJUST; i++)
+		parse_adjust("dark_mode", i, adjust[i], out);
 }
 
-/* Read a key binding; "" or null unbinds it. Returns the normalized
- * key, @fallback when the value is not a string. */
+/* The configured key, normalized; NULL or "" unbinds it. */
 static gchar *
-parse_key(const gchar *where, YamlNode *node, const gchar *fallback)
+parse_key(const gchar *text)
 {
-	const gchar *text;
-
-	if (node == NULL)
-		return gsurf_keys_normalize(fallback);
-	if (yaml_node_get_node_type(node) == YAML_NODE_NULL)
-		return NULL;
-	text = scalar_text(node);
-	if (text == NULL) {
-		g_warning("%s: expected a key string such as \"%s\"", where, fallback);
-		return gsurf_keys_normalize(fallback);
-	}
-	if (*text == '\0')
+	if (text == NULL || *text == '\0')
 		return NULL;
 	return gsurf_keys_normalize(text);
 }
@@ -397,65 +343,49 @@ parse_key(const gchar *where, YamlNode *node, const gchar *fallback)
 /*
  * parse_sites:
  * @self: the module
- * @node: the dark_mode.sites value
+ * @sites: (nullable) (element-type GsurfDarkModeConfigSite): the rules
  *
- * Builds the rule list. Each element is a mapping with a "match" host
- * regex plus any of mode / force_dark_css / brightness / contrast /
- * sepia / grayscale, or a bare pattern string (a rule that only stops
- * later rules from matching). A bad element or regex is skipped with a
- * warning; bad values inside a good rule are dropped individually.
+ * Builds the rule list. A rule without a pattern or with a bad regex is
+ * skipped with a warning; bad values inside a good rule (an unknown
+ * mode, an adjustment out of range) are dropped individually and
+ * inherit.
  */
 static void
-parse_sites(GsurfDarkModeModule *self, YamlNode *node)
+parse_sites(GsurfDarkModeModule *self, GPtrArray *sites)
 {
-	static const gchar *const rule_extra[] = { "match", NULL };
-	YamlSequence *seq;
-	guint i, n;
+	guint i, j;
 
-	if (node == NULL || yaml_node_get_node_type(node) == YAML_NODE_NULL)
-		return;
-	if (yaml_node_get_node_type(node) != YAML_NODE_SEQUENCE) {
-		g_warning("dark_mode.sites: expected a list of rules");
-		return;
-	}
-	seq = yaml_node_get_sequence(node);
-	n = yaml_sequence_get_length(seq);
-	for (i = 0; i < n; i++) {
-		YamlNode *element = yaml_sequence_get_element(seq, i);
+	for (i = 0; sites != NULL && i < sites->len; i++) {
+		const GsurfDarkModeConfigSite *site = g_ptr_array_index(sites, i);
 		g_autofree gchar *where = g_strdup_printf("dark_mode.sites[%u]", i);
 		g_autoptr(GError) error = NULL;
-		const gchar *pattern = NULL;
-		YamlMapping *m = NULL;
+		const gint adjust[N_ADJUST] = {
+			site->brightness, site->contrast, site->sepia, site->grayscale
+		};
 		DarkSettings rule;
 
 		settings_init_rule(&rule);
 
-		/* 1. The rule's shape and its pattern. */
-		switch (yaml_node_get_node_type(element)) {
-		case YAML_NODE_SCALAR:
-			pattern = yaml_node_get_scalar(element);
-			break;
-		case YAML_NODE_MAPPING:
-			m = yaml_node_get_mapping(element);
-			pattern = scalar_text(yaml_mapping_get_member(m, "match"));
-			break;
-		default:
-			break;
-		}
-		if (pattern == NULL || *pattern == '\0') {
+		/* 1. The rule needs a pattern (a C config can leave it out). */
+		if (site->match == NULL || *site->match == '\0') {
 			g_warning("%s: expected a mapping with a \"match\" host pattern", where);
 			continue;
 		}
 
 		/* 2. The pattern must compile (GRegex; the page uses RegExp). */
-		if (!gsurf_host_rules_add(self->rules, pattern, NULL, &error)) {
+		if (!gsurf_host_rules_add(self->rules, site->match, NULL, &error)) {
 			g_warning("%s: %s", where, error->message);
 			continue;
 		}
 
-		/* 3. Its settings; bad values are dropped, the rule is kept. */
-		if (m != NULL)
-			parse_settings(where, m, &rule, rule_extra);
+		/* 3. Its settings; bad values are dropped, the rule is kept.
+		 *    -1 is "inherit" for an adjustment. */
+		if (site->mode != NULL)
+			parse_mode(where, site->mode, site->force_dark_css, &rule);
+		for (j = 0; j < N_ADJUST; j++) {
+			if (adjust[j] != -1)
+				parse_adjust(where, j, adjust[j], &rule);
+		}
 		g_array_append_val(self->rule_settings, rule);
 	}
 }
@@ -998,7 +928,8 @@ static const gchar *gsurf_dark_mode_get_description(GsurfModule *m)
 /*
  * configure:
  *
- * Rebuilds the whole configuration from defaults, so a second call
+ * Takes config->modules.dark_mode (#GsurfDarkModeConfig; YAML and C
+ * configs alike) and rebuilds the whole configuration from it, so a second call
  * (or a config without a dark_mode section) leaves no earlier rule or
  * key behind. The state file is re-read; the global switch keeps its
  * runtime value. Open views receive the new state.
@@ -1006,12 +937,9 @@ static const gchar *gsurf_dark_mode_get_description(GsurfModule *m)
 static void
 gsurf_dark_mode_configure(GsurfModule *module, gpointer config_ptr)
 {
-	static const gchar *const top_extra[] = {
-		"enabled", "key_toggle", "key_toggle_site", "sites", NULL
-	};
 	GsurfDarkModeModule *self = GSURF_DARK_MODE_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node = NULL;
+	const GsurfDarkModeConfig *opts = (config != NULL) ? &config->modules.dark_mode : NULL;
 
 	/* 1. Back to defaults. */
 	settings_init_global(&self->global);
@@ -1023,22 +951,15 @@ gsurf_dark_mode_configure(GsurfModule *module, gpointer config_ptr)
 	g_free(self->key_toggle_site);
 	self->key_toggle_site = gsurf_keys_normalize(GSURF_DARK_MODE_KEY_TOGGLE_SITE);
 
-	/* 2. The dark_mode section. */
-	if (config != NULL)
-		node = gsurf_config_get_module_node(config, "dark_mode");
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING) {
-		YamlMapping *m = yaml_node_get_mapping(node);
-
-		parse_settings("dark_mode", m, &self->global, top_extra);
+	/* 2. The typed options (config->modules.dark_mode, from YAML or a C
+	 *    config) over them. */
+	if (opts != NULL) {
+		parse_global(opts, &self->global);
 		g_free(self->key_toggle);
-		self->key_toggle = parse_key("dark_mode.key_toggle",
-			yaml_mapping_get_member(m, "key_toggle"), GSURF_DARK_MODE_KEY_TOGGLE);
+		self->key_toggle = parse_key(opts->key_toggle);
 		g_free(self->key_toggle_site);
-		self->key_toggle_site = parse_key("dark_mode.key_toggle_site",
-			yaml_mapping_get_member(m, "key_toggle_site"), GSURF_DARK_MODE_KEY_TOGGLE_SITE);
-		parse_sites(self, yaml_mapping_get_member(m, "sites"));
-	} else if (node != NULL && yaml_node_get_node_type(node) != YAML_NODE_NULL) {
-		g_warning("dark_mode: expected a mapping; using the defaults");
+		self->key_toggle_site = parse_key(opts->key_toggle_site);
+		parse_sites(self, opts->sites);
 	}
 
 	/* 3. Persisted per-site overrides win over the rules above. The

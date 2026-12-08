@@ -1486,6 +1486,51 @@ test_cookies(void)
 	h_free(&h);
 }
 
+/* Options set from C, as a config.c does (config->modules.mcp): the tool
+ * flags are honoured, and a reconfigure replaces them (a tool no longer
+ * set is off). The YAML `tools:` mapping reads back as the enabled
+ * tools only. */
+static void
+test_c_config(void)
+{
+	H h = { 0 };
+	g_autofree gchar *none = config_yaml(FALSE, NULL);
+	g_autofree gchar *listed = NULL;
+	g_autofree gchar *json = NULL;
+	g_autoptr(JsonNode) root = NULL;
+	JsonArray *tools;
+
+	if (!h_mcp(&h, none))
+		return;
+
+	/* 1. Two tools set from C, one of them off. */
+	g_hash_table_replace(h.config->modules.mcp.tools, g_strdup("get_title"),
+		GINT_TO_POINTER(TRUE));
+	g_hash_table_replace(h.config->modules.mcp.tools, g_strdup("navigate"),
+		GINT_TO_POINTER(FALSE));
+	gsurf_module_configure(h.mcp, h.config);
+	listed = list_tools(h.mcp);
+	root = parse(listed);
+	tools = json_node_get_array(root);
+	g_assert_cmpuint(json_array_get_length(tools), ==, 1);
+	g_assert_cmpstr(json_object_get_string_member(json_array_get_object_element(tools, 0),
+		"name"), ==, "get_title");
+
+	/* 2. JSON lists the enabled tools only (false is the same as unset). */
+	json = gsurf_config_dup_module_json(h.config, "mcp");
+	g_assert_nonnull(strstr(json, "\"tools\":{\"get_title\":true}"));
+	g_assert_nonnull(strstr(json, "\"socket_name\":\"test-mcp-headless\""));
+	g_assert_nonnull(strstr(json, "\"transport\":\"unix-socket\""));
+
+	/* 3. A reconfigure without the tool turns it off again. */
+	g_hash_table_remove_all(h.config->modules.mcp.tools);
+	gsurf_module_configure(h.mcp, h.config);
+	g_clear_pointer(&listed, g_free);
+	listed = list_tools(h.mcp);
+	g_assert_cmpstr(listed, ==, "[]");
+	h_free(&h);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1508,6 +1553,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/mcp/cookies", test_cookies);
 	g_test_add_func("/mcp/secret-hold", test_secret_hold);
 	g_test_add_func("/mcp/frames", test_frames);
+	g_test_add_func("/mcp/c-config", test_c_config);
 
 	ret = g_test_run();
 	if (so_handle != NULL)

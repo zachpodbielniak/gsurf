@@ -25,7 +25,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <string.h>
 
 #define MODULE_NAME              "containers"
@@ -134,32 +133,6 @@ str_array_remove(GPtrArray *array, const gchar *id)
 
 	if (index >= 0)
 		g_ptr_array_remove_index(array, (guint)index);
-}
-
-/* A string member of @m, or %NULL when absent, null or not a scalar. */
-static const gchar *
-mapping_string(YamlMapping *m, const gchar *key)
-{
-	YamlNode *node;
-
-	if (!yaml_mapping_has_member(m, key))
-		return NULL;
-	node = yaml_mapping_get_member(m, key);
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_SCALAR)
-		return NULL;
-	return yaml_node_get_string(node);
-}
-
-/* A key option: absent keeps the default, "" or null unbinds. */
-static gchar *
-mapping_key(YamlMapping *m, const gchar *key, const gchar *fallback)
-{
-	const gchar *value;
-
-	if (!yaml_mapping_has_member(m, key))
-		return g_strdup(fallback);
-	value = mapping_string(m, key);
-	return (value != NULL && *value != '\0') ? g_strdup(value) : NULL;
 }
 
 /**
@@ -534,12 +507,18 @@ config_reset(GsurfContainersModule *self)
 	g_clear_pointer(&self->temp_user_agent, g_free);
 }
 
-/* An optional proxy: NULL when absent or empty; an invalid one is reported
+/* A string option: NULL when NULL or empty. */
+static gchar *
+optional_string(const gchar *value)
+{
+	return (value != NULL && *value != '\0') ? g_strdup(value) : NULL;
+}
+
+/* An optional proxy: NULL when NULL or empty; an invalid one is reported
  * (naming @what) and ignored, so the container keeps the global proxy. */
 static gchar *
-parse_proxy(YamlMapping *m, const gchar *key, const gchar *what)
+check_proxy(const gchar *proxy, const gchar *what)
 {
-	const gchar *proxy = mapping_string(m, key);
 	g_autoptr(GError) error = NULL;
 
 	if (proxy == NULL || *proxy == '\0')
@@ -552,88 +531,54 @@ parse_proxy(YamlMapping *m, const gchar *key, const gchar *what)
 	return g_strdup(proxy);
 }
 
-/* An optional list of host names, NULL when absent or empty. */
+/* An optional list of host names without its empty ones; NULL when none
+ * is left. */
 static gchar **
-parse_host_list(YamlMapping *m, const gchar *key, const gchar *what)
+host_list(gchar * const *hosts)
 {
-	YamlNode *node = yaml_mapping_has_member(m, key)
-		? yaml_mapping_get_member(m, key) : NULL;
-	g_autoptr(GPtrArray) hosts = NULL;
-	YamlSequence *seq;
-	guint i, n;
+	g_autoptr(GPtrArray) out = NULL;
+	guint i;
 
-	if (node == NULL || yaml_node_get_node_type(node) == YAML_NODE_NULL)
-		return NULL;
-	if (yaml_node_get_node_type(node) != YAML_NODE_SEQUENCE) {
-		g_warning("gsurf: containers: %s: `%s` must be a list; ignored", what, key);
-		return NULL;
+	for (i = 0; hosts != NULL && hosts[i] != NULL; i++) {
+		if (*hosts[i] == '\0')
+			continue;
+		if (out == NULL)
+			out = g_ptr_array_new();
+		g_ptr_array_add(out, g_strdup(hosts[i]));
 	}
-	hosts = g_ptr_array_new();
-	seq = yaml_node_get_sequence(node);
-	n = yaml_sequence_get_length(seq);
-	for (i = 0; i < n; i++) {
-		YamlNode *e = yaml_sequence_get_element(seq, i);
-		const gchar *host = (e != NULL && yaml_node_get_node_type(e) == YAML_NODE_SCALAR)
-			? yaml_node_get_string(e) : NULL;
-
-		if (host != NULL && *host != '\0')
-			g_ptr_array_add(hosts, g_strdup(host));
-	}
-	if (hosts->len == 0)
+	if (out == NULL)
 		return NULL;
-	g_ptr_array_add(hosts, NULL);
-	return (gchar **)g_ptr_array_free(g_steal_pointer(&hosts), FALSE);
-}
-
-/* An optional string, NULL when absent or empty. */
-static gchar *
-parse_optional(YamlMapping *m, const gchar *key)
-{
-	const gchar *value = mapping_string(m, key);
-
-	return (value != NULL && *value != '\0') ? g_strdup(value) : NULL;
+	g_ptr_array_add(out, NULL);
+	return (gchar **)g_ptr_array_free(g_steal_pointer(&out), FALSE);
 }
 
 /**
- * parse_containers:
+ * take_containers:
  * @self: the module
- * @node: the `containers:` sequence
+ * @entries: (element-type GsurfContainersConfigEntry) (nullable): the
+ *   configured containers (GsurfContainersConfig::containers)
  *
- * Reads the container list into self->configured (ids), self->names,
- * self->colors and the host rules. Every bad entry is reported and skipped; the rest
- * still apply.
+ * Takes the container list into self->configured (ids), self->names,
+ * self->colors, the network options and the host rules. Every bad entry
+ * (no name, an invalid or duplicate id) is reported by its index in the
+ * list and skipped, a bad host pattern loses only itself; the rest still
+ * apply.
  */
 static void
-parse_containers(GsurfContainersModule *self, YamlNode *node)
+take_containers(GsurfContainersModule *self, GPtrArray *entries)
 {
-	YamlSequence *seq;
-	guint i, n;
+	guint i;
 
-	if (node == NULL || yaml_node_get_node_type(node) == YAML_NODE_NULL)
-		return;
-	if (yaml_node_get_node_type(node) != YAML_NODE_SEQUENCE) {
-		g_warning("gsurf: containers: `containers` must be a list; ignored");
-		return;
-	}
-	seq = yaml_node_get_sequence(node);
-	n = yaml_sequence_get_length(seq);
-	for (i = 0; i < n; i++) {
-		YamlNode *element = yaml_sequence_get_element(seq, i);
-		YamlMapping *m;
-		const gchar *name;
-		const gchar *explicit_id;
+	for (i = 0; entries != NULL && i < entries->len; i++) {
+		const GsurfContainersConfigEntry *entry = g_ptr_array_index(entries, i);
+		const gchar *name = entry->name;
+		const gchar *explicit_id = entry->id;
 		g_autofree gchar *id = NULL;
+		g_autofree gchar *what = NULL;
 		g_autoptr(GError) error = NULL;
-		YamlNode *hosts;
+		guint j;
 
-		/* 1. Each element is a mapping with at least a name. */
-		if (element == NULL || yaml_node_get_node_type(element) != YAML_NODE_MAPPING) {
-			g_warning("gsurf: containers: entry %u is not a mapping; skipped", i);
-			continue;
-		}
-		m = yaml_node_get_mapping(element);
-		name = mapping_string(m, "name");
-		explicit_id = mapping_string(m, "id");
+		/* 1. Each entry has at least a name (or an id). */
 		if ((name == NULL || *name == '\0') && (explicit_id == NULL || *explicit_id == '\0')) {
 			g_warning("gsurf: containers: entry %u has no `name`; skipped", i);
 			continue;
@@ -644,7 +589,7 @@ parse_containers(GsurfContainersModule *self, YamlNode *node)
 			? g_strdup(explicit_id) : derive_id(name);
 		if (!gsurf_container_validate_id(id, &error)) {
 			g_warning("gsurf: containers: entry %u ('%s'): %s; skipped",
-				i, name != NULL ? name : id, error->message);
+				i, (name != NULL && *name != '\0') ? name : id, error->message);
 			continue;
 		}
 		if (str_array_find(self->configured, id) >= 0) {
@@ -654,121 +599,99 @@ parse_containers(GsurfContainersModule *self, YamlNode *node)
 		}
 		g_ptr_array_add(self->configured, g_strdup(id));
 		g_ptr_array_add(self->names, g_strdup((name != NULL && *name != '\0') ? name : id));
-		g_ptr_array_add(self->colors, g_strdup(mapping_string(m, "color")));
-		{
-			g_autofree gchar *what = g_strdup_printf("'%s'", id);
-
-			g_ptr_array_add(self->proxies, parse_proxy(m, "proxy", what));
-			g_ptr_array_add(self->proxy_ignores, parse_host_list(m, "proxy_ignore", what));
-			g_ptr_array_add(self->user_agents, parse_optional(m, "user_agent"));
-		}
+		g_ptr_array_add(self->colors, optional_string(entry->color));
+		what = g_strdup_printf("'%s'", id);
+		g_ptr_array_add(self->proxies, check_proxy(entry->proxy, what));
+		g_ptr_array_add(self->proxy_ignores, host_list(entry->proxy_ignore));
+		g_ptr_array_add(self->user_agents, optional_string(entry->user_agent));
 
 		/* 3. Host patterns: a bad regex loses only itself. */
-		hosts = yaml_mapping_has_member(m, "hosts")
-			? yaml_mapping_get_member(m, "hosts") : NULL;
-		if (hosts == NULL || yaml_node_get_node_type(hosts) == YAML_NODE_NULL)
-			continue;
-		if (yaml_node_get_node_type(hosts) != YAML_NODE_SEQUENCE) {
-			g_warning("gsurf: containers: '%s': `hosts` must be a list; ignored", id);
-			continue;
-		}
-		{
-			YamlSequence *patterns = yaml_node_get_sequence(hosts);
-			guint j, np = yaml_sequence_get_length(patterns);
+		for (j = 0; entry->hosts != NULL && entry->hosts[j] != NULL; j++) {
+			const gchar *pattern = entry->hosts[j];
+			g_autoptr(GError) rerr = NULL;
 
-			for (j = 0; j < np; j++) {
-				YamlNode *p = yaml_sequence_get_element(patterns, j);
-				const gchar *pattern = (p != NULL &&
-					yaml_node_get_node_type(p) == YAML_NODE_SCALAR)
-					? yaml_node_get_string(p) : NULL;
-				g_autoptr(GError) rerr = NULL;
-
-				if (pattern == NULL || *pattern == '\0') {
-					g_warning("gsurf: containers: '%s': host pattern %u is empty; skipped",
-						id, j);
-					continue;
-				}
-				if (!gsurf_host_rules_add(self->rules, pattern, NULL, &rerr)) {
-					g_warning("gsurf: containers: '%s': bad host pattern '%s': %s",
-						id, pattern, rerr->message);
-					continue;
-				}
-				g_ptr_array_add(self->rule_ids, g_strdup(id));
+			if (*pattern == '\0') {
+				g_warning("gsurf: containers: '%s': host pattern %u is empty; skipped",
+					id, j);
+				continue;
 			}
+			if (!gsurf_host_rules_add(self->rules, pattern, NULL, &rerr)) {
+				g_warning("gsurf: containers: '%s': bad host pattern '%s': %s",
+					id, pattern, rerr->message);
+				continue;
+			}
+			g_ptr_array_add(self->rule_ids, g_strdup(id));
 		}
 	}
 }
 
+/**
+ * gsurf_containers_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.containers,
+ * #GsurfContainersConfig), from YAML or a C config alike, and checks
+ * what the types allow but the module does not: a negative
+ * temp_cleanup_delay, an empty or unknown new_tab, invalid proxies,
+ * container ids and host patterns are reported and left out (or the
+ * default used). The struct's `enabled` is applied too, so a host
+ * calling configure() again can switch the module. Without a config
+ * every option is its default and `enabled` is left alone.
+ */
 static void
 gsurf_containers_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfContainersModule *self = GSURF_CONTAINERS_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m = NULL;
+	const GsurfContainersConfig *opts = (config != NULL) ? &config->modules.containers : NULL;
 	gboolean enabled;
 
 	/* 1. Start from the defaults: a second configure() replaces the
 	 *    first completely, including going back to defaults. */
 	config_reset(self);
 
-	node = (config != NULL) ? gsurf_config_get_module_node(config, MODULE_NAME) : NULL;
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING)
-		m = yaml_node_get_mapping(node);
-
 	/* The manager sets `enabled` before configure(); a host calling
-	 * configure() again directly gets the section's flag applied too. */
-	if (m != NULL && yaml_mapping_has_member(m, "enabled"))
-		gsurf_module_set_enabled(module, yaml_mapping_get_boolean_member(m, "enabled"));
+	 * configure() again directly gets the struct's flag applied too. */
+	if (opts != NULL)
+		gsurf_module_set_enabled(module, opts->enabled);
 	enabled = gsurf_module_get_enabled(module);
 
 	/* 2. Scalar options. */
-	if (m != NULL) {
-		if (yaml_mapping_has_member(m, "inherit_opener"))
-			self->inherit_opener = yaml_mapping_get_boolean_member(m, "inherit_opener");
-		if (yaml_mapping_has_member(m, "temp_cleanup_delay")) {
-			gint64 delay = yaml_mapping_get_int_member(m, "temp_cleanup_delay");
-
-			if (delay < 0 || delay > G_MAXUINT32 / 2) {
-				g_warning("gsurf: containers: temp_cleanup_delay %" G_GINT64_FORMAT
-					" is out of range; using %d", delay, DEFAULT_TEMP_DELAY);
-			} else {
-				self->temp_cleanup_delay = (guint)delay;
-			}
+	if (opts != NULL) {
+		self->inherit_opener = opts->inherit_opener;
+		if (opts->temp_cleanup_delay < 0) {
+			g_warning("gsurf: containers: temp_cleanup_delay %d is out of range; using %d",
+				opts->temp_cleanup_delay, DEFAULT_TEMP_DELAY);
+		} else {
+			self->temp_cleanup_delay = (guint)opts->temp_cleanup_delay;
 		}
-		if (yaml_mapping_has_member(m, "temp_color")) {
-			const gchar *color = mapping_string(m, "temp_color");
-
-			g_free(self->temp_color);
-			self->temp_color = (color != NULL && *color != '\0') ? g_strdup(color) : NULL;
-		}
-		self->temp_proxy = parse_proxy(m, "temp_proxy", "temp_proxy");
-		self->temp_proxy_ignore = parse_host_list(m, "temp_proxy_ignore", "temp_proxy_ignore");
-		self->temp_user_agent = parse_optional(m, "temp_user_agent");
+		g_free(self->temp_color);
+		self->temp_color = optional_string(opts->temp_color);
+		self->temp_proxy = check_proxy(opts->temp_proxy, "temp_proxy");
+		self->temp_proxy_ignore = host_list(opts->temp_proxy_ignore);
+		self->temp_user_agent = optional_string(opts->temp_user_agent);
 		g_free(self->key_new_temp);
-		self->key_new_temp = mapping_key(m, "key_new_temp", DEFAULT_KEY_NEW_TEMP);
+		self->key_new_temp = optional_string(opts->key_new_temp);
 		g_free(self->key_reopen_next);
-		self->key_reopen_next = mapping_key(m, "key_reopen_next", DEFAULT_KEY_REOPEN_NEXT);
+		self->key_reopen_next = optional_string(opts->key_reopen_next);
 
 		/* 3. Containers and their host rules. */
-		parse_containers(self, yaml_mapping_has_member(m, "containers")
-			? yaml_mapping_get_member(m, "containers") : NULL);
+		take_containers(self, opts->containers);
 
-		/* 4. The new-tab policy may name a container defined above. */
-		if (yaml_mapping_has_member(m, "new_tab")) {
-			const gchar *policy = mapping_string(m, "new_tab");
-
-			if (policy == NULL || *policy == '\0') {
-				g_warning("gsurf: containers: empty `new_tab`; using '%s'", DEFAULT_NEW_TAB);
-			} else if (g_strcmp0(policy, GSURF_CONTAINER_TEMPORARY) == 0 ||
-			           g_strcmp0(policy, GSURF_CONTAINER_DEFAULT) == 0 ||
-			           str_array_find(self->configured, policy) >= 0) {
-				g_free(self->new_tab);
-				self->new_tab = g_strdup(policy);
-			} else {
-				g_warning("gsurf: containers: `new_tab` names unknown container '%s'; "
-					"using '%s'", policy, DEFAULT_NEW_TAB);
-			}
+		/* 4. The new-tab policy may name a container defined above
+		 *    (NULL, only possible from C: the default). */
+		if (opts->new_tab != NULL && *opts->new_tab == '\0') {
+			g_warning("gsurf: containers: empty `new_tab`; using '%s'", DEFAULT_NEW_TAB);
+		} else if (opts->new_tab != NULL &&
+		           (g_strcmp0(opts->new_tab, GSURF_CONTAINER_TEMPORARY) == 0 ||
+		            g_strcmp0(opts->new_tab, GSURF_CONTAINER_DEFAULT) == 0 ||
+		            str_array_find(self->configured, opts->new_tab) >= 0)) {
+			g_free(self->new_tab);
+			self->new_tab = g_strdup(opts->new_tab);
+		} else if (opts->new_tab != NULL) {
+			g_warning("gsurf: containers: `new_tab` names unknown container '%s'; "
+				"using '%s'", opts->new_tab, DEFAULT_NEW_TAB);
 		}
 	}
 

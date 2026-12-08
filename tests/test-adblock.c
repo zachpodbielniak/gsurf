@@ -548,6 +548,109 @@ test_web_process_registry(void)
 	g_rmdir(dir);
 }
 
+/* Options set from C, as a config.c does (config->modules.adblock): a
+ * hosts file, a whitelist and a filter_lists entry, honoured like YAML. */
+static void
+test_c_config(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = NULL;
+	g_autoptr(TestFilterView) page = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *so = module_so_path();
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *hosts = NULL;
+	g_autofree gchar *list = NULL;
+	GsurfAdblockConfig *opts = &config->modules.adblock;
+	JsonArray *rules;
+
+	if (!have_module())
+		return;
+	dir = g_dir_make_tmp("gsurf-adblock-XXXXXX", &error);
+	g_assert_no_error(error);
+	hosts = g_build_filename(dir, "hosts", NULL);
+	list = g_build_filename(dir, "list.txt", NULL);
+	g_assert_true(g_file_set_contents(hosts, "0.0.0.0 bad.example\n", -1, NULL));
+	g_assert_true(g_file_set_contents(list, "||ads.example.com^\n", -1, NULL));
+
+	opts->enabled = TRUE;
+	GSURF_CONFIG_SET_STRV(opts->host_files, ((const gchar *[]){ hosts, NULL }));
+	GSURF_CONFIG_SET_STRV(opts->whitelist, ((const gchar *[]){ "mine.example", NULL }));
+	g_ptr_array_add(opts->filter_lists, gsurf_adblock_config_filter_list_new(list, FALSE));
+	opts->cosmetic = FALSE;
+
+	manager = gsurf_module_manager_new();
+	gsurf_module_manager_set_config(manager, config);
+	g_assert_nonnull(gsurf_module_manager_load_module(manager, so, &error));
+	g_assert_no_error(error);
+	gsurf_module_manager_activate_all(manager);
+
+	/* The hosts file vetoes navigation; the list's rule is compiled. */
+	page = test_filter_view_new("https://news.example/");
+	g_assert_cmpint(gsurf_module_manager_dispatch_before_navigate(manager, GSURF_VIEW(page),
+		"https://bad.example/"), ==, GSURF_POLICY_IGNORE);
+	g_assert_cmpint(gsurf_module_manager_dispatch_before_navigate(manager, GSURF_VIEW(page),
+		"https://good.example/"), ==, GSURF_POLICY_USE);
+	view = test_filter_view_new("https://news.example/");
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	g_assert_nonnull(g_hash_table_lookup(view->filters, "gsurf-adblock"));
+	rules = ruleset(view, parser, "gsurf-adblock-net");
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?ads\\.example\\.com[:/]", "block"),
+		>=, 0);
+
+	g_assert_cmpint(g_unlink(hosts), ==, 0);
+	g_assert_cmpint(g_unlink(list), ==, 0);
+	g_assert_cmpint(g_rmdir(dir), ==, 0);
+}
+
+/* `filter_lists:` entries, short and long, load into the struct and read
+ * back as JSON (what `gsurfctl config get modules.adblock` shows). */
+static void
+test_filter_lists_round_trip(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfConfig) copy = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *json = NULL;
+	g_autofree gchar *copy_json = NULL;
+	GsurfAdblockConfigFilterList *entry;
+	JsonArray *lists;
+	JsonObject *second;
+
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  adblock:\n    filter_lists:\n"
+		"      - a.txt\n"
+		"      - { path: b.txt, trusted: true }\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_cmpuint(config->modules.adblock.filter_lists->len, ==, 2);
+	entry = g_ptr_array_index(config->modules.adblock.filter_lists, 0);
+	g_assert_cmpstr(entry->path, ==, "a.txt");
+	g_assert_false(entry->trusted);
+	entry = g_ptr_array_index(config->modules.adblock.filter_lists, 1);
+	g_assert_cmpstr(entry->path, ==, "b.txt");
+	g_assert_true(entry->trusted);
+
+	json = gsurf_config_dup_module_json(config, "adblock");
+	g_assert_true(json_parser_load_from_data(parser, json, -1, NULL));
+	lists = json_object_get_array_member(json_node_get_object(json_parser_get_root(parser)),
+		"filter_lists");
+	g_assert_cmpuint(json_array_get_length(lists), ==, 2);
+	second = json_array_get_object_element(lists, 1);
+	g_assert_cmpstr(json_object_get_string_member(second, "path"), ==, "b.txt");
+	g_assert_true(json_object_get_boolean_member(second, "trusted"));
+
+	/* The same entries built from C read back the same. */
+	g_ptr_array_add(copy->modules.adblock.filter_lists,
+		gsurf_adblock_config_filter_list_new("a.txt", FALSE));
+	g_ptr_array_add(copy->modules.adblock.filter_lists,
+		gsurf_adblock_config_filter_list_new("b.txt", TRUE));
+	copy_json = gsurf_config_dup_module_json(copy, "adblock");
+	g_assert_cmpstr(copy_json, ==, json);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -557,5 +660,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/request-filter", test_request_filter);
 	g_test_add_func("/gsurf/adblock/web-process-data", test_web_process_data);
 	g_test_add_func("/gsurf/adblock/web-process-registry", test_web_process_registry);
+	g_test_add_func("/gsurf/adblock/c-config", test_c_config);
+	g_test_add_func("/gsurf/adblock/filter-lists-round-trip", test_filter_lists_round_trip);
 	return g_test_run();
 }

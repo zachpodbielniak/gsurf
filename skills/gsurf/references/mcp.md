@@ -30,7 +30,7 @@ modules:
       split_pane: true
 ```
 
-Only `transport: unix-socket` works in-process (other values log a message and start nothing). On activation the module prints the socket path. Reconfiguring applies new tool flags at once. Restart gsurf after editing the YAML.
+Only `transport: unix-socket` works in-process (other values log a message and start nothing). On activation the module prints the socket path. Reconfiguring applies new tool flags at once and replaces the whole set (a tool no longer listed is off). Restart gsurf after editing the YAML. From a C config: `config->modules.mcp` (`GsurfMcpConfig`); `tools` is a `GHashTable` of tool name to `GINT_TO_POINTER(TRUE)`, e.g. `g_hash_table_replace(config->modules.mcp.tools, g_strdup("navigate"), GINT_TO_POINTER(TRUE))`.
 
 ## Tools
 

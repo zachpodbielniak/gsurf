@@ -11,7 +11,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <errno.h>
 #include <string.h>
 
@@ -119,27 +118,33 @@ gsurf_history_get_description(GsurfModule *module)
 	return "Log visited URIs to a history file";
 }
 
+/* The history file when `file` is not set: $XDG_DATA_HOME/gsurf/history. */
+static gchar *
+default_file(void)
+{
+	return g_build_filename(g_get_user_data_dir(), "gsurf", "history", NULL);
+}
+
+/**
+ * gsurf_history_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.history, #GsurfHistoryConfig),
+ * from YAML or a C config alike: a %NULL `file` is the default
+ * ($XDG_DATA_HOME/gsurf/history), "" turns logging off. Without a config
+ * every option is its default.
+ */
 static void
 gsurf_history_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfHistoryModule *self = GSURF_HISTORY_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const GsurfHistoryConfig *opts = (config != NULL) ? &config->modules.history : NULL;
 
-	node = gsurf_config_get_module_node(config, "history");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
-	/* Omitted options preserve the current configuration. In particular,
-	 * changing title logging must not redirect a custom history file. */
-	if (yaml_mapping_has_member(m, "file")) {
-		g_free(self->file);
-		self->file = expand_path(yaml_mapping_get_string_member(m, "file"));
-	}
-	if (yaml_mapping_has_member(m, "log_titles"))
-		self->log_titles = yaml_mapping_get_boolean_member(m, "log_titles");
+	g_free(self->file);
+	self->file = (opts != NULL && opts->file != NULL) ? expand_path(opts->file) : default_file();
+	self->log_titles = (opts != NULL) ? opts->log_titles : TRUE;
 }
 
 static gboolean
@@ -175,7 +180,7 @@ gsurf_history_module_class_init(GsurfHistoryModuleClass *klass)
 static void
 gsurf_history_module_init(GsurfHistoryModule *self)
 {
-	self->file = g_build_filename(g_get_user_data_dir(), "gsurf", "history", NULL);
+	self->file = default_file();
 	self->log_titles = TRUE;
 }
 

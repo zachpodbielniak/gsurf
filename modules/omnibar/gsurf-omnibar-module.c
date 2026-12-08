@@ -13,6 +13,9 @@
 #include <yaml-glib.h>
 #include <string.h>
 
+/* The key when the config sets none. */
+#define DEFAULT_KEY "Ctrl+Shift+o"
+
 #define GSURF_TYPE_OMNIBAR_MODULE (gsurf_omnibar_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfOmnibarModule, gsurf_omnibar_module,
                      GSURF, OMNIBAR_MODULE, GsurfModule)
@@ -87,32 +90,39 @@ static const gchar *gsurf_omnibar_get_description(GsurfModule *m)
 	return "History completion popup via dmenu";
 }
 
+/**
+ * gsurf_omnibar_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.omnibar, #GsurfOmnibarConfig),
+ * from YAML or a C config alike; without a config every option is its
+ * default. The history file is the history module's `file` (`~/`
+ * expanded), else `$XDG_DATA_HOME/gsurf/history`.
+ */
 static void
 gsurf_omnibar_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfOmnibarModule *self = GSURF_OMNIBAR_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node, *hist;
-	YamlMapping *m;
-	const gchar *hf = NULL;
+	const gchar *key = (config != NULL) ? config->modules.omnibar.key : DEFAULT_KEY;
+	const gchar *hf = (config != NULL) ? config->modules.history.file : NULL;
 
-	node = gsurf_config_get_module_node(config, "omnibar");
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING) {
-		m = yaml_node_get_mapping(node);
-		if (yaml_mapping_has_member(m, "key")) {
-			g_free(self->key);
-			self->key = g_strdup(yaml_mapping_get_string_member(m, "key"));
-		}
-	}
+	/* 1. The key: "" or NULL unbinds it. */
+	g_free(self->key);
+	self->key = (key != NULL && *key != '\0') ? g_strdup(key) : NULL;
 
-	/* Reuse the history module's file if configured. */
-	hist = gsurf_config_get_module_node(config, "history");
-	if (hist != NULL && yaml_node_get_node_type(hist) == YAML_NODE_MAPPING)
-		hf = yaml_mapping_get_string_member(yaml_node_get_mapping(hist), "file");
+	/* 2. Reuse the history module's file (config->modules.history.file):
+	 *    NULL is its default, "" means history is off (nothing to read). */
 	g_free(self->history_file);
-	self->history_file = (hf && hf[0] == '~' && hf[1] == '/')
-		? g_build_filename(g_get_home_dir(), hf + 2, NULL)
-		: g_strdup(hf ? hf : g_build_filename(g_get_user_data_dir(), "gsurf", "history", NULL));
+	if (hf != NULL && *hf == '\0')
+		self->history_file = NULL;
+	else if (hf != NULL && hf[0] == '~' && hf[1] == '/')
+		self->history_file = g_build_filename(g_get_home_dir(), hf + 2, NULL);
+	else if (hf != NULL)
+		self->history_file = g_strdup(hf);
+	else
+		self->history_file = g_build_filename(g_get_user_data_dir(), "gsurf", "history", NULL);
 }
 
 static gboolean gsurf_omnibar_activate(GsurfModule *m) { return TRUE; }
@@ -142,7 +152,7 @@ gsurf_omnibar_module_class_init(GsurfOmnibarModuleClass *klass)
 static void
 gsurf_omnibar_module_init(GsurfOmnibarModule *self)
 {
-	self->key = g_strdup("Ctrl+Shift+o");
+	self->key = g_strdup(DEFAULT_KEY);
 }
 
 G_MODULE_EXPORT GType

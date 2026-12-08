@@ -18,6 +18,7 @@
  */
 #include <gsurf.h>
 #include <glib.h>
+#include <string.h>
 
 #include "modules/tabs/gsurf-tab-tree.c"
 
@@ -834,12 +835,14 @@ test_module_bad_config(void)
 	g_assert_no_error(error);
 	entries = g_ptr_array_new_with_free_func((GDestroyNotify)gsurf_keybind_help_free);
 
+	/* A non-number is a type error, reported when the config loads; the
+	 * rest when the module takes the options. */
+	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.sidebar_width*");
 	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.position*");
 	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.fg_color*not a CSS colour*");
 	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING,
 		"*tabs.visible_color*not a CSS colour*");
 	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.sidebar_position*");
-	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.sidebar_width*");
 	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.indent*");
 	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.max_depth*");
 	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.on_close_parent*");
@@ -860,6 +863,68 @@ test_module_bad_config(void)
 		"    key_move_down: \"Alt+Down\"\n");
 	g_test_assert_expected_messages();
 	g_assert_cmpstr(key_for(module, "tab-move-down", entries), ==, "Alt+Down");
+}
+
+/* Options set on config->modules.tabs, as a config.c does, reach the
+ * module and are checked like YAML ones. */
+static void
+test_module_c_config(void)
+{
+	g_autofree gchar *path = tabs_so_path();
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(GPtrArray) entries = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	GsurfModule *module;
+
+	if (!g_file_test(path, G_FILE_TEST_EXISTS)) {
+		g_test_skip("tabs.so not built");
+		return;
+	}
+	manager = gsurf_module_manager_new();
+	module = gsurf_module_manager_load_module(manager, path, &error);
+	g_assert_no_error(error);
+	entries = g_ptr_array_new_with_free_func((GDestroyNotify)gsurf_keybind_help_free);
+
+	config->modules.tabs.enabled = TRUE;
+	config->modules.tabs.sidebar = TRUE;
+	config->modules.tabs.sidebar_width = 300;
+	config->modules.tabs.wmux_groups = FALSE;
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.sidebar_position, "right");
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.on_close_parent, "close_children");
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.bg_color, "#102030");
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.key_new, "Alt+n");
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.key_close, NULL);
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.background_label, "Hidden");
+	/* Valid values: no warning (warnings are fatal here). */
+	gsurf_module_configure(module, config);
+	g_assert_cmpstr(key_for(module, "tab-new", entries), ==, "Alt+n");
+	g_assert_null(key_for(module, "tab-close", entries));
+
+	/* Values the types allow but the module does not are reported and
+	 * the default kept, from C as from YAML. */
+	config->modules.tabs.sidebar_width = 10;
+	config->modules.tabs.indent = 65;
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.position, "left");
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.fg_color, "nope");
+	GSURF_CONFIG_SET_STRING(config->modules.tabs.background_label, NULL);
+	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.position*");
+	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.fg_color*not a CSS colour*");
+	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.sidebar_width*");
+	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*tabs.indent*");
+	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING,
+		"*tabs.background_label must be a non-empty string*");
+	gsurf_module_configure(module, config);
+	g_test_assert_expected_messages();
+	g_assert_cmpstr(key_for(module, "tab-new", entries), ==, "Alt+n");
+
+	/* The struct's JSON is what `gsurfctl config get modules.tabs` shows. */
+	{
+		g_autofree gchar *json = gsurf_config_dup_module_json(config, "tabs");
+
+		g_assert_nonnull(strstr(json, "\"sidebar_position\":\"right\""));
+		g_assert_nonnull(strstr(json, "\"key_close\":null"));
+	}
 }
 
 int
@@ -883,5 +948,6 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/tab-tree/stress", test_stress);
 	g_test_add_func("/gsurf/tabs/config", test_module_config);
 	g_test_add_func("/gsurf/tabs/bad-config", test_module_bad_config);
+	g_test_add_func("/gsurf/tabs/c-config", test_module_c_config);
 	return g_test_run();
 }

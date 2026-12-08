@@ -43,11 +43,35 @@ gsurf_config_init(void)
 }
 #+end_src
 
+* Module options (since 0.8.0)
+
+Every built-in module's options are a plain C struct in =config->modules=, one member per module, named like its YAML section (=GsurfModuleConfigs=, =src/config/gsurf-module-configs.h=; each module's struct is in =src/config/modules/gsurf-<name>-config.h=). This is the same design as gst's =GstConfig::modules=. Assign the fields like any other part of the config:
+
+#+begin_src c
+GsurfConfig *config = gsurf_config_get_default();
+
+config->modules.session.enabled = TRUE;
+config->modules.session.auto_restore = TRUE;
+config->modules.session.autosave_interval = 30;
+GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s");
+
+config->modules.wmux.enabled = TRUE;
+g_hash_table_replace(config->modules.wmux.bindings, g_strdup("|"), g_strdup("split-window -h"));
+#+end_src
+
+- *Names.* A field has the name of its YAML key: =modules.session.autosave_interval= in YAML is =config->modules.session.autosave_interval= in C. Every struct starts with =gboolean enabled=. The module's docs list its struct and anything shaped differently.
+- *Types.* =gboolean=, =gint= and =gdouble= are plain values. Strings (=gchar *=) and string lists (=gchar **=, =NULL=-terminated) are owned by the config: replace them with =GSURF_CONFIG_SET_STRING()= and =GSURF_CONFIG_SET_STRV()=, which free the old value (assigning a field to itself is safe). Maps (=GHashTable *=, string to string) are never =NULL=: add and remove entries with =g_hash_table_replace()= / =g_hash_table_remove()=, keys and values =g_strdup()=ed; a =NULL= value means "unbind" where the YAML would say =null=. Lists of entries (=GPtrArray *=: containers, per-site rules) free their elements: add entries made by the module's =_new()= function (e.g. =gsurf_containers_config_entry_new()=).
+- *Enumerations are strings*, as in YAML (=config->modules.cookie_policy.policy= is ="no-third-party"=).
+- *Checks.* The module checks its struct when it is configured, whether YAML or C filled it: a value out of range or an unknown keyword is reported with the same warning as in YAML and the default is used.
+- *Defaults.* A field you do not set keeps what the YAML files gave it, and without YAML the module's default. =gsurf_config_dup_module_json(config, "session")= (or =gsurfctl config get modules.session=) shows a module's options as gsurf sees them.
+- *Profiles.* A keymap profile's =modules:= overrides (=keymap.org=) apply on top of these fields while the profile is active.
+- *Modules gsurf does not ship* have no struct; they still read their YAML section (=gsurf_config_get_module_node()=), which a C config can supply with =gsurf_config_load_from_data()=.
+
 Use =gsurf_config_set_keybind()= rather than writing to =config->keybinds= directly: it normalizes the key string (=Ctrl+M= and =ctrl+m= are one key), which the table lookup relies on. Bindings made with =gsurf_keymap_manager_bind()= sit above the profile's built-in and YAML bindings ([[file:keymap.org][keymap.org]]).
 
 * Running with only a C config
 
-Use =data/sensible-config.c= as a complete starter: core settings and bindings are C assignments, while module options are supplied in its embedded =SENSIBLE_MODULES_YAML= string. Set the modal entry to ="    hint_font_size: 15\n"= to enlarge the =f=/=F= labels from the default 11 CSS pixels to 15. Sizes must be positive integers no larger than =G_MAXINT=; invalid values log a warning and retain the current size.
+Use =data/sensible-config.c= as a complete starter: core settings, bindings and module options are all C assignments. Set =config->modules.modal.hint_font_size = 15;= to enlarge the =f=/=F= labels from the default 11 CSS pixels to 15. Sizes must be positive integers no larger than =G_MAXINT=; invalid values log a warning and retain the current size.
 
 Put the following in =~/.config/gsurf/config.yaml=:
 
@@ -55,7 +79,11 @@ Put the following in =~/.config/gsurf/config.yaml=:
 ignore_yaml: true
 #+end_src
 
-This skips that YAML document; built-in defaults still initialize the browser, and =~/.config/gsurf/config.c= runs afterward. It does not disable parsing the embedded module YAML supplied by the C config. Keep the entire desired =modules:= block in the C config, because =gsurf_config_load_from_data()= replaces the retained modules mapping rather than merging entries. Restart with the rebuilt modal module to use the new hint-size option.
+This skips that YAML document; built-in defaults still initialize the browser, and =~/.config/gsurf/config.c= runs afterward and sets what it wants on top of them.
+
+** Migrating from embedded YAML (gsurf 0.7 and earlier)
+
+Before 0.8.0 module options had no C struct, so C configs embedded a =modules:= YAML string and passed it to =gsurf_config_load_from_data()=. That still works (the YAML overlays the structs, key by key, like a YAML file; it no longer replaces the whole =modules:= block), but each option is now one assignment: =modules.<name>.<key>: value= becomes =config->modules.<name>.<key> = value;=.
 
 * CRISPY_PARAMS
 

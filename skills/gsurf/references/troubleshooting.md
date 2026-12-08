@@ -6,9 +6,8 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| After editing `config.yaml`, vim keys, the address bar, search or history stopped working | the file's `modules:` block **replaced** the built-in one; every module not listed is off | put the full module set in the file (`gsurf --generate-yaml-config` as a base) with `enabled: true` each |
-| Same, with a `config.c` | `gsurf_config_load_from_data()` replaced the modules mapping with the C string | list every module in the embedded YAML |
-| A key in a module section does nothing | the key is not read (see *unread* in [modules-catalog.md](modules-catalog.md)), misspelt (unknown keys are ignored silently; only `wmux`, `dark_mode` and autofill profiles warn), or the module is off | check the catalog; `gsurfctl modules`; `gsurfctl config modules.NAME` |
+| A module is on although the config leaves it out | since 0.8.0 `modules:` merges per key: a module the built-in defaults enable stays on unless a file says `enabled: false` (before 0.8.0 a `modules:` block replaced the built-in one) | set `modules.NAME.enabled: false` (C: `config->modules.NAME.enabled = FALSE;`) |
+| A key in a module section does nothing | misspelt or not an option (since 0.8.0 reported: `gsurf: config: modules.NAME.KEY: unknown option`), a value of the wrong type (reported and ignored), or the module is off | read stderr; `gsurfctl modules`; `gsurfctl config modules.NAME` |
 | A `keybinds:` entry does nothing | unknown action names are skipped without a warning; or a module consumed the key first | check the name against `gsurfctl actions`; press `?` to see who owns the key |
 | `config.c` changes ignored | compile failed (`C config '<path>': …` on stderr), no `gcc`, `--no-c-config`, or headers not found on an installed gsurf | fix the error; add `#define CRISPY_PARAMS "-I/usr/include/gsurf"` for installed headers |
 | Root `search_engines:` / `uri_params:` / `site_styles:` / `cert_pins:` ignored | only the `modules.<name>` sections are read | move them under `modules:` |

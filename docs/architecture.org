@@ -15,7 +15,7 @@ and link =libgsurf= directly.
 | =GsurfApplication=    | final GObject       | Session: owns config, module manager, windows.    |
 | =GsurfWindow=         | abstract derivable  | Container of N views; backend subclasses.         |
 | =GsurfView=           | abstract derivable  | One web view; backend subclasses.                 |
-| =GsurfConfig=         | final (public struct)| YAML configuration + retained =modules:= mapping. |
+| =GsurfConfig=         | final (public struct)| YAML configuration; every built-in module's options as typed structs (=modules=). |
 | =GsurfSettings=       | final (public struct)| Backend-agnostic web engine settings.             |
 | =GsurfConfigCompiler= | final GObject       | Compiles =config.c= via crispy, calls init.       |
 | =GsurfModule=         | abstract derivable  | Base class for loadable modules.                  |
@@ -198,4 +198,14 @@ title-changed of the ACTIVE view → window title "Title — gsurf"
 4. An optional =~/.config/gsurf/config.c= is compiled (crispy) and its
    =gsurf_config_init()= runs against =gsurf_config_get_default()=, overriding
    anything.
-5. Modules read their own section via =gsurf_config_get_module_node()=.
+5. Each module's =configure()= reads its typed struct, =config->modules.<name>=, and checks it (ranges, keywords), so values from YAML and from C are validated alike. A module gsurf does not ship reads its raw section via =gsurf_config_get_module_node()=.
+
+** Typed module options (since 0.8.0)
+
+As in gst, every built-in module's options are a plain C struct (=src/config/modules/gsurf-<name>-config.{h,c}=), gathered in =GsurfModuleConfigs= and embedded in =GsurfConfig= as =modules=. Each struct is described by a table of fields (=GsurfConfigField=, =src/config/gsurf-config-field-private.h=, internal to libgsurf): one row per YAML key with its type (=BOOL=, =INT=, =DOUBLE=, =STRING=, =STRV=, =STRMAP=, or =CUSTOM= with its own functions for lists of entries). One engine (=gsurf-config-field.c=) walks the table to:
+
+- overlay a YAML section onto the struct as each document is loaded (only the keys present change; a wrong type or an unknown key is reported and ignored),
+- free it (=GsurfConfig= finalize) and deep-copy it,
+- turn it into JSON (=gsurf_config_dup_module_json()=, =gsurfctl config get modules.<name>=).
+
+Defaults are not in the table: each module's =_init()= sets them in plain C. The registry (=gsurf-module-configs.c=) lists every module's class. The module manager takes a module's =enabled= from its struct. =config-reload= moves the freshly loaded structs into the live config (=gsurf_config_reload_from()=). A module whose options a keymap profile can override (=modal=, =wmux=) asks for a copy with the profile's =modules.<name>:= overrides overlaid by the same engine (=gsurf_config_dup_module_config()=). =tests/test-module-configs.c= checks the engine and that =data/default-config.yaml= loads without warnings and agrees with every struct's defaults.

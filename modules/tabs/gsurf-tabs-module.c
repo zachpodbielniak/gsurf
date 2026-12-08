@@ -34,7 +34,6 @@
  */
 
 #include <gmodule.h>
-#include <yaml-glib.h>
 
 #include "gsurf-tabs-private.h"
 
@@ -1120,29 +1119,26 @@ set_string(gchar **field, const gchar *value)
 	*field = g_strdup(value);
 }
 
-/* A key string; a present but empty value unbinds the key. */
+/* A key string; %NULL or "" unbinds the key. */
 static void
-read_key(YamlMapping *m, const gchar *member, gchar **field)
+take_key(const gchar *value, gchar **field)
 {
-	if (yaml_mapping_has_member(m, member))
-		set_string(field, yaml_mapping_get_string_member(m, member));
+	set_string(field, (value != NULL && *value != '\0') ? value : NULL);
 }
 
 /* A CSS colour, validated with GdkRGBA and stored normalized. Invalid
- * colours warn and keep the default. */
+ * colours warn and keep the default (normalized too). */
 static void
-read_color(YamlMapping *m, const gchar *member, gchar **field)
+take_color(const gchar *member, const gchar *text, gchar **field)
 {
-	const gchar *text;
 	GdkRGBA rgba;
 
-	if (!yaml_mapping_has_member(m, member))
-		return;
-	text = yaml_mapping_get_string_member(m, member);
 	if (text == NULL || !gdk_rgba_parse(&rgba, text)) {
 		g_warning("tabs.%s: '%s' is not a CSS colour; keeping %s",
 		          member, text != NULL ? text : "", *field);
-		return;
+		text = *field;
+		if (text == NULL || !gdk_rgba_parse(&rgba, text))
+			return;
 	}
 	g_free(*field);
 	*field = gdk_rgba_to_string(&rgba);
@@ -1150,39 +1146,21 @@ read_color(YamlMapping *m, const gchar *member, gchar **field)
 
 /* An integer in [min, max]; anything else warns and keeps the default. */
 static void
-read_int(YamlMapping *m, const gchar *member, gint min, gint max, gint *field)
+take_int(const gchar *member, gint value, gint min, gint max, gint *field)
 {
-	const gchar *text;
-	gint64 value;
-
-	if (!yaml_mapping_has_member(m, member))
-		return;
-	text = yaml_mapping_get_string_member(m, member);
-	if (text == NULL || !g_ascii_string_to_signed(text, 10, min, max, &value, NULL)) {
+	if (value < min || value > max) {
 		g_warning("tabs.%s must be an integer from %d to %d; keeping %d",
 		          member, min, max, *field);
 		return;
 	}
-	*field = (gint)value;
-}
-
-static void
-read_bool(YamlMapping *m, const gchar *member, gboolean *field)
-{
-	if (yaml_mapping_has_member(m, member))
-		*field = yaml_mapping_get_boolean_member(m, member);
+	*field = value;
 }
 
 /* One of two words; anything else warns and keeps the default. */
 static void
-read_choice(YamlMapping *m, const gchar *member, const gchar *first,
+take_choice(const gchar *member, const gchar *text, const gchar *first,
             const gchar *second, gboolean *is_second)
 {
-	const gchar *text;
-
-	if (!yaml_mapping_has_member(m, member))
-		return;
-	text = yaml_mapping_get_string_member(m, member);
 	if (g_strcmp0(text, first) == 0)
 		*is_second = FALSE;
 	else if (g_strcmp0(text, second) == 0)
@@ -1224,67 +1202,78 @@ reset_config(GsurfTabsModule *self)
 	set_string(&self->background_label, GSURF_TABS_DEFAULT_BACKGROUND_LABEL);
 }
 
-/* Each configure() starts from the defaults, so a second call replaces
- * the previous configuration entirely (dropping a key restores its
- * default). It takes effect at the next activate(). */
+/**
+ * gsurf_tabs_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.tabs, #GsurfTabsConfig), from
+ * YAML or a C config alike. Each configure() starts from the defaults,
+ * so a second call replaces the previous configuration entirely. Bad
+ * values (an unknown word, a colour GdkRGBA cannot parse, a number out
+ * of range, an empty background_label) are reported and the default
+ * kept. It takes effect at the next activate().
+ */
 static void
 gsurf_tabs_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfTabsModule *self = GSURF_TABS_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const GsurfTabsConfig *opts;
 	gboolean bottom;
 	gboolean close_children;
 
 	reset_config(self);
-	node = gsurf_config_get_module_node(config, "tabs");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	if (config == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
+	opts = &config->modules.tabs;
 
-	read_key(m, "key_new", &self->key_new);
-	read_key(m, "key_close", &self->key_close);
-	read_key(m, "key_next", &self->key_next);
-	read_key(m, "key_prev", &self->key_prev);
-	read_key(m, "key_reopen", &self->key_reopen);
-	read_key(m, "key_sidebar", &self->key_sidebar);
-	read_key(m, "key_collapse", &self->key_collapse);
-	read_key(m, "key_move_up", &self->key_move_up);
-	read_key(m, "key_move_down", &self->key_move_down);
+	/* 1. Keys: "" or NULL unbinds. */
+	take_key(opts->key_new, &self->key_new);
+	take_key(opts->key_close, &self->key_close);
+	take_key(opts->key_next, &self->key_next);
+	take_key(opts->key_prev, &self->key_prev);
+	take_key(opts->key_reopen, &self->key_reopen);
+	take_key(opts->key_sidebar, &self->key_sidebar);
+	take_key(opts->key_collapse, &self->key_collapse);
+	take_key(opts->key_move_up, &self->key_move_up);
+	take_key(opts->key_move_down, &self->key_move_down);
 
+	/* 2. The strip and the colours. */
 	bottom = !self->position_top;
-	read_choice(m, "position", "top", "bottom", &bottom);
+	take_choice("position", opts->position, "top", "bottom", &bottom);
 	self->position_top = !bottom;
-	read_bool(m, "strip", &self->strip);
-	read_bool(m, "show_single", &self->show_single);
-	read_color(m, "bg_color", &self->bg_color);
-	read_color(m, "active_color", &self->active_color);
-	read_color(m, "fg_color", &self->fg_color);
-	read_color(m, "visible_color", &self->visible_color);
+	self->strip = opts->strip;
+	self->show_single = opts->show_single;
+	take_color("bg_color", opts->bg_color, &self->bg_color);
+	take_color("active_color", opts->active_color, &self->active_color);
+	take_color("fg_color", opts->fg_color, &self->fg_color);
+	take_color("visible_color", opts->visible_color, &self->visible_color);
 
-	read_bool(m, "sidebar", &self->sidebar);
-	read_choice(m, "sidebar_position", "left", "right", &self->sidebar_right);
-	read_int(m, "sidebar_width", SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX, &self->sidebar_width);
-	read_bool(m, "sidebar_hides_strip", &self->sidebar_hides_strip);
-	read_int(m, "indent", 0, INDENT_MAX, &self->indent);
-	read_int(m, "max_depth", 0, MAX_DEPTH_MAX, &self->max_depth);
+	/* 3. The sidebar and the tree. */
+	self->sidebar = opts->sidebar;
+	take_choice("sidebar_position", opts->sidebar_position, "left", "right",
+	            &self->sidebar_right);
+	take_int("sidebar_width", opts->sidebar_width, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX,
+	         &self->sidebar_width);
+	self->sidebar_hides_strip = opts->sidebar_hides_strip;
+	take_int("indent", opts->indent, 0, INDENT_MAX, &self->indent);
+	take_int("max_depth", opts->max_depth, 0, MAX_DEPTH_MAX, &self->max_depth);
 
 	close_children = (self->on_close_parent == GSURF_TAB_TREE_CLOSE_CHILDREN);
-	read_choice(m, "on_close_parent", "promote", "close_children", &close_children);
+	take_choice("on_close_parent", opts->on_close_parent, "promote", "close_children",
+	            &close_children);
 	self->on_close_parent = close_children ? GSURF_TAB_TREE_CLOSE_CHILDREN
 		: GSURF_TAB_TREE_CLOSE_PROMOTE;
 
-	read_bool(m, "wmux_groups", &self->wmux_groups);
-	if (yaml_mapping_has_member(m, "background_label")) {
-		const gchar *label = yaml_mapping_get_string_member(m, "background_label");
-
-		if (label == NULL || *label == '\0' || !g_utf8_validate(label, -1, NULL))
-			g_warning("tabs.background_label must be a non-empty string; keeping '%s'",
-			          self->background_label);
-		else
-			set_string(&self->background_label, label);
-	}
+	/* 4. Grouping by wmux window. */
+	self->wmux_groups = opts->wmux_groups;
+	if (opts->background_label == NULL || *opts->background_label == '\0' ||
+	    !g_utf8_validate(opts->background_label, -1, NULL))
+		g_warning("tabs.background_label must be a non-empty string; keeping '%s'",
+		          self->background_label);
+	else
+		set_string(&self->background_label, opts->background_label);
 }
 
 static void

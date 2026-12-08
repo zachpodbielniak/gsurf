@@ -211,22 +211,15 @@ modules:
     mode_normal_color: "#89b4fa"
     mode_insert_color: "#a6e3a1"
     mode_follow_color: "#f9e2af"
-    position: top                  # top or bottom
-    bg_color: "#1e1e2e"
-    fg_color: "#cdd6f4"
-    accent_color: "#89b4fa"
 
   history:
     enabled: true
-    # Omit file to use $XDG_DATA_HOME/gsurf/history.
-    max_entries: 10000
+    # Omit file to use $XDG_DATA_HOME/gsurf/history; "" turns logging off.
     log_titles: true
-    dmenu_cmd: "dmenu -l 20 -i"
 
   homepage:
     enabled: true
-    uri: "about:blank"
-    new_tab_uri: "about:blank"
+    uri: "about:blank"             # new views open browser.new_view_uri
     key_home: "Ctrl+Home"
 
   toggles:
@@ -277,7 +270,6 @@ modules:
     enabled: true
     policy: no-third-party         # always, never, no-third-party
     key_toggle: "Ctrl+Shift+at"
-    per_site: {}
 
   # Tab strip + tree-style tab sidebar (docs/tabs.org).
   tabs:
@@ -318,8 +310,6 @@ modules:
     key_next: "n"
     key_prev: "N"
     match_case: false
-    wrap_around: true
-    highlight_color: "#f9e2af"
 
   # ---------- Tier 2: important ----------
 
@@ -344,20 +334,16 @@ modules:
     hint_bg: "#ffd700"
     hint_fg: "#000000"
     hint_font_size: 11  # positive integer, CSS pixels
-    hint_alpha: 230
 
   omnibar:
     enabled: false
-    max_results: 12
-    rank: frecency                 # freq, recency, frecency
-    match: fuzzy                   # fuzzy or prefix
+    key: "Ctrl+Shift+o"            # history popup (dmenu over history.file)
 
   bookmarks:
     enabled: false
     file: "~/.local/share/gsurf/bookmarks"
     key_add: "Ctrl+d"
     key_open: "Ctrl+Shift+d"
-    prefix: "b "                   # type "b name" in the bar to recall
     dmenu_cmd: "dmenu -l 20 -i"
 
   externalpipe:
@@ -370,17 +356,11 @@ modules:
   playexternal:
     enabled: false
     command: "mpv --"
-    key: "Ctrl+m"
-    also_links: true
-    context_menu_entry: true
+    key: "Ctrl+m"                  # links and media also get a "Play externally" menu entry
 
   downloads:
     enabled: true
     dir: "~/Downloads"
-    ask_destination: false
-    key_list: "Ctrl+j"
-    notify_complete: true
-    open_when_done: false
 
   userscripts:
     enabled: false
@@ -400,16 +380,11 @@ modules:
 
   cert_manager:
     enabled: false
-    store: "~/.config/gsurf/certs"
-    strict: true
-    key_show: "Ctrl+Shift+x"
-    allow_exceptions: true
-    pins: {}
+    pins: {}                       # host: pin; listed hosts proceed past TLS errors
 
   useragent:
     enabled: false
     default: ""
-    key_cycle: "Ctrl+Shift+u"
     presets:
       default: ""
       firefox: "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
@@ -418,9 +393,6 @@ modules:
   notifications:
     enabled: true
     allow_web_notifications: ask    # allow, deny, ask
-    urgency: normal                 # low, normal, critical
-    timeout: -1
-    notify_downloads: true
 
   # Fill forms from identity/address/card profiles (docs/form-autofill.org).
   # Card data (cc_name, cc_number, cc_exp) is only read from the private
@@ -447,10 +419,8 @@ modules:
 
   mcp:
     enabled: false
-    transport: unix-socket          # unix-socket, http, stdio
+    transport: unix-socket          # the only in-process transport
     # socket_name: myproject        # gsurf-mcp-NAME.sock (default: PID-based)
-    # port: 8808                     # only used with transport: http
-    # host: "127.0.0.1"              # only used with transport: http
 
     # Per-tool enable/disable (all default to false for safety)
     tools:
@@ -523,11 +493,10 @@ modules:
   inspector:
     enabled: false
     key: "Ctrl+Shift+i"
-    detached: false
 
   spacesearch:
     enabled: false
-    engine: default
+    url: "https://duckduckgo.com/?q=%s"   # input starting with a space searches here
 
   dark_mode:
     enabled: false
@@ -552,16 +521,11 @@ modules:
     #    sepia: 10
 
   status_bar:
-    enabled: false
-    position: bottom
-    show_progress: true
-    show_tls: true
-    show_mode: true
+    enabled: false                 # URI, load progress, TLS; no other options
 
   geolocation:
     enabled: false
     default: deny                   # allow, deny, ask
-    per_site: {}
 
   # Containers: separate cookie jars / storage per tab group (like
   # Firefox Multi-Account and Temporary Containers). See docs/containers.org.
@@ -589,7 +553,7 @@ modules:
     strip_params: [utm_*, fbclid, gclid, dclid, mc_eid, igshid, _hsenc, yclid, msclkid]
     referer: trim_cross_origin      # off, trim_cross_origin, strip_cross_origin
     gpc: true                       # Sec-GPC: 1 + navigator.globalPrivacyControl
-    dnt: false                      # DNT: 1 (absent = network.do_not_track)
+    # dnt: true                     # DNT: 1 (absent or ~ = network.do_not_track)
     no_prefetch: true               # DNS prefetch off; cancel prefetches and <a ping>
     third_party_cookies: block      # allow, block, block_all (every container)
     itp: true                       # WebKit intelligent tracking prevention

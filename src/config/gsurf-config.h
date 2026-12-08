@@ -6,9 +6,11 @@
  *
  * GsurfConfig loads ~/.config/gsurf/config.yaml (via yaml-glib) into a
  * public struct of core browser settings plus a #GsurfSettings of web
- * engine defaults. The raw `modules:` mapping is retained so module
- * code can read its own options. Mirrors gst's GstConfig (public
- * struct, singleton accessor, YAML loader).
+ * engine defaults, and every built-in module's options as typed structs
+ * (GsurfConfig::modules, #GsurfModuleConfigs). The raw `modules:` mapping
+ * is retained for modules gsurf does not ship. Mirrors gst's GstConfig
+ * (public struct with per-module structs, singleton accessor, YAML
+ * loader).
  */
 
 #ifndef GSURF_CONFIG_H
@@ -19,6 +21,7 @@
 #include "gsurf-types.h"
 #include "gsurf-enums.h"
 #include "config/gsurf-settings.h"
+#include "config/gsurf-module-configs.h"
 
 G_BEGIN_DECLS
 
@@ -65,6 +68,8 @@ G_DECLARE_FINAL_TYPE(GsurfConfig, gsurf_config, GSURF, CONFIG, GObject)
  *   what may follow (`keymap.which_key_delay`, default 0: at once; -1:
  *   never; since 0.7.0)
  * @keybinds: (element-type utf8 gint): normalized "Mods+Key" -> #GsurfAction
+ * @modules: the options of every built-in module (`modules:`), one
+ *   typed struct each (#GsurfModuleConfigs; since 0.8.0)
  *
  * Public configuration struct. Fields are read directly by the rest of
  * the library and by C configs (gsurf_config_init()).
@@ -135,6 +140,10 @@ struct _GsurfConfig
 
 	/*< private >*/
 	GPtrArray  *keymap_profile_nodes;   /* YamlNode* per document */
+
+	/*< public >*/
+	/* Every built-in module's options (`modules:`, since 0.8.0). */
+	GsurfModuleConfigs modules;
 };
 
 /**
@@ -258,6 +267,68 @@ GPtrArray *gsurf_config_get_keymap_profile_nodes(GsurfConfig *self);
  * Returns: (transfer none) (nullable): a YamlNode*, or %NULL
  */
 gpointer gsurf_config_get_module_node(GsurfConfig *self, const gchar *module_name);
+
+/**
+ * gsurf_config_dup_module_config: (skip)
+ * @self: a #GsurfConfig
+ * @module_name: a built-in module's name
+ * @overrides: (nullable): a YamlMapping* to overlay on the copy, such as
+ *   the active keymap profile's `modules.<name>:` section
+ *   (gsurf_keymap_manager_get_module_overrides())
+ *
+ * A deep copy of a built-in module's typed options (`self->modules.<name>`)
+ * with @overrides applied by the same loader as the config files (only
+ * the keys it sets change; bad values are reported). For a module whose
+ * options depend on the keymap profile; others read
+ * `config->modules.<name>` directly.
+ *
+ * Returns: (transfer full) (nullable): the module's struct (e.g. a
+ *   #GsurfWmuxConfig *), to free with gsurf_config_free_module_config();
+ *   %NULL when @module_name is not a built-in module
+ *
+ * Since: 0.8.0
+ */
+gpointer gsurf_config_dup_module_config(GsurfConfig *self, const gchar *module_name,
+                                        gpointer overrides);
+
+/**
+ * gsurf_config_list_builtin_modules:
+ *
+ * The built-in modules whose options are typed structs in
+ * GsurfConfig::modules, in alphabetical order.
+ *
+ * Returns: (transfer full) (array zero-terminated=1): their names
+ *
+ * Since: 0.8.0
+ */
+gchar **gsurf_config_list_builtin_modules(void);
+
+/**
+ * gsurf_config_dup_module_json:
+ * @self: a #GsurfConfig
+ * @module_name: a built-in module's name
+ *
+ * A built-in module's options as a JSON object (`enabled` and every
+ * option, maps with sorted keys), as `gsurfctl config get
+ * modules.<name>` shows them.
+ *
+ * Returns: (transfer full) (nullable): the JSON text, or %NULL when
+ *   @module_name is not a built-in module
+ *
+ * Since: 0.8.0
+ */
+gchar *gsurf_config_dup_module_json(GsurfConfig *self, const gchar *module_name);
+
+/**
+ * gsurf_config_free_module_config: (skip)
+ * @module_name: the module @module_config belongs to
+ * @module_config: (nullable) (transfer full): from gsurf_config_dup_module_config()
+ *
+ * Frees a copy made by gsurf_config_dup_module_config().
+ *
+ * Since: 0.8.0
+ */
+void gsurf_config_free_module_config(const gchar *module_name, gpointer module_config);
 
 /**
  * gsurf_config_reload_from:

@@ -1,6 +1,6 @@
 # C configuration (`config.c`)
 
-Sources: `docs/c-config.org`, `data/default-config.c`, `data/sensible-config.c`, `src/config/gsurf-config.h`, `src/config/gsurf-config-compiler.c`.
+Sources: `docs/c-config.org`, `data/default-config.c`, `data/sensible-config.c`, `src/config/gsurf-config.h`, `src/config/gsurf-module-configs.h`, `src/config/modules/*.h`, `src/config/gsurf-config-compiler.c`.
 
 ## How it runs
 
@@ -33,37 +33,32 @@ Key sequences: `gsurf_keymap_manager_bind(gsurf_keymap_manager_get_default(), "d
 
 Bindings: `gsurf_config_set_keybind(config, "Ctrl+r", GSURF_ACTION_RELOAD)` and `gsurf_config_set_mousebind(config, "Button8", GSURF_ACTION_BACK)` normalise the key string like the YAML loader; `GSURF_ACTION_NONE` removes a binding. Do not insert into `config->keybinds` directly: unnormalised keys never match. Action enums: `GSURF_ACTION_` + the action name in upper case with `_` ([keybindings-and-modes.md](keybindings-and-modes.md)).
 
-## Module options: the embedded-YAML pattern
+## Module options: typed structs (0.8.0)
 
-Modules have no C struct; each reads `modules.<name>` from the YAML mapping. A C config embeds that YAML as a string and loads it:
+Every built-in module's options are a C struct in `config->modules.<name>` (gst's design; `src/config/gsurf-module-configs.h`, one header per module in `src/config/modules/`). A field is named like its YAML key; every struct starts with `gboolean enabled`.
 
 ```c
-static const char *MODULES_YAML =
-"modules:\n"
-"  modal:\n"
-"    enabled: true\n"
-"    hint_font_size: 15\n"
-"  tabs:\n"
-"    enabled: true\n"
-"    strip: false\n";
-
-/* ... at the end of gsurf_config_init(): */
-return gsurf_config_load_from_data(config, MODULES_YAML, -1, NULL);
+config->modules.modal.enabled = TRUE;
+config->modules.modal.hint_font_size = 15;
+config->modules.tabs.enabled = TRUE;
+config->modules.tabs.strip = FALSE;
+GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s");
+g_hash_table_replace(config->modules.wmux.bindings, g_strdup("|"), g_strdup("split-window -h"));
 ```
 
 Rules:
 
-- `gsurf_config_load_from_data()` **replaces the whole `modules:` mapping**. Every module the user wants must be in the string with `enabled: true`; anything left out turns off. Start from `data/sensible-config.c` or the template, which list a full set.
-- Return its result, so a YAML syntax error fails the C config visibly instead of leaving a half-configured browser.
-- The string is C: escape `"` as `\"` and every backslash once more. Inside YAML single quotes a backslash is literal, so the YAML pattern `'(^|\.)example\.com$'` is written `"          - '(^|\\.)example\\.com$'\n"` in C.
-- Indentation is YAML indentation inside the string: two spaces per level, every line ends with `\n`.
-- A comment between string literals (`/* why */`) is fine: adjacent literals concatenate.
-- Core sections can go in the same string (`"keybinds:\n  \"Ctrl+q\": stop\n"`), but struct assignments are clearer for scalars.
+- Strings and string lists are owned by the config: `GSURF_CONFIG_SET_STRING()` / `GSURF_CONFIG_SET_STRV()` replace them (freeing the old value). Maps (`GHashTable *`) are never NULL: `g_hash_table_replace()` with `g_strdup()`ed key and value. Lists of entries (`GPtrArray *`: containers, per-site rules) take entries from the module's `_new()` function. Each module's doc section ("From C") shows its odd members.
+- Enumerations are strings, as in YAML. The module validates its struct at configure time with the YAML warnings, so a bad C value is reported the same way.
+- Options not assigned keep what the YAML gave them (defaults, then `config.yaml`). Modules are not turned off by omission any more: set `enabled = FALSE` to turn a default-enabled module off.
+- Check what gsurf sees: `gsurfctl config modules.NAME` (or `gsurf_config_dup_module_json()`).
+- Older configs that embed a `modules:` YAML string and call `gsurf_config_load_from_data()` still work: since 0.8.0 the string overlays key by key (it no longer replaces the whole block). Prefer porting them to assignments when editing.
+- A module gsurf does not ship has no struct: supply its section as YAML with `gsurf_config_load_from_data()`.
 
 ## Editing a user's `config.c`
 
-1. Read the whole file first. Find the embedded `modules:` string and the struct assignments; follow the file's existing style (tabs, `/* */` comments, section banners).
-2. Module changes go into the string, at the module's existing section; add a new module as a new section with `enabled: true`.
+1. Read the whole file first. Find the struct assignments (and, in a pre-0.8 file, an embedded `modules:` string); follow the file's existing style (tabs, `/* */` comments, section banners).
+2. Module changes are `config->modules.<name>.<key>` assignments, grouped per module; turn a module on with `.enabled = TRUE`. In a pre-0.8 file with an embedded string, either edit the string at the module's section or (better, if the user agrees) port it to assignments.
 3. Do not move settings between the YAML file and `config.c` unless asked; say which file now controls what.
 4. Compile it without starting the browser (the same flags gsurf uses in a source tree):
    ```bash
@@ -77,7 +72,7 @@ Rules:
 
 ## Worked example
 
-[../templates/config.c.template](../templates/config.c.template) is a complete config: engine defaults, TLS strictness, key and mouse bindings, and a full modules block (modal, chromebar, search_engines, tabs with the tree sidebar, containers, history, find_bar, downloads, cookie_policy, toggles, homepage, site_styles, notifications). Copy it to `~/.config/gsurf/config.c`, then trim.
+[../templates/config.c.template](../templates/config.c.template) is a complete config: engine defaults, TLS strictness, key and mouse bindings, and module options as struct assignments (modal, chromebar, search_engines with its own engines, tabs with the tree sidebar, containers with a Media entry, history, find_bar, downloads, cookie_policy, toggles, homepage, site_styles, notifications). `data/sensible-config.c` is a longer one. Copy it to `~/.config/gsurf/config.c`, then trim.
 
 ## Gotchas
 

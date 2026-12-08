@@ -11,7 +11,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 
 #define GSURF_TYPE_NOTIFICATIONS_MODULE (gsurf_notifications_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfNotificationsModule, gsurf_notifications_module,
@@ -52,26 +51,35 @@ static const gchar *gsurf_notifications_get_description(GsurfModule *m)
 	return "Web notification permission policy";
 }
 
+/**
+ * gsurf_notifications_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.notifications,
+ * #GsurfNotificationsConfig), from YAML or a C config alike.
+ * `allow_web_notifications` is "allow", "deny" or "ask"; %NULL or "" is
+ * "ask", and any other value is reported and asks. Without a config
+ * every request asks.
+ */
 static void
 gsurf_notifications_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfNotificationsModule *self = GSURF_NOTIFICATIONS_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
-	const gchar *p;
+	const gchar *p = (config != NULL)
+		? config->modules.notifications.allow_web_notifications : NULL;
 
-	node = gsurf_config_get_module_node(config, "notifications");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-	p = yaml_mapping_get_string_member(m, "allow_web_notifications");
 	if (g_strcmp0(p, "allow") == 0)
 		self->policy = GSURF_PERMISSION_ALLOW;
 	else if (g_strcmp0(p, "deny") == 0)
 		self->policy = GSURF_PERMISSION_DENY;
 	else
 		self->policy = GSURF_PERMISSION_PROMPT;
+	if (p != NULL && *p != '\0' && self->policy == GSURF_PERMISSION_PROMPT &&
+	    g_strcmp0(p, "ask") != 0)
+		g_warning("gsurf: notifications: unknown allow_web_notifications '%s' "
+			"(want allow, deny or ask); using ask", p);
 }
 
 static gboolean gsurf_notifications_activate(GsurfModule *m) { return TRUE; }

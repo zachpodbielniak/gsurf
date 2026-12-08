@@ -20,7 +20,6 @@
 #include "window/gsurf-window-layout.h"
 
 #include <gio/gio.h>
-#include <yaml-glib.h>
 #include <string.h>
 
 /* Every command but layout-command needs a view to act on. */
@@ -396,21 +395,17 @@ gsurf_commands_read_history(const gchar *path, guint limit)
 	return out;
 }
 
-/* The history file the history module writes to (its `file`), or the
- * default. */
+/* The history file the history module writes to (its `file`,
+ * config->modules.history.file), or NULL for the default; "" (logging
+ * off) also gives the default, the file a previous run may have left. */
 static gchar *
 history_path(void)
 {
 	GsurfConfig *config = gsurf_config_get_default();
-	YamlNode *node = config != NULL ? gsurf_config_get_module_node(config, "history") : NULL;
+	const gchar *file = config != NULL ? config->modules.history.file : NULL;
 
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING &&
-	    yaml_mapping_has_member(yaml_node_get_mapping(node), "file")) {
-		const gchar *file = yaml_mapping_get_string_member(yaml_node_get_mapping(node), "file");
-
-		if (file != NULL && *file != '\0')
-			return expand_path(file);
-	}
+	if (file != NULL && *file != '\0')
+		return expand_path(file);
 	return NULL;
 }
 

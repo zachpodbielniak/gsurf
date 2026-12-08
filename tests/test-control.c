@@ -510,7 +510,7 @@ test_core_headless(void)
 		"browser:\n  homepage: https://home.example\n"
 		"control:\n  enabled: false\n  name: work\n"
 		"lrg:\n  arrangement: grid\n  background-fps: 2.5\n"
-		"modules:\n  wmux:\n    enabled: true\n    prefix: C-a\n    panes: [1, 'two']\n",
+		"modules:\n  wmux:\n    enabled: true\n    prefix: C-a\n    repeatable: [o, 'H']\n",
 		-1, &error));
 	g_assert_no_error(error);
 	gsurf_config_set_default(config);
@@ -602,7 +602,7 @@ test_core_headless(void)
 	g_free(line);
 	line = call(server, "config.get", "{\"key\":\"modules.wmux\"}");
 	ASSERT_HAS(line, "\"enabled\":true");
-	ASSERT_HAS(line, "\"panes\":[1,\"two\"]");
+	ASSERT_HAS(line, "\"repeatable\":[\"o\",\"H\"]");
 	g_free(line);
 	line = call(server, "config.get", "{\"key\":\"modules.wmux.nope\"}");
 	g_assert_cmpint(error_code(line), ==, -32001);

@@ -6,11 +6,11 @@
  *
  * Implements #GsurfSettingProvider: applies regex-matched setting
  * overrides for the URI about to load. Ports surf's uriparams[].
+ * Its options are config->modules.uri_params (#GsurfUriParamsConfig).
  */
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 
 #define GSURF_TYPE_URI_PARAMS_MODULE (gsurf_uri_params_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfUriParamsModule, gsurf_uri_params_module,
@@ -33,14 +33,38 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfUriParamsModule, gsurf_uri_params_module,
 	GSURF_TYPE_MODULE,
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_SETTING_PROVIDER, gsurf_uri_params_provider_init))
 
+/* The GsurfSettings booleans a rule can set, by name. */
+#define SETTING(field) { #field, G_STRUCT_OFFSET(GsurfSettings, field) }
+static const struct {
+	const gchar *name;
+	gsize        offset;
+} bool_fields[] = {
+	SETTING(javascript), SETTING(images), SETTING(webgl), SETTING(webaudio),
+	SETTING(media_stream), SETTING(webrtc), SETTING(plugins), SETTING(smooth_scrolling),
+	SETTING(caret_browsing), SETTING(site_quirks), SETTING(developer_extras),
+};
+#undef SETTING
+
+/* The index of @name in bool_fields, or -1. */
+static gint
+find_bool_field(const gchar *name)
+{
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(bool_fields); i++) {
+		if (g_strcmp0(name, bool_fields[i].name) == 0)
+			return (gint)i;
+	}
+	return -1;
+}
+
 static void
 set_bool_field(GsurfSettings *s, const gchar *name, gboolean v)
 {
-#define SET(field) do { if (g_strcmp0(name, #field) == 0) { s->field = v; return; } } while (0)
-	SET(javascript); SET(images); SET(webgl); SET(webaudio); SET(media_stream);
-	SET(webrtc); SET(plugins); SET(smooth_scrolling); SET(caret_browsing);
-	SET(site_quirks); SET(developer_extras);
-#undef SET
+	gint i = find_bool_field(name);
+
+	if (i >= 0)
+		*(gboolean *)((guint8 *)s + bool_fields[i].offset) = v;
 }
 
 static void
@@ -88,50 +112,64 @@ uri_rule_free(gpointer p)
 	g_free(r);
 }
 
+/**
+ * gsurf_uri_params_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Rebuilds the rules from config->modules.uri_params
+ * (#GsurfUriParamsConfig, YAML and C configs alike). A rule without a
+ * regex, or whose regex does not compile, is reported and skipped; a
+ * setting name the module does not know is reported and ignored.
+ * Without a config there are no rules.
+ */
 static void
 gsurf_uri_params_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfUriParamsModule *self = GSURF_URI_PARAMS_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
-	YamlSequence *rules;
-	guint i, n;
+	const GsurfUriParamsConfig *opts = (config != NULL) ? &config->modules.uri_params : NULL;
+	guint i;
 
-	node = gsurf_config_get_module_node(config, "uri_params");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
-	rules = yaml_mapping_get_sequence_member(m, "rules");
-	if (rules == NULL)
-		return;
-	/* A supplied sequence replaces the previous rules, including []. */
+	/* 1. Every configure() replaces the rules, [] included. */
 	g_ptr_array_set_size(self->rules, 0);
-	n = yaml_sequence_get_length(rules);
-	for (i = 0; i < n; i++) {
-		YamlNode *en = yaml_sequence_get_element(rules, i);
-		YamlMapping *rm, *sm;
-		const gchar *regex_str;
+	if (opts == NULL)
+		return;
+
+	/* 2. Each rule: a compiled regex and its known settings. */
+	for (i = 0; opts->rules != NULL && i < opts->rules->len; i++) {
+		const GsurfUriParamsConfigRule *src = g_ptr_array_index(opts->rules, i);
+		g_autoptr(GError) error = NULL;
+		GHashTableIter it;
+		gpointer k, v;
 		UriRule *rule;
-		GList *fields, *l;
+		GRegex *regex;
 
-		if (en == NULL || yaml_node_get_node_type(en) != YAML_NODE_MAPPING)
+		if (src->regex == NULL || *src->regex == '\0') {
+			g_warning("gsurf: uri_params: rules[%u]: no \"regex\"; skipped", i);
 			continue;
-		rm = yaml_node_get_mapping(en);
-		regex_str = yaml_mapping_get_string_member(rm, "regex");
-		sm = yaml_mapping_get_mapping_member(rm, "settings");
-		if (regex_str == NULL || sm == NULL)
+		}
+		regex = g_regex_new(src->regex, 0, 0, &error);
+		if (regex == NULL) {
+			g_warning("gsurf: uri_params: rules[%u]: bad regex '%s': %s; skipped",
+				i, src->regex, error->message);
 			continue;
-
+		}
 		rule = g_new0(UriRule, 1);
-		rule->regex = g_regex_new(regex_str, 0, 0, NULL);
+		rule->regex = regex;
 		rule->settings = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-		fields = yaml_mapping_get_members(sm);
-		for (l = fields; l != NULL; l = l->next)
-			g_hash_table_replace(rule->settings, g_strdup(l->data),
-				GINT_TO_POINTER(yaml_mapping_get_boolean_member(sm, l->data) ? 1 : 0));
-		g_list_free(fields);
+		if (src->settings != NULL) {
+			g_hash_table_iter_init(&it, src->settings);
+			while (g_hash_table_iter_next(&it, &k, &v)) {
+				if (find_bool_field(k) < 0) {
+					g_warning("gsurf: uri_params: rules[%u]: unknown setting '%s'; "
+						"ignored", i, (const gchar *)k);
+					continue;
+				}
+				g_hash_table_replace(rule->settings, g_strdup(k),
+					GINT_TO_POINTER(GPOINTER_TO_INT(v) ? 1 : 0));
+			}
+		}
 		g_ptr_array_add(self->rules, rule);
 	}
 }

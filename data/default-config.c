@@ -74,10 +74,13 @@ gsurf_config_init(void)
 	/* gsurf_config_set_mousebind(config, "Button8", GSURF_ACTION_BACK); */
 	/* gsurf_config_set_mousebind(config, "Ctrl+Button4", GSURF_ACTION_NONE); (no Ctrl+wheel zoom) */
 
-	/* --- Module options can be supplied as embedded YAML via
-	 *     gsurf_config_load_from_data(), as in sensible-config.c.
-	 *     Set modules.modal.hint_font_size to 15 for larger f/F labels.
-	 *     Supply the complete modules block: loading replaces that mapping. --- */
+	/* --- Module options: typed structs, one field per YAML key
+	 *     (config->modules.<name>.<key>; see sensible-config.c).
+	 *     Strings and lists go through GSURF_CONFIG_SET_STRING()/_STRV(). --- */
+	/* config->modules.modal.hint_font_size = 15; (larger f/F labels) */
+	/* config->modules.session.enabled = TRUE; */
+	/* config->modules.session.auto_restore = TRUE; */
+	/* GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s"); */
 
 	(void)config;
 	return TRUE;

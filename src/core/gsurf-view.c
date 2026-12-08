@@ -1569,7 +1569,12 @@ gsurf_view_export_finish(GsurfView *self, GAsyncResult *result, GError **error)
 gboolean
 gsurf_view_add_cookie_finish(GsurfView *self, GAsyncResult *result, GError **error)
 {
+	GsurfViewClass *klass;
+
 	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+	klass = GSURF_VIEW_GET_CLASS(self);
+	if (klass->add_cookie_finish != NULL)
+		return klass->add_cookie_finish(self, result, error);
 	g_return_val_if_fail(g_task_is_valid(result, self), FALSE);
 
 	return g_task_propagate_boolean(G_TASK(result), error);

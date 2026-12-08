@@ -164,17 +164,22 @@ test_hint_invalid(void)
 	const gchar *values[] = { "0", "-1", "1.5", "15px", "true", "null",
 		"\"\"", "[]", "{}", "2147483648", "999999999999999999999999" };
 	g_autoptr(GsurfModule) module = new_modal();
-	g_autoptr(GsurfConfig) config = gsurf_config_new();
 	guint i;
 
+	/* A value that is not a whole number is refused by the config loader
+	 * (modules.modal.hint_font_size: expected a whole number), one below
+	 * 1 by the module (positive integer): one warning either way, and
+	 * the default size stays. */
 	for (i = 0; i < G_N_ELEMENTS(values); i++) {
 		g_autofree gchar *yaml = g_strdup_printf(
 			"modules:\n  modal:\n    hint_font_size: %s\n", values[i]);
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
 		g_autoptr(GError) error = NULL;
 
+		g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, i < 2
+			? "*hint_font_size*positive integer*" : "*modal.hint_font_size*");
 		g_assert_true(gsurf_config_load_from_data(config, yaml, -1, &error));
 		g_assert_no_error(error);
-		g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*hint_font_size*positive integer*");
 		gsurf_module_configure(module, config);
 		g_test_assert_expected_messages();
 		assert_hint_size(module, 11);
@@ -363,8 +368,17 @@ test_insert_keys_config(void)
 	g_assert_true(inserting());
 	g_assert_true(key(module, view, KEY_ESCAPE));
 
-	/* A reconfigure without the option keeps them. */
-	configure_yaml(module, "modules:\n  modal:\n    scroll_step: 10\n");
+	/* Another document of the same config without the option keeps
+	 * them (a fresh config would be every default again). */
+	{
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
+
+		g_assert_true(gsurf_config_load_from_data(config,
+			"modules:\n  modal:\n    insert_keys: [i, I]\n", -1, NULL));
+		g_assert_true(gsurf_config_load_from_data(config,
+			"modules:\n  modal:\n    scroll_step: 10\n", -1, NULL));
+		gsurf_module_configure(module, config);
+	}
 	g_assert_true(key(module, view, 'I'));
 	g_assert_true(inserting());
 	g_assert_true(key(module, view, KEY_ESCAPE));
@@ -392,6 +406,68 @@ test_insert_keys_config(void)
 	g_assert_false(key(module, view, 'a'));
 	g_assert_false(key(module, view, 'i'));
 	g_assert_false(inserting());
+}
+
+/* A C config sets the struct directly: the module honours it, and checks
+ * it like a YAML value. */
+static void
+test_hint_struct(void)
+{
+	g_autoptr(GsurfModule) module = new_modal();
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfView) view = g_object_new(hint_view_get_type(), NULL);
+	static const gchar *insert[] = { "I", NULL };
+
+	config->modules.modal.hint_font_size = 23;
+	GSURF_CONFIG_SET_STRV(config->modules.modal.insert_keys, insert);
+	gsurf_module_configure(module, config);
+	assert_hint_size(module, 23);
+	g_assert_false(key(module, view, 'i'));
+	g_assert_true(key(module, view, 'I'));
+	g_assert_true(inserting());
+	g_assert_true(key(module, view, KEY_ESCAPE));
+
+	config->modules.modal.hint_font_size = 0;
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*hint_font_size*positive integer*");
+	gsurf_module_configure(module, config);
+	g_test_assert_expected_messages();
+	assert_hint_size(module, 11);
+}
+
+/* insert_keys is a custom field: YAML in, the struct, a copy (as the
+ * keymap profile gets it) and JSON out agree; a bad list keeps the
+ * previous keys, reported at load. */
+static void
+test_insert_keys_field(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autofree gchar *json = NULL;
+	GsurfModalConfig *copy;
+
+	json = gsurf_config_dup_module_json(config, "modal");
+	g_assert_nonnull(strstr(json, "\"insert_keys\":[\"i\",\"a\"]"));
+	g_clear_pointer(&json, g_free);
+
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  modal:\n    insert_keys: [j, k]\n", -1, NULL));
+	json = gsurf_config_dup_module_json(config, "modal");
+	g_assert_nonnull(strstr(json, "\"insert_keys\":[\"j\",\"k\"]"));
+	g_clear_pointer(&json, g_free);
+	copy = gsurf_config_dup_module_config(config, "modal", NULL);
+	g_assert_cmpstrv(copy->insert_keys, config->modules.modal.insert_keys);
+	g_assert_true(copy->insert_keys != config->modules.modal.insert_keys);
+	gsurf_config_free_module_config("modal", copy);
+
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*insert_keys: entry 0 is not a key name*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  modal:\n    insert_keys: [\"\"]\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpstr(config->modules.modal.insert_keys[0], ==, "j");
+
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  modal:\n    insert_keys: ~\n", -1, NULL));
+	json = gsurf_config_dup_module_json(config, "modal");
+	g_assert_nonnull(strstr(json, "\"insert_keys\":[]"));
 }
 
 /* gi focuses the first field (the page script, which checks the focus
@@ -555,6 +631,8 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/modal/hint-yaml", test_hint_yaml);
 	g_test_add_func("/gsurf/modal/hint-invalid", test_hint_invalid);
 	g_test_add_func("/gsurf/modal/hint-c-config", test_hint_c_config);
+	g_test_add_func("/gsurf/modal/hint-struct", test_hint_struct);
+	g_test_add_func("/gsurf/modal/insert-keys-field", test_insert_keys_field);
 	g_test_add_func("/gsurf/modal/insert-keys-default", test_insert_keys_default);
 	g_test_add_func("/gsurf/modal/normal-with-field", test_normal_with_field);
 	g_test_add_func("/gsurf/modal/insert-keys-config", test_insert_keys_config);

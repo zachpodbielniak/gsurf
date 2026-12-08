@@ -21,10 +21,13 @@ $(MAIN_OBJ) $(OBJDIR)/main.d: $(OUTDIR)/gsurf-default-config.h
 # The keymap manager embeds the built-in profiles (data/keymap-profiles.yaml)
 $(OBJDIR)/config/gsurf-keymap.o $(OBJDIR)/config/gsurf-keymap.d: $(OUTDIR)/gsurf-keymap-profiles.h
 
-# Generic object compilation (handles src/ and all subdirs incl. backend/)
+# Generic object compilation (handles src/ and all subdirs incl. backend/).
+# -MMD -MP writes the object's header dependencies (.d) as it compiles, so
+# a changed header (a struct gaining a member) rebuilds every object that
+# includes it; the Makefile includes the .d files that exist.
 $(OBJDIR)/%.o: src/%.c | $(BUILDDIR)/include/gsurf
 	@$(MKDIR_P) $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 # Header dependency generation
 $(OBJDIR)/%.d: src/%.c | $(BUILDDIR)/include/gsurf
@@ -34,7 +37,7 @@ $(OBJDIR)/%.d: src/%.c | $(BUILDDIR)/include/gsurf
 # Test compilation
 $(OBJDIR)/tests/%.o: tests/%.c
 	@$(MKDIR_P) $(@D)
-	$(CC) $(TEST_CFLAGS) -c $< -o $@
+	$(CC) $(TEST_CFLAGS) -MMD -MP -c $< -o $@
 
 # Module compilation (generic rule: modules/<name>/*.c -> modules/<name>.so)
 $(OUTDIR)/modules/%.so: modules/%/*.c | $(OUTDIR)/modules

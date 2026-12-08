@@ -77,27 +77,231 @@ Empty URL templates are ignored. Empty prefixes do not match every address; an e
 
 The =/gsurf/modules/search-routing= and =/gsurf/modules/search-reconfigure= regressions load the real module and exercise manager dispatch without a display or network connection.
 
+* Per-site rule modules
+
+=site_styles=, =userscripts=, =useragent= and =uri_params= each keep a list of per-site rules. In YAML:
+
+#+begin_src yaml
+modules:
+  site_styles:
+    enabled: true
+    default: ~/.config/gsurf/default.css    # a CSS file for every page
+    rules:                                  # match: a WebKit URL pattern
+      - { match: "https://*.example.org/*", file: ~/.config/gsurf/example.css }
+      - { match: "https://news.test/*", css: "body { font-size: 120%; }" }
+  userscripts:
+    enabled: true
+    global: ~/.config/gsurf/script.js       # every page
+    dir: ~/.config/gsurf/scripts            # every *.js in it, every page
+    inject_time: end                        # start | end
+    rules:                                  # URL pattern: script file
+      "https://*.example.org/*": ~/.config/gsurf/example.js
+  useragent:
+    enabled: true
+    default: ""                             # pages no rule matches ("": unchanged)
+    presets: { firefox: "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0" }
+    rules:                                  # first match wins
+      - { regex: "google\\.", ua: firefox } # a preset name, else a literal user agent
+  uri_params:
+    enabled: true
+    rules:                                  # every matching rule applies, in order
+      - { regex: "^https://([^/]*\\.)?example\\.org/", settings: { javascript: false, images: false } }
+#+end_src
+
+- =site_styles= and =userscripts= patterns are WebKit URL patterns (=scheme://host/path= with =*= wildcards), handed to WebKit's allow-list; =useragent= and =uri_params= use regular expressions matched against the whole URI.
+- A =site_styles= rule takes its =file= when it has one, else its =css=. Unreadable files are skipped silently (a missing =~/.config/gsurf/script.js= is normal).
+- =uri_params= setting names: =javascript=, =images=, =webgl=, =webaudio=, =media_stream=, =webrtc=, =plugins=, =smooth_scrolling=, =caret_browsing=, =site_quirks=, =developer_extras=.
+- Shapes and types are reported when the config loads (=gsurf: config: modules.<name>...=): a list that is not a list, a rule that is not a mapping or lacks its pattern (=match=, =regex=; =useragent= also needs =ua=, =uri_params= =settings=), an unknown key in a rule, a value that is not a string (or, in =settings=, not a boolean). The bad rule or value is dropped, the rest loads.
+- The modules report the rest when they are configured, for C configs too: a rule without a pattern, a =site_styles= rule with neither =file= nor =css=, a regex that does not compile, an unknown =uri_params= setting, an =inject_time= other than =start= or =end= (=end= is used).
+
+** From C
+
+Each module's options are a plain struct in =config->modules=: =GsurfSiteStylesConfig= (=site_styles=), =GsurfUserscriptsConfig= (=userscripts=), =GsurfUseragentConfig= (=useragent=), =GsurfUriParamsConfig= (=uri_params=), one member per YAML key with the key's name, except =default=, a C keyword: =default_file= in =site_styles=, =default_ua= in =useragent=. Strings are set with =GSURF_CONFIG_SET_STRING()=; =useragent.presets= is a =GHashTable= (=g_strdup()= both key and value). Each =rules= member is a =GPtrArray= that owns its elements; make them with the module's =_new()= function (=userscripts= rules too, although its YAML form is a mapping: the list keeps the order scripts are injected in).
+
+#+begin_src c
+GsurfSiteStylesConfigRule *style;
+GsurfUriParamsConfigRule *params;
+
+config->modules.site_styles.enabled = TRUE;
+style = gsurf_site_styles_config_rule_new("https://www.example.org/" "*");
+GSURF_CONFIG_SET_STRING(style->css, "body { font-size: 120%; }");
+g_ptr_array_add(config->modules.site_styles.rules, style);
+
+config->modules.userscripts.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.userscripts.inject_time, "start");
+g_ptr_array_add(config->modules.userscripts.rules,
+	gsurf_userscripts_config_rule_new("https://www.example.org/" "*", "~/.config/gsurf/example.js"));
+
+config->modules.useragent.enabled = TRUE;
+g_hash_table_replace(config->modules.useragent.presets, g_strdup("firefox"),
+	g_strdup("Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"));
+g_ptr_array_add(config->modules.useragent.rules,
+	gsurf_useragent_config_rule_new("google\\.", "firefox"));
+
+config->modules.uri_params.enabled = TRUE;
+params = gsurf_uri_params_config_rule_new("^https://([^/]*\\.)?example\\.org/");
+gsurf_uri_params_config_rule_set(params, "javascript", FALSE);
+g_ptr_array_add(config->modules.uri_params.rules, params);
+#+end_src
+
+=gsurfctl config get modules.<name>= shows a struct as JSON in its YAML shape (=userscripts.rules= as a mapping), which loads back as YAML unchanged.
+
+* Cookie policy (=cookie_policy=)
+
+#+begin_src yaml
+modules:
+  cookie_policy:
+    enabled: true
+    policy: no-third-party         # always | never | no-third-party
+    key_toggle: "Ctrl+Shift+at"    # cycles the policy; "" unbinds
+#+end_src
+
+The policy is applied to the active view at activation; the key cycles always, never, no-third-party for the current session. An unknown or empty =policy= is reported and =no-third-party= is used (before 0.8.0 it silently meant =always=). Every =configure()= starts from these defaults. The old =per_site= key was never read and is now reported as an unknown option.
+
+*From C:* =config->modules.cookie_policy= (=GsurfCookiePolicyConfig=), =policy= and =key_toggle= as owned strings:
+
+#+begin_src c
+config->modules.cookie_policy.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.policy, "never");
+GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.key_toggle, "Ctrl+Alt+k");
+#+end_src
+
+* Certificate exceptions (=cert_manager=)
+
+#+begin_src yaml
+modules:
+  cert_manager:
+    enabled: true
+    pins:
+      self-signed.lan: ""          # the key is the host; the value is kept but not checked yet
+#+end_src
+
+Each key of =pins= is a host whose TLS errors are ignored (=GSURF_TLS_PROCEED=); every other host is left to the core prompt. Each =configure()= replaces the exceptions (before 0.8.0 a reconfigure kept the hosts it dropped). The keys =store=, =strict=, =key_show= and =allow_exceptions= were never read; they are gone from =data/default-config.yaml= and now reported as unknown options.
+
+*From C:* =config->modules.cert_manager.pins= is a =GHashTable= (host -> pin, both owned strings, never =NULL=):
+
+#+begin_src c
+config->modules.cert_manager.enabled = TRUE;
+g_hash_table_replace(config->modules.cert_manager.pins, g_strdup("self-signed.lan"), g_strdup(""));
+#+end_src
+
+* Proxy switch (=proxy_switch=)
+
+#+begin_src yaml
+modules:
+  proxy_switch:
+    enabled: true
+    key_cycle: "Ctrl+Shift+p"      # "" unbinds
+    presets:                       # cycled in this order
+      direct: ""                   # "" = no proxy
+      tor: socks5://127.0.0.1:9050
+#+end_src
+
+The key moves the active view's session to the next preset (wrapping), starting after the first one; with no preset it only selects "no proxy". The global =network.proxy= sets the proxy at startup, and the switch lasts until the next reconfigure or restart. Each =configure()= replaces the presets and starts the cycle again (before 0.8.0 a reconfigure appended them to the old ones).
+
+*From C:* =config->modules.proxy_switch= (=GsurfProxySwitchConfig=). =presets= is an ordered =GPtrArray= of =GsurfProxySwitchConfigPreset= (=name=, =uri=) that frees its elements; =gsurfctl config get modules.proxy_switch= shows it as a =NAME: URI= object in order.
+
+#+begin_src c
+config->modules.proxy_switch.enabled = TRUE;
+g_ptr_array_add(config->modules.proxy_switch.presets, gsurf_proxy_switch_config_preset_new("direct", ""));
+g_ptr_array_add(config->modules.proxy_switch.presets, gsurf_proxy_switch_config_preset_new("tor", "socks5://127.0.0.1:9050"));
+#+end_src
+
 * Reconfiguring settings modules
 
-When a host calls =gsurf_module_configure()= again, a supplied =uri_params.rules= or =useragent.rules= sequence replaces that module's previous rules. An empty sequence (=rules: []=) removes all rules; omitting the sequence preserves it. New user-agent rules take effect immediately instead of being masked by earlier first-match rules.
-
-A supplied =useragent.presets= mapping likewise replaces the previous mapping, including an empty =presets: {}=. Presets are resolved when rules are configured, so supply the rules again when changing their preset definitions. Unrecognized preset names remain literal user-agent strings. Options omitted from the update retain their previous values.
+Every =gsurf_module_configure()= call rebuilds these modules from the whole =config->modules.<name>= struct it is given: the rules, presets and defaults of an earlier call do not linger, and an empty list (=rules: []=) removes every rule. New user-agent rules take effect immediately instead of being masked by earlier first-match rules. Presets are resolved when the rules are configured. Unrecognized preset names remain literal user-agent strings. To change one option and keep the others, overlay a YAML document on the same =GsurfConfig= (documents merge key by key) or set the struct member, then configure again; a fresh =GsurfConfig= holding only the changed keys takes the defaults for the rest. (Before 0.8.0 an omitted =rules=, =presets= or =default= kept its earlier value.)
 
 Module priorities are signed integers, ordered from lowest to highest when modules are added and when =gsurf_module_manager_activate_all()= runs. The full =gint= range is supported; changing priorities after activation requires another activation pass to reorder dispatch.
 
 * History records and storage
 
-History defaults to =$XDG_DATA_HOME/gsurf/history= (normally =~/.local/share/gsurf/history=). The shipped configurations leave =file= unset to honor that default; a custom =file= still supports =~/=. Reconfiguring =log_titles= without =file= preserves the selected destination. An explicitly empty =file: ""= disables writes. Storage is created only on the first eligible visit, with mode =0700= for new directories and =0600= for new files, subject to the process umask; existing permissions are preserved.
+History defaults to =$XDG_DATA_HOME/gsurf/history= (normally =~/.local/share/gsurf/history=). The shipped configurations leave =file= unset to honor that default; a custom =file= still supports =~/=. A later config document that sets only =log_titles= keeps the =file= an earlier one chose (documents merge key by key); a =configure()= with a config whose =file= is unset uses the default again. An explicitly empty =file: ""= disables writes. Storage is created only on the first eligible visit, with mode =0700= for new directories and =0600= for new files, subject to the process umask; existing permissions are preserved.
 
 Each visit appends one line: URI, an optional tab and title, then a newline. ASCII control bytes in URIs are percent-encoded, while ASCII controls in titles become spaces. Existing percent escapes and UTF-8 text are preserved. This keeps page titles from injecting additional records or terminal control bytes. =about:= and =data:= visits are excluded regardless of scheme casing. Existing log contents are not rewritten or sanitized retroactively.
 
 Directory creation, opening, writing and closing failures produce warnings containing the affected path and error. Later visits retry normally after a storage failure; failed records are not queued for replay. This remains an append-only text log, not a transactional database or a guarantee against disk loss. =tests/test-history.c= covers the real module with temporary XDG storage and a model-only view, without a display or network access.
+
+* Module options from C
+
+Each module's options are a plain struct in =GsurfConfig::modules= (=src/config/modules/gsurf-<name>-config.h=), so a C config (=~/.config/gsurf/config.c=) sets them as =config->modules.<name>.<key>=, each member named like its YAML key, and the module checks them in =configure()= exactly as it checks YAML. Strings are replaced with =GSURF_CONFIG_SET_STRING()=; for keys, =NULL= or =""= unbinds. The ones below are the struct members of these modules (=hardening= and =frames= are in [[file:hardening.org][hardening.org]] and [[file:frames.org][frames.org]]):
+
+| Module           | Struct                     | Members                                                                                   |
+|------------------+----------------------------+-------------------------------------------------------------------------------------------|
+| =search_engines= | =GsurfSearchEnginesConfig= | =default_engine= (the =default= key, a C keyword), =default_is_search=, =engines=        |
+| =toggles=        | =GsurfTogglesConfig=       | =notify_on_toggle=, =keys= (setting -> key)                                               |
+| =externalpipe=   | =GsurfExternalpipeConfig=  | =commands=                                                                                |
+| =bookmarks=      | =GsurfBookmarksConfig=     | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/bookmarks=, =""=: off), =dmenu_cmd=, =key_add=, =key_open= |
+| =playexternal=   | =GsurfPlayexternalConfig=  | =command=, =key=                                                                          |
+| =homepage=       | =GsurfHomepageConfig=      | =uri=, =key_home=                                                                         |
+| =history=        | =GsurfHistoryConfig=       | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/history=, =""=: off), =log_titles=                   |
+| =spacesearch=    | =GsurfSpacesearchConfig=   | =url= (=NULL= or =""=: off)                                                               |
+| =inspector=      | =GsurfInspectorConfig=     | =key=                                                                                     |
+| =notifications=  | =GsurfNotificationsConfig= | =allow_web_notifications= (=allow=, =deny=, =ask=)                                        |
+| =geolocation=    | =GsurfGeolocationConfig=   | =default_policy= (the =default= key: =allow=, =deny=, =ask=)                              |
+| =downloads=      | =GsurfDownloadsConfig=     | =dir=                                                                                     |
+
+The list and map members are never =NULL= and a YAML value replaces them whole:
+
+- =search_engines.engines= is a =GPtrArray= of =GsurfSearchEnginesConfigEngine= (=name=, =prefix=, =url=), in the YAML mapping's order; add one made by =gsurf_search_engines_config_engine_new()=. The library default has no engine and no =default=; =data/default-config.yaml= adds =ddg= and =google=.
+- =toggles.keys= is a =GHashTable= of setting name -> key; =g_hash_table_replace()= it with =g_strdup()=ed strings. The library default binds nothing; the shipped config binds the usual keys.
+- =externalpipe.commands= is a =GPtrArray= of =GsurfExternalpipeConfigCommand= (=key=, =command=, =input=) made by =gsurf_externalpipe_config_command_new()=.
+
+#+begin_src c
+config->modules.search_engines.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.search_engines.default_engine, "ddg");
+g_ptr_array_set_size(config->modules.search_engines.engines, 0);
+g_ptr_array_add(config->modules.search_engines.engines,
+	gsurf_search_engines_config_engine_new("ddg", "d ", "https://duckduckgo.com/?q=%s"));
+
+g_hash_table_replace(config->modules.toggles.keys, g_strdup("javascript"), g_strdup("Ctrl+Shift+s"));
+
+config->modules.externalpipe.enabled = TRUE;
+g_ptr_array_add(config->modules.externalpipe.commands,
+	gsurf_externalpipe_config_command_new("Ctrl+Shift+l", "linkextract | dmenu -l 20", "html"));
+
+GSURF_CONFIG_SET_STRING(config->modules.history.file, "~/notes/history");
+GSURF_CONFIG_SET_STRING(config->modules.geolocation.default_policy, "ask");
+#+end_src
+
+Since 0.8.0 these modules reject keys they never read: =history.max_entries= and =dmenu_cmd=, =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.
+
+=tests/test-module-structs.c= sets every one of these modules from C, without YAML, and checks the module follows it; it also loads =engines= and =commands= from YAML and checks their JSON (=gsurfctl config modules.<name>=) and deep copies.
 
 * Hosts-file parsing and download destinations
 
 The adblock module accepts bare domains and hosts-file lines with an IPv4 or IPv6 address followed by one or more hostname aliases. It ignores blank lines and comments, including trailing =#= comments. Hostnames are normalized to lowercase ASCII (including internationalized domain names), with a trailing DNS root dot removed. Blocked and whitelisted domains match whole labels and their subdomains; whitelist matches take precedence. Invalid non-host tokens are excluded from generated filter JSON.
 
 The downloads module treats the suggested name as a filename: it strips directory components, substitutes =download= for empty names, dot components and roots, and resolves relative =dir:= settings against the process working directory. Directory creation failures are logged and leave destination handling to the engine. This is filename containment, not a guarantee against another local process replacing directory entries; existing WebKit overwrite behavior is unchanged.
+
+* Chrome module options
+
+The chrome modules' options, every one under =modules.<name>= (the defaults are those of =data/default-config.yaml=). Every =configure()= starts from the defaults. A key option set to =""= (or =NULL= from C) unbinds it.
+
+| Module       | Key                  | Default        | Meaning |
+|--------------+----------------------+----------------+---------|
+| =chromebar=  | =key_focus=          | =Ctrl+l=       | Focus the address bar. |
+| =chromebar=  | =mode_indicator=, =mode_hide_normal=, =mode_normal_color=, =mode_insert_color=, =mode_follow_color= | =true=, =false=, =#89b4fa=, =#a6e3a1=, =#f9e2af= | The mode indicator left of the bar ([[file:keybindings.org][keybindings.org]], "Modal / vim navigation"); a colour GTK cannot parse is reported and the default kept. |
+| =find_bar=   | =key_open=           | =slash=        | Open the find bar. |
+| =find_bar=   | =key_next=, =key_prev= | =n=, =N=     | Step through the matches while a search is up. |
+| =find_bar=   | =match_case=         | =false=        | Case-sensitive search. |
+| =omnibar=    | =key=                | =Ctrl+Shift+o= | dmenu over the history file (the =history= module's =file=, else =$XDG_DATA_HOME/gsurf/history=). |
+| =status_bar= | (none)               |                | Only =enabled=. |
+| =minibuffer= | =max_rows=, =label_width= | =8=, =32= | See [[file:minibuffer.org][minibuffer.org]]. |
+
+Before 0.8.0 the default config also listed keys these modules never read (=chromebar.position=, =bg_color=, =fg_color=, =accent_color=; =find_bar.wrap_around=, =highlight_color=; =omnibar.max_results=, =rank=, =match=; =status_bar.position=, =show_progress=, =show_tls=, =show_mode=; =modal.hint_alpha=). They are gone, and a config that still sets them gets an "unknown option" warning naming the key; delete the line.
+
+*From C (since 0.8.0).* Each module's options are a struct in =config->modules=: =GsurfChromebarConfig= (=config->modules.chromebar=), =GsurfFindBarConfig= (=find_bar=), =GsurfOmnibarConfig= (=omnibar=), =GsurfStatusBarConfig= (=status_bar=, =enabled= only) and =GsurfMinibufferConfig= (=minibuffer=), one member per key, named like the key. Strings are set with =GSURF_CONFIG_SET_STRING()=.
+
+#+begin_src c
+config->modules.find_bar.enabled = TRUE;
+config->modules.find_bar.match_case = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.find_bar.key_open, "Ctrl+f");
+GSURF_CONFIG_SET_STRING(config->modules.chromebar.key_focus, "Alt+d");
+GSURF_CONFIG_SET_STRING(config->modules.omnibar.key, NULL);   /* unbound */
+config->modules.status_bar.enabled = TRUE;
+#+end_src
+
+=tests/test-chrome-configs.c= (=make test=, headless) sets these from C and from YAML and checks the keys each module then binds, the reports of bad values, and that =status_bar= takes no other key.
 
 * Chrome module lifetime
 

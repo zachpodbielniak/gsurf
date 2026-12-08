@@ -10,7 +10,10 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
+
+/* The defaults of `uri` and `key_home`. */
+#define DEFAULT_URI "about:blank"
+#define DEFAULT_KEY "Ctrl+Home"
 
 #define GSURF_TYPE_HOMEPAGE_MODULE (gsurf_homepage_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfHomepageModule, gsurf_homepage_module,
@@ -80,27 +83,28 @@ gsurf_homepage_get_description(GsurfModule *m)
 	return "Go-home keybind and new-view homepage";
 }
 
+/**
+ * gsurf_homepage_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.homepage,
+ * #GsurfHomepageConfig), from YAML or a C config alike. A %NULL or empty
+ * `uri` is about:blank; a %NULL or empty `key_home` unbinds the key.
+ * Without a config both are their defaults.
+ */
 static void
 gsurf_homepage_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfHomepageModule *self = GSURF_HOMEPAGE_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const gchar *uri = (config != NULL) ? config->modules.homepage.uri : DEFAULT_URI;
+	const gchar *key = (config != NULL) ? config->modules.homepage.key_home : DEFAULT_KEY;
 
-	node = gsurf_config_get_module_node(config, "homepage");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
-
-	if (yaml_mapping_has_member(m, "uri")) {
-		g_free(self->uri);
-		self->uri = g_strdup(yaml_mapping_get_string_member(m, "uri"));
-	}
-	if (yaml_mapping_has_member(m, "key_home")) {
-		g_free(self->key_home);
-		self->key_home = g_strdup(yaml_mapping_get_string_member(m, "key_home"));
-	}
+	g_free(self->uri);
+	self->uri = g_strdup((uri != NULL && *uri != '\0') ? uri : DEFAULT_URI);
+	g_free(self->key_home);
+	self->key_home = (key != NULL && *key != '\0') ? g_strdup(key) : NULL;
 }
 
 static gboolean
@@ -136,8 +140,8 @@ gsurf_homepage_module_class_init(GsurfHomepageModuleClass *klass)
 static void
 gsurf_homepage_module_init(GsurfHomepageModule *self)
 {
-	self->uri = g_strdup("about:blank");
-	self->key_home = g_strdup("Ctrl+Home");
+	self->uri = g_strdup(DEFAULT_URI);
+	self->key_home = g_strdup(DEFAULT_KEY);
 }
 
 G_MODULE_EXPORT GType

@@ -1349,48 +1349,25 @@ static const gchar *gsurf_session_get_description(GsurfModule *m)
 {
 	return "Persist and restore the set of open views";
 }
-/* Read the members of the `session:` mapping @m over the defaults. */
-static void
-configure_members(GsurfSessionModule *self, YamlMapping *m)
-{
-	if (yaml_mapping_has_member(m, "file")) {
-		const gchar *f = member_scalar(m, "file");
-
-		if (f == NULL || *f == '\0')
-			g_warning("gsurf: session: empty `file`; using the default");
-		else
-			set_file(self, f);
-	}
-	if (yaml_mapping_has_member(m, "auto_restore"))
-		self->auto_restore = yaml_mapping_get_boolean_member(m, "auto_restore");
-	if (yaml_mapping_has_member(m, "slots"))
-		self->slots = yaml_mapping_get_boolean_member(m, "slots");
-	if (yaml_mapping_has_member(m, "autosave_interval")) {
-		gint64 interval = yaml_mapping_get_int_member(m, "autosave_interval");
-
-		if (interval < 0 || interval > MAX_AUTOSAVE)
-			g_warning("gsurf: session: autosave_interval %" G_GINT64_FORMAT
-				" is out of range (0-%d seconds); using %d", interval,
-				MAX_AUTOSAVE, DEFAULT_AUTOSAVE);
-		else
-			self->autosave_interval = (guint)interval;
-	}
-	if (yaml_mapping_has_member(m, "key_save")) {
-		const gchar *key = member_scalar(m, "key_save");
-
-		g_free(self->key_save);
-		self->key_save = (key != NULL && *key != '\0') ? g_strdup(key) : NULL;
-	}
-}
-
+/**
+ * gsurf_session_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.session, #GsurfSessionConfig),
+ * from YAML or a C config alike, and checks what the types allow but the
+ * module does not: an empty `file` and an `autosave_interval` out of
+ * range are reported and the default is used. Without a config every
+ * option is its default.
+ */
 static void
 gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfSessionModule *self = GSURF_SESSION_MODULE(module);
 	GsurfConfig *config = config_ptr;
+	const GsurfSessionConfig *opts = (config != NULL) ? &config->modules.session : NULL;
 	g_autofree gchar *old_file = g_strdup(self->file);
 	gboolean old_slots = self->slots;
-	YamlNode *node;
 
 	/* 1. Every configure() starts from the defaults. */
 	set_file(self, NULL);
@@ -1400,10 +1377,24 @@ gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
 	g_free(self->key_save);
 	self->key_save = g_strdup(DEFAULT_KEY_SAVE);
 
-	/* 2. The `session:` section over them. */
-	node = (config != NULL) ? gsurf_config_get_module_node(config, MODULE_NAME) : NULL;
-	if (node != NULL && yaml_node_get_node_type(node) == YAML_NODE_MAPPING)
-		configure_members(self, yaml_node_get_mapping(node));
+	/* 2. The typed options over them. */
+	if (opts != NULL) {
+		if (opts->file != NULL && *opts->file == '\0')
+			g_warning("gsurf: session: empty `file`; using the default");
+		else if (opts->file != NULL)
+			set_file(self, opts->file);
+		self->auto_restore = opts->auto_restore;
+		self->slots = opts->slots;
+		if (opts->autosave_interval < 0 || opts->autosave_interval > MAX_AUTOSAVE)
+			g_warning("gsurf: session: autosave_interval %d is out of range "
+				"(0-%d seconds); using %d", opts->autosave_interval,
+				MAX_AUTOSAVE, DEFAULT_AUTOSAVE);
+		else
+			self->autosave_interval = (guint)opts->autosave_interval;
+		g_free(self->key_save);
+		self->key_save = (opts->key_save != NULL && *opts->key_save != '\0')
+			? g_strdup(opts->key_save) : NULL;
+	}
 
 	/* 3. Reconfigured while running: another file or slot mode takes
 	 *    effect now (the lowest free slot of the new file; nothing is

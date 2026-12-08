@@ -50,6 +50,7 @@ LIB_SRCS := $(wildcard src/*.c) \
 	$(wildcard src/core/*.c) \
 	$(wildcard src/window/*.c) \
 	$(wildcard src/config/*.c) \
+	$(wildcard src/config/modules/*.c) \
 	$(wildcard src/module/*.c) \
 	$(wildcard src/interfaces/*.c) \
 	$(wildcard src/util/*.c) \
@@ -136,7 +137,8 @@ LIB_HDRS := $(wildcard src/*.h) \
 	$(wildcard src/boxed/*.h) \
 	$(wildcard src/core/*.h) \
 	$(wildcard src/window/*.h) \
-	$(wildcard src/config/*.h) \
+	$(filter-out %-private.h,$(wildcard src/config/*.h)) \
+	$(wildcard src/config/modules/*.h) \
 	$(wildcard src/module/*.h) \
 	$(wildcard src/interfaces/*.h) \
 	$(wildcard src/util/*.h) \
@@ -182,7 +184,7 @@ TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/%,$(TEST_SRCS))
 GSURF_FLAGS_STAMP := $(OBJDIR)/.build-flags
 GSURF_FLAGS_NOW := CC=$(CC) GTK_BACKEND=$(GTK_BACKEND) LRG_BACKEND=$(LRG_BACKEND) \
 	LRG_ENGINE=$(LRG_ENGINE) LRG_3D=$(LRG_3D) LIBREGNUM_DIR=$(LIBREGNUM_DIR) \
-	STATIC=$(STATIC) \
+	STATIC=$(STATIC) DEPFLAGS=-MMD-MP \
 	CFLAGS=$(CFLAGS) TEST_CFLAGS=$(TEST_CFLAGS) \
 	LDFLAGS=$(LDFLAGS)
 ifeq ($(filter clean clean-all,$(MAKECMDGOALS)),)
@@ -585,6 +587,7 @@ endif
 
 -include $(wildcard $(LIB_OBJS:.o=.d))
 -include $(wildcard $(MAIN_OBJ:.o=.d))
+-include $(wildcard $(TEST_OBJS:.o=.d))
 endif
 
 endif # mixed clean/build invocation

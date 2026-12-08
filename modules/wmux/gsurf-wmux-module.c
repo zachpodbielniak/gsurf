@@ -45,18 +45,6 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfWmuxModule, gsurf_wmux_module,
  * find_bar, so the prefix and C-h/j/k/l win. */
 #define WMUX_PRIORITY (-10)
 
-/* Every key modules.wmux may hold (anything else warns). */
-static const gchar *const known_keys[] = {
-	"enabled", "prefix", "prefix_timeout", "repeat_time", "display_panes_time",
-	"bindings", "root_bindings", "repeatable", "split_ratio", "on_pane_kill",
-	"on_tab_close", "select_background", "new_tab", "confirm_kill", "mouse", "remember_layout", "min_pane_pct", "gap",
-	"border_width", "active_border_width", "border_color", "active_border_color",
-	"container_colors", "inactive_opacity", "active_brighten", "status",
-	"status_position", "status_bg", "status_fg", "status_current_fg",
-	"window_name_max", "mode_indicator", "mode_hide_normal", "mode_normal_color",
-	"mode_insert_color", "mode_follow_color", NULL
-};
-
 /* ------------------------------------------------------------------ */
 /* Key grab                                                            */
 /* ------------------------------------------------------------------ */
@@ -883,50 +871,24 @@ set_string(gchar **field, const gchar *value)
 	*field = g_strdup(value);
 }
 
-/* The scalar text of @member, or NULL (null, a list, a mapping: the
- * caller's warning covers it). */
-static const gchar *
-scalar_member(YamlMapping *m, const gchar *member)
-{
-	YamlNode *node = yaml_mapping_get_member(m, member);
-
-	if (node == NULL || yaml_node_is_null(node) ||
-	    yaml_node_get_node_type(node) != YAML_NODE_SCALAR)
-		return NULL;
-	return yaml_node_get_scalar(node);
-}
-
+/* An integer option: out of [@min, @max] warns and keeps the default. */
 static void
-read_int(YamlMapping *m, const gchar *member, gint min, gint max, gint *field)
+apply_int(const gchar *member, gint value, gint min, gint max, gint *field)
 {
-	const gchar *text;
-	gint64 value;
-
-	if (!yaml_mapping_has_member(m, member))
-		return;
-	text = scalar_member(m, member);
-	if (text == NULL || !g_ascii_string_to_signed(text, 10, min, max, &value, NULL)) {
+	if (value < min || value > max) {
 		g_warning("wmux.%s must be an integer from %d to %d; keeping %d",
 		          member, min, max, *field);
 		return;
 	}
-	*field = (gint)value;
+	*field = value;
 }
 
+/* A number option: out of [@min, @max] (or NaN) warns and keeps the
+ * default. */
 static void
-read_double(YamlMapping *m, const gchar *member, gdouble min, gdouble max, gdouble *field)
+apply_double(const gchar *member, gdouble value, gdouble min, gdouble max, gdouble *field)
 {
-	const gchar *text;
-	gchar *end = NULL;
-	gdouble value = 0.0;
-
-	if (!yaml_mapping_has_member(m, member))
-		return;
-	text = scalar_member(m, member);
-	if (text != NULL && *text != '\0')
-		value = g_ascii_strtod(text, &end);
-	if (text == NULL || *text == '\0' || end == NULL || *end != '\0' ||
-	    !(value >= min && value <= max)) {
+	if (!(value >= min && value <= max)) {
 		g_warning("wmux.%s must be a number from %g to %g; keeping %g",
 		          member, min, max, *field);
 		return;
@@ -934,40 +896,11 @@ read_double(YamlMapping *m, const gchar *member, gdouble min, gdouble max, gdoub
 	*field = value;
 }
 
-static void
-read_bool(YamlMapping *m, const gchar *member, gboolean *field)
-{
-	static const gchar *const yes[] = { "true", "yes", "on", NULL };
-	static const gchar *const no[] = { "false", "no", "off", NULL };
-	const gchar *text;
-	guint i;
-
-	if (!yaml_mapping_has_member(m, member))
-		return;
-	text = scalar_member(m, member);
-	for (i = 0; text != NULL && yes[i] != NULL; i++) {
-		if (g_ascii_strcasecmp(text, yes[i]) == 0) {
-			*field = TRUE;
-			return;
-		}
-		if (g_ascii_strcasecmp(text, no[i]) == 0) {
-			*field = FALSE;
-			return;
-		}
-	}
-	g_warning("wmux.%s must be true or false; keeping %s", member, *field ? "true" : "false");
-}
-
 /* One of two words; anything else warns and keeps the default. */
 static void
-read_choice(YamlMapping *m, const gchar *member, const gchar *first,
-            const gchar *second, gboolean *is_second)
+apply_choice(const gchar *member, const gchar *text, const gchar *first,
+             const gchar *second, gboolean *is_second)
 {
-	const gchar *text;
-
-	if (!yaml_mapping_has_member(m, member))
-		return;
-	text = scalar_member(m, member);
 	if (g_strcmp0(text, first) == 0)
 		*is_second = FALSE;
 	else if (g_strcmp0(text, second) == 0)
@@ -981,15 +914,11 @@ read_choice(YamlMapping *m, const gchar *member, const gchar *first,
 /* new_tab: pane, solo, split or window; anything else warns and keeps
  * the current choice. */
 static void
-read_new_tab(YamlMapping *m, GsurfWmuxNewTab *field)
+apply_new_tab(const gchar *text, GsurfWmuxNewTab *field)
 {
 	static const gchar *const names[] = { "pane", "solo", "split", "window", NULL };
-	const gchar *text;
 	guint i;
 
-	if (!yaml_mapping_has_member(m, "new_tab"))
-		return;
-	text = scalar_member(m, "new_tab");
 	for (i = 0; names[i] != NULL; i++) {
 		if (g_strcmp0(text, names[i]) == 0) {
 			*field = (GsurfWmuxNewTab)i;
@@ -1000,16 +929,15 @@ read_new_tab(YamlMapping *m, GsurfWmuxNewTab *field)
 	          text != NULL ? text : "", names[*field]);
 }
 
-/* A CSS colour, validated and stored normalized. */
+/* A CSS colour, validated and stored normalized; the default itself
+ * (the same text) is kept as written. */
 static void
-read_color(YamlMapping *m, const gchar *member, gchar **field)
+apply_color(const gchar *member, const gchar *text, gchar **field)
 {
-	const gchar *text;
 	GdkRGBA rgba;
 
-	if (!yaml_mapping_has_member(m, member))
+	if (g_strcmp0(text, *field) == 0)
 		return;
-	text = scalar_member(m, member);
 	if (text == NULL || !gdk_rgba_parse(&rgba, text)) {
 		g_warning("wmux.%s: '%s' is not a CSS colour; keeping %s",
 		          member, text != NULL ? text : "", *field);
@@ -1021,15 +949,11 @@ read_color(YamlMapping *m, const gchar *member, gchar **field)
 
 /* A key: tmux or gsurf notation, stored canonical. */
 static void
-read_key(YamlMapping *m, const gchar *member, gchar **field)
+apply_key(const gchar *member, const gchar *text, gchar **field)
 {
 	g_autoptr(GError) error = NULL;
 	g_autofree gchar *key = NULL;
-	const gchar *text;
 
-	if (!yaml_mapping_has_member(m, member))
-		return;
-	text = scalar_member(m, member);
 	key = gsurf_wmux_keys_normalize(text != NULL ? text : "", &error);
 	if (key == NULL) {
 		g_warning("wmux.%s: %s; keeping %s", member, error->message, *field);
@@ -1039,40 +963,36 @@ read_key(YamlMapping *m, const gchar *member, gchar **field)
 	*field = g_steal_pointer(&key);
 }
 
+/* g_qsort_with_data() hands over pointers to the array's elements. */
+static gint
+compare_keys(gconstpointer a, gconstpointer b, gpointer user_data)
+{
+	(void)user_data;
+	return g_strcmp0(*(const gchar * const *)a, *(const gchar * const *)b);
+}
+
 /* A binding table override (bindings:, root_bindings:): key -> command;
- * "" or null unbinds. A bad key or command warns and is skipped, so the
- * default for that key stays. */
+ * "" or NULL unbinds. A bad key or command warns and is skipped, so the
+ * default for that key stays. Keys are taken in sorted order, so the
+ * warnings (and which of two spellings of one key wins) are stable. */
 static void
-read_bindings(YamlMapping *m, const gchar *member, GsurfWmuxBindings *table)
+apply_bindings(const gchar *member, GHashTable *map, GsurfWmuxBindings *table)
 {
 	g_autoptr(GsurfWmuxBindings) overrides = NULL;
 	g_autoptr(GPtrArray) errors = NULL;
-	YamlNode *node = yaml_mapping_get_member(m, member);
-	YamlMapping *map;
-	guint i;
+	g_autofree gpointer *keys = NULL;
+	guint i, n = 0;
 
-	if (node == NULL || yaml_node_is_null(node))
+	if (map == NULL || g_hash_table_size(map) == 0)
 		return;
-	if (yaml_node_get_node_type(node) != YAML_NODE_MAPPING) {
-		g_warning("wmux.%s must be a mapping of key: command", member);
-		return;
-	}
-	map = yaml_node_get_mapping(node);
+	keys = g_hash_table_get_keys_as_array(map, &n);
+	g_sort_array(keys, n, sizeof(gpointer), compare_keys, NULL);
 	overrides = gsurf_wmux_bindings_new();
-	for (i = 0; i < yaml_mapping_get_size(map); i++) {
-		const gchar *key = yaml_mapping_get_key(map, i);
-		YamlNode *value = yaml_mapping_get_value(map, i);
-		const gchar *command = NULL;
+	for (i = 0; i < n; i++) {
+		const gchar *command = g_hash_table_lookup(map, keys[i]);
 		g_autoptr(GError) error = NULL;
 
-		if (value != NULL && !yaml_node_is_null(value)) {
-			if (yaml_node_get_node_type(value) != YAML_NODE_SCALAR) {
-				g_warning("wmux.%s.%s: the command must be a string; skipped", member, key);
-				continue;
-			}
-			command = yaml_node_get_scalar(value);
-		}
-		if (!gsurf_wmux_bindings_set(overrides, key, command, &error))
+		if (!gsurf_wmux_bindings_set(overrides, keys[i], command, &error))
 			g_warning("wmux.%s: %s; skipped", member, error->message);
 	}
 	if (!gsurf_wmux_bindings_validate(overrides, TRUE, &errors)) {
@@ -1083,31 +1003,20 @@ read_bindings(YamlMapping *m, const gchar *member, GsurfWmuxBindings *table)
 	gsurf_wmux_bindings_merge(table, overrides);
 }
 
-/* repeatable: a list of prefix-table keys that repeat. */
+/* repeatable: prefix-table keys that repeat; an unbound one warns. */
 static void
-read_repeatable(YamlMapping *m, GsurfWmuxBindings *table)
+apply_repeatable(gchar **keys, GsurfWmuxBindings *table)
 {
-	YamlNode *node = yaml_mapping_get_member(m, "repeatable");
-	YamlSequence *seq;
 	guint i;
 
-	if (node == NULL || yaml_node_is_null(node))
-		return;
-	if (yaml_node_get_node_type(node) != YAML_NODE_SEQUENCE) {
-		g_warning("wmux.repeatable must be a list of keys");
-		return;
-	}
-	seq = yaml_node_get_sequence(node);
-	for (i = 0; i < yaml_sequence_get_length(seq); i++) {
-		YamlNode *element = yaml_sequence_get_element(seq, i);
-		const gchar *key = element != NULL ? yaml_node_get_scalar(element) : NULL;
+	for (i = 0; keys != NULL && keys[i] != NULL; i++) {
 		g_autoptr(GError) error = NULL;
 
-		if (key == NULL) {
+		if (*keys[i] == '\0') {
 			g_warning("wmux.repeatable[%u] must be a key", i);
 			continue;
 		}
-		if (!gsurf_wmux_bindings_set_repeatable(table, key, TRUE, &error))
+		if (!gsurf_wmux_bindings_set_repeatable(table, keys[i], TRUE, &error))
 			g_warning("wmux.repeatable: %s; skipped", error->message);
 	}
 }
@@ -1171,17 +1080,21 @@ move_send_prefix(GsurfWmuxModule *self)
 }
 
 /* The active keymap profile's modules.wmux keys, laid over the configured
- * ones: prefix, bindings, root_bindings and repeatable, read exactly as
- * the config's (a bad entry warns and is skipped). Profiles change only
- * keys; looks and behaviour stay the config's. */
+ * ones: prefix, bindings, root_bindings and repeatable. The profile's
+ * section is read by the config loader over a copy of @config's typed
+ * options (gsurf_config_dup_module_config()); each key it sets is then
+ * applied with the config's rules (a bad entry warns and is skipped)
+ * on top of the config's tables, so a profile adds to them. Profiles
+ * change only keys; looks and behaviour stay the config's. */
 static void
-apply_profile_overrides(GsurfWmuxModule *self)
+apply_profile_overrides(GsurfWmuxModule *self, GsurfConfig *config)
 {
 	static const gchar *const profile_keys[] = {
 		"enabled", "prefix", "bindings", "root_bindings", "repeatable", NULL
 	};
 	YamlMapping *ov = gsurf_keymap_manager_get_module_overrides(
 		gsurf_keymap_manager_get_default(), "wmux");
+	GsurfWmuxConfig *keys;
 	guint i;
 
 	if (ov == NULL)
@@ -1190,87 +1103,96 @@ apply_profile_overrides(GsurfWmuxModule *self)
 		if (!g_strv_contains(profile_keys, yaml_mapping_get_key(ov, i)))
 			g_warning("wmux: keymap profile option '%s' is not a key option (ignored)",
 				yaml_mapping_get_key(ov, i));
+	keys = gsurf_config_dup_module_config(config, "wmux", ov);
 	if (yaml_mapping_has_member(ov, "prefix")) {
-		read_key(ov, "prefix", &self->prefix);
+		apply_key("prefix", keys->prefix, &self->prefix);
 		move_send_prefix(self);
 	}
-	read_bindings(ov, "bindings", self->prefix_table);
-	read_bindings(ov, "root_bindings", self->root_table);
-	read_repeatable(ov, self->prefix_table);
+	if (yaml_mapping_has_member(ov, "bindings"))
+		apply_bindings("bindings", keys->bindings, self->prefix_table);
+	if (yaml_mapping_has_member(ov, "root_bindings"))
+		apply_bindings("root_bindings", keys->root_bindings, self->root_table);
+	if (yaml_mapping_has_member(ov, "repeatable"))
+		apply_repeatable(keys->repeatable, self->prefix_table);
+	gsurf_config_free_module_config("wmux", keys);
 }
 
-/* Each configure() starts from the defaults, so a second call replaces the
- * previous configuration entirely; it takes effect at the next
- * activate(). */
+/**
+ * gsurf_wmux_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.wmux, #GsurfWmuxConfig), from
+ * YAML or a C config alike, then the keymap profile's keys. Each call
+ * starts from the defaults, so a second call replaces the previous
+ * configuration entirely; it takes effect at the next activate(). What
+ * the types allow but wmux does not (a value out of range, an unknown
+ * choice, a bad colour, key or command) warns and keeps the default.
+ */
 static void
 gsurf_wmux_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfWmuxModule *self = GSURF_WMUX_MODULE(module);
-	YamlNode *node;
-	YamlMapping *m;
-	guint i;
+	g_autoptr(GsurfConfig) scratch = NULL;
+	GsurfConfig *config = config_ptr;
+	const GsurfWmuxConfig *opts;
 
+	/* 1. The defaults; without a config they are the configuration
+	 *    (a scratch one holds them for the profile's copy). */
 	reset_config(self);
-	node = gsurf_config_get_module_node(config_ptr, "wmux");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING) {
-		apply_profile_overrides(self);
-		return;
-	}
-	m = yaml_node_get_mapping(node);
-
-	/* 1. Unknown keys are typos: say so. */
-	for (i = 0; i < yaml_mapping_get_size(m); i++) {
-		const gchar *key = yaml_mapping_get_key(m, i);
-
-		if (!g_strv_contains(known_keys, key))
-			g_warning("wmux: unknown option '%s' (ignored)", key);
-	}
+	if (config == NULL)
+		config = scratch = gsurf_config_new();
+	opts = &config->modules.wmux;
 
 	/* 2. Keys and tables: the prefix, send-prefix following it, then
 	 *    the overrides and the extra repeatable keys. */
-	read_key(m, "prefix", &self->prefix);
+	apply_key("prefix", opts->prefix, &self->prefix);
 	move_send_prefix(self);
-	read_bindings(m, "bindings", self->prefix_table);
-	read_bindings(m, "root_bindings", self->root_table);
-	read_repeatable(m, self->prefix_table);
-	read_int(m, "prefix_timeout", 0, 60000, &self->prefix_timeout);
-	read_int(m, "repeat_time", 0, 10000, &self->repeat_time);
-	read_int(m, "display_panes_time", 100, 60000, &self->display_panes_time);
+	apply_bindings("bindings", opts->bindings, self->prefix_table);
+	apply_bindings("root_bindings", opts->root_bindings, self->root_table);
+	apply_repeatable(opts->repeatable, self->prefix_table);
+	apply_int("prefix_timeout", opts->prefix_timeout, 0, 60000, &self->prefix_timeout);
+	apply_int("repeat_time", opts->repeat_time, 0, 10000, &self->repeat_time);
+	apply_int("display_panes_time", opts->display_panes_time, 100, 60000,
+		&self->display_panes_time);
 
 	/* 3. Behaviour. */
-	read_int(m, "split_ratio", 1, 99, &self->split_ratio);
-	read_choice(m, "on_pane_kill", "close_tab", "keep_tab", &self->keep_tab);
-	read_choice(m, "on_tab_close", "close_pane", "keep_pane", &self->keep_pane);
-	read_choice(m, "select_background", "solo", "active_pane", &self->select_active_pane);
-	read_new_tab(m, &self->new_tab);
-	read_bool(m, "confirm_kill", &self->confirm_kill);
-	read_bool(m, "mouse", &self->mouse);
-	read_bool(m, "remember_layout", &self->remember_layout);
-	read_int(m, "min_pane_pct", 0, 50, &self->min_pane_pct);
+	apply_int("split_ratio", opts->split_ratio, 1, 99, &self->split_ratio);
+	apply_choice("on_pane_kill", opts->on_pane_kill, "close_tab", "keep_tab", &self->keep_tab);
+	apply_choice("on_tab_close", opts->on_tab_close, "close_pane", "keep_pane",
+		&self->keep_pane);
+	apply_choice("select_background", opts->select_background, "solo", "active_pane",
+		&self->select_active_pane);
+	apply_new_tab(opts->new_tab, &self->new_tab);
+	self->confirm_kill = opts->confirm_kill;
+	self->mouse = opts->mouse;
+	self->remember_layout = opts->remember_layout;
+	apply_int("min_pane_pct", opts->min_pane_pct, 0, 50, &self->min_pane_pct);
 
 	/* 4. Looks. */
-	read_int(m, "gap", 0, 64, &self->gap);
-	read_int(m, "border_width", 0, 32, &self->border_width);
-	read_int(m, "active_border_width", 0, 32, &self->active_border_width);
-	read_color(m, "border_color", &self->border_color);
-	read_color(m, "active_border_color", &self->active_border_color);
-	read_bool(m, "container_colors", &self->container_colors);
-	read_double(m, "inactive_opacity", 0.0, 1.0, &self->inactive_opacity);
-	read_double(m, "active_brighten", 0.0, 1.0, &self->active_brighten);
-	read_bool(m, "status", &self->status);
-	read_choice(m, "status_position", "bottom", "top", &self->status_top);
-	read_color(m, "status_bg", &self->status_bg);
-	read_color(m, "status_fg", &self->status_fg);
-	read_color(m, "status_current_fg", &self->status_current_fg);
-	read_int(m, "window_name_max", 1, 200, &self->window_name_max);
-	read_bool(m, "mode_indicator", &self->mode_indicator);
-	read_bool(m, "mode_hide_normal", &self->mode_hide_normal);
-	read_color(m, "mode_normal_color", &self->mode_normal_color);
-	read_color(m, "mode_insert_color", &self->mode_insert_color);
-	read_color(m, "mode_follow_color", &self->mode_follow_color);
+	apply_int("gap", opts->gap, 0, 64, &self->gap);
+	apply_int("border_width", opts->border_width, 0, 32, &self->border_width);
+	apply_int("active_border_width", opts->active_border_width, 0, 32,
+		&self->active_border_width);
+	apply_color("border_color", opts->border_color, &self->border_color);
+	apply_color("active_border_color", opts->active_border_color, &self->active_border_color);
+	self->container_colors = opts->container_colors;
+	apply_double("inactive_opacity", opts->inactive_opacity, 0.0, 1.0, &self->inactive_opacity);
+	apply_double("active_brighten", opts->active_brighten, 0.0, 1.0, &self->active_brighten);
+	self->status = opts->status;
+	apply_choice("status_position", opts->status_position, "bottom", "top", &self->status_top);
+	apply_color("status_bg", opts->status_bg, &self->status_bg);
+	apply_color("status_fg", opts->status_fg, &self->status_fg);
+	apply_color("status_current_fg", opts->status_current_fg, &self->status_current_fg);
+	apply_int("window_name_max", opts->window_name_max, 1, 200, &self->window_name_max);
+	self->mode_indicator = opts->mode_indicator;
+	self->mode_hide_normal = opts->mode_hide_normal;
+	apply_color("mode_normal_color", opts->mode_normal_color, &self->mode_normal_color);
+	apply_color("mode_insert_color", opts->mode_insert_color, &self->mode_insert_color);
+	apply_color("mode_follow_color", opts->mode_follow_color, &self->mode_follow_color);
 
 	/* 5. The keymap profile's keys over the config's (docs/keymap.org). */
-	apply_profile_overrides(self);
+	apply_profile_overrides(self, config);
 }
 
 /* A profile switch: the configured keys, then the new profile's. Pending
