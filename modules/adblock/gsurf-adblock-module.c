@@ -22,7 +22,6 @@
 #define _GNU_SOURCE
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <dlfcn.h>
 #include <string.h>
 #include "gsurf-adblock-filters.h"
@@ -391,21 +390,15 @@ load_content_filter(GsurfAdblockModule *self, const gchar *path)
 	add_content_filter(self, filter_id(base), g_steal_pointer(&json));
 }
 
+/* Call @fn for every path of a string-list option (NULL: none). */
 static void
-load_sequence(YamlMapping *m, const gchar *key, void (*fn)(GsurfAdblockModule *, const gchar *),
+load_sequence(gchar **items, void (*fn)(GsurfAdblockModule *, const gchar *),
               GsurfAdblockModule *self)
 {
-	YamlSequence *seq = yaml_mapping_get_sequence_member(m, key);
-	guint i, n;
+	guint i;
 
-	if (seq == NULL)
-		return;
-	n = yaml_sequence_get_length(seq);
-	for (i = 0; i < n; i++) {
-		YamlNode *e = yaml_sequence_get_element(seq, i);
-		if (e != NULL && yaml_node_get_node_type(e) == YAML_NODE_SCALAR)
-			fn(self, yaml_node_get_string(e));
-	}
+	for (i = 0; items != NULL && items[i] != NULL; i++)
+		fn(self, items[i]);
 }
 
 static void
@@ -415,14 +408,6 @@ add_whitelist(GsurfAdblockModule *self, const gchar *host)
 
 	if (normalized != NULL)
 		g_hash_table_add(self->whitelist, g_steal_pointer(&normalized));
-}
-
-static gboolean
-mapping_bool(YamlMapping *m, const gchar *key, gboolean fallback)
-{
-	if (!yaml_mapping_has_member(m, key))
-		return fallback;
-	return yaml_mapping_get_boolean_member(m, key);
 }
 
 /* --- web-process extension --- */
@@ -467,36 +452,25 @@ unregister_webext(GsurfAdblockModule *self)
 
 /* --- filter lists --- */
 
-/* `filter_lists:` entries are a path, or { path: ..., trusted: true }.
- * Only trusted lists may use trusted-* scriptlets. */
+/* `filter_lists:` entries (#GsurfAdblockConfigFilterList): a path, and
+ * whether the list is trusted. Only trusted lists may use trusted-*
+ * scriptlets. An entry without a path is skipped. */
 static void
-load_filter_lists(GsurfAdblockCompiler *compiler, YamlMapping *m)
+load_filter_lists(GsurfAdblockCompiler *compiler, GPtrArray *lists)
 {
-	YamlSequence *seq = yaml_mapping_get_sequence_member(m, "filter_lists");
-	guint i, n;
+	guint i;
 
-	if (seq == NULL)
-		return;
-	n = yaml_sequence_get_length(seq);
-	for (i = 0; i < n; i++) {
-		YamlNode *e = yaml_sequence_get_element(seq, i);
+	for (i = 0; lists != NULL && i < lists->len; i++) {
+		const GsurfAdblockConfigFilterList *entry = g_ptr_array_index(lists, i);
 		g_autofree gchar *path = NULL;
 		g_autoptr(GError) error = NULL;
-		gboolean trusted = FALSE;
 
-		if (e == NULL)
+		if (entry == NULL)
 			continue;
-		if (yaml_node_get_node_type(e) == YAML_NODE_SCALAR) {
-			path = expand_path(yaml_node_get_string(e));
-		} else if (yaml_node_get_node_type(e) == YAML_NODE_MAPPING) {
-			YamlMapping *entry = yaml_node_get_mapping(e);
-
-			path = expand_path(yaml_mapping_get_string_member(entry, "path"));
-			trusted = mapping_bool(entry, "trusted", FALSE);
-		}
+		path = expand_path(entry->path);
 		if (path == NULL || *path == '\0')
 			continue;
-		if (!gsurf_adblock_compiler_add_file(compiler, path, trusted, &error))
+		if (!gsurf_adblock_compiler_add_file(compiler, path, entry->trusted, &error))
 			g_message("gsurf adblock: filter list %s: %s", path, error->message);
 	}
 }
@@ -504,7 +478,7 @@ load_filter_lists(GsurfAdblockCompiler *compiler, YamlMapping *m)
 /* Compile `filter_lists:` and `filters:` into content-blocker rulesets
  * plus the request matcher and the web-process page data. */
 static void
-compile_filter_lists(GsurfAdblockModule *self, YamlMapping *m)
+compile_filter_lists(GsurfAdblockModule *self, const GsurfAdblockConfig *opts)
 {
 	g_autoptr(GsurfAdblockCompiler) compiler = NULL;
 	g_autoptr(GsurfAdblockResult) result = NULL;
@@ -515,14 +489,16 @@ compile_filter_lists(GsurfAdblockModule *self, YamlMapping *m)
 	const gchar *inline_filters;
 	guint i;
 
-	if (!yaml_mapping_has_member(m, "filter_lists") && !yaml_mapping_has_member(m, "filters"))
+	/* Nothing to compile: no list and no inline filter. */
+	inline_filters = opts->filters;
+	if ((opts->filter_lists == NULL || opts->filter_lists->len == 0) &&
+	    (inline_filters == NULL || *inline_filters == '\0'))
 		return;
 
 	compiler = gsurf_adblock_compiler_new(gsurf_adblock_scriptlets_js, gsurf_adblock_cosmetic_js);
-	load_filter_lists(compiler, m);
+	load_filter_lists(compiler, opts->filter_lists);
 	/* Hand-written filters are the user's own, so they are trusted. */
-	inline_filters = yaml_mapping_get_string_member(m, "filters");
-	if (inline_filters != NULL)
+	if (inline_filters != NULL && *inline_filters != '\0')
 		gsurf_adblock_compiler_add_text(compiler, inline_filters, NULL, TRUE);
 	g_hash_table_iter_init(&it, self->whitelist);
 	while (g_hash_table_iter_next(&it, &host, NULL))
@@ -573,44 +549,61 @@ compile_filter_lists(GsurfAdblockModule *self, YamlMapping *m)
 		result->stats.removeparams, result->stats.unsupported, result->stats.invalid);
 }
 
+/**
+ * gsurf_adblock_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.adblock, #GsurfAdblockConfig),
+ * from YAML or a C config alike, and rebuilds every layer from them:
+ * the hosts lists, the content-blocker rulesets, the compiled filter
+ * lists and the web-process data. Without a config every option is its
+ * default (nothing is blocked).
+ */
 static void
 gsurf_adblock_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfAdblockModule *self = GSURF_ADBLOCK_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	GsurfAdblockConfig defaults = { 0 };
+	const GsurfAdblockConfig *opts;
 
-	node = gsurf_config_get_module_node(config, "adblock");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
-		return;
-	m = yaml_node_get_mapping(node);
+	/* 1. The typed options, or the compiled defaults without a config. */
+	if (config != NULL) {
+		opts = &config->modules.adblock;
+	} else {
+		defaults.cosmetic = TRUE;
+		defaults.scriptlets = TRUE;
+		defaults.redirects = TRUE;
+		opts = &defaults;
+	}
 
-	/* Start from a clean slate so a reconfigure does not accumulate. */
+	/* 2. Start from a clean slate so a reconfigure does not accumulate. */
 	g_hash_table_remove_all(self->blocked);
 	g_hash_table_remove_all(self->whitelist);
 	g_ptr_array_set_size(self->content_filters, 0);
 	g_clear_pointer(&self->matcher, gsurf_adblock_matcher_free);
 	unregister_webext(self);
 
-	self->cosmetic = mapping_bool(m, "cosmetic", TRUE);
-	self->scriptlets = mapping_bool(m, "scriptlets", TRUE);
-	self->redirects = mapping_bool(m, "redirects", TRUE);
+	self->cosmetic = opts->cosmetic;
+	self->scriptlets = opts->scriptlets;
+	self->redirects = opts->redirects;
 	g_clear_pointer(&self->webext_path, g_free);
-	if (yaml_mapping_has_member(m, "web_process_extension"))
-		self->webext_path = expand_path(yaml_mapping_get_string_member(m, "web_process_extension"));
+	if (opts->web_process_extension != NULL && *opts->web_process_extension != '\0')
+		self->webext_path = expand_path(opts->web_process_extension);
 
-	load_sequence(m, "host_files", load_hosts_file, self);
-	load_sequence(m, "block_lists", load_hosts_file, self);
-	load_sequence(m, "whitelist", add_whitelist, self);
+	/* 3. Hosts lists and the whitelist. */
+	load_sequence(opts->host_files, load_hosts_file, self);
+	load_sequence(opts->block_lists, load_hosts_file, self);
+	load_sequence(opts->whitelist, add_whitelist, self);
 
-	/* Pre-converted WebKit content-blocker JSON files. */
-	load_sequence(m, "content_filters", load_content_filter, self);
+	/* 4. Pre-converted WebKit content-blocker JSON files. */
+	load_sequence(opts->content_filters, load_content_filter, self);
 
-	/* uBO/ABP filter lists, compiled natively. */
-	compile_filter_lists(self, m);
+	/* 5. uBO/ABP filter lists, compiled natively. */
+	compile_filter_lists(self, opts);
 
-	/* Compile the hosts ruleset once, up front. */
+	/* 6. Compile the hosts ruleset once, up front. */
 	g_clear_pointer(&self->filter_json, g_free);
 	self->filter_json = build_filter_json(self);
 

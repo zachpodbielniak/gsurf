@@ -379,6 +379,11 @@ static const gchar *const allowed_differences[] = {
 	/* Paths: the shipped config spells out ~/.local/share/gsurf/..., the
 	 * library default follows $XDG_DATA_HOME. */
 	"session.file",
+	/* The shipped config lists the files `make adblock-lists` fetches and
+	 * an example filter; the library default has no list at all. */
+	"adblock.filter_lists",
+	"adblock.filters",
+	"adblock.host_files",
 	NULL
 };
 

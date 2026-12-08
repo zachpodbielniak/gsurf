@@ -58,6 +58,23 @@ Refresh lists by re-running =make adblock-lists= (or =modules/adblock/fetch-list
 | =content_filters=       | =[]=    | Pre-built WebKit content-blocker JSON files, applied verbatim                                   |
 | =web_process_extension= | (auto)  | Path to =gsurf-adblock-webext.so=; by default found in =adblock-webext/= next to =adblock.so=  |
 
+** From C
+
+A C config (=config.c=) sets the same options in =config->modules.adblock=, a =GsurfAdblockConfig=: each member is named like its YAML key (=config->modules.adblock.cosmetic=, =.whitelist=, ...). The string lists (=host_files=, =block_lists=, =content_filters=, =whitelist=) are =gchar **= replaced with =GSURF_CONFIG_SET_STRV()=, =filters= and =web_process_extension= are strings set with =GSURF_CONFIG_SET_STRING()=. =filter_lists= is a =GPtrArray= of =GsurfAdblockConfigFilterList= (=path=, =trusted=): add entries made by =gsurf_adblock_config_filter_list_new()=; a bare path in YAML is an entry with =trusted= false. The module checks the values the same way for both.
+
+#+begin_src c
+config->modules.adblock.enabled = TRUE;
+g_ptr_array_add(config->modules.adblock.filter_lists,
+	gsurf_adblock_config_filter_list_new("~/.config/gsurf/adblock/easylist.txt", FALSE));
+g_ptr_array_add(config->modules.adblock.filter_lists,
+	gsurf_adblock_config_filter_list_new("~/.config/gsurf/adblock/ublock-filters.txt", TRUE));
+GSURF_CONFIG_SET_STRING(config->modules.adblock.filters, "example.com##.cookie-banner\n");
+GSURF_CONFIG_SET_STRV(config->modules.adblock.whitelist,
+	((const gchar *[]){ "example.org", NULL }));
+#+end_src
+
+A reconfigure (a config reload) rebuilds every layer from the options; a reload without an =adblock= section blocks nothing.
+
 ** Trusted lists
 
 uBO only lets its own lists use =trusted-*= scriptlets (arbitrary values, node-text replacement, ...). gsurf follows the same rule: a list may use them only when its =filter_lists:= entry says =trusted: true=. Inline =filters:= are yours, so they are trusted. Untrusted lists still get every ordinary scriptlet.
