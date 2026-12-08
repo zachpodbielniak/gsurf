@@ -470,10 +470,21 @@ test_insert_keys_field(void)
 	g_assert_nonnull(strstr(json, "\"insert_keys\":[]"));
 }
 
-/* gi focuses the first field (the page script, which checks the focus
+/* Type a key sequence through the default keymap manager, as the gsurf
+ * binary does ahead of the modules (not typing). */
+static GsurfKeymapFeed
+feed(GsurfView *view, guint keyval)
+{
+	return gsurf_keymap_manager_feed_key(gsurf_keymap_manager_get_default(), NULL, view,
+		keyval, 0, FALSE);
+}
+
+/* g i focuses the first field (the page script, which checks the focus
  * took) and, when there was one, records the field's focus at once: the
  * next keys are the field's (typing in NORMAL) for as long as it keeps
- * the focus, with no sticky INSERT. Escape leaves the field. */
+ * the focus, with no sticky INSERT. Escape leaves the field. Since 0.8.1
+ * `g i` is a keymap binding of the module (the focus-first-field
+ * command), typed through the keymap manager, not parsed by the module. */
 static void
 test_gi(void)
 {
@@ -482,9 +493,10 @@ test_gi(void)
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 	HintView *hv = (HintView *)view;
 
+	g_assert_true(gsurf_module_activate(module));
 	hv->reply = "none";
-	g_assert_true(key(module, view, 'g'));
-	g_assert_true(key(module, view, 'i'));
+	g_assert_cmpint(feed(view, 'g'), ==, GSURF_KEYMAP_FEED_PENDING);
+	g_assert_cmpint(feed(view, 'i'), ==, GSURF_KEYMAP_FEED_DONE);
 	g_assert_nonnull(strstr(hv->script, "querySelectorAll"));
 	g_assert_nonnull(strstr(hv->script, "focus()"));
 	g_assert_nonnull(strstr(hv->script, "a!==e"));
@@ -492,8 +504,8 @@ test_gi(void)
 	g_assert_false(gsurf_view_get_editing(view));
 
 	hv->reply = "ok";
-	g_assert_true(key(module, view, 'g'));
-	g_assert_true(key(module, view, 'i'));
+	feed(view, 'g');
+	g_assert_cmpint(feed(view, 'i'), ==, GSURF_KEYMAP_FEED_DONE);
 	g_assert_false(inserting());
 	g_assert_true(gsurf_view_get_editing(view));
 	g_assert_true(gsurf_module_manager_is_typing(mgr, view));
@@ -504,13 +516,91 @@ test_gi(void)
 	g_assert_false(gsurf_module_manager_is_typing(mgr, view));
 	g_assert_true(key(module, view, 'j'));
 
-	g_assert_true(key(module, view, 'g'));
-	g_assert_true(key(module, view, 'i'));
+	feed(view, 'g');
+	feed(view, 'i');
 	g_assert_true(gsurf_view_get_editing(view));
 	g_assert_true(key(module, view, KEY_ESCAPE));
 	g_assert_false(gsurf_view_get_editing(view));
 	g_assert_nonnull(strstr(hv->script, ".blur()"));
 	g_assert_false(inserting());
+
+	/* The module no longer takes a bare `g` itself. */
+	g_assert_false(key(module, view, 'g'));
+	gsurf_module_deactivate(module);
+}
+
+/* The g sequences live in the keymap's module layer while the NORMAL
+ * keys are on: they share the `g` prefix with a profile's or the config's
+ * bindings ("g h"), a profile can bind over one, normal_keys: false (the
+ * emacs profile) and deactivation remove them. */
+static void
+test_g_sequences(void)
+{
+	g_autoptr(GsurfModule) module = new_modal();
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	g_autoptr(GsurfKeymap) map = NULL;
+	g_autoptr(GsurfConfig) off = NULL;
+	const gchar *command = NULL;
+
+	g_assert_true(gsurf_module_activate(module));
+	g_assert_true(gsurf_module_manager_has_command(mgr, "focus-first-field"));
+	g_assert_true(gsurf_module_manager_has_command(mgr, "read-or-hints"));
+
+	/* 1. In the default profile, next to a user's `g h`. */
+	g_assert_true(gsurf_keymap_manager_bind(km, "default", "normal", "g h", "home", NULL));
+	map = gsurf_keymap_manager_build_keymap(km, "default", TRUE, NULL, NULL);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g g", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "scroll-top");
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g t", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "next-buffer");
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g T", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "previous-buffer");
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g h", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "home");
+	g_clear_object(&map);
+
+	/* 2. Not while typing (the normal state only). */
+	map = gsurf_keymap_manager_build_keymap(km, "default", FALSE, NULL, NULL);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g g", &command), ==,
+		GSURF_KEYMAP_MATCH_NONE);
+	g_clear_object(&map);
+
+	/* 3. A profile binding goes over the module's. */
+	g_assert_true(gsurf_keymap_manager_bind(km, "default", "normal", "g t", "reload", NULL));
+	map = gsurf_keymap_manager_build_keymap(km, "default", TRUE, NULL, NULL);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g t", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "reload");
+	g_clear_object(&map);
+	g_assert_true(gsurf_keymap_manager_bind(km, "default", "normal", "g t", NULL, NULL));
+	g_assert_true(gsurf_keymap_manager_bind(km, "default", "normal", "g h", NULL, NULL));
+
+	/* 4. normal_keys: false takes them away, true brings them back. */
+	off = gsurf_config_new();
+	g_assert_true(gsurf_config_load_from_data(off,
+		"modules:\n  modal:\n    normal_keys: false\n", -1, NULL));
+	gsurf_module_configure(module, off);
+	map = gsurf_keymap_manager_build_keymap(km, "default", TRUE, NULL, NULL);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g g", &command), ==,
+		GSURF_KEYMAP_MATCH_NONE);
+	g_clear_object(&map);
+	gsurf_module_configure(module, NULL);
+	map = gsurf_keymap_manager_build_keymap(km, "default", TRUE, NULL, NULL);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g g", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_clear_object(&map);
+
+	/* 5. Deactivation removes them and the module's commands. */
+	gsurf_module_deactivate(module);
+	map = gsurf_keymap_manager_build_keymap(km, "default", TRUE, NULL, NULL);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "g g", &command), ==,
+		GSURF_KEYMAP_MATCH_NONE);
+	g_assert_false(gsurf_module_manager_has_command(mgr, "focus-first-field"));
 }
 
 /* A FOLLOW session ends with its labels: on a mouse press (which still
@@ -593,7 +683,8 @@ test_follow_ends(void)
 	gsurf_window_remove_view(window, view);
 }
 
-/* The help list follows the configured insert keys and lists gi. */
+/* The help list follows the configured insert keys; the g sequences are
+ * the keymap's to list (module layer), not the module's. */
 static void
 test_keybind_list(void)
 {
@@ -610,11 +701,11 @@ test_keybind_list(void)
 
 		seen_i |= g_strcmp0(k, "i") == 0;
 		seen_a |= g_strcmp0(k, "a") == 0;
-		seen_gi |= g_strcmp0(k, "gi") == 0;
+		seen_gi |= g_str_has_prefix(k, "g") && strlen(k) == 2;
 	}
 	g_assert_true(seen_i);
 	g_assert_true(seen_a);
-	g_assert_true(seen_gi);
+	g_assert_false(seen_gi);
 }
 
 /* Isolate crispy's cache from the user's real browser configuration. */
@@ -637,6 +728,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/modal/normal-with-field", test_normal_with_field);
 	g_test_add_func("/gsurf/modal/insert-keys-config", test_insert_keys_config);
 	g_test_add_func("/gsurf/modal/gi", test_gi);
+	g_test_add_func("/gsurf/modal/g-sequences", test_g_sequences);
 	g_test_add_func("/gsurf/modal/follow-ends", test_follow_ends);
 	g_test_add_func("/gsurf/modal/mode-published", test_mode_published);
 	g_test_add_func("/gsurf/modal/keybind-list", test_keybind_list);

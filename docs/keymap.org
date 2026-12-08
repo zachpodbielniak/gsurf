@@ -61,6 +61,10 @@ The keymap sits out while the modal module's FOLLOW mode owns the keys (link hin
 
 Key events reach the active profile first, ahead of every module. The profile takes only keys that start or continue a sequence it binds; any other key goes on exactly as before 0.7.0: wmux's prefix and root keys, the modal module's NORMAL keys (=j=, =k=, =gg=, =f=), the tab and toggle modules' keys, then the config's =keybinds:= table. So in doom, =C-b= still reaches wmux (doom does not bind it) and =j= still scrolls (modal), while =C-x C-f= and =SPC b b= are the profile's.
 
+** Module bindings (since 0.8.1)
+
+A module can bind key sequences too, instead of parsing them itself: =gsurf_keymap_manager_bind_module(manager, "modal", "normal", "g g", "scroll-top", &error)=, removed with =gsurf_keymap_manager_unbind_module(manager, "modal")=. These live in a *module layer* under every profile: each profile (its built-in, config and API layers) is merged over them, so a profile can rebind one of their sequences, and theirs and the profile's share prefixes. A module binds only in the =global= and =normal= states and only while it runs; =modal= binds =g g=, =g t=, =g T=, =g i=, =g f= while its NORMAL keys are on (not in the emacs profile, which sets =normal_keys: false=). That is why a config's =g h= sits next to =g g= instead of hiding it.
+
 A profile can also turn modules on and off and change the keys of modules that follow profiles (below): the emacs profile moves wmux's prefix to =C-z= because =C-b= is backward-char in Emacs.
 
 ** Commands

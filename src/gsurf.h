@@ -58,6 +58,7 @@
 /* Module system */
 #include "module/gsurf-module.h"
 #include "module/gsurf-module-manager.h"
+#include "config/gsurf-config-binds.h"
 
 /* Hook-point interfaces */
 #include "interfaces/gsurf-input-handler.h"

@@ -58,7 +58,7 @@ mousebinds:
   "Ctrl+Button5": zoom-out       # Ctrl+wheel down
 ```
 
-The YAML `keybinds:` map is merged over the defaults; there is no YAML way to delete a default binding except rebinding the key. **An unknown action name (or `none`) is skipped without a warning**: check spelling against `gsurfctl actions` or the table below. In C, `gsurf_config_set_keybind(config, "Ctrl+q", GSURF_ACTION_NONE)` removes it.
+The YAML `keybinds:` map is merged over the defaults; there is no YAML way to delete a default binding except rebinding the key. `none` removes a binding. **A value that is not an action's name is a command line** (0.8.1): `"Ctrl+y": "open https://example.org"`, `"Ctrl+j": "js ..."`, `"Ctrl+k": "layout-command split-window -h"`, or a command a C config registered; it runs when the key is pressed, and an unknown command (or a misspelt action) is reported on stderr then. `mousebinds:` works the same. In C: `gsurf_config_set_keybind(config, "Ctrl+q", GSURF_ACTION_NONE)` removes a binding, `gsurf_config_set_keybind_command(config, key, "open ...")` binds a command line, and `gsurf_config_bind_key_func(config, key, "name", "description", func, data, destroy)` / `gsurf_config_bind_mouse_func()` bind a key or button to the config's own C function ([configuration-c.md](configuration-c.md)).
 
 ## Actions
 
@@ -90,7 +90,7 @@ Actions with no built-in implementation (`open-prompt`, `find`, `tab-*`, `follow
 | NORMAL (start) | `Escape`, `start_mode: normal` | bare letters are commands, except while a text field or the address bar has focus |
 | INSERT | `i` / `a` (`insert_keys`), `enter-insert-mode` | every bare key goes to the page (web apps' own shortcuts) until `Escape` |
 
-NORMAL keys: `h j k l` scroll, `d` / `u` half page, `gg` / `G` top / bottom, `H` / `L` back / forward, `r` reload, `gt` / `gT` next / previous tab, `gf` read the tab full-frame in `--lrg=3d` (toggle; elsewhere `f` hints as usual), `f` link hints, `F` hint into a new tab, `gi` focus input. `Escape` in INSERT returns to NORMAL and blurs the field. Focus is tracked in every frame and open shadow roots, so typing into a field never needs `i` first. Closed shadow roots are opaque: use `i`.
+NORMAL keys: `h j k l` scroll, `d` / `u` half page, `g g` / `G` top / bottom, `H` / `L` back / forward, `r` reload, `g t` / `g T` next / previous tab, `g f` read the tab full-frame in `--lrg=3d` (toggle; elsewhere link hints), `f` link hints, `F` hint into a new tab, `g i` focus input. Since 0.8.1 the `g` sequences are keymap bindings (module layer), so a user's `g h` (keymap profile or `gsurf_keymap_manager_bind(km, "doom", "normal", "g h", "home", NULL)`) shares the `g` prefix with them; `g` + an unbound key is "undefined". `Escape` in INSERT returns to NORMAL and blurs the field. Focus is tracked in every frame and open shadow roots, so typing into a field never needs `i` first. Closed shadow roots are opaque: use `i`.
 
 `gi` focuses the first text field: its keys are typing until it loses the focus (no sticky INSERT since 0.5.9).
 

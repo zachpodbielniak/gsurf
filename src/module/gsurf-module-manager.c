@@ -1199,6 +1199,27 @@ keybind_help_cmp(gconstpointer a, gconstpointer b)
 	return g_strcmp0(ha->key, hb->key);
 }
 
+gboolean
+gsurf_module_manager_dispatch_bound_command(GsurfModuleManager *self, GsurfConfig *config,
+                                            GsurfWindow *window, GsurfView *view,
+                                            const gchar *binding, gboolean mouse)
+{
+	g_autoptr(GError) error = NULL;
+	const gchar *command;
+
+	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), FALSE);
+	g_return_val_if_fail(GSURF_IS_CONFIG(config), FALSE);
+
+	command = mouse ? gsurf_config_get_mousebind_command(config, binding)
+	                : gsurf_config_get_keybind_command(config, binding);
+	if (command == NULL)
+		return FALSE;
+	if (!gsurf_module_manager_execute_command(self, window, view, command, &error))
+		g_warning("gsurf: %s '%s' -> '%s': %s", mouse ? "button" : "key", binding, command,
+			error != NULL ? error->message : "failed");
+	return TRUE;
+}
+
 GPtrArray *
 gsurf_module_manager_collect_keybinds(GsurfModuleManager *self)
 {
@@ -1222,6 +1243,26 @@ gsurf_module_manager_collect_keybinds(GsurfModuleManager *self)
 				gsurf_action_get_description(action),
 				"core",
 				gsurf_action_to_string(action));
+		}
+	}
+
+	/* Core keys bound to a command line (since 0.8.1): a bare command
+	 * name shows the command's description when it is registered; a
+	 * line with arguments ("open https://...") shows itself. */
+	if (self->config != NULL) {
+		g_autoptr(GHashTable) commands = gsurf_config_list_keybind_commands(self->config);
+		GHashTableIter iter;
+		gpointer key, value;
+
+		g_hash_table_iter_init(&iter, commands);
+		while (g_hash_table_iter_next(&iter, &key, &value)) {
+			g_auto(GStrv) words = g_strsplit((const gchar *)value, " ", 2);
+			const gchar *description = words[1] == NULL
+				? gsurf_module_manager_get_command_description(self, words[0]) : NULL;
+
+			gsurf_keybind_help_append(entries, (const gchar *)key,
+				description != NULL ? description : (const gchar *)value,
+				"core", (const gchar *)value);
 		}
 	}
 

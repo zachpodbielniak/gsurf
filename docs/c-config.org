@@ -67,6 +67,44 @@ g_hash_table_replace(config->modules.wmux.bindings, g_strdup("|"), g_strdup("spl
 - *Profiles.* A keymap profile's =modules:= overrides (=keymap.org=) apply on top of these fields while the profile is active.
 - *Modules gsurf does not ship* have no struct; they still read their YAML section (=gsurf_config_get_module_node()=), which a C config can supply with =gsurf_config_load_from_data()=.
 
+* Callbacks: keys and buttons that run your own C (since 0.8.1)
+
+=gsurf_config_set_keybind()= binds a key to one of gsurf's fixed actions. To bind a key or a mouse button to /your own function/, register the function as a command and bind the key to it, in one call:
+
+#+begin_src c
+/* Anything at all: here, copy the page title to the clipboard via wl-copy. */
+static gboolean
+yank_title(
+	GsurfWindow	*window,
+	GsurfView	*view,
+	const gchar	*args,
+	gpointer	user_data,
+	GError		**error
+){
+	const gchar *title = (view != NULL) ? gsurf_view_get_title(view) : NULL;
+	const gchar *argv[] = { "wl-copy", "--", title, NULL };
+
+	if (title == NULL)
+		return TRUE;
+	return g_spawn_async(NULL, (gchar **)argv, NULL, G_SPAWN_SEARCH_PATH,
+	                     NULL, NULL, NULL, error);
+}
+
+/* in gsurf_config_init(): */
+gsurf_config_bind_key_func(config, "Ctrl+y", "yank-title", "Copy the page title",
+                           yank_title, NULL, NULL);
+gsurf_config_bind_mouse_func(config, "Button9", "yank-title-mouse", NULL,
+                             yank_title, NULL, NULL);
+#+end_src
+
+- =gsurf_config_bind_key_func(config, key, name, description, func, user_data, destroy)= registers =func= as the command =name= (=gsurf_module_manager_register_command()= on the default module manager) and binds =key= to it (=gsurf_config_set_keybind_command()=). =gsurf_config_bind_mouse_func()= does the same for a button ("Button8", "Ctrl+Button2"); the function then gets the view under the pointer.
+- The function gets the window, the view and =args= (always =NULL= from a key or button). It returns =TRUE=, or =FALSE= with =error= set, which gsurf reports on stderr with the key. =user_data= and =destroy= work as in GLib: =destroy= frees the data when the command is replaced or removed.
+- The command is a real command: M-x lists it with its description, a keymap profile can bind a sequence to it (=gsurf_keymap_manager_bind(km, "doom", "leader", "y t", "yank-title", NULL)=), =gsurfctl= cannot see it (it lives in your process). The keybind help (=?=) lists the key with the description.
+- A name that is an action's name (=reload=), an invalid key, or no function is refused with a warning, and =destroy= runs on =user_data= right away.
+- To bind a key to a command line without registering anything (a built-in command with arguments), use =gsurf_config_set_keybind_command(config, "Ctrl+j", "js document.body.style.zoom = 1.5")= (and =gsurf_config_set_mousebind_command()=); the YAML =keybinds:= / =mousebinds:= maps do the same for a value that is not an action ([[file:keybindings.org][keybindings.org]]).
+- A key has one binding: binding a command replaces an action on it and =gsurf_config_set_keybind()= replaces a command.
+- =gsurf_config_init()= runs on every =config-reload= too; registering the same name again replaces the function, so the config can run as often as it likes.
+
 Use =gsurf_config_set_keybind()= rather than writing to =config->keybinds= directly: it normalizes the key string (=Ctrl+M= and =ctrl+m= are one key), which the table lookup relies on. Bindings made with =gsurf_keymap_manager_bind()= sit above the profile's built-in and YAML bindings ([[file:keymap.org][keymap.org]]).
 
 * Running with only a C config

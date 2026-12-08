@@ -477,6 +477,43 @@ gboolean gsurf_keymap_manager_bind(GsurfKeymapManager *self, const gchar *profil
                                    const gchar *command, GError **error);
 
 /**
+ * gsurf_keymap_manager_bind_module:
+ * @self: a #GsurfKeymapManager
+ * @module: the module's name ("modal")
+ * @state: "global" or "normal"
+ * @sequence: keys separated by spaces ("g g")
+ * @command: (nullable): the command, or %NULL / "" to unbind
+ * @error: return location for a #GError
+ *
+ * A binding a module contributes while it runs, in every profile, below
+ * the profiles' own layers: a profile, the config or
+ * gsurf_keymap_manager_bind() may bind the same sequence over it, and a
+ * profile's sequences share prefixes with it ("g h" from a config next to
+ * modal's "g g" and "g t" under one `g`). This is how a module binds key
+ * sequences instead of parsing them itself; it removes them with
+ * gsurf_keymap_manager_unbind_module() when it stops or changes its keys.
+ *
+ * Returns: %TRUE on success
+ *
+ * Since: 0.8.1
+ */
+gboolean gsurf_keymap_manager_bind_module(GsurfKeymapManager *self, const gchar *module,
+                                          const gchar *state, const gchar *sequence,
+                                          const gchar *command, GError **error);
+
+/**
+ * gsurf_keymap_manager_unbind_module:
+ * @self: a #GsurfKeymapManager
+ * @module: the module's name
+ *
+ * Removes every binding @module made with gsurf_keymap_manager_bind_module().
+ * A sequence half typed in one of them is cancelled.
+ *
+ * Since: 0.8.1
+ */
+void gsurf_keymap_manager_unbind_module(GsurfKeymapManager *self, const gchar *module);
+
+/**
  * gsurf_keymap_manager_bind_site:
  * @self: a #GsurfKeymapManager
  * @profile: a profile (created when missing)

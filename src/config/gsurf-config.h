@@ -140,6 +140,12 @@ struct _GsurfConfig
 
 	/*< private >*/
 	GPtrArray  *keymap_profile_nodes;   /* YamlNode* per document */
+	/* Keys and buttons bound to a command line instead of an action
+	 * (gsurf_config_set_keybind_command(), since 0.8.1): normalized
+	 * binding -> command line. A binding is in at most one of keybinds /
+	 * keybind_commands (mousebinds / mousebind_commands). */
+	GHashTable *keybind_commands;
+	GHashTable *mousebind_commands;
 
 	/*< public >*/
 	/* Every built-in module's options (`modules:`, since 0.8.0). */
@@ -229,6 +235,80 @@ void gsurf_config_set_keybind(GsurfConfig *self, const gchar *keystring, GsurfAc
  * Sets (or clears) a mouse binding (normalized like gsurf_config_set_keybind()).
  */
 void gsurf_config_set_mousebind(GsurfConfig *self, const gchar *binding, GsurfAction action);
+
+/**
+ * gsurf_config_set_keybind_command:
+ * @self: a #GsurfConfig
+ * @keystring: a key ("Ctrl+y"; normalized like gsurf_config_set_keybind())
+ * @command: (nullable): a command line: a registered command's name and
+ *   its arguments ("open https://example.org", "yank-title"), or an
+ *   action's name; %NULL or "" removes the binding
+ *
+ * Binds @keystring to a command instead of a #GsurfAction, so the key can
+ * run anything a command can: one registered with
+ * gsurf_module_manager_register_command() (a C callback), or a built-in
+ * one (open, tab-open, js, layout-command, ...). The command is looked up
+ * when the key is pressed, so it may be registered later (a module
+ * registers its commands when it activates); an unknown command is
+ * reported then. Replaces an action bound to the same key, and
+ * gsurf_config_set_keybind() replaces this. YAML does the same for a
+ * `keybinds:` value that is not an action's name.
+ *
+ * Since: 0.8.1
+ */
+void gsurf_config_set_keybind_command(GsurfConfig *self, const gchar *keystring,
+                                      const gchar *command);
+
+/**
+ * gsurf_config_set_mousebind_command:
+ * @self: a #GsurfConfig
+ * @binding: a button ("Button8", "Ctrl+Button2"; normalized like
+ *   gsurf_config_set_mousebind())
+ * @command: (nullable): a command line; %NULL or "" removes the binding
+ *
+ * gsurf_config_set_keybind_command() for a mouse button. The command
+ * acts on the view under the pointer.
+ *
+ * Since: 0.8.1
+ */
+void gsurf_config_set_mousebind_command(GsurfConfig *self, const gchar *binding,
+                                        const gchar *command);
+
+/**
+ * gsurf_config_get_keybind_command:
+ * @self: a #GsurfConfig
+ * @keystring: a key
+ *
+ * Returns: (transfer none) (nullable): the command line @keystring is
+ *   bound to, or %NULL (no binding, or an action: see
+ *   gsurf_config_get_keybind_action())
+ *
+ * Since: 0.8.1
+ */
+const gchar *gsurf_config_get_keybind_command(GsurfConfig *self, const gchar *keystring);
+
+/**
+ * gsurf_config_get_mousebind_command:
+ * @self: a #GsurfConfig
+ * @binding: a button binding
+ *
+ * Returns: (transfer none) (nullable): the command line @binding is bound
+ *   to, or %NULL
+ *
+ * Since: 0.8.1
+ */
+const gchar *gsurf_config_get_mousebind_command(GsurfConfig *self, const gchar *binding);
+
+/**
+ * gsurf_config_list_keybind_commands:
+ * @self: a #GsurfConfig
+ *
+ * Returns: (transfer container) (element-type utf8 utf8): normalized key
+ *   -> command line, for every key bound to a command (keybind help)
+ *
+ * Since: 0.8.1
+ */
+GHashTable *gsurf_config_list_keybind_commands(GsurfConfig *self);
 
 /**
  * gsurf_config_set_keymap_profile:

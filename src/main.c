@@ -675,13 +675,23 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state,
 	/* Shifted punctuation (e.g. `?` as Shift+question) still matches the
 	 * unshifted GDK name bound in the core table. Not letters: Shift+o
 	 * is its own key and must not fall back to `o`. */
+	/* A key bound to a command (gsurf_config_set_keybind_command(), a C
+	 * callback, a `keybinds:` value that is no action) runs it. */
+	if (action == GSURF_ACTION_NONE &&
+	    gsurf_module_manager_dispatch_bound_command(mgr, config, window, view, keystr, FALSE))
+		return TRUE;
 	if (action == GSURF_ACTION_NONE && (state & GSURF_MOD_SHIFT) != 0 &&
 	    !g_unichar_isalpha(gdk_keyval_to_unicode(keyval))) {
 		g_autofree gchar *bare = gsurf_keys_to_string(keyval,
 			state & ~GSURF_MOD_SHIFT);
 
-		if (bare != NULL)
+		if (bare != NULL) {
 			action = gsurf_config_get_keybind_action(config, bare);
+			if (action == GSURF_ACTION_NONE &&
+			    gsurf_module_manager_dispatch_bound_command(mgr, config, window, view,
+			                                                bare, FALSE))
+				return TRUE;
+		}
 	}
 	if (action == GSURF_ACTION_NONE)
 		return FALSE;
@@ -725,6 +735,8 @@ on_button_press(GsurfWindow *window, guint button, guint state, gpointer user_da
 		return TRUE;
 
 	binding = mousebind_to_string(button, state);
+	if (gsurf_module_manager_dispatch_bound_command(mgr, config, window, view, binding, TRUE))
+		return TRUE;
 	action = gsurf_config_get_mousebind_action(config, binding);
 	if (action == GSURF_ACTION_NONE)
 		return FALSE;
