@@ -370,8 +370,16 @@ test_c_template(
 	g_assert_cmpint(config->window_width, ==, 1280);
 	g_assert_false(config->settings->webgl);
 	g_assert_cmpint(gsurf_config_get_keybind_action(config, "Ctrl+Shift+l"), ==, GSURF_ACTION_OPEN_PROMPT);
-	g_assert_nonnull(gsurf_config_get_module_node(config, "modal"));
-	g_assert_nonnull(gsurf_config_get_module_node(config, "containers"));
+	/* Module options landed in the typed structs. */
+	g_assert_true(config->modules.modal.enabled);
+	g_assert_cmpint(config->modules.modal.hint_font_size, ==, 13);
+	g_assert_true(config->modules.containers.enabled);
+	g_assert_cmpuint(config->modules.containers.containers->len, ==, 1);
+	g_assert_cmpstr(((GsurfContainersConfigEntry *)
+		g_ptr_array_index(config->modules.containers.containers, 0))->hosts[0], ==,
+		"(^|\\.)youtube\\.com$");
+	g_assert_cmpuint(config->modules.search_engines.engines->len, ==, 2);
+	g_assert_false(config->modules.tabs.strip);
 
 	mgr = load_all_modules();
 	if (mgr != NULL)
@@ -379,6 +387,61 @@ test_c_template(
 	gsurf_config_set_default(NULL);
 	g_object_unref(cc);
 	gsurf_test_rmtree(tmp);
+}
+
+/* The shipped C configs (data/default-config.c, data/sensible-config.c)
+ * through the real compiler: they compile without a warning, run, and
+ * sensible-config.c's module options land in the typed structs and
+ * configure every module silently. */
+static void
+test_c_shipped(
+	void
+){
+	static const gchar *const files[] = { "data/default-config.c", "data/sensible-config.c", NULL };
+	guint i;
+
+	for (i = 0; files[i] != NULL; i++) {
+		g_autoptr(GError) error = NULL;
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
+		g_autoptr(GsurfModuleManager) mgr = NULL;
+		g_autofree gchar *defaults_path = repo_path("data/default-config.yaml");
+		g_autofree gchar *defaults = read_file(defaults_path);
+		g_autofree gchar *path = repo_path(files[i]);
+		g_autofree gchar *tmp = g_dir_make_tmp("gsurf-cshipped-XXXXXX", NULL);
+		g_autofree gchar *source = g_build_filename(tmp, "config.c", NULL);
+		g_autofree gchar *text = read_file(path);
+		GsurfConfigCompiler *cc;
+
+		cc = gsurf_config_compiler_new(&error);
+		if (cc == NULL) {
+			g_test_skip("C-config compiler unavailable (no gcc?)");
+			gsurf_test_rmtree(tmp);
+			return;
+		}
+		g_assert_true(gsurf_config_load_from_data(config, defaults, -1, NULL));
+		gsurf_config_set_default(config);
+		g_assert_true(g_file_set_contents(source, text, -1, NULL));
+		g_assert_true(gsurf_config_compiler_compile_and_load(cc, source, &error));
+		g_assert_no_error(error);
+		check_clean(files[i]);
+
+		if (i == 1) {
+			g_assert_true(config->modules.adblock.enabled);
+			g_assert_cmpstr(config->modules.adblock.host_files[0], ==,
+				"~/.config/gsurf/adblock/hosts");
+			g_assert_cmpint(config->modules.modal.scroll_step, ==, 60);
+			g_assert_cmpuint(config->modules.search_engines.engines->len, ==, 4);
+			g_assert_cmpstr(g_hash_table_lookup(config->modules.toggles.keys, "images"), ==,
+				"Ctrl+Shift+m");
+			g_assert_cmpstr(config->modules.geolocation.default_policy, ==, "deny");
+		}
+		mgr = load_all_modules();
+		if (mgr != NULL)
+			configure_all(mgr, config, files[i]);
+		gsurf_config_set_default(NULL);
+		g_object_unref(cc);
+		gsurf_test_rmtree(tmp);
+	}
 }
 
 /* gcc with the module flags; TRUE when it exits 0 with no warning. */
@@ -736,6 +799,7 @@ main(
 
 	g_test_add_func("/gsurf/skill/yaml-blocks", test_yaml_blocks);
 	g_test_add_func("/gsurf/skill/c-template", test_c_template);
+	g_test_add_func("/gsurf/skill/c-shipped", test_c_shipped);
 	g_test_add_func("/gsurf/skill/c-snippets", test_c_snippets);
 	g_test_add_func("/gsurf/skill/module-template", test_module_template);
 	g_test_add_func("/gsurf/skill/gsurfctl-commands", test_gsurfctl_commands);

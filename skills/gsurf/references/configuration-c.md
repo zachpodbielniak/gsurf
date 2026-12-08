@@ -72,7 +72,7 @@ Rules:
 
 ## Worked example
 
-[../templates/config.c.template](../templates/config.c.template) is a complete config: engine defaults, TLS strictness, key and mouse bindings, and a full modules block (modal, chromebar, search_engines, tabs with the tree sidebar, containers, history, find_bar, downloads, cookie_policy, toggles, homepage, site_styles, notifications). Copy it to `~/.config/gsurf/config.c`, then trim.
+[../templates/config.c.template](../templates/config.c.template) is a complete config: engine defaults, TLS strictness, key and mouse bindings, and module options as struct assignments (modal, chromebar, search_engines with its own engines, tabs with the tree sidebar, containers with a Media entry, history, find_bar, downloads, cookie_policy, toggles, homepage, site_styles, notifications). `data/sensible-config.c` is a longer one. Copy it to `~/.config/gsurf/config.c`, then trim.
 
 ## Gotchas
 

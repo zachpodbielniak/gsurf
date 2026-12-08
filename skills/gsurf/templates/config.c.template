@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * gsurf compiles this file with crispy (cached by content hash) and calls
- * gsurf_config_init() after the YAML configuration, so it wins. Scalars
- * are struct assignments; module options live in the embedded YAML below,
- * which REPLACES the whole modules: mapping: list every module you use.
- */
+ * gsurf_config_init() after the YAML configuration, so it wins. Every
+ * setting is a struct assignment, module options included
+ * (config->modules.<name>.<key>, since 0.8.0); an option not set here
+ * keeps what the YAML gave it. */
 
 /* An installed gsurf (headers in /usr/include/gsurf) needs this line;
  * a source-tree build finds its headers without it. */
@@ -15,46 +15,58 @@
 
 #include <gsurf/gsurf.h>
 
-/* The complete modules block, two spaces per YAML level. */
-static const char *MODULES_YAML =
-"modules:\n"
-"  modal:\n"
-"    enabled: true\n"
-"    start_mode: normal\n"
-"    hint_font_size: 13\n"
-"  chromebar: { enabled: true }\n"
-"  find_bar: { enabled: true }\n"
-"  frames: { enabled: true }\n"
-"  homepage: { enabled: true }\n"
-"  history: { enabled: true }\n"
-"  downloads:\n"
-"    enabled: true\n"
-"    dir: \"~/Downloads\"\n"
-"  notifications: { enabled: true }\n"
-"  site_styles: { enabled: true }\n"
-"  cookie_policy:\n"
-"    enabled: true\n"
-"    policy: no-third-party\n"
-"  toggles: { enabled: true }\n"
-"  search_engines:\n"
-"    enabled: true\n"
-"    default: ddg\n"
-"    engines:\n"
-"      ddg: { prefix: \"d \", url: \"https://duckduckgo.com/?q=%s\" }\n"
-"      gh:  { prefix: \"gh \", url: \"https://github.com/search?q=%s\" }\n"
-"  tabs:\n"
-"    enabled: true\n"
-"    strip: false\n"            /* tabs only in the Ctrl+Shift+. sidebar */
-"    sidebar: true\n"
-"  containers:\n"
-"    enabled: true\n"
-"    new_tab: temporary\n"
-"    temp_cleanup_delay: 900\n"
-"    containers:\n"
-"      - name: Media\n"
-"        color: \"#af51f5\"\n"
-"        hosts:\n"
-"          - '(^|\\.)youtube\\.com$'\n";
+/* Module options: one assignment per option, named like its YAML key.
+ * Strings and lists: GSURF_CONFIG_SET_STRING() / _STRV(); maps:
+ * g_hash_table_replace(); list entries: the module's _new(). */
+static void
+configure_modules(
+	GsurfModuleConfigs *m
+){
+	static const gchar *const media_hosts[] = { "(^|\\.)youtube\\.com$", NULL };
+	GsurfContainersConfigEntry *media;
+
+	/* Vim modes and link hints. */
+	m->modal.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->modal.start_mode, "normal");
+	m->modal.hint_font_size = 13;
+
+	/* Chrome and everyday modules, on with their defaults. */
+	m->chromebar.enabled = TRUE;
+	m->find_bar.enabled = TRUE;
+	m->frames.enabled = TRUE;
+	m->homepage.enabled = TRUE;
+	m->history.enabled = TRUE;
+	m->downloads.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->downloads.dir, "~/Downloads");
+	m->notifications.enabled = TRUE;
+	m->site_styles.enabled = TRUE;
+	m->toggles.enabled = TRUE;
+	m->cookie_policy.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->cookie_policy.policy, "no-third-party");
+
+	/* Search: these engines replace the built-in set. */
+	m->search_engines.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->search_engines.default_engine, "ddg");
+	g_ptr_array_set_size(m->search_engines.engines, 0);
+	g_ptr_array_add(m->search_engines.engines, gsurf_search_engines_config_engine_new(
+		"ddg", "d ", "https://duckduckgo.com/?q=%s"));
+	g_ptr_array_add(m->search_engines.engines, gsurf_search_engines_config_engine_new(
+		"gh", "gh ", "https://github.com/search?q=%s"));
+
+	/* Tabs only in the Ctrl+Shift+. sidebar. */
+	m->tabs.enabled = TRUE;
+	m->tabs.strip = FALSE;
+	m->tabs.sidebar = TRUE;
+
+	/* Containers: temporary tabs by default, YouTube in its own jar. */
+	m->containers.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->containers.new_tab, "temporary");
+	m->containers.temp_cleanup_delay = 900;
+	media = gsurf_containers_config_entry_new("Media");
+	GSURF_CONFIG_SET_STRING(media->color, "#af51f5");
+	GSURF_CONFIG_SET_STRV(media->hosts, media_hosts);
+	g_ptr_array_add(m->containers.containers, media);
+}
 
 /**
  * gsurf_config_init:
@@ -94,6 +106,7 @@ gsurf_config_init(
 	gsurf_config_set_keybind(config, "Ctrl+Shift+l", GSURF_ACTION_OPEN_PROMPT);
 	gsurf_config_set_mousebind(config, "Button2", GSURF_ACTION_OPEN_NEW_VIEW_BACKGROUND);
 
-	/* Module options last; a YAML error fails the config visibly. */
-	return gsurf_config_load_from_data(config, MODULES_YAML, -1, NULL);
+	/* Module options. */
+	configure_modules(&config->modules);
+	return TRUE;
 }
