@@ -28,6 +28,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The options' defaults (docs/keybindings.org, "Modal / vim navigation"). */
+#define DEFAULT_SCROLL_STEP      (40)
+#define DEFAULT_HINT_KEY         "f"
+#define DEFAULT_HINT_KEY_NEWVIEW "F"
+#define DEFAULT_HINT_CHARS       "asdfghjkl"
+#define DEFAULT_HINT_BG          "#ffd700"
+#define DEFAULT_HINT_FG          "#000000"
+#define DEFAULT_HINT_FONT_SIZE   (11)
+
 #define GSURF_TYPE_MODAL_MODULE (gsurf_modal_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfModalModule, gsurf_modal_module, GSURF, MODAL_MODULE, GsurfModule)
 
@@ -653,25 +662,32 @@ static const gchar *gsurf_modal_get_description(GsurfModule *m)
 	return "Vim-style modal navigation with link hinting";
 }
 
-/* The active keymap profile's modules.modal options over the config:
+/* The active keymap profile's modules.modal options over the config's:
  * normal_keys always; start_mode only when @switching profiles (the
- * config's start_mode applied at configure time). */
+ * config's start_mode applied at configure time). The profile's section
+ * is read by the config loader, laid over a copy of the typed options
+ * (gsurf_config_dup_module_config()); only the keys it sets count. */
 static void
 apply_profile(GsurfModalModule *self, gboolean switching)
 {
 	YamlMapping *ov = gsurf_keymap_manager_get_module_overrides(
 		gsurf_keymap_manager_get_default(), "modal");
+	GsurfConfig *base = gsurf_module_manager_get_config(gsurf_module_manager_get_default());
+	g_autoptr(GsurfConfig) scratch = NULL;
+	GsurfModalConfig *opts;
 
 	self->normal_keys = self->normal_keys_config;
 	if (ov == NULL)
 		return;
+	if (base == NULL)
+		base = scratch = gsurf_config_new();
+	opts = gsurf_config_dup_module_config(base, "modal", ov);
 	if (yaml_mapping_has_member(ov, "normal_keys"))
-		self->normal_keys = yaml_mapping_get_boolean_member(ov, "normal_keys");
-	if (switching && yaml_mapping_has_member(ov, "start_mode")) {
-		const gchar *start = yaml_mapping_get_string_member(ov, "start_mode");
-
-		set_mode(self, g_strcmp0(start, "insert") == 0 ? GSURF_MODE_INSERT : GSURF_MODE_NORMAL);
-	}
+		self->normal_keys = opts->normal_keys;
+	if (switching && yaml_mapping_has_member(ov, "start_mode"))
+		set_mode(self, g_strcmp0(opts->start_mode, "insert") == 0
+			? GSURF_MODE_INSERT : GSURF_MODE_NORMAL);
+	gsurf_config_free_module_config("modal", opts);
 	if (!self->normal_keys)
 		self->pending_g = FALSE;
 }
@@ -710,96 +726,92 @@ gsurf_modal_deactivate(GsurfModule *module)
 	set_mode(self, GSURF_MODE_NORMAL);
 }
 
+/* A key option: "" or NULL unbinds it. */
 static void
-dup_member(gchar **dst, YamlMapping *m, const gchar *key)
+set_key(gchar **field, const gchar *value)
 {
-	if (yaml_mapping_has_member(m, key)) {
-		g_free(*dst);
-		*dst = g_strdup(yaml_mapping_get_string_member(m, key));
-	}
+	g_free(*field);
+	*field = (value != NULL && *value != '\0') ? g_strdup(value) : NULL;
 }
 
-/* modules.modal.insert_keys: a list of bare key names (or one name).
- * An empty list disables them (the enter-insert-mode action remains);
- * anything that is not a string is reported and the default kept. */
+/* A string the hint labels need: "" or NULL means the default (an
+ * empty alphabet is reported: it could label nothing). */
 static void
-configure_insert_keys(GsurfModalModule *self, YamlNode *node)
+set_hint_string(gchar **field, const gchar *value, const gchar *fallback,
+                const gchar *member, gboolean report_empty)
 {
-	g_autoptr(GStrvBuilder) builder = g_strv_builder_new();
-	YamlSequence *seq;
-	guint i;
-
-	if (node == NULL)
-		return;
-	if (yaml_node_get_node_type(node) == YAML_NODE_SCALAR) {
-		const gchar *one = yaml_node_get_string(node);
-
-		if (one != NULL && *one != '\0')
-			g_strv_builder_add(builder, one);
-	} else if (yaml_node_get_node_type(node) == YAML_NODE_SEQUENCE) {
-		seq = yaml_node_get_sequence(node);
-		for (i = 0; i < yaml_sequence_get_length(seq); i++) {
-			YamlNode *e = yaml_sequence_get_element(seq, i);
-			const gchar *key = (e != NULL && yaml_node_get_node_type(e) == YAML_NODE_SCALAR)
-				? yaml_node_get_string(e) : NULL;
-
-			if (key == NULL || *key == '\0') {
-				g_warning("modal.insert_keys: entry %u is not a key name; keeping %s",
-					i, "the previous keys");
-				return;
-			}
-			g_strv_builder_add(builder, key);
-		}
-	} else {
-		g_warning("modal.insert_keys must be a list of key names; keeping the previous keys");
-		return;
+	if (value == NULL || *value == '\0') {
+		if (report_empty)
+			g_warning("modal.%s must not be empty; keeping %s", member, fallback);
+		value = fallback;
 	}
+	g_free(*field);
+	*field = g_strdup(value);
+}
+
+/* Every option back to its default (also the state without a config). */
+static void
+reset_config(GsurfModalModule *self)
+{
+	static const gchar *const insert_keys[] = { "i", "a", NULL };
+
+	self->scroll_step = DEFAULT_SCROLL_STEP;
 	g_strfreev(self->insert_keys);
-	self->insert_keys = g_strv_builder_end(builder);
+	self->insert_keys = g_strdupv((gchar **)insert_keys);
+	set_key(&self->hint_key, DEFAULT_HINT_KEY);
+	set_key(&self->hint_key_newview, DEFAULT_HINT_KEY_NEWVIEW);
+	set_key(&self->hint_chars, DEFAULT_HINT_CHARS);
+	set_key(&self->hint_bg, DEFAULT_HINT_BG);
+	set_key(&self->hint_fg, DEFAULT_HINT_FG);
+	self->hint_font_size = DEFAULT_HINT_FONT_SIZE;
+	self->normal_keys_config = TRUE;
 }
 
+/**
+ * gsurf_modal_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.modal, #GsurfModalConfig),
+ * from YAML or a C config alike. Every call starts from the defaults;
+ * values the types allow but the module does not (a font size below 1,
+ * an empty hint alphabet) are reported and the default kept. start_mode
+ * sets the mode now; the keymap profile's normal_keys applies at
+ * activation and on every profile switch (apply_profile()).
+ */
 static void
 gsurf_modal_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfModalModule *self = GSURF_MODAL_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
-	const gchar *start;
-	const gchar *font_size_text;
-	gint64 font_size;
+	const GsurfModalConfig *opts;
 
-	node = gsurf_config_get_module_node(config, "modal");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	/* 1. The defaults; without a config they are the configuration. */
+	reset_config(self);
+	if (config == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
+	opts = &config->modules.modal;
 
-	if (yaml_mapping_has_member(m, "scroll_step"))
-		self->scroll_step = (gint)yaml_mapping_get_int_member(m, "scroll_step");
-	if (yaml_mapping_has_member(m, "normal_keys"))
-		self->normal_keys_config = yaml_mapping_get_boolean_member(m, "normal_keys");
-	if (yaml_mapping_has_member(m, "start_mode")) {
-		start = yaml_mapping_get_string_member(m, "start_mode");
-		set_mode(self, g_strcmp0(start, "insert") == 0
-			? GSURF_MODE_INSERT : GSURF_MODE_NORMAL);
-	}
-	if (yaml_mapping_has_member(m, "insert_keys"))
-		configure_insert_keys(self, yaml_mapping_get_member(m, "insert_keys"));
-	dup_member(&self->hint_key, m, "hint_key");
-	dup_member(&self->hint_key_newview, m, "hint_key_newview");
-	dup_member(&self->hint_chars, m, "hint_chars");
-	dup_member(&self->hint_bg, m, "hint_bg");
-	dup_member(&self->hint_fg, m, "hint_fg");
-	/* Reject unusable sizes before narrowing to the CSS integer value. */
-	if (yaml_mapping_has_member(m, "hint_font_size")) {
-		font_size_text = yaml_mapping_get_string_member(m, "hint_font_size");
-		if (font_size_text != NULL &&
-		    g_ascii_string_to_signed(font_size_text, 10, 1, G_MAXINT, &font_size, NULL))
-			self->hint_font_size = (gint)font_size;
-		else
-			g_warning("modal.hint_font_size must be a positive integer <= %d; keeping %dpx",
-			          G_MAXINT, self->hint_font_size);
-	}
+	/* 2. Modes and keys. */
+	self->scroll_step = opts->scroll_step;
+	self->normal_keys_config = opts->normal_keys;
+	set_mode(self, g_strcmp0(opts->start_mode, "insert") == 0
+		? GSURF_MODE_INSERT : GSURF_MODE_NORMAL);
+	g_strfreev(self->insert_keys);
+	self->insert_keys = g_strdupv(opts->insert_keys);
+	set_key(&self->hint_key, opts->hint_key);
+	set_key(&self->hint_key_newview, opts->hint_key_newview);
+
+	/* 3. The hint labels' looks. */
+	set_hint_string(&self->hint_chars, opts->hint_chars, DEFAULT_HINT_CHARS,
+		"hint_chars", TRUE);
+	set_hint_string(&self->hint_bg, opts->hint_bg, DEFAULT_HINT_BG, "hint_bg", FALSE);
+	set_hint_string(&self->hint_fg, opts->hint_fg, DEFAULT_HINT_FG, "hint_fg", FALSE);
+	if (opts->hint_font_size >= 1)
+		self->hint_font_size = opts->hint_font_size;
+	else
+		g_warning("modal.hint_font_size must be a positive integer <= %d; keeping %dpx",
+		          G_MAXINT, self->hint_font_size);
 }
 
 static void
@@ -838,19 +850,7 @@ gsurf_modal_module_init(GsurfModalModule *self)
 {
 	self->mode = GSURF_MODE_NORMAL;
 	self->pending_g = FALSE;
-	self->scroll_step = 40;
-	{
-		const gchar *defaults[] = { "i", "a", NULL };
-
-		self->insert_keys = g_strdupv((gchar **)defaults);
-	}
-	self->hint_key = g_strdup("f");
-	self->hint_key_newview = g_strdup("F");
-	self->hint_chars = g_strdup("asdfghjkl");
-	self->hint_bg = g_strdup("#ffd700");
-	self->hint_fg = g_strdup("#000000");
-	self->hint_font_size = 11;
-	self->normal_keys_config = TRUE;
+	reset_config(self);
 	self->normal_keys = TRUE;
 }
 

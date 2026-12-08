@@ -99,6 +99,36 @@ The adblock module accepts bare domains and hosts-file lines with an IPv4 or IPv
 
 The downloads module treats the suggested name as a filename: it strips directory components, substitutes =download= for empty names, dot components and roots, and resolves relative =dir:= settings against the process working directory. Directory creation failures are logged and leave destination handling to the engine. This is filename containment, not a guarantee against another local process replacing directory entries; existing WebKit overwrite behavior is unchanged.
 
+* Chrome module options
+
+The chrome modules' options, every one under =modules.<name>= (the defaults are those of =data/default-config.yaml=). Every =configure()= starts from the defaults. A key option set to =""= (or =NULL= from C) unbinds it.
+
+| Module       | Key                  | Default        | Meaning |
+|--------------+----------------------+----------------+---------|
+| =chromebar=  | =key_focus=          | =Ctrl+l=       | Focus the address bar. |
+| =chromebar=  | =mode_indicator=, =mode_hide_normal=, =mode_normal_color=, =mode_insert_color=, =mode_follow_color= | =true=, =false=, =#89b4fa=, =#a6e3a1=, =#f9e2af= | The mode indicator left of the bar ([[file:keybindings.org][keybindings.org]], "Modal / vim navigation"); a colour GTK cannot parse is reported and the default kept. |
+| =find_bar=   | =key_open=           | =slash=        | Open the find bar. |
+| =find_bar=   | =key_next=, =key_prev= | =n=, =N=     | Step through the matches while a search is up. |
+| =find_bar=   | =match_case=         | =false=        | Case-sensitive search. |
+| =omnibar=    | =key=                | =Ctrl+Shift+o= | dmenu over the history file (the =history= module's =file=, else =$XDG_DATA_HOME/gsurf/history=). |
+| =status_bar= | (none)               |                | Only =enabled=. |
+| =minibuffer= | =max_rows=, =label_width= | =8=, =32= | See [[file:minibuffer.org][minibuffer.org]]. |
+
+Before 0.8.0 the default config also listed keys these modules never read (=chromebar.position=, =bg_color=, =fg_color=, =accent_color=; =find_bar.wrap_around=, =highlight_color=; =omnibar.max_results=, =rank=, =match=; =status_bar.position=, =show_progress=, =show_tls=, =show_mode=; =modal.hint_alpha=). They are gone, and a config that still sets them gets an "unknown option" warning naming the key; delete the line.
+
+*From C (since 0.8.0).* Each module's options are a struct in =config->modules=: =GsurfChromebarConfig= (=config->modules.chromebar=), =GsurfFindBarConfig= (=find_bar=), =GsurfOmnibarConfig= (=omnibar=), =GsurfStatusBarConfig= (=status_bar=, =enabled= only) and =GsurfMinibufferConfig= (=minibuffer=), one member per key, named like the key. Strings are set with =GSURF_CONFIG_SET_STRING()=.
+
+#+begin_src c
+config->modules.find_bar.enabled = TRUE;
+config->modules.find_bar.match_case = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.find_bar.key_open, "Ctrl+f");
+GSURF_CONFIG_SET_STRING(config->modules.chromebar.key_focus, "Alt+d");
+GSURF_CONFIG_SET_STRING(config->modules.omnibar.key, NULL);   /* unbound */
+config->modules.status_bar.enabled = TRUE;
+#+end_src
+
+=tests/test-chrome-configs.c= (=make test=, headless) sets these from C and from YAML and checks the keys each module then binds, the reports of bad values, and that =status_bar= takes no other key.
+
 * Chrome module lifetime
 
 The =chromebar=, =find_bar=, =status_bar= and =tabs= modules build and behave the same on GTK3 and GTK4. They share the header-only, module-private =modules/include/gsurf-chrome-compat.h=, which maps each GTK call to the GTK3 API or to its non-deprecated GTK4 equivalent (for example =gtk_editable_get_text()= for entry text, since a GTK4 =GtkSearchEntry= is not a =GtkEntry=, and =gtk_widget_set_visible()= instead of show/hide).

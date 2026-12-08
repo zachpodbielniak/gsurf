@@ -2,6 +2,8 @@
 
 All 35 modules, what they do, and every key each one reads under `modules.<name>`. "On" means the shipped default config sets `enabled: true`; a module with no `enabled: true` in the merged config stays off. `gsurf --list-modules` prints the same names. Keys are read at startup (each `configure()` call); restart after editing.
 
+**Typed options (0.8.0).** A ported module's options are a C struct, `config->modules.<name>` in a C config (members named like the keys; e.g. `config->modules.modal.hint_font_size = 15`). For those modules (so far session, wmux, modal, minibuffer, chromebar, status_bar, find_bar, omnibar) an unknown key or a value of the wrong type is reported at load (`gsurf: config: modules.<name>.<key>: ...`), and the dead keys the default config used to list for them are gone.
+
 **Unread keys.** `data/default-config.yaml` lists some keys that no code reads. They are marked *unread* below: setting them changes nothing. Do not suggest them as fixes.
 
 Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.md). `""` unbinds a module key where noted. Host patterns are case-insensitive regexes over the bare host: `(^|\.)example\.com$`.
@@ -14,13 +16,11 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
   - The top-level `search_engines:` section (outside `modules:`) is not read; use `modules.search_engines`.
 - **chromebar** (on). The address bar; non-URI input goes to search. Performs `open-prompt`.
   - `key_focus` (`Ctrl+l`), `mode_indicator` (`true`), `mode_hide_normal` (`false`), `mode_normal_color` (`#89b4fa`), `mode_insert_color` (`#a6e3a1`), `mode_follow_color` (`#f9e2af`).
-  - *Unread:* `position`, `bg_color`, `fg_color`, `accent_color`.
 - **modal** (on). Vim NORMAL/INSERT modes and vimium link hints; claims the highest priority. `normal_keys: false` drops its NORMAL keys (hints and modes stay); keymap profiles set it (emacs).
 - **minibuffer** (on, 0.7.0). Draws the core minibuffer (find-file, switch-buffer, list-buffers, M-x, save/print prompts) as GTK widgets at the bottom in szzl's layout: matches, a `Prompt: input▏` status line, and a hint line of keys and what they do (which-key continuations while a sequence is half typed); `max_rows` (8), `label_width` (32; `columns` is ignored since 0.7.1). Without it, or under `--lrg`, the core draws the same in the page.
   - `start_mode` (`normal` | `insert`), `insert_keys` (`[i, a]`; `[]` = only the action), `scroll_step` (`40` px), `hint_key` (`f`), `hint_key_newview` (`F`), `hint_chars` (`asdfghjkl`), `hint_bg` (`#ffd700`), `hint_fg` (`#000000`), `hint_font_size` (`11`, positive integer, CSS px).
-  - *Unread:* `hint_alpha`.
 - **find_bar** (on). Find in page; performs `find`.
-  - `key_open` (`slash`), `key_next` (`n`), `key_prev` (`N`), `match_case` (`false`). *Unread:* `wrap_around`, `highlight_color`.
+  - `key_open` (`slash`), `key_next` (`n`), `key_prev` (`N`), `match_case` (`false`).
 - **frames** (on). A page's frames, cross-origin ones included, for the control socket (`page.frames`; `frame` on `page.text`/`eval`/`click`/`type`) and MCP (`list_frames`; `frame` on `get_page_text`/`execute_javascript`/`click`/`type_text`). Ships a web-process extension next to `frames.so`; reaches web processes started after it is on.
   - `web_process_extension` (path; default: `frames-webext/` next to `frames.so`).
 - **toggles** (on). Keys that flip engine settings at runtime.
@@ -29,7 +29,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
   - The default config's `strict_tls` and `geolocation` entries are not settings: their keys pass through unchanged.
 - **homepage** (on). `home` action. `uri` (`about:blank`), `key_home` (`Ctrl+Home`). *Unread:* `new_tab_uri` (use core `browser.new_view_uri`).
 - **spacesearch** (off). A leading space in the bar forces a search. `url` (`https://duckduckgo.com/?q=%s`). *Unread:* `engine`.
-- **omnibar** (off). History completion popup; reads the `history` module's `file`. `key` (`Ctrl+Shift+o`). *Unread:* `max_results`, `rank`, `match`.
+- **omnibar** (off). History completion popup; reads the `history` module's `file`. `key` (`Ctrl+Shift+o`).
 - **bookmarks** (off). `key_add` (`Ctrl+d`), `key_open` (`Ctrl+Shift+d`), `file` (`$XDG_DATA_HOME/gsurf/bookmarks`), `dmenu_cmd` (`dmenu -l 20 -i`). *Unread:* `prefix`.
 - **history** (on). Appends visits (URI, tab, title) to a text log. `file` (`$XDG_DATA_HOME/gsurf/history`; `""` disables writing), `log_titles` (`true`). *Unread:* `max_entries`, `dmenu_cmd`.
 
@@ -39,7 +39,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 - **wmux** (off). tmux-style panes, windows and a status line. 33 keys besides `enabled` (prefix, bindings, borders, status line, mode indicator): [wmux.md](wmux.md).
 - **containers** (off). Separate cookie jars per tab: `new_tab`, `inherit_opener`, `temp_cleanup_delay`, `temp_color`, `containers` (`name`, `id`, `color`, `hosts`), `key_new_temp`, `key_reopen_next`: [tabs-and-containers.md](tabs-and-containers.md).
 - **session** (off). Saves open tabs (with containers, tree parents and the wmux layout) to YAML and restores them. `auto_restore` (`false`), `file` (`$XDG_DATA_HOME/gsurf/session.yaml`; with `slots: true`, the default, each running gsurf uses `session-N.yaml`), `autosave_interval` (`30` s, `0` off), `key_save` (`Ctrl+Shift+s`, which also is `toggles.keys.javascript`: rebind one of them). Kiosk/PWA processes skip the session. See [tabs-and-containers.md](tabs-and-containers.md).
-- **status_bar** (off). Bottom bar with URI, load progress, TLS and mode. Reads no keys; *unread:* `position`, `show_progress`, `show_tls`, `show_mode`.
+- **status_bar** (off). Bottom bar with URI, load progress, TLS and mode. Only `enabled`; any other key warns as unknown.
 
 ## Privacy and content
 

@@ -211,10 +211,6 @@ modules:
     mode_normal_color: "#89b4fa"
     mode_insert_color: "#a6e3a1"
     mode_follow_color: "#f9e2af"
-    position: top                  # top or bottom
-    bg_color: "#1e1e2e"
-    fg_color: "#cdd6f4"
-    accent_color: "#89b4fa"
 
   history:
     enabled: true
@@ -318,8 +314,6 @@ modules:
     key_next: "n"
     key_prev: "N"
     match_case: false
-    wrap_around: true
-    highlight_color: "#f9e2af"
 
   # ---------- Tier 2: important ----------
 
@@ -344,13 +338,10 @@ modules:
     hint_bg: "#ffd700"
     hint_fg: "#000000"
     hint_font_size: 11  # positive integer, CSS pixels
-    hint_alpha: 230
 
   omnibar:
     enabled: false
-    max_results: 12
-    rank: frecency                 # freq, recency, frecency
-    match: fuzzy                   # fuzzy or prefix
+    key: "Ctrl+Shift+o"            # history popup (dmenu over history.file)
 
   bookmarks:
     enabled: false
@@ -552,11 +543,7 @@ modules:
     #    sepia: 10
 
   status_bar:
-    enabled: false
-    position: bottom
-    show_progress: true
-    show_tls: true
-    show_mode: true
+    enabled: false                 # URI, load progress, TLS; no other options
 
   geolocation:
     enabled: false

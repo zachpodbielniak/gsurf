@@ -9,6 +9,10 @@
  * a C config assigns it:
  *
  *   config->modules.find_bar.enabled = TRUE;
+ *   config->modules.find_bar.match_case = TRUE;
+ *   GSURF_CONFIG_SET_STRING(config->modules.find_bar.key_open, "Ctrl+f");
+ *
+ * See docs/modules.org, "Chrome module options".
  */
 
 #ifndef GSURF_FIND_BAR_CONFIG_H
@@ -21,6 +25,13 @@ G_BEGIN_DECLS
 /**
  * GsurfFindBarConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
+ * @key_open: (nullable): the key that opens the bar (`key_open`, default
+ *   "slash"; %NULL or "" unbinds it)
+ * @key_next: (nullable): the next match, while the bar is closed and a
+ *   search is set (`key_next`, default "n"; %NULL or "" unbinds it)
+ * @key_prev: (nullable): the previous match (`key_prev`, default "N";
+ *   %NULL or "" unbinds it)
+ * @match_case: case-sensitive search (`match_case`, default %FALSE)
  *
  * The options of the find_bar module (`modules.find_bar:`).
  *
@@ -28,7 +39,11 @@ G_BEGIN_DECLS
  */
 typedef struct _GsurfFindBarConfig
 {
-	gboolean enabled;
+	gboolean  enabled;
+	gchar    *key_open;
+	gchar    *key_next;
+	gchar    *key_prev;
+	gboolean  match_case;
 } GsurfFindBarConfig;
 
 G_END_DECLS

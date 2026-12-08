@@ -32,7 +32,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <gtk/gtk.h>
 
 #include "modules/include/gsurf-chrome-compat.h"
@@ -386,35 +385,37 @@ gsurf_minibuffer_deactivate(GsurfModule *module)
 	}
 }
 
+/**
+ * gsurf_minibuffer_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.minibuffer,
+ * #GsurfMinibufferConfig), from YAML or a C config alike. Every call
+ * starts from the defaults; a size out of range is reported and its
+ * default kept.
+ */
 static void
 gsurf_minibuffer_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfMinibufferModule *self = GSURF_MINIBUFFER_MODULE(module);
-	YamlNode *node = gsurf_config_get_module_node(config_ptr, "minibuffer");
-	YamlMapping *m;
+	GsurfConfig *config = config_ptr;
+	const GsurfMinibufferConfig *opts;
 
 	self->max_rows = DEFAULT_MAX_ROWS;
 	self->label_width = DEFAULT_LABEL_WIDTH;
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	if (config == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
-	if (yaml_mapping_has_member(m, "max_rows")) {
-		gint64 v = yaml_mapping_get_int_member(m, "max_rows");
-
-		if (v < 1 || v > 100)
-			g_warning("minibuffer.max_rows must be 1 to 100; keeping %d", self->max_rows);
-		else
-			self->max_rows = (gint)v;
-	}
-	if (yaml_mapping_has_member(m, "label_width")) {
-		gint64 v = yaml_mapping_get_int_member(m, "label_width");
-
-		if (v < 8 || v > 200)
-			g_warning("minibuffer.label_width must be 8 to 200; keeping %d",
-				self->label_width);
-		else
-			self->label_width = (gint)v;
-	}
+	opts = &config->modules.minibuffer;
+	if (opts->max_rows < 1 || opts->max_rows > 100)
+		g_warning("minibuffer.max_rows must be 1 to 100; keeping %d", self->max_rows);
+	else
+		self->max_rows = opts->max_rows;
+	if (opts->label_width < 8 || opts->label_width > 200)
+		g_warning("minibuffer.label_width must be 8 to 200; keeping %d",
+			self->label_width);
+	else
+		self->label_width = opts->label_width;
 	/* columns (0.7.0, the which-key grid) is accepted and has no effect:
 	 * the hint line wraps instead. */
 }

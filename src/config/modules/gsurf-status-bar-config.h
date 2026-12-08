@@ -9,6 +9,9 @@
  * a C config assigns it:
  *
  *   config->modules.status_bar.enabled = TRUE;
+ *
+ * The bar has no other options. See docs/modules.org, "Chrome module
+ * options".
  */
 
 #ifndef GSURF_STATUS_BAR_CONFIG_H
@@ -22,7 +25,8 @@ G_BEGIN_DECLS
  * GsurfStatusBarConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
  *
- * The options of the status_bar module (`modules.status_bar:`).
+ * The options of the status_bar module (`modules.status_bar:`): only
+ * `enabled`; any other key is reported as unknown.
  *
  * Since: 0.8.0
  */

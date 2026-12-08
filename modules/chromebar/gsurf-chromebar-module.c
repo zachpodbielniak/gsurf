@@ -20,7 +20,6 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <gtk/gtk.h>
 #include "modules/include/gsurf-chrome-compat.h"
 
@@ -34,6 +33,8 @@ G_DECLARE_FINAL_TYPE(GsurfChromebarModule, gsurf_chromebar_module,
 #define DEFAULT_MODE_INSERT_COLOR "#a6e3a1"
 #define DEFAULT_MODE_FOLLOW_COLOR "#f9e2af"
 #define DEFAULT_MODE_OTHER_COLOR  "#fab387"
+/* The key that focuses the bar. */
+#define DEFAULT_KEY_FOCUS         "Ctrl+l"
 
 /* Widget names the tests (and user CSS) can rely on. */
 #define CHROMEBAR_NAME      "gsurf-chromebar"
@@ -324,16 +325,15 @@ gsurf_chromebar_activate(GsurfModule *module)
 }
 
 /* A CSS colour, validated with GdkRGBA and stored normalized; an
- * invalid one warns and keeps the current value. */
+ * invalid one warns and keeps the current value (the default). The
+ * default itself (the same text) is kept as written. */
 static void
-read_color(YamlMapping *m, const gchar *member, gchar **field)
+set_color(const gchar *member, const gchar *text, gchar **field)
 {
-	const gchar *text;
 	GdkRGBA rgba;
 
-	if (!yaml_mapping_has_member(m, member))
+	if (g_strcmp0(text, *field) == 0)
 		return;
-	text = yaml_mapping_get_string_member(m, member);
 	if (text == NULL || !gdk_rgba_parse(&rgba, text)) {
 		g_warning("chromebar.%s: '%s' is not a CSS colour; keeping %s",
 		          member, text != NULL ? text : "", *field);
@@ -343,10 +343,12 @@ read_color(YamlMapping *m, const gchar *member, gchar **field)
 	*field = gdk_rgba_to_string(&rgba);
 }
 
-/* The indicator's options back to their defaults. */
+/* Every option back to its default. */
 static void
-reset_mode_config(GsurfChromebarModule *self)
+reset_config(GsurfChromebarModule *self)
 {
+	g_free(self->key_focus);
+	self->key_focus = g_strdup(DEFAULT_KEY_FOCUS);
 	self->mode_indicator = TRUE;
 	self->mode_hide_normal = FALSE;
 	g_free(self->mode_normal_color);
@@ -357,32 +359,38 @@ reset_mode_config(GsurfChromebarModule *self)
 	self->mode_follow_color = g_strdup(DEFAULT_MODE_FOLLOW_COLOR);
 }
 
-/* The indicator options start from their defaults on every call; they
- * take effect at the next activation. */
+/**
+ * gsurf_chromebar_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.chromebar,
+ * #GsurfChromebarConfig), from YAML or a C config alike. Every call
+ * starts from the defaults; an invalid colour is reported and its
+ * default kept. The options take effect at the next activation.
+ */
 static void
 gsurf_chromebar_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfChromebarModule *self = GSURF_CHROMEBAR_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
+	const GsurfChromebarConfig *opts;
 
-	reset_mode_config(self);
-	node = gsurf_config_get_module_node(config, "chromebar");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	/* 1. The defaults; without a config they are the configuration. */
+	reset_config(self);
+	if (config == NULL)
 		return;
-	m = yaml_node_get_mapping(node);
-	if (yaml_mapping_has_member(m, "key_focus")) {
-		g_free(self->key_focus);
-		self->key_focus = g_strdup(yaml_mapping_get_string_member(m, "key_focus"));
-	}
-	if (yaml_mapping_has_member(m, "mode_indicator"))
-		self->mode_indicator = yaml_mapping_get_boolean_member(m, "mode_indicator");
-	if (yaml_mapping_has_member(m, "mode_hide_normal"))
-		self->mode_hide_normal = yaml_mapping_get_boolean_member(m, "mode_hide_normal");
-	read_color(m, "mode_normal_color", &self->mode_normal_color);
-	read_color(m, "mode_insert_color", &self->mode_insert_color);
-	read_color(m, "mode_follow_color", &self->mode_follow_color);
+	opts = &config->modules.chromebar;
+
+	/* 2. The key ("" or NULL unbinds) and the indicator. */
+	g_free(self->key_focus);
+	self->key_focus = (opts->key_focus != NULL && *opts->key_focus != '\0')
+		? g_strdup(opts->key_focus) : NULL;
+	self->mode_indicator = opts->mode_indicator;
+	self->mode_hide_normal = opts->mode_hide_normal;
+	set_color("mode_normal_color", opts->mode_normal_color, &self->mode_normal_color);
+	set_color("mode_insert_color", opts->mode_insert_color, &self->mode_insert_color);
+	set_color("mode_follow_color", opts->mode_follow_color, &self->mode_follow_color);
 }
 
 /* Tear down callbacks and chrome before releasing the module's storage. */
@@ -454,8 +462,7 @@ gsurf_chromebar_module_class_init(GsurfChromebarModuleClass *klass)
 static void
 gsurf_chromebar_module_init(GsurfChromebarModule *self)
 {
-	self->key_focus = g_strdup("Ctrl+l");
-	reset_mode_config(self);
+	reset_config(self);
 }
 
 G_MODULE_EXPORT GType

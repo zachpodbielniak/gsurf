@@ -124,6 +124,13 @@ modules:
     label_width: 32
 #+end_src
 
+*From C (since 0.8.0).* The options are the struct =GsurfMinibufferConfig=, =config->modules.minibuffer= (=max_rows=, =label_width=, =columns=, all =gint=); a size out of range set from C is reported and its default used, as from YAML. A value that is not a whole number in YAML is reported by the config loader.
+
+#+begin_src c
+config->modules.minibuffer.max_rows = 12;
+config->modules.minibuffer.label_width = 40;
+#+end_src
+
 ** Requests and the provider chain
 
 A command asks with a =GsurfPromptRequest= (=core/gsurf-prompt.h=): a prompt, a category (=text=, =url=, =file=, =buffer=, =command=), initial text, fixed candidates (=GsurfPromptCandidate=: label, detail, value, colour) or a completer computing them from the input, whether a match is required, and list mode. =gsurf_prompt_read()= hands it to the first provider that takes it:
