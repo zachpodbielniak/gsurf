@@ -57,7 +57,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 - **geolocation** (off). `default` (`deny` | `allow` | `ask`; default `deny`). *Unread:* `per_site`.
 - **notifications** (on). `allow_web_notifications` (`allow` | `deny` | `ask`, default `ask`). *Unread:* `urgency`, `timeout`, `notify_downloads`.
 - **form_autofill** (off). Fills forms from profiles in an isolated script world.
-  - `file` (`$XDG_CONFIG_HOME/gsurf/autofill.yaml`, must be 0600; the only place card data is accepted), `suggest_on_focus` (`true`), `key_fill` (`Ctrl+Alt+f`; must include Ctrl, Alt or Super), `exclude` (host rules), `profiles` (inline: `label`, `given_name`, `family_name`, `email`, `tel`, `organization`, `street`, `city`, `region`, `postal_code`, `country`).
+  - `file` (`$XDG_CONFIG_HOME/gsurf/autofill.yaml`, must be 0600; the only place card data is accepted), `suggest_on_focus` (`true`), `key_fill` (`Ctrl+Alt+f`; must include Ctrl, Alt or Super), `exclude` (a list of host regexes), `profiles` (inline: `label`, `given_name`, `family_name`, `email`, `tel`, `organization`, `street`, `city`, `region`, `postal_code`, `country`).
   - Never write card data inline or read the user's autofill file.
 
 ## Appearance and pages
@@ -75,7 +75,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 
 ## Automation
 
-- **mcp** (off; built only with `make MCP=1`). MCP server on a Unix socket: `transport` (only `unix-socket` works in-process), `socket_name` (`$XDG_RUNTIME_DIR/gsurf-mcp-NAME.sock`; default `gsurf-mcp-<pid>.sock`), `tools` (one boolean per tool, all `false`). *Unread:* `port`, `host`. See [mcp.md](mcp.md).
+- **mcp** (off; built only with `make MCP=1`). MCP server on a Unix socket: `transport` (only `unix-socket` works in-process), `socket_name` (`$XDG_RUNTIME_DIR/gsurf-mcp-NAME.sock`; default `gsurf-mcp-<pid>.sock`), `tools` (one boolean per tool, all `false`; a reconfigure replaces the set). `port` and `host` are not options (reported as unknown). See [mcp.md](mcp.md).
 
 ## Checking a module from a shell
 
