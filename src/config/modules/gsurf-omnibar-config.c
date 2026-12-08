@@ -10,13 +10,24 @@
 
 /* One row per YAML key (`enabled` is implied). */
 static const GsurfConfigField fields[] = {
+	GSURF_CONFIG_FIELD_ROW(GsurfOmnibarConfig, STRING, "key", key),
 	GSURF_CONFIG_FIELD_END
 };
+
+/* The defaults the module used when a key was absent. */
+static void
+omnibar_config_init(gpointer data)
+{
+	GsurfOmnibarConfig *config = data;
+
+	config->enabled = FALSE;
+	config->key = g_strdup("Ctrl+Shift+o");
+}
 
 const GsurfModuleConfigClass gsurf_omnibar_config_class = {
 	.name = "omnibar",
 	.offset = G_STRUCT_OFFSET(GsurfModuleConfigs, omnibar),
 	.size = sizeof(GsurfOmnibarConfig),
 	.fields = fields,
-	.legacy = TRUE,          /* the module still reads its YAML node itself */
+	.init = omnibar_config_init,
 };

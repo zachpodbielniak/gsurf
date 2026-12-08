@@ -20,10 +20,14 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
-#include <yaml-glib.h>
 #include <gtk/gtk.h>
 #include <gdk/gdk.h>
 #include "modules/include/gsurf-chrome-compat.h"
+
+/* The keys when the config sets none (docs/modules.org). */
+#define DEFAULT_KEY_OPEN "slash"
+#define DEFAULT_KEY_NEXT "n"
+#define DEFAULT_KEY_PREV "N"
 
 #define GSURF_TYPE_FIND_BAR_MODULE (gsurf_find_bar_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfFindBarModule, gsurf_find_bar_module,
@@ -289,32 +293,40 @@ gsurf_find_bar_module_dispose(GObject *object)
 	G_OBJECT_CLASS(gsurf_find_bar_module_parent_class)->dispose(object);
 }
 
+/* A key option: "" or NULL unbinds it. */
+static void
+set_key(gchar **field, const gchar *value)
+{
+	g_free(*field);
+	*field = (value != NULL && *value != '\0') ? g_strdup(value) : NULL;
+}
+
+/**
+ * gsurf_find_bar_configure:
+ * @module: the module
+ * @config_ptr: (nullable): the #GsurfConfig
+ *
+ * Takes the typed options (config->modules.find_bar, #GsurfFindBarConfig),
+ * from YAML or a C config alike. Without a config every option is its
+ * default.
+ */
 static void
 gsurf_find_bar_configure(GsurfModule *module, gpointer config_ptr)
 {
 	GsurfFindBarModule *self = GSURF_FIND_BAR_MODULE(module);
 	GsurfConfig *config = config_ptr;
-	YamlNode *node;
-	YamlMapping *m;
 
-	node = gsurf_config_get_module_node(config, "find_bar");
-	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING)
+	if (config == NULL) {
+		set_key(&self->key_open, DEFAULT_KEY_OPEN);
+		set_key(&self->key_next, DEFAULT_KEY_NEXT);
+		set_key(&self->key_prev, DEFAULT_KEY_PREV);
+		self->match_case = FALSE;
 		return;
-	m = yaml_node_get_mapping(node);
-	if (yaml_mapping_has_member(m, "key_open")) {
-		g_free(self->key_open);
-		self->key_open = g_strdup(yaml_mapping_get_string_member(m, "key_open"));
 	}
-	if (yaml_mapping_has_member(m, "key_next")) {
-		g_free(self->key_next);
-		self->key_next = g_strdup(yaml_mapping_get_string_member(m, "key_next"));
-	}
-	if (yaml_mapping_has_member(m, "key_prev")) {
-		g_free(self->key_prev);
-		self->key_prev = g_strdup(yaml_mapping_get_string_member(m, "key_prev"));
-	}
-	if (yaml_mapping_has_member(m, "match_case"))
-		self->match_case = yaml_mapping_get_boolean_member(m, "match_case");
+	set_key(&self->key_open, config->modules.find_bar.key_open);
+	set_key(&self->key_next, config->modules.find_bar.key_next);
+	set_key(&self->key_prev, config->modules.find_bar.key_prev);
+	self->match_case = config->modules.find_bar.match_case;
 }
 
 static void
@@ -345,9 +357,9 @@ gsurf_find_bar_module_class_init(GsurfFindBarModuleClass *klass)
 static void
 gsurf_find_bar_module_init(GsurfFindBarModule *self)
 {
-	self->key_open = g_strdup("slash");
-	self->key_next = g_strdup("n");
-	self->key_prev = g_strdup("N");
+	self->key_open = g_strdup(DEFAULT_KEY_OPEN);
+	self->key_next = g_strdup(DEFAULT_KEY_NEXT);
+	self->key_prev = g_strdup(DEFAULT_KEY_PREV);
 	self->match_case = FALSE;
 }
 

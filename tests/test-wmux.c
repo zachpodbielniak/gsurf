@@ -293,7 +293,10 @@ test_every_key(void)
 	assert_defaults(m);
 }
 
-/* Every key with a bad value: one warning each, the default kept. */
+/* Every key with a bad value: one warning each, the default kept. A
+ * value of the wrong type is reported by the config loader
+ * (modules.wmux.<key>: expected ...), one the type allows but wmux does
+ * not (a range, a choice, a colour, a key) by the module. */
 static void
 test_invalid_values(void)
 {
@@ -304,39 +307,39 @@ test_invalid_values(void)
 		{ "prefix: \"Super+b\"", "*wmux.prefix*Super*" },
 		{ "prefix: \"\"", "*wmux.prefix*" },
 		{ "prefix_timeout: -1", "*wmux.prefix_timeout must be an integer from 0 to 60000*" },
-		{ "repeat_time: lots", "*wmux.repeat_time must be an integer*" },
+		{ "repeat_time: lots", "*modules.wmux.repeat_time*expected a whole number*" },
 		{ "display_panes_time: 5", "*wmux.display_panes_time must be an integer from 100*" },
 		{ "split_ratio: 100", "*wmux.split_ratio must be an integer from 1 to 99*" },
 		{ "on_pane_kill: explode", "*wmux.on_pane_kill must be 'close_tab' or 'keep_tab'*" },
 		{ "on_tab_close: 3", "*wmux.on_tab_close must be 'close_pane' or 'keep_pane'*" },
 		{ "select_background: pane", "*wmux.select_background must be 'solo' or 'active_pane'*" },
-		{ "confirm_kill: maybe", "*wmux.confirm_kill must be true or false*" },
-		{ "mouse: [1]", "*wmux.mouse must be true or false*" },
-		{ "remember_layout: 2", "*wmux.remember_layout must be true or false*" },
+		{ "confirm_kill: maybe", "*modules.wmux.confirm_kill*expected true or false*" },
+		{ "mouse: [1]", "*modules.wmux.mouse*expected a single value*" },
+		{ "remember_layout: 2", "*modules.wmux.remember_layout*expected true or false*" },
 		{ "min_pane_pct: 51", "*wmux.min_pane_pct must be an integer from 0 to 50*" },
 		{ "gap: 65", "*wmux.gap must be an integer from 0 to 64*" },
-		{ "border_width: 1.5", "*wmux.border_width must be an integer*" },
+		{ "border_width: 1.5", "*modules.wmux.border_width*expected a whole number*" },
 		{ "active_border_width: 33", "*wmux.active_border_width must be an integer*" },
 		{ "border_color: \"not-a-colour\"", "*wmux.border_color*not a CSS colour*" },
 		{ "active_border_color: 12", "*wmux.active_border_color*not a CSS colour*" },
-		{ "container_colors: yesno", "*wmux.container_colors must be true or false*" },
+		{ "container_colors: yesno", "*modules.wmux.container_colors*expected true or false*" },
 		{ "inactive_opacity: 1.5", "*wmux.inactive_opacity must be a number from 0 to 1*" },
-		{ "active_brighten: half", "*wmux.active_brighten must be a number*" },
-		{ "status: {a: 1}", "*wmux.status must be true or false*" },
+		{ "active_brighten: half", "*modules.wmux.active_brighten*expected a number*" },
+		{ "status: {a: 1}", "*modules.wmux.status*expected a single value*" },
 		{ "status_position: left", "*wmux.status_position must be 'bottom' or 'top'*" },
 		{ "status_bg: \"#12\"", "*wmux.status_bg*not a CSS colour*" },
 		{ "status_fg: \"\"", "*wmux.status_fg*not a CSS colour*" },
 		{ "status_current_fg: nope", "*wmux.status_current_fg*not a CSS colour*" },
 		{ "window_name_max: 0", "*wmux.window_name_max must be an integer from 1 to 200*" },
-		{ "mode_indicator: maybe", "*wmux.mode_indicator must be true or false*" },
-		{ "mode_hide_normal: 2", "*wmux.mode_hide_normal must be true or false*" },
+		{ "mode_indicator: maybe", "*modules.wmux.mode_indicator*expected true or false*" },
+		{ "mode_hide_normal: 2", "*modules.wmux.mode_hide_normal*expected true or false*" },
 		{ "mode_normal_color: nope", "*wmux.mode_normal_color*not a CSS colour*" },
 		{ "mode_insert_color: \"#1\"", "*wmux.mode_insert_color*not a CSS colour*" },
-		{ "mode_follow_color: []", "*wmux.mode_follow_color*not a CSS colour*" },
-		{ "bindings: [a, b]", "*wmux.bindings must be a mapping*" },
-		{ "root_bindings: \"C-h\"", "*wmux.root_bindings must be a mapping*" },
-		{ "repeatable: o", "*wmux.repeatable must be a list*" },
-		{ "colour: red", "*unknown option 'colour'*" },
+		{ "mode_follow_color: []", "*modules.wmux.mode_follow_color*expected a single value*" },
+		{ "bindings: [a, b]", "*modules.wmux.bindings*expected a mapping*" },
+		{ "root_bindings: \"C-h\"", "*modules.wmux.root_bindings*expected a mapping*" },
+		{ "repeatable: {o: 1}", "*modules.wmux.repeatable*expected a list*" },
+		{ "colour: red", "*modules.wmux.colour*unknown option*" },
 	};
 	g_autoptr(GsurfModuleManager) mgr = NULL;
 	GsurfModule *m = NULL;
@@ -397,9 +400,10 @@ test_bindings(void)
 
 	/* 2. Bad commands and keys warn and are skipped; the defaults for
 	 *    those keys stay. */
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*wmux.bindings*Foo*skipped*");
+	/* (A command that is not a string is the config loader's, first.) */
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
-		"*wmux.bindings.o: the command must be a string*");
+		"*modules.wmux.bindings.o: expected a single value*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*wmux.bindings*Foo*skipped*");
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
 		"*wmux.bindings*%*unknown command \"spilt-window\"*skipped*");
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
@@ -423,8 +427,9 @@ test_bindings(void)
 	g_clear_pointer(&help, g_hash_table_unref);
 
 	/* 3. Extra repeatable keys; an unbound one warns. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.wmux.repeatable[2]: expected a single value*");
 	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*wmux.repeatable*F7*skipped*");
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*wmux.repeatable[2] must be a key*");
 	reconfigure(m,
 		"modules:\n  wmux:\n    enabled: true\n"
 		"    bindings:\n      \"H\": \"resize-pane -L 10\"\n"
@@ -439,6 +444,111 @@ test_bindings(void)
 	/* 4. Back to the defaults. */
 	reconfigure(m, "modules:\n  wmux: {}\n");
 	assert_defaults(m);
+}
+
+/* A C config sets the typed struct (config->modules.wmux) directly: the
+ * module honours every kind of member (string, int, double, choice,
+ * binding maps with NULL unbinding, the repeatable list) and checks the
+ * values like YAML ones. */
+static void
+test_struct(void)
+{
+	static const gchar *repeat[] = { "H", NULL };
+	g_autoptr(GsurfModuleManager) mgr = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GHashTable) help = NULL;
+	g_autofree gchar *json = NULL;
+	GsurfModule *m = NULL;
+	GsurfWmuxModule *w;
+
+	mgr = mgr_with("modules: {}\n", &m);
+	if (mgr == NULL) {
+		g_test_skip("wmux.so not built");
+		return;
+	}
+	w = WMUX(m);
+	GSURF_CONFIG_SET_STRING(config->modules.wmux.prefix, "Ctrl+a");
+	GSURF_CONFIG_SET_STRING(config->modules.wmux.status_position, "top");
+	GSURF_CONFIG_SET_STRING(config->modules.wmux.new_tab, "window");
+	GSURF_CONFIG_SET_STRING(config->modules.wmux.border_color, "red");
+	config->modules.wmux.gap = 7;
+	config->modules.wmux.inactive_opacity = 0.5;
+	config->modules.wmux.mouse = FALSE;
+	g_hash_table_replace(config->modules.wmux.bindings,
+		g_strdup("H"), g_strdup("resize-pane -L 10"));
+	g_hash_table_replace(config->modules.wmux.bindings, g_strdup("x"), NULL);
+	g_hash_table_replace(config->modules.wmux.root_bindings, g_strdup("C-l"), g_strdup(""));
+	GSURF_CONFIG_SET_STRV(config->modules.wmux.repeatable, repeat);
+	gsurf_module_configure(m, config);
+
+	g_assert_cmpstr(w->prefix, ==, "C-a");
+	g_assert_true(w->status_top);
+	g_assert_cmpint(w->new_tab, ==, GSURF_WMUX_NEW_TAB_WINDOW);
+	g_assert_cmpstr(w->border_color, ==, "rgb(255,0,0)");
+	g_assert_cmpint(w->gap, ==, 7);
+	g_assert_cmpfloat_with_epsilon(w->inactive_opacity, 0.5, 1e-9);
+	g_assert_false(w->mouse);
+	help = help_of(m);
+	ASSERT_HELP(help, "C-a H", "resize-pane -L 10 (repeatable)");
+	ASSERT_HELP(help, "C-a C-a", "send-prefix");
+	g_assert_false(g_hash_table_contains(help, "C-a x"));
+	g_assert_false(g_hash_table_contains(help, "C-l"));
+	ASSERT_HELP(help, "C-h", "select-pane -L");
+	g_clear_pointer(&help, g_hash_table_unref);
+
+	/* As gsurfctl config get shows it: maps with sorted keys, NULL kept. */
+	json = gsurf_config_dup_module_json(config, "wmux");
+	g_assert_nonnull(strstr(json, "\"bindings\":{\"H\":\"resize-pane -L 10\",\"x\":null}"));
+	g_assert_nonnull(strstr(json, "\"repeatable\":[\"H\"]"));
+	g_assert_nonnull(strstr(json, "\"gap\":7"));
+
+	/* Out of range from C: reported, the default kept. */
+	config->modules.wmux.gap = 99;
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*wmux.gap must be an integer from 0 to 64*");
+	gsurf_module_configure(m, config);
+	g_test_assert_expected_messages();
+	g_assert_cmpint(w->gap, ==, 2);
+}
+
+/* A keymap profile's keys are read over a copy of the typed options and
+ * added to the config's tables (not replacing them); its non-key options
+ * are refused. */
+static void
+test_profile_overrides(void)
+{
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	g_autoptr(GsurfModuleManager) mgr = NULL;
+	g_autoptr(GHashTable) help = NULL;
+	GsurfModule *m = NULL;
+	const gchar *yaml = "modules:\n  wmux:\n    bindings:\n      \"|\": \"split-window -h\"\n";
+
+	mgr = mgr_with(yaml, &m);
+	if (mgr == NULL) {
+		g_test_skip("wmux.so not built");
+		return;
+	}
+	g_assert_true(gsurf_keymap_manager_load_profiles_from_data(km,
+		"profiles:\n"
+		"  wmuxtest:\n"
+		"    modules: { wmux: { prefix: C-a, gap: 9,\n"
+		"      bindings: { \"g\": \"split-window -v\" }, repeatable: [g] } }\n", -1, NULL));
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "wmuxtest", NULL));
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*'gap' is not a key option*");
+	reconfigure(m, yaml);
+	g_test_assert_expected_messages();
+	g_assert_cmpint(WMUX(m)->gap, ==, 2);
+	help = help_of(m);
+	ASSERT_HELP(help, "C-a |", "split-window -h");
+	ASSERT_HELP(help, "C-a g", "split-window -v (repeatable)");
+	ASSERT_HELP(help, "C-a C-a", "send-prefix");
+	g_clear_pointer(&help, g_hash_table_unref);
+
+	/* Back to the default profile: the config's keys alone. */
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "default", NULL));
+	reconfigure(m, yaml);
+	help = help_of(m);
+	ASSERT_HELP(help, "C-b |", "split-window -h");
+	g_assert_false(g_hash_table_contains(help, "C-b g"));
 }
 
 /* A new prefix takes send-prefix with it (C-a C-a), unless the user bound
@@ -561,6 +671,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/wmux/every-key", test_every_key);
 	g_test_add_func("/wmux/invalid-values", test_invalid_values);
 	g_test_add_func("/wmux/bindings", test_bindings);
+	g_test_add_func("/wmux/struct", test_struct);
+	g_test_add_func("/wmux/profile-overrides", test_profile_overrides);
 	g_test_add_func("/wmux/prefix-moves-send-prefix", test_prefix_moves_send_prefix);
 	g_test_add_func("/wmux/kiosk-refusal", test_kiosk_refusal);
 	g_test_add_func("/wmux/no-content-refusal", test_no_content_refusal);

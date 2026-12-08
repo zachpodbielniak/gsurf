@@ -18,5 +18,4 @@ const GsurfModuleConfigClass gsurf_status_bar_config_class = {
 	.offset = G_STRUCT_OFFSET(GsurfModuleConfigs, status_bar),
 	.size = sizeof(GsurfStatusBarConfig),
 	.fields = fields,
-	.legacy = TRUE,          /* the module still reads its YAML node itself */
 };

@@ -108,7 +108,21 @@ new view, and =Escape= cancels. Configure the keys/colors under
 =modules.modal= (=hint_key=, =hint_key_newview=, =hint_chars=, =hint_bg=,
 =hint_fg=, =hint_font_size=). Font size is a positive integer in CSS pixels, defaulting to =11=; invalid values retain the previous size and log a warning. Set =hint_font_size: 15= for larger labels in both =f= and =F= sessions.
 
-In a C config, set =hint_font_size= in the embedded module YAML passed to =gsurf_config_load_from_data()=, as demonstrated by =data/sensible-config.c=. Supply the complete modules block: this loader replaces the retained modules mapping rather than merging individual options. Restart the browser with the rebuilt modal module to apply the change.
+A =hint_font_size= that is not a whole number is reported by the config loader (=modules.modal.hint_font_size: expected a whole number=) and one below 1 by the module; either way the size stays =11=.
+
+*From C (since 0.8.0).* The modal options are the struct =GsurfModalConfig=, =config->modules.modal= in a C config, one member per key, named like the key: =scroll_step= and =hint_font_size= are =gint=, =normal_keys= a =gboolean=, =start_mode= and the =hint_*= options strings (=GSURF_CONFIG_SET_STRING()=), and =insert_keys= a =NULL=-terminated string list (=GSURF_CONFIG_SET_STRV()=; =NULL= or an empty list leaves only the =enter-insert-mode= action). The module checks them as it checks YAML. A keymap profile's =modules.modal= (=normal_keys=, =start_mode=) is laid over a copy of the struct while the profile is active.
+
+#+begin_src c
+static const gchar *insert[] = { "i", "I", NULL };
+
+config->modules.modal.enabled = TRUE;
+config->modules.modal.hint_font_size = 15;
+config->modules.modal.scroll_step = 60;
+GSURF_CONFIG_SET_STRV(config->modules.modal.insert_keys, insert);
+GSURF_CONFIG_SET_STRING(config->modules.modal.hint_chars, "hjklasdfg");
+#+end_src
+
+Every =configure()= starts from the defaults (=start_mode: normal=, =insert_keys: [i, a]=, =scroll_step: 40=, =f= / =F=, =asdfghjkl=, =#ffd700= on =#000000=, 11 px); an empty =hint_chars= is reported and the default used, an empty =hint_bg= / =hint_fg= is the default, and an empty =hint_key= / =hint_key_newview= unbinds it.
 
 The =tabs= module adds =Ctrl+t= / =Ctrl+w= / =Ctrl+Tab= / =Ctrl+Shift+Tab=
 (new/close/next/prev) and =Ctrl+Shift+t= (reopen), plus the tree sidebar keys: =Ctrl+Shift+.= (=tab-sidebar-toggle=), =Ctrl+Shift+[= (=tab-tree-collapse=) and =Ctrl+Shift+Page_Up= / =Ctrl+Shift+Page_Down= (=tab-move-up= / =tab-move-down=, moving the tab with its subtree). None of the tree keys overlaps a default binding; see [[file:tabs.org][tabs.org]]. =toggles= adds the =Ctrl+Shift+...= setting toggles.
@@ -216,6 +230,14 @@ modules:
     mode_insert_color: "#f38ba8"
   wmux:
     mode_indicator: false          # not in the status line
+#+end_src
+
+*From C (since 0.8.0).* The address bar's options are the struct =GsurfChromebarConfig=, =config->modules.chromebar= (=key_focus=, =mode_indicator=, =mode_hide_normal=, =mode_normal_color=, =mode_insert_color=, =mode_follow_color=); the indicator options of =wmux= are members of =config->modules.wmux= with the same names. Colours set from C are checked like YAML ones.
+
+#+begin_src c
+config->modules.chromebar.mode_hide_normal = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.chromebar.mode_insert_color, "#f38ba8");
+config->modules.wmux.mode_indicator = FALSE;
 #+end_src
 
 - When an editable element is focused — a page text field (=text=, =search=, =email=, =url=, =tel=, =password=, =number=, =date=, ... inputs), =textarea=, =select=, =contenteditable= or anything inside =role="textbox"= / =searchbox= / =combobox=, in the page itself, inside a shadow DOM component or inside an =iframe= — *or the address bar* — keystrokes go straight to it. You do *not* need to press =i= first, and no bare key (=o=, =a=, =i=, =f=, ...) is ever a command there. =Escape= blurs a page field, or leaves the address bar, and returns to command context.
