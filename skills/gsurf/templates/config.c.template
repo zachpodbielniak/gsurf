@@ -31,17 +31,11 @@ configure_modules(
 	m->modal.hint_font_size = 13;
 
 	/* Chrome and everyday modules, on with their defaults. */
-	m->chromebar.enabled = TRUE;
-	m->find_bar.enabled = TRUE;
-	m->frames.enabled = TRUE;
-	m->homepage.enabled = TRUE;
-	m->history.enabled = TRUE;
+	m->chromebar.enabled = m->find_bar.enabled = m->frames.enabled = TRUE;
+	m->homepage.enabled = m->history.enabled = m->notifications.enabled = TRUE;
+	m->site_styles.enabled = m->toggles.enabled = m->cookie_policy.enabled = TRUE;
 	m->downloads.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->downloads.dir, "~/Downloads");
-	m->notifications.enabled = TRUE;
-	m->site_styles.enabled = TRUE;
-	m->toggles.enabled = TRUE;
-	m->cookie_policy.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->cookie_policy.policy, "no-third-party");
 
 	/* Search: these engines replace the built-in set. */
@@ -68,15 +62,8 @@ configure_modules(
 	g_ptr_array_add(m->containers.containers, media);
 }
 
-/**
- * gsurf_config_init:
- *
- * Called once by gsurf after the YAML configuration is loaded and before
- * any module is configured. Overrides the defaults and the YAML.
- *
- * Returns: %TRUE on success; %FALSE makes gsurf log the failure and keep
- *   the YAML configuration.
- */
+/* gsurf_config_init: called once after the YAML is loaded, before any
+ * module is configured; %FALSE makes gsurf log it and keep the YAML. */
 G_MODULE_EXPORT gboolean
 gsurf_config_init(
 	void
