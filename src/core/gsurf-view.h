@@ -115,6 +115,8 @@ typedef struct {
  * @add_cookie_async: add a cookie to the view's session cookie store and
  *   complete a #GTask whose source object is the view, returning a boolean;
  *   gsurf_view_add_cookie_finish() propagates it (since 0.5.11)
+ * @add_cookie_finish: optional: finish @add_cookie_async; %NULL (every
+ *   built-in backend) propagates the #GTask's boolean (since 0.8.0)
  * @send_page_message: send a named message with parameters to the page's
  *   web-process extensions and complete @task (taken; its source object is
  *   the view) with the reply's parameters as a #GVariant, or with
@@ -213,10 +215,14 @@ struct _GsurfViewClass
 	void         (*export_page)                 (GsurfView *self, GsurfViewExport kind,
 	                                             const gchar *path, GTask *task);
 
+	/* Finish add_cookie_async (since 0.8.0; NULL: the GTask's boolean). */
+	gboolean     (*add_cookie_finish)           (GsurfView *self, GAsyncResult *result,
+	                                             GError **error);
+
 	/* Room to grow: a new vfunc takes a slot (and the padding shrinks by
 	 * one) so the class size stays the same.  send_page_message had no
 	 * slot left and grew the class; this restores the original 8. */
-	gpointer padding[7];
+	gpointer padding[6];
 };
 
 /* --- Navigation --- */
