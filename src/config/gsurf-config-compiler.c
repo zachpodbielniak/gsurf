@@ -6,6 +6,7 @@
  */
 
 #include "config/gsurf-config-compiler.h"
+#include "gsurf-version.h"
 
 #include <crispy.h>
 
@@ -88,6 +89,7 @@ gsurf_config_compiler_compile_and_load(GsurfConfigCompiler *self,
                                        GError **error)
 {
 	g_autofree gchar *source = NULL;
+	g_autofree gchar *key = NULL;
 	g_autofree gchar *hash = NULL;
 	g_autofree gchar *cache_dir = NULL;
 	g_autofree gchar *out_so = NULL;
@@ -103,8 +105,17 @@ gsurf_config_compiler_compile_and_load(GsurfConfigCompiler *self,
 	if (!g_file_get_contents(source_path, &source, NULL, error))
 		return FALSE;
 
-	/* Content-hash cache: recompile only when the source changes. */
-	hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, source, -1);
+	/*
+	 * Cache key: the gsurf version and the header directory the config
+	 * compiles against, then the source. A config.c guarded by
+	 * GSURF_CHECK_VERSION() compiles to different code (and a different
+	 * GsurfConfig layout) under each gsurf, so a source-only key let one
+	 * gsurf load an object built for another: a 0.8 dev build's .so run by
+	 * the installed 0.7.5 freed pointers its struct does not have.
+	 */
+	key = g_strdup_printf("gsurf %s\n%s\n%s",
+		GSURF_VERSION_STRING, GSURF_DEV_INCLUDE_DIR, source);
+	hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, key, -1);
 	cache_dir = g_build_filename(g_get_user_cache_dir(), "gsurf", "cconfig", NULL);
 	g_mkdir_with_parents(cache_dir, 0755);
 	out_so = g_build_filename(cache_dir, hash, NULL);

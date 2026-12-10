@@ -5,7 +5,7 @@ Sources: `docs/c-config.org`, `data/default-config.c`, `data/sensible-config.c`,
 ## How it runs
 
 - Path: `--c-config PATH`, else `$GSURF_CONFIG_C`, else `$XDG_CONFIG_HOME/gsurf/config.c`, else `/etc/gsurf/config.c`. `--no-c-config` skips it.
-- gsurf compiles it with the vendored crispy into `$XDG_CACHE_HOME/gsurf/cconfig/<sha256>.so` (recompiled only when the source changes), opens it, and calls `gboolean gsurf_config_init(void)`.
+- gsurf compiles it with the vendored crispy into `$XDG_CACHE_HOME/gsurf/cconfig/<sha256>.so` (keyed by gsurf version, header dir and source: recompiled when the source or the gsurf changes), opens it, and calls `gboolean gsurf_config_init(void)`.
 - It runs **after** the built-in and user YAML, before modules are loaded and configured, so it overrides both.
 - Failure (no gcc, a compile error, `gsurf_config_init` returning `FALSE`) logs `C config '<path>': <error>` and gsurf continues with the YAML configuration.
 - `#define CRISPY_PARAMS "..."` (a real define, not in a comment) adds compiler and linker flags. gsurf adds the include paths of its *development* tree; an installed gsurf whose headers live in `/usr/include/gsurf` needs `#define CRISPY_PARAMS "-I/usr/include/gsurf"` (the headers include each other as `"config/gsurf-config.h"`).
@@ -79,6 +79,6 @@ Rules:
 ## Gotchas
 
 - `ignore_yaml: true` in `config.yaml` skips that YAML file, not the built-in defaults; the C config still runs. Use it to make `config.c` the only user config.
-- The cached `.so` is keyed by the source hash: editing the file is enough; nothing to clean.
+- The cached `.so` is keyed by gsurf version, header dir and source: editing the file or switching gsurf builds is enough; nothing to clean. (Before 0.8.2 the key was the source only, so a dev build and the installed gsurf could load each other's object and abort in `configure_modules()`.)
 - gsurf runs `gsurf_config_init` before modules exist: do not call module or window functions there.
 - A C config is trusted code running in the browser process. Only install one the user wrote or reviewed.
