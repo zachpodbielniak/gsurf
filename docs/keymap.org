@@ -63,7 +63,7 @@ Key events reach the active profile first, ahead of every module. The profile ta
 
 ** Module bindings (since 0.8.1)
 
-A module can bind key sequences too, instead of parsing them itself: =gsurf_keymap_manager_bind_module(manager, "modal", "normal", "g g", "scroll-top", &error)=, removed with =gsurf_keymap_manager_unbind_module(manager, "modal")=. These live in a *module layer* under every profile: each profile (its built-in, config and API layers) is merged over them, so a profile can rebind one of their sequences, and theirs and the profile's share prefixes. A module binds only in the =global= and =normal= states and only while it runs; =modal= binds =g g=, =g t=, =g T=, =g i=, =g f= while its NORMAL keys are on (not in the emacs profile, which sets =normal_keys: false=). That is why a config's =g h= sits next to =g g= instead of hiding it.
+A module can bind key sequences too, instead of parsing them itself: =gsurf_keymap_manager_bind_module(manager, "modal", "normal", "g g", "scroll-top", &error)=, removed with =gsurf_keymap_manager_unbind_module(manager, "modal")=. These live in a *module layer* under every profile: each profile (its built-in, config and API layers) is merged over them, so a profile can rebind one of their sequences, and theirs and the profile's share prefixes. A module binds only in the =global= and =normal= states and only while it runs; =modal= binds =g g=, =g t=, =g T=, =g i=, =g f= while its NORMAL keys are on (not in the emacs profile, which sets =normal_keys: false=). That is why a config's =g h= sits next to =g g= instead of hiding it. =containers= binds its =bindings= option (a map of sequence to command) in the =global= state while it runs, with the active profile's =modules.containers.bindings= laid over it (since 0.8.4): the doom and emacs profiles set =C-x C-w= to =container-reopen-next= there, so the chord exists only when the module is loaded, and =C-x C-s= alone saves the page.
 
 A profile can also turn modules on and off and change the keys of modules that follow profiles (below): the emacs profile moves wmux's prefix to =C-z= because =C-b= is backward-char in Emacs.
 
@@ -158,7 +158,7 @@ keymap:
     doom:
       global:
         "C-c g": "open https://github.com"
-        "C-x C-w": ""                       # unbind
+        "C-x C-p": ""                       # unbind
       normal:
         "] t": next-buffer
       leader:
@@ -386,13 +386,12 @@ The modal module (on in this profile) provides the Vim motions: =h= =j= =k= =l=,
 
 ** Profile: =doom=
 
-The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=, =f= hints, =i=); wmux keeps =C-b= and =C-h= / =C-j= / =C-k= / =C-l=. The profile adds the Emacs control chords everywhere, =SPC= as leader and =SPC m= as local leader (=M-SPC= and =M-SPC m= in every state):
+The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=, =f= hints, =i=); wmux keeps =C-b= and =C-h= / =C-j= / =C-k= / =C-l=. With the =containers= module running, =C-x C-w= reopens the tab in the next container (=container-reopen-next=, as =Ctrl+Alt+c=; the profile's =modules.containers.bindings=, see "Module bindings"); without it =C-x C-w= is unbound. The profile adds the Emacs control chords everywhere, =SPC= as leader and =SPC m= as local leader (=M-SPC= and =M-SPC m= in every state):
 
 | Keys | State | Command | What it does |
 |------+-------+---------+--------------|
 | ~C-x C-f~ | global | ~find-file~ | Find file: open a file or URL from the minibuffer |
 | ~C-x C-s~ | global | ~save-page~ | Save the page to a file (MHTML) |
-| ~C-x C-w~ | global | ~save-page~ | Save the page to a file (MHTML) |
 | ~C-x C-p~ | global | ~print-pdf~ | Print the page to a PDF file |
 | ~C-x C-P~ | global | ~print~ | Print the page on a printer |
 | ~C-x b~ | global | ~switch-buffer~ | Switch to another tab (buffer) by name |
@@ -480,7 +479,7 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 
 ** Profile: =emacs=
 
-No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its hints remain on =M-j=. The wmux prefix is =C-z= and its root keys =C-h= / =C-j= / =C-k= / =C-l= are unbound; =C-x 2/3/0/1/o= and =C-x 5= drive panes and wmux windows:
+No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its hints remain on =M-j=. The wmux prefix is =C-z= and its root keys =C-h= / =C-j= / =C-k= / =C-l= are unbound; =C-x 2/3/0/1/o= and =C-x 5= drive panes and wmux windows. With the =containers= module running, =C-x C-w= reopens the tab in the next container (=container-reopen-next=), as in doom:
 
 | Keys | State | Command | What it does |
 |------+-------+---------+--------------|
@@ -492,7 +491,6 @@ No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its 
 | ~C-x r b~ | global | ~bookmark-open~ | Open a bookmark |
 | ~C-x C-f~ | global | ~find-file~ | Find file: open a file or URL from the minibuffer |
 | ~C-x C-s~ | global | ~save-page~ | Save the page to a file (MHTML) |
-| ~C-x C-w~ | global | ~save-page~ | Save the page to a file (MHTML) |
 | ~C-x C-p~ | global | ~print-pdf~ | Print the page to a PDF file |
 | ~C-x C-P~ | global | ~print~ | Print the page on a printer |
 | ~C-x b~ | global | ~switch-buffer~ | Switch to another tab (buffer) by name |

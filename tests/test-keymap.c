@@ -899,7 +899,7 @@ typedef struct {
 	guint               min_bindings;      /* a floor on the keymap's size */
 } ProfileRow;
 
-static const gchar *const cx_keys[] = { "C-f", "C-s", "C-w", "C-p", "C-P", "b", "C-b", "k",
+static const gchar *const cx_keys[] = { "C-f", "C-s", "C-p", "C-P", "b", "C-b", "k",
 	"C-c", NULL };
 static const gchar *const cx_emacs_keys[] = { "C-f", "C-s", "C-p", "C-P", "b", "2", "3", "0",
 	"1", "o", "5", "r", NULL };

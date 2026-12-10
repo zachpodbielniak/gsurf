@@ -75,6 +75,7 @@ modules:
     temp_proxy: socks5://127.0.0.1:9050  # also temp_proxy_ignore, temp_user_agent
     key_new_temp: "Ctrl+Alt+t"
     key_reopen_next: "Ctrl+Alt+c"
+    bindings: {}                  # keymap sequences while running; doom/emacs profiles add C-x C-w
 ```
 
 - **Ids**: 1-64 chars of `[A-Za-z0-9_-]`; derived from the name (lowercased, other characters become `-`). Reserved: `temporary`, `default`, anything starting `tmp-`; a container named "Temporary" needs an explicit `id`. Changing an id starts an empty profile.

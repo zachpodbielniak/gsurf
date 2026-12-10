@@ -17,7 +17,10 @@
  *     the same position (#GsurfNavigationHook);
  *   - offers two actions, "container-new-temp" and
  *     "container-reopen-next", on configurable keys (#GsurfInputHandler,
- *     #GsurfActionHandler, #GsurfKeybindProvider).
+ *     #GsurfActionHandler, #GsurfKeybindProvider);
+ *   - binds its `bindings` (key sequences, e.g. C-x C-w) in the keymap's
+ *     module layer while it runs, following keymap profiles: the doom
+ *     and emacs profiles add C-x C-w -> container-reopen-next.
  *
  * WebKit cannot move a view to another session once it exists, so every
  * container change means a new view. See docs/containers.org.
@@ -25,6 +28,7 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
+#include <yaml-glib.h>
 #include <string.h>
 
 #define MODULE_NAME              "containers"
@@ -52,6 +56,7 @@ struct _GsurfContainersModule
 	gchar          *temp_color;         /* NULL = no colour */
 	gchar          *key_new_temp;       /* NULL = unbound */
 	gchar          *key_reopen_next;    /* NULL = unbound */
+	GHashTable     *bindings;           /* sequence -> command (config's) */
 
 	GsurfHostRules *rules;              /* host patterns, config order */
 	GPtrArray      *rule_ids;           /* gchar*: container id of rule i */
@@ -74,6 +79,7 @@ struct _GsurfContainersModule
 	gboolean        installed;          /* install() ran since the last uninstall() */
 	gboolean        resolver_installed;
 	gulong          added_handler;      /* registry::container-added, while installed */
+	gulong          profile_handler;    /* keymap::profile-changed, while active */
 };
 
 /* What the module remembers about a view it has seen navigate. */
@@ -96,6 +102,7 @@ typedef struct {
 } PendingReopen;
 
 static void gsurf_containers_nav_init(GsurfNavigationHookInterface *iface);
+static void sync_bindings(GsurfContainersModule *self, gboolean running);
 static void gsurf_containers_input_init(GsurfInputHandlerInterface *iface);
 static void gsurf_containers_action_init(GsurfActionHandlerInterface *iface);
 static void gsurf_containers_keybind_init(GsurfKeybindProviderInterface *iface);
@@ -494,6 +501,8 @@ config_reset(GsurfContainersModule *self)
 	self->key_new_temp = g_strdup(DEFAULT_KEY_NEW_TEMP);
 	g_free(self->key_reopen_next);
 	self->key_reopen_next = g_strdup(DEFAULT_KEY_REOPEN_NEXT);
+	g_clear_pointer(&self->bindings, g_hash_table_unref);
+	self->bindings = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	gsurf_host_rules_clear(self->rules);
 	g_ptr_array_set_size(self->rule_ids, 0);
 	g_ptr_array_set_size(self->configured, 0);
@@ -675,6 +684,15 @@ gsurf_containers_configure(GsurfModule *module, gpointer config_ptr)
 		self->key_new_temp = optional_string(opts->key_new_temp);
 		g_free(self->key_reopen_next);
 		self->key_reopen_next = optional_string(opts->key_reopen_next);
+		if (opts->bindings != NULL) {
+			GHashTableIter iter;
+			gpointer key, value;
+
+			g_hash_table_iter_init(&iter, opts->bindings);
+			while (g_hash_table_iter_next(&iter, &key, &value))
+				g_hash_table_replace(self->bindings, g_strdup(key),
+					g_strdup(value != NULL ? value : ""));
+		}
 
 		/* 3. Containers and their host rules. */
 		take_containers(self, opts->containers);
@@ -704,6 +722,10 @@ gsurf_containers_configure(GsurfModule *module, gpointer config_ptr)
 	} else {
 		uninstall(self);
 	}
+
+	/* 6. A running module's key sequences follow the new config. */
+	if (self->profile_handler != 0)
+		sync_bindings(self, enabled);
 }
 
 /* ===================================================================
@@ -1105,6 +1127,69 @@ gsurf_containers_get_description(GsurfModule *m)
 
 /* configure() already installed the policy (it must exist before the
  * first view); activation after a deactivate() puts it back. */
+/* Bind the module's key sequences in the keymap's module layer: the
+ * config's `bindings`, then the active profile's
+ * `modules.containers.bindings` over them ("" unbinds one).  They exist
+ * only while the module runs, so with containers off C-x C-w is free. */
+static void
+sync_bindings(GsurfContainersModule *self, gboolean running)
+{
+	GsurfKeymapManager *keymaps = gsurf_keymap_manager_get_default();
+	g_autoptr(GHashTable) merged = NULL;
+	YamlMapping *ov;
+	GHashTableIter iter;
+	gpointer key, value;
+
+	gsurf_keymap_manager_unbind_module(keymaps, MODULE_NAME);
+	if (!running)
+		return;
+
+	/* 1. The config's bindings. */
+	merged = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	g_hash_table_iter_init(&iter, self->bindings);
+	while (g_hash_table_iter_next(&iter, &key, &value))
+		g_hash_table_replace(merged, g_strdup(key), g_strdup(value));
+
+	/* 2. The profile's, read through the typed loader like the config. */
+	ov = gsurf_keymap_manager_get_module_overrides(keymaps, MODULE_NAME);
+	if (ov != NULL && yaml_mapping_has_member(ov, "bindings")) {
+		GsurfConfig *base = gsurf_module_manager_get_config(
+			gsurf_module_manager_get_default());
+		g_autoptr(GsurfConfig) scratch = NULL;
+		GsurfContainersConfig *opts;
+
+		if (base == NULL)
+			base = scratch = gsurf_config_new();
+		opts = gsurf_config_dup_module_config(base, MODULE_NAME, ov);
+		g_hash_table_iter_init(&iter, opts->bindings);
+		while (g_hash_table_iter_next(&iter, &key, &value))
+			g_hash_table_replace(merged, g_strdup(key),
+				g_strdup(value != NULL ? value : ""));
+		gsurf_config_free_module_config(MODULE_NAME, opts);
+	}
+
+	/* 3. Bind; "" was an unbinding, a bad sequence warns. */
+	g_hash_table_iter_init(&iter, merged);
+	while (g_hash_table_iter_next(&iter, &key, &value)) {
+		g_autoptr(GError) error = NULL;
+
+		if (value == NULL || *(const gchar *)value == '\0')
+			continue;
+		if (!gsurf_keymap_manager_bind_module(keymaps, MODULE_NAME, "global",
+				key, value, &error))
+			g_warning("gsurf: containers: cannot bind '%s': %s",
+				(const gchar *)key, error->message);
+	}
+}
+
+static void
+on_profile_changed(GsurfKeymapManager *keymaps, const gchar *profile, gpointer user_data)
+{
+	(void)keymaps;
+	(void)profile;
+	sync_bindings(GSURF_CONTAINERS_MODULE(user_data), TRUE);
+}
+
 static gboolean
 gsurf_containers_activate(GsurfModule *module)
 {
@@ -1112,13 +1197,22 @@ gsurf_containers_activate(GsurfModule *module)
 
 	if (!self->installed)
 		install(self);
+	/* Follow keymap profiles (docs/keymap.org, "Module bindings"). */
+	if (self->profile_handler == 0)
+		self->profile_handler = g_signal_connect(gsurf_keymap_manager_get_default(),
+			"profile-changed", G_CALLBACK(on_profile_changed), self);
+	sync_bindings(self, TRUE);
 	return TRUE;
 }
 
 static void
 gsurf_containers_deactivate(GsurfModule *module)
 {
-	uninstall(GSURF_CONTAINERS_MODULE(module));
+	GsurfContainersModule *self = GSURF_CONTAINERS_MODULE(module);
+
+	g_clear_signal_handler(&self->profile_handler, gsurf_keymap_manager_get_default());
+	sync_bindings(self, FALSE);
+	uninstall(self);
 }
 
 static void
@@ -1126,6 +1220,12 @@ gsurf_containers_module_dispose(GObject *object)
 {
 	GsurfContainersModule *self = GSURF_CONTAINERS_MODULE(object);
 
+	if (self->profile_handler != 0) {
+		g_clear_signal_handler(&self->profile_handler,
+			gsurf_keymap_manager_get_default());
+		gsurf_keymap_manager_unbind_module(gsurf_keymap_manager_get_default(),
+			MODULE_NAME);
+	}
 	if (self->defined != NULL)
 		uninstall(self);
 	G_OBJECT_CLASS(gsurf_containers_module_parent_class)->dispose(object);
@@ -1140,6 +1240,7 @@ gsurf_containers_module_finalize(GObject *object)
 	g_free(self->temp_color);
 	g_free(self->key_new_temp);
 	g_free(self->key_reopen_next);
+	g_clear_pointer(&self->bindings, g_hash_table_unref);
 	g_clear_object(&self->rules);
 	g_clear_pointer(&self->rule_ids, g_ptr_array_unref);
 	g_clear_pointer(&self->configured, g_ptr_array_unref);

@@ -277,6 +277,7 @@ static const GsurfConfigField fields[] = {
 		containers_load, containers_clear, containers_to_json, containers_copy),
 	GSURF_CONFIG_FIELD_ROW(GsurfContainersConfig, STRING, "key_new_temp",       key_new_temp),
 	GSURF_CONFIG_FIELD_ROW(GsurfContainersConfig, STRING, "key_reopen_next",    key_reopen_next),
+	GSURF_CONFIG_FIELD_ROW(GsurfContainersConfig, STRMAP, "bindings",           bindings),
 	GSURF_CONFIG_FIELD_END
 };
 
@@ -297,6 +298,7 @@ containers_config_init(gpointer data)
 	config->containers = entries_new();
 	config->key_new_temp = g_strdup("Ctrl+Alt+t");
 	config->key_reopen_next = g_strdup("Ctrl+Alt+c");
+	config->bindings = gsurf_config_strmap_new();
 }
 
 const GsurfModuleConfigClass gsurf_containers_config_class = {

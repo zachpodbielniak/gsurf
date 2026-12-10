@@ -545,6 +545,9 @@ modules:
     # temp_proxy / temp_proxy_ignore / temp_user_agent: the same for temporary containers
     key_new_temp: "Ctrl+Alt+t"      # container-new-temp
     key_reopen_next: "Ctrl+Alt+c"   # container-reopen-next
+    bindings: {}                    # keymap sequences while the module runs, e.g.
+                                    # { "C-c C-c": container-reopen-next }; the doom
+                                    # and emacs profiles add C-x C-w
   # LibreWolf-style privacy hardening; see docs/hardening.org.
   hardening:
     enabled: false

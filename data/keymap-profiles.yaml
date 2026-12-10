@@ -64,13 +64,15 @@ profiles:
     description: "Doom Emacs: evil (modal) navigation, Emacs C-x/M-x chords everywhere, SPC leader, SPC m local leader"
     modules:
       modal: { enabled: true }
+      # Only while the containers module runs (C-x C-s saves the page).
+      containers:
+        bindings: { "C-x C-w": container-reopen-next }
     global:
       labels:
         "C-x": "+C-x"
       bindings:
         "C-x C-f": find-file
         "C-x C-s": save-page
-        "C-x C-w": save-page
         "C-x C-p": print-pdf
         "C-x C-P": print
         "C-x b": switch-buffer
@@ -189,6 +191,9 @@ profiles:
     modules:
       # modal stays on for link hints (M-j) but its vim keys are off.
       modal: { normal_keys: false }
+      # Only while the containers module runs (C-x C-s saves the page).
+      containers:
+        bindings: { "C-x C-w": container-reopen-next }
       wmux:
         prefix: C-z
         root_bindings: { "C-h": "", "C-j": "", "C-k": "", "C-l": "" }
@@ -200,7 +205,6 @@ profiles:
       bindings:
         "C-x C-f": find-file
         "C-x C-s": save-page
-        "C-x C-w": save-page
         "C-x C-p": print-pdf
         "C-x C-P": print
         "C-x b": switch-buffer

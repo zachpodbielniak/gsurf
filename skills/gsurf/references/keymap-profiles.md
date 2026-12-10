@@ -36,7 +36,7 @@ keymap:
     doom:
       global:
         "C-c g": "open https://github.com"
-        "C-x C-w": ""
+        "C-x C-p": ""
       leader:
         labels: { "o g": "+git" }
         bindings:

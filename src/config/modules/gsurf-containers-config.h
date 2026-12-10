@@ -91,6 +91,13 @@ typedef struct _GsurfContainersConfigEntry
  *   (`key_new_temp`, default "Ctrl+Alt+t"; %NULL or "" unbinds it)
  * @key_reopen_next: (nullable): key of `container-reopen-next`
  *   (`key_reopen_next`, default "Ctrl+Alt+c"; %NULL or "" unbinds it)
+ * @bindings: (element-type utf8 utf8): keymap sequences bound while the
+ *   module runs, sequence -> command ("C-x C-w" -> "container-reopen-next";
+ *   `bindings`, default empty; never %NULL).  Bound in the keymap's module
+ *   layer in the global state, so a profile's own binding of the same
+ *   sequence wins.  A keymap profile's `modules.containers.bindings` adds
+ *   to them (the doom and emacs profiles bind C-x C-w); "" unbinds one.
+ *   Since 0.8.4
  *
  * The options of the containers module (`modules.containers:`).
  *
@@ -109,6 +116,7 @@ typedef struct _GsurfContainersConfig
 	GPtrArray *containers;
 	gchar     *key_new_temp;
 	gchar     *key_reopen_next;
+	GHashTable *bindings;
 } GsurfContainersConfig;
 
 /**

@@ -934,12 +934,87 @@ test_config_json(void)
 	}
 }
 
+/* The emacs/doom profiles' C-x C-w is bound by the module in the keymap's
+ * module layer: present (in every state) only while the module runs, the
+ * config's `bindings` add sequences, a profile's own binding wins, and
+ * the default profile gets nothing from the profiles. */
+static void
+assert_binding(const gchar *profile, const gchar *sequence, const gchar *expected)
+{
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	g_autoptr(GsurfKeymap) map = NULL;
+	const gchar *command = NULL;
+	GsurfKeymapMatch match;
+
+	/* FALSE: while typing, so only global bindings count. */
+	map = gsurf_keymap_manager_build_keymap(km, profile, FALSE, NULL, NULL);
+	match = gsurf_keymap_lookup_sequence(map, sequence, &command);
+	if (expected == NULL) {
+		g_assert_cmpint(match, !=, GSURF_KEYMAP_MATCH_COMMAND);
+	} else {
+		g_assert_cmpint(match, ==, GSURF_KEYMAP_MATCH_COMMAND);
+		g_assert_cmpstr(command, ==, expected);
+	}
+}
+
+static void
+test_keymap_bindings(void)
+{
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	GsurfModule *module = NULL;
+	GsurfModuleManager *mgr = mgr_with(
+		"modules:\n  containers:\n    enabled: true\n", &module);
+	g_autoptr(GError) error = NULL;
+
+	if (mgr == NULL)
+		return;
+	g_assert_true(gsurf_module_is_active(module));
+
+	/* 1. emacs and doom: C-x C-w reopens in the next container; C-x C-s
+	 *    still saves.  The default profile has no C-x prefix. */
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "emacs", &error));
+	g_assert_no_error(error);
+	assert_binding("emacs", "C-x C-w", "container-reopen-next");
+	assert_binding("emacs", "C-x C-s", "save-page");
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "doom", &error));
+	assert_binding("doom", "C-x C-w", "container-reopen-next");
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "default", &error));
+	assert_binding("default", "C-x C-w", NULL);
+
+	/* 2. The config's bindings, in every profile; "" drops one. */
+	reconfigure(module, "modules:\n  containers:\n    enabled: true\n"
+		"    bindings: { \"C-c C-c\": container-new-temp, \"C-c x\": \"\" }\n");
+	assert_binding("default", "C-c C-c", "container-new-temp");
+	assert_binding("default", "C-c x", NULL);
+
+	/* 3. A profile's own binding of the sequence wins (an API-layer
+	 *    unbind would mask it too: that layer is over the module's). */
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "emacs", &error));
+	assert_binding("emacs", "C-x C-w", "container-reopen-next");
+	g_assert_true(gsurf_keymap_manager_bind(km, "emacs", "global", "C-x C-w",
+		"save-page", NULL));
+	assert_binding("emacs", "C-x C-w", "save-page");
+	g_assert_true(gsurf_keymap_manager_bind(km, "emacs", "global", "C-x C-w",
+		NULL, NULL));
+	assert_binding("emacs", "C-x C-w", NULL);
+
+	/* 4. Without the module, nothing: disabling and deactivating unbind. */
+	reconfigure(module, "modules:\n  containers:\n    enabled: false\n");
+	gsurf_module_deactivate(module);
+	assert_binding("emacs", "C-x C-w", NULL);
+	assert_binding("default", "C-c C-c", NULL);
+
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "default", &error));
+	mgr_free(mgr, module);
+}
+
 int
 main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
 
 	g_test_add_func("/gsurf/containers-module/config", test_config);
+	g_test_add_func("/gsurf/containers-module/keymap-bindings", test_keymap_bindings);
 	g_test_add_func("/gsurf/containers-module/network", test_network);
 	g_test_add_func("/gsurf/containers-module/resolver", test_resolver);
 	g_test_add_func("/gsurf/containers-module/disabled", test_disabled);
