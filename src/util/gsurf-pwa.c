@@ -65,6 +65,7 @@ gsurf_pwa_install_full(const gchar *uri, const gchar *name,
 	g_autofree gchar *filename = NULL;
 	g_autofree gchar *path = NULL;
 	g_autofree gchar *data = NULL;
+	g_autofree gchar *icon = NULL;
 	const gchar *scheme;
 	const gchar *host;
 	gsize length;
@@ -131,7 +132,11 @@ gsurf_pwa_install_full(const gchar *uri, const gchar *name,
 	if (container != NULL)
 		g_key_file_set_string(desktop, "Desktop Entry", "X-Gsurf-PWA-Container",
 			container);
-	g_key_file_set_string(desktop, "Desktop Entry", "Icon", "gsurf");
+	/* A favicon stored for this URI earlier (gsurf_pwa_set_favicon())
+	 * survives a reinstall; otherwise the gsurf icon until one is. */
+	icon = gsurf_pwa_icon_path(path);
+	g_key_file_set_string(desktop, "Desktop Entry", "Icon",
+		g_file_test(icon, G_FILE_TEST_IS_REGULAR) ? icon : "gsurf");
 	g_key_file_set_string(desktop, "Desktop Entry", "Categories", "Network;WebBrowser;");
 	g_key_file_set_boolean(desktop, "Desktop Entry", "Terminal", FALSE);
 	g_key_file_set_boolean(desktop, "Desktop Entry", "StartupNotify", TRUE);
@@ -417,6 +422,21 @@ gsurf_pwa_find(GPtrArray *entries, const gchar *query, GError **error)
 	return NULL;
 }
 
+/* Remove the launcher's stored favicon, if any, the way the launcher went
+ * (trash, else delete); a leftover icon only costs disk space, so a failure
+ * is not reported. */
+static void
+remove_icon(const gchar *launcher_path)
+{
+	g_autofree gchar *icon = gsurf_pwa_icon_path(launcher_path);
+	g_autoptr(GFile) file = g_file_new_for_path(icon);
+
+	if (!g_file_test(icon, G_FILE_TEST_IS_REGULAR))
+		return;
+	if (!g_file_trash(file, NULL, NULL))
+		g_file_delete(file, NULL, NULL);
+}
+
 gboolean
 gsurf_pwa_uninstall(const GsurfPwaEntry *entry, gboolean *out_trashed, GError **error)
 {
@@ -424,6 +444,8 @@ gsurf_pwa_uninstall(const GsurfPwaEntry *entry, gboolean *out_trashed, GError **
 	g_autoptr(GError) trash_error = NULL;
 
 	g_return_val_if_fail(entry != NULL && entry->path != NULL, FALSE);
+
+	remove_icon(entry->path);
 
 	if (out_trashed != NULL)
 		*out_trashed = FALSE;

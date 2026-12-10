@@ -11,7 +11,7 @@
 # Version
 VERSION_MAJOR := 0
 VERSION_MINOR := 8
-VERSION_MICRO := 2
+VERSION_MICRO := 3
 VERSION := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 
 # Installation directories
@@ -41,13 +41,6 @@ TYPELIBDIR ?= $(LIBDIR)/girepository-1.0
 MODULEDIR ?= $(LIBDIR)/gsurf/modules
 SYSCONFDIR ?= /etc
 
-# Build directories
-BUILDDIR := build
-OBJDIR_DEBUG := $(BUILDDIR)/debug/obj
-OBJDIR_RELEASE := $(BUILDDIR)/release/obj
-BINDIR_DEBUG := $(BUILDDIR)/debug
-BINDIR_RELEASE := $(BUILDDIR)/release
-
 # Build options (0 or 1)
 DEBUG ?= 0
 ASAN ?= 0
@@ -59,6 +52,21 @@ AI ?= 0
 
 # WebKit/GTK backend selection: gtk3 (WebKit2GTK 4.1) or gtk4 (WebKitGTK 6.0)
 GTK_BACKEND ?= gtk3
+
+# Build directories.  Every build lives under build/ (the one ignored
+# directory), one tree per build type and variant: build/release and
+# build/debug for GTK3, build/release-gtk4 and build/debug-gtk4 for GTK4, so
+# the two backends never clobber each other and need no BUILDDIR=.
+# BUILD_VARIANT names any other side-by-side tree (`make BUILD_VARIANT=asan
+# ASAN=1` builds into build/release-asan); the vendored deps always build
+# into their own build/ directories whatever the variant.
+BUILDDIR := build
+BUILD_VARIANT ?= $(if $(filter gtk4,$(GTK_BACKEND)),gtk4,)
+BUILD_SUFFIX := $(if $(BUILD_VARIANT),-$(BUILD_VARIANT),)
+OBJDIR_DEBUG := $(BUILDDIR)/debug$(BUILD_SUFFIX)/obj
+OBJDIR_RELEASE := $(BUILDDIR)/release$(BUILD_SUFFIX)/obj
+BINDIR_DEBUG := $(BUILDDIR)/debug$(BUILD_SUFFIX)
+BINDIR_RELEASE := $(BUILDDIR)/release$(BUILD_SUFFIX)
 
 # Select build directories based on DEBUG
 ifeq ($(DEBUG),1)
@@ -136,6 +144,9 @@ endif
 # Required dependencies (core library + selected backend)
 DEPS_REQUIRED := glib-2.0 gobject-2.0 gio-2.0 gmodule-2.0
 DEPS_REQUIRED += yaml-0.1 json-glib-1.0
+# PWA favicons (src/util/gsurf-pwa-favicon.c): fetched before GTK starts.
+# WebKit already links both; they are listed for their headers.
+DEPS_REQUIRED += libsoup-3.0 gdk-pixbuf-2.0
 DEPS_REQUIRED += $(DEPS_BACKEND)
 
 # Optional MCP dependencies (requires mcp-glib submodule at deps/mcp-glib)
@@ -365,6 +376,7 @@ show-config:
 	@echo "========================="
 	@echo "Version:           $(VERSION)"
 	@echo "Build type:        $(BUILD_TYPE)"
+	@echo "Output dir:        $(OUTDIR)"
 	@echo "Compiler:          $(CC)"
 	@echo "GTK_BACKEND:       $(GTK_BACKEND)"
 	@echo "BACKEND_AVAILABLE: $(BACKEND_AVAILABLE)"
@@ -407,7 +419,7 @@ endif
 
 # Fedora / RHEL / CentOS (dnf)
 FEDORA_DEPS_TOOLS := gcc make pkgconf-pkg-config
-FEDORA_DEPS_REQUIRED := glib2-devel libyaml-devel json-glib-devel
+FEDORA_DEPS_REQUIRED := glib2-devel libyaml-devel json-glib-devel libsoup3-devel gdk-pixbuf2-devel
 FEDORA_DEPS_GTK3 := gtk3-devel webkit2gtk4.1-devel
 FEDORA_DEPS_GTK4 := gtk4-devel webkitgtk6.0-devel
 FEDORA_DEPS_GIR := gobject-introspection-devel
@@ -415,7 +427,7 @@ FEDORA_DEPS_MCP := libsoup3-devel libdex-devel json-glib-devel libpng-devel
 
 # Debian / Ubuntu (apt)
 DEBIAN_DEPS_TOOLS := gcc make pkg-config
-DEBIAN_DEPS_REQUIRED := libglib2.0-dev libyaml-dev libjson-glib-dev
+DEBIAN_DEPS_REQUIRED := libglib2.0-dev libyaml-dev libjson-glib-dev libsoup-3.0-dev libgdk-pixbuf-2.0-dev
 DEBIAN_DEPS_GTK3 := libgtk-3-dev libwebkit2gtk-4.1-dev
 DEBIAN_DEPS_GTK4 := libgtk-4-dev libwebkitgtk-6.0-dev
 DEBIAN_DEPS_GIR := gobject-introspection libgirepository1.0-dev
@@ -423,7 +435,7 @@ DEBIAN_DEPS_MCP := libsoup-3.0-dev libjson-glib-dev libpng-dev
 
 # Arch Linux (pacman)
 ARCH_DEPS_TOOLS := gcc make pkgconf
-ARCH_DEPS_REQUIRED := glib2 libyaml json-glib
+ARCH_DEPS_REQUIRED := glib2 libyaml json-glib libsoup3 gdk-pixbuf2
 ARCH_DEPS_GTK3 := gtk3 webkit2gtk-4.1
 ARCH_DEPS_GTK4 := gtk4 webkitgtk-6.0
 ARCH_DEPS_GIR := gobject-introspection

@@ -91,7 +91,7 @@ gsurf is a library-first web browser written in C on GLib/GObject: a port of suc
 7. **Building and testing the source.** Read [references/building.md](references/building.md).
    ```bash
    make clean all && make test && make test-gui                              # GTK3, build/
-   make GTK_BACKEND=gtk4 BUILDDIR=build-gtk4 clean all test test-gui          # GTK4, its own tree
+   make GTK_BACKEND=gtk4 clean all test test-gui                             # GTK4, build/release-gtk4
    ```
    - Zero warnings on both backends; fix code, never flags.
    - On the user's immutable Fedora host (Immutablue / Hyacinth Macaw), **list the missing Fedora packages** for the image build. Never run `dnf install` or `make install-deps` (it runs `sudo dnf`) on the host, and never `bootc usr-overlay` without asking.

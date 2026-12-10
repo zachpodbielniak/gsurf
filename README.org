@@ -65,7 +65,7 @@ See [[file:docs/index.org][docs/]] for the full documentation set.
 git submodule update --init --recursive   # deps/{yaml-glib,crispy,mcp-glib}
 make                                       # GTK3 / WebKit2GTK 4.1 (default)
 make MCP=1                                 # + the MCP server module
-make GTK_BACKEND=gtk4                      # WebKitGTK 6.0 / GTK4
+make GTK_BACKEND=gtk4                      # WebKitGTK 6.0 / GTK4, in build/release-gtk4
 make DEBUG=1                               # debug build
 make test                                  # run the test suite
 sudo make install                          # install to /usr/local

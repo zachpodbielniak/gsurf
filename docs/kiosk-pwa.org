@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: gsurf browser desktop
 #+created: 2026-09-11T20:00:00-04:00
-#+updated: 2026-09-11T22:00:00-04:00
-#+version: 1
+#+updated: 2026-12-10T18:00:00-05:00
+#+version: 2
 
 * Open a site as an application
 
@@ -28,13 +28,52 @@ sudo gsurf --pwa --pwa-name 'Shared Dashboard' https://dashboard.example.org
 gsurf --pwa --pwa-name Gmail --pwa-container personal https://mail.google.com
 #+end_src
 
-=--pwa= installs a =.desktop= launcher and exits without initializing GTK, loading configuration or modules, opening a browser, or contacting the site. It accepts exactly one absolute HTTP or HTTPS URL without embedded credentials or whitespace. Percent-encode spaces in URLs. =--pwa-name= is valid only with =--pwa=; without it, the displayed name is the URL's hostname.
+=--pwa= installs a =.desktop= launcher and exits without initializing GTK, loading configuration or modules, or opening a browser. It then fetches the site's favicon for the launcher (below); =--pwa-no-favicon= skips that, and the install never contacts the site. It accepts exactly one absolute HTTP or HTTPS URL without embedded credentials or whitespace. Percent-encode spaces in URLs. =--pwa-name= is valid only with =--pwa=; without it, the displayed name is the URL's hostname.
 
 An ordinary invocation writes to =$XDG_DATA_HOME/applications=, defaulting to =~/.local/share/applications=. Running as effective root (including =sudo=) writes only to =/usr/local/share/applications= for all users, ignoring the invoking user's XDG destination. Directory creation and file-writing failures are printed to stderr and return a failing exit status. No package installation, privilege escalation, or writable-/usr overlay is attempted. On an immutable host where the system destination is unavailable, use a user launcher or arrange that destination through the image configuration.
 
 The launcher runs the absolute gsurf executable path with =--kiosk -- SITE_URL=. AppImage launches retain the external =APPIMAGE= path rather than the temporary mounted executable. Keep that executable installed at the same path; do not install a launcher from a temporary build worktree. Executable paths containing a literal percent sign are rejected because GLib desktop launchers validate the executable before expanding percent escapes. Percent escapes in site URLs are supported.
 
 The filename is =gsurf-pwa-SHA256.desktop=, where SHA256 hashes the full input URI. Reinstalling an identical URI atomically replaces its launcher, including its display name. Distinct paths, queries, or fragments on one domain receive separate launchers. Names are display labels and cannot escape the destination directory. The command prints the installed path. New launchers also record the site URL under =X-Gsurf-PWA-URI=, which =--list-pwa= reads (older launchers are read from their =Exec= line).
+
+* Favicons
+
+#+begin_src bash
+gsurf --pwa --pwa-name Grok https://grok.com                 # fetches the favicon
+gsurf --pwa --pwa-no-favicon https://example.org             # keeps the gsurf icon
+gsurf --pwa-refresh-favicons                                 # every installed app again
+gsurf --pwa-refresh-favicon grok,forgejo                     # these ids only
+sudo gsurf --pwa-refresh-favicon shared-dashboard            # a system-wide app
+#+end_src
+
+** Where the icon comes from
+
+After writing the launcher, =--pwa= downloads the site's icon, still before any GTK or configuration (libsoup for HTTP, gdk-pixbuf to decode):
+
+1. The page at the app's URL is read (up to 2 MiB, redirects followed, so a URL that redirects to a login page reads that page). Its =<link>= tags give the candidates: =rel="icon"= / =shortcut icon=, =apple-touch-icon= (and =-precomposed=), =mask-icon= as a last resort, and =rel="manifest"=, whose web app manifest =icons= are added too.
+2. Candidates are ranked by size: the largest edge of =sizes= (=512x512=), =any= or an SVG counts as 256, an =apple-touch-icon= without =sizes= as 180, a plain icon without =sizes= as 32. A manifest icon that is only =purpose: maskable= (padded for a circle crop) counts half. =/favicon.ico= on the page's origin is always the last candidate.
+3. The best candidate that downloads (up to 4 MiB) and decodes wins. A response that is an HTML page (a redirect to a login or error page) is not an image and is skipped. Any format gdk-pixbuf reads is accepted (PNG, ICO, JPEG, WebP, SVG with the librsvg loader); the result is scaled to fit 256x256 (a vector icon is drawn at 256; a small raster icon is never scaled up) and stored as a PNG.
+
+Every request has a 15 second timeout and sends a browser-like =User-Agent= (some sites answer a bare client with a bot-check page). The request uses no cookies, container or proxy settings of yours: an icon that only exists behind a login is not found, and =/favicon.ico= then usually redirects to the login page.
+
+** Where it is stored
+
+The PNG goes to =gsurf/pwa-icons/= next to the launcher's applications directory, named after the launcher, and the launcher's =Icon= key holds its absolute path:
+
+| Launcher | Icon |
+|----------+------|
+| =~/.local/share/applications/gsurf-pwa-SHA256.desktop= | =~/.local/share/gsurf/pwa-icons/gsurf-pwa-SHA256.png= |
+| =/usr/local/share/applications/gsurf-pwa-SHA256.desktop= | =/usr/local/share/gsurf/pwa-icons/gsurf-pwa-SHA256.png= |
+
+Reinstalling the same URL keeps the stored icon (and refetches it unless =--pwa-no-favicon= is given). =--uninstall-pwa= removes the icon with the launcher, to the trash where possible.
+
+** When there is no icon
+
+A site that cannot be reached, or that offers nothing that decodes, does not fail the install: =--pwa= prints a warning naming every candidate it tried and the =--pwa-refresh-favicon ID= command to retry, and the launcher keeps the gsurf icon (or the one stored earlier). The fix is on the site's side (serve a =<link rel="icon">= or a public =/favicon.ico=), or retry once it is reachable.
+
+** Refreshing
+
+=--pwa-refresh-favicons= fetches the icon again for every installed app; =--pwa-refresh-favicon ID[,ID...]= for the named ones, by their =--list-pwa= id (an exact name or URL works too, as for =--uninstall-pwa=; spaces after the commas are fine). Every id is looked up before anything is downloaded, so a misspelt one fails at once without touching the others. Each app prints =Refreshed ID (NAME): ICON= or an error; an app whose fetch fails keeps its launcher and icon unchanged, the others still refresh, and the exit status is nonzero. A system-wide app needs =sudo=, as installing it does; without root, =--pwa-refresh-favicons= covers your own apps only. These options take no URI and go alone, like =--list-pwa=.
 
 * List and uninstall launchers
 
@@ -76,12 +115,12 @@ gsurf --pwa --pwa-name Gmail --pwa-container personal https://mail.google.com
 
 * Scope of PWA support
 
-A PWA here means a desktop shortcut launching a site in gsurf's restricted application window. The launcher uses the gsurf icon and ordinary browser storage/settings. It does not fetch a web app manifest or favicon, create a separate browser profile, install an offline bundle, or copy unrelated CLI options into the launcher. Offline behavior depends on the site's own implementation and WebKit capabilities.
+A PWA here means a desktop shortcut launching a site in gsurf's restricted application window. The launcher uses the site's favicon (the web app manifest is read for its icons only) and ordinary browser storage/settings. It does not apply the rest of the manifest (name, colors, scope, display mode), create a separate browser profile, install an offline bundle, or copy unrelated CLI options into the launcher. Offline behavior depends on the site's own implementation and WebKit capabilities.
 
 * Library and validation
 
 Hosts can set =GsurfConfig.kiosk= on the default configuration before constructing windows/views. The shared view/window layer blocks additional views, popup dispatch, inspector dispatch, and added chrome widgets. Hosts must enforce their own action policy; the standalone CLI uses =gsurf_kiosk_allows_action()= and still loads modules unless =--no-modules= is given. This flag is selected by the host, not by a YAML key, and is not intended for live toggling of an existing window.
 
-=gsurf_pwa_install()= provides display-independent installation with an explicit executable and destination; =gsurf_pwa_list()=, =gsurf_pwa_find()= and =gsurf_pwa_uninstall()= list, resolve and remove launchers in explicit directories (not introspected). =make test= (also =make tests=) covers the shared kiosk guards, chrome-widget omission with modules still dispatching, ordinary-session behavior, invalid inputs, idempotent installation, naming, distinct sites on one host, I/O failures, real desktop Exec parsing/launching with special characters, and headless CLI installation into a temporary XDG directory. Root test runs omit actual system installation. =make gir= validates introspection metadata; =make test-gui= needs =xvfb-run= (Fedora package =xorg-x11-server-Xvfb=).
+=gsurf_pwa_install()= provides display-independent installation with an explicit executable and destination; =gsurf_pwa_list()=, =gsurf_pwa_find()= and =gsurf_pwa_uninstall()= list, resolve and remove launchers in explicit directories (not introspected). =gsurf_pwa_fetch_favicon()= stores a site's icon as a PNG at a given path, =gsurf_pwa_icon_path()= names a launcher's icon file, and =gsurf_pwa_set_favicon()= does both and rewrites the launcher's =Icon= key; they block on the network and need no display. The favicon tests (=tests/test-pwa.c=, =tests/test-pwa-cli.c=) run a local libsoup server (=tests/pwa-test-server.h=), never the network. =make test= (also =make tests=) covers the shared kiosk guards, chrome-widget omission with modules still dispatching, ordinary-session behavior, invalid inputs, idempotent installation, naming, distinct sites on one host, I/O failures, real desktop Exec parsing/launching with special characters, and headless CLI installation into a temporary XDG directory. Root test runs omit actual system installation. =make gir= validates introspection metadata; =make test-gui= needs =xvfb-run= (Fedora package =xorg-x11-server-Xvfb=).
 
 Desktop escaping follows the [[https://specifications.freedesktop.org/desktop-entry/latest-single/][freedesktop Desktop Entry specification]]; the executable-percent restriction reflects [[https://github.com/GNOME/glib/blob/main/gio/gdesktopappinfo.c][GLib's desktop launcher implementation]].

@@ -18,7 +18,7 @@ The user's machines run an immutable Fedora image (Immutablue / Hyacinth Macaw).
 | Build | Fedora packages |
 |---|---|
 | tools | `gcc`, `make`, `pkgconf-pkg-config` |
-| core (always) | `glib2-devel`, `libyaml-devel`, `json-glib-devel` |
+| core (always) | `glib2-devel`, `libyaml-devel`, `json-glib-devel`, `libsoup3-devel`, `gdk-pixbuf2-devel` (PWA favicons) |
 | `GTK_BACKEND=gtk3` (default) | `gtk3-devel`, `webkit2gtk4.1-devel` |
 | `GTK_BACKEND=gtk4` | `gtk4-devel`, `webkitgtk6.0-devel` (pulls `javascriptcoregtk6.0-devel`) |
 | `BUILD_GIR=1` | `gobject-introspection-devel` |
@@ -46,7 +46,7 @@ make install-skill          # this skill into ~/.agents/skills/gsurf (+ ~/.claud
 | `DEBUG=1` | `-g -O0`, output in `build/debug` |
 | `ASAN=1` | AddressSanitizer + UBSan (with `DEBUG=1`) |
 | `GTK_BACKEND=gtk4` | WebKitGTK 6.0 / GTK4 instead of WebKit2GTK 4.1 / GTK3 (the two are mutually exclusive in one build) |
-| `BUILDDIR=build-gtk4` | separate tree, so GTK3 and GTK4 builds do not clobber each other |
+| `BUILD_VARIANT=name` | side-by-side tree `build/<type>-name`; `GTK_BACKEND=gtk4` already uses `build/release-gtk4` / `build/debug-gtk4`, so GTK3 and GTK4 builds never clobber each other |
 | `LRG_BACKEND=1` | adds the libregnum/raylib backend (`gsurf --lrg`); needs the recursive `deps/libregnum` checkout or `LIBREGNUM_DIR=<path>`; a missing `graylib.h` is a hard error |
 | `LRG_3D=1` (default) / `LRG_3D=0` | with `LRG_BACKEND=1`: the `--lrg=3d` tab space, linking `liblibregnum.a` (it carries graylib + raylib; libregnum >= 0.8.2), built lean from the vendored copy when missing / graylib only, `--lrg=3d` refused |
 | `LRG_LIBREGNUM_LIB=<archive>` | the `liblibregnum.a` a 3D build links (default `$(LIBREGNUM_DIR)/build/release/lib/liblibregnum.a`); embedders point it at their own build |
@@ -61,9 +61,9 @@ Changing a flag needs no `make clean`: the configuration is recorded in `build/<
 
 ```bash
 make clean all && make test && make test-gui && make BUILD_GIR=1 gir
-make GTK_BACKEND=gtk4 BUILDDIR=build-gtk4 clean all
-make GTK_BACKEND=gtk4 BUILDDIR=build-gtk4 test test-gui
-make BUILD_GIR=1 GTK_BACKEND=gtk4 BUILDDIR=build-gtk4 gir
+make GTK_BACKEND=gtk4 clean all
+make GTK_BACKEND=gtk4 test test-gui
+make BUILD_GIR=1 GTK_BACKEND=gtk4 gir
 ```
 
 Plus `make MCP=1 all test` and `make LRG_BACKEND=1 all test` (and `make LRG_BACKEND=1 LRG_3D=0 all test` for the graylib-only build) when those parts changed; `test-backend-lrg`'s live 3D scene needs a display (`make test-gui`), and `make DEBUG=1 ASAN=1 test test-gui` after a release. Any compiler warning is a bug: fix the code, never lower the warning flags. `grep -ci warning` over the build log should print 0.

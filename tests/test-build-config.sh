@@ -27,7 +27,9 @@
 #
 # Checks 1-4 cover the graylib-only build, so they pass LRG_3D=0.
 #
-# Usage: tests/test-build-config.sh [make-program] [builddir]
+# Usage: tests/test-build-config.sh [make-program] [builddir] [variant-suffix]
+#   variant-suffix is the build tree suffix of the calling make ("" for
+#   GTK3, "-gtk4" for GTK_BACKEND=gtk4: objects live in <type>-gtk4/obj).
 #   Run from the gsurf source root (`make test' does this).
 
 set -o errexit
@@ -104,6 +106,8 @@ failures=0
 build_dir="${2:-build}"
 [[ "${build_dir}" == /* ]] || build_dir="${PWD}/${build_dir}"
 work="${build_dir}/build-config-test"
+# The tree suffix of the configuration the nested makes inherit.
+sfx="${3:-}"
 mkdir -p "${work}"
 
 if [[ ! -f Makefile || ! -d src/backend/lrg ]]
@@ -131,7 +135,7 @@ fi
 # --- 2./3. graylib is built first, once, with pinned BUILDDIR -----------------
 stub="${work}/stub"
 make_stub "${stub}"
-view_o="${work}/b2/release/obj/backend/lrg/gsurf-lrg-view.o"
+view_o="${work}/b2/release${sfx}/obj/backend/lrg/gsurf-lrg-view.o"
 
 name='LRG objects are ordered after the graylib build'
 # -n prints recipes without running them, except $(MAKE) lines, which run (the
@@ -179,9 +183,9 @@ fi
 # nothing runs) whether it is up to date under each configuration.
 name='LRG_BACKEND toggle rebuilds without make clean'
 b3="${work}/b3"
-backend_o="${b3}/release/obj/core/gsurf-backend.o"
+backend_o="${b3}/release${sfx}/obj/core/gsurf-backend.o"
 run_make -n BUILDDIR="${b3}" "${backend_o}" > /dev/null 2>&1 || true
-stamp="${b3}/release/obj/.build-flags"
+stamp="${b3}/release${sfx}/obj/.build-flags"
 if [[ ! -f "${stamp}" ]]
 then
 	fail "${name}" 'no .build-flags stamp was written'
@@ -206,7 +210,7 @@ fi
 # --- 5. the 3D build: one lean libregnum sub-make, first -----------------------
 name='LRG_3D: one lean libregnum sub-make before the LRG objects'
 # DEBUG=1 puts gsurf's own objects under debug/; the sub-make must still get DEBUG=0.
-scene_o="${work}/b5/debug/obj/backend/lrg/gsurf-lrg-scene.o"
+scene_o="${work}/b5/debug${sfx}/obj/backend/lrg/gsurf-lrg-scene.o"
 : > "${stub}/lrg-calls"
 : > "${stub}/calls"
 if ! out="$(run_make -n LRG_BACKEND=1 LRG_3D=1 LIBREGNUM_DIR="${stub}" \
@@ -248,7 +252,7 @@ else
 fi
 
 name='LRG_3D is part of the configuration stamp'
-if ! grep -q 'LRG_3D=1' "${work}/b5/debug/obj/.build-flags" 2>/dev/null
+if ! grep -q 'LRG_3D=1' "${work}/b5/debug${sfx}/obj/.build-flags" 2>/dev/null
 then
 	fail "${name}" 'stamp does not record LRG_3D=1'
 else

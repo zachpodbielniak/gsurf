@@ -46,6 +46,9 @@ static gboolean  opt_list_pwa = FALSE;
 static gchar    *opt_pwa_container = NULL;
 static gchar    *opt_container = NULL;
 static gchar    *opt_uninstall_pwa = NULL;
+static gboolean  opt_pwa_no_favicon = FALSE;
+static gboolean  opt_pwa_refresh_favicons = FALSE;
+static gchar    *opt_pwa_refresh_favicon = NULL;
 
 /* --lrg[=MODE]: use the libregnum/raylib backend.  Bare --lrg means 2D
  * (matching `emacs --lrg').  Parsed by opt_lrg_cb so the value is optional. */
@@ -164,6 +167,9 @@ static const GOptionEntry entries[] = {
 	{ "pwa-container", 0, 0, G_OPTION_ARG_STRING, &opt_pwa_container,
 	  "Always open the app in this container (id or name; default: your "
 	  "container rules place it; requires --pwa)", "ID" },
+	{ "pwa-no-favicon", 0, 0, G_OPTION_ARG_NONE, &opt_pwa_no_favicon,
+	  "Do not fetch the site's favicon for the launcher (it uses the gsurf "
+	  "icon; requires --pwa)", NULL },
 	{ "container", 0, 0, G_OPTION_ARG_STRING, &opt_container,
 	  "Open the startup page in this container (id or name, temporary or "
 	  "default) instead of where the container rules would put it", "ID" },
@@ -172,6 +178,11 @@ static const GOptionEntry entries[] = {
 	{ "uninstall-pwa", 0, 0, G_OPTION_ARG_STRING, &opt_uninstall_pwa,
 	  "Uninstall a PWA by its --list-pwa id (or its exact name or URL) and exit",
 	  "ID" },
+	{ "pwa-refresh-favicons", 0, 0, G_OPTION_ARG_NONE, &opt_pwa_refresh_favicons,
+	  "Fetch the favicon again for every installed PWA and exit", NULL },
+	{ "pwa-refresh-favicon", 0, 0, G_OPTION_ARG_STRING, &opt_pwa_refresh_favicon,
+	  "Fetch the favicon again for the PWAs with these --list-pwa ids "
+	  "(comma-separated) and exit", "ID[,ID...]" },
 	{ "fullscreen", 'f', 0, G_OPTION_ARG_NONE, &opt_fullscreen,
 	  "Start in fullscreen", NULL },
 	{ "lrg", 0, G_OPTION_FLAG_OPTIONAL_ARG, G_OPTION_ARG_CALLBACK,
@@ -1025,7 +1036,7 @@ startup_container(const gchar *requested)
 	return NULL;
 }
 
-/* --- --list-pwa / --uninstall-pwa ------------------------------------- */
+/* --- --list-pwa / --uninstall-pwa / --pwa-refresh-favicon(s) --------- */
 
 /* The launcher directories --pwa installs into: per user, and system-wide
  * (where root installs). */
@@ -1119,6 +1130,103 @@ pwa_uninstall_command(const gchar *query)
 	return EXIT_SUCCESS;
 }
 
+/* Refresh one launcher's favicon, reporting the outcome; FALSE on failure.
+ * System launchers need root, as installing them does. */
+static gboolean
+pwa_refresh_one(const GsurfPwaEntry *entry)
+{
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *icon = NULL;
+
+	if (entry->system && geteuid() != 0) {
+		g_printerr("gsurf: %s: installed system-wide (%s); run: "
+			"sudo gsurf --pwa-refresh-favicon %s\n", entry->id, entry->path,
+			entry->id);
+		return FALSE;
+	}
+	if (!gsurf_pwa_set_favicon(entry->path, entry->uri, &error)) {
+		g_printerr("gsurf: %s: favicon not refreshed (launcher unchanged): %s\n",
+			entry->id, error->message);
+		return FALSE;
+	}
+	icon = gsurf_pwa_icon_path(entry->path);
+	g_print("Refreshed %s (%s): %s\n", entry->id, entry->name, icon);
+	return TRUE;
+}
+
+/* --pwa-refresh-favicons / --pwa-refresh-favicon ID[,ID...]: fetch the
+ * favicons again.  Every named id is looked up before any download, so a
+ * typo fails fast; a failed fetch is reported and the rest still run. */
+static int
+pwa_refresh_command(const gchar *ids)
+{
+	g_autofree gchar *user_dir = pwa_user_dir();
+	g_autoptr(GPtrArray) entries = gsurf_pwa_list(user_dir, PWA_SYSTEM_DIR);
+	g_autoptr(GPtrArray) chosen = g_ptr_array_new();
+	gboolean ok = TRUE;
+	guint i;
+
+	if (ids == NULL) {
+		/* All of them: system launchers only for root (a user refreshing
+		 * "all" means theirs, not a sudo error per shared app). */
+		for (i = 0; i < entries->len; i++) {
+			GsurfPwaEntry *e = g_ptr_array_index(entries, i);
+
+			if (!e->system || geteuid() == 0)
+				g_ptr_array_add(chosen, e);
+		}
+		if (chosen->len == 0) {
+			g_print("No gsurf PWAs to refresh (install one with gsurf --pwa URL).\n");
+			return EXIT_SUCCESS;
+		}
+	} else {
+		g_auto(GStrv) parts = g_strsplit(ids, ",", -1);
+
+		for (i = 0; parts[i] != NULL; i++) {
+			g_autoptr(GError) error = NULL;
+			GsurfPwaEntry *e;
+			gchar *id = g_strstrip(parts[i]);
+
+			if (*id == '\0')
+				continue;
+			e = gsurf_pwa_find(entries, id, &error);
+			if (e == NULL) {
+				g_printerr("gsurf: %s\n", error->message);
+				return EXIT_FAILURE;
+			}
+			if (!g_ptr_array_find(chosen, e, NULL))
+				g_ptr_array_add(chosen, e);
+		}
+		if (chosen->len == 0) {
+			g_printerr("gsurf: --pwa-refresh-favicon needs at least one id "
+				"(see gsurf --list-pwa)\n");
+			return EXIT_FAILURE;
+		}
+	}
+	for (i = 0; i < chosen->len; i++)
+		if (!pwa_refresh_one(g_ptr_array_index(chosen, i)))
+			ok = FALSE;
+	return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+/* The --list-pwa id of the launcher at @path (for the hint after a
+ * favicon could not be fetched at install time). */
+static gchar *
+pwa_id_for_path(const gchar *path)
+{
+	g_autofree gchar *user_dir = pwa_user_dir();
+	g_autoptr(GPtrArray) entries = gsurf_pwa_list(user_dir, PWA_SYSTEM_DIR);
+	guint i;
+
+	for (i = 0; i < entries->len; i++) {
+		GsurfPwaEntry *e = g_ptr_array_index(entries, i);
+
+		if (g_strcmp0(e->path, path) == 0)
+			return g_strdup(e->id);
+	}
+	return g_strdup("ID");
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1171,6 +1279,9 @@ main(int argc, char *argv[])
 		"  gsurf --container work https://example.org\n"
 		"  gsurf --list-pwa\n"
 		"  gsurf --uninstall-pwa mail\n"
+		"  gsurf --pwa --pwa-no-favicon https://example.org\n"
+		"  gsurf --pwa-refresh-favicons\n"
+		"  gsurf --pwa-refresh-favicon grok,forgejo\n"
 		"  sudo gsurf --uninstall-pwa example-org");
 	g_option_context_add_main_entries(context, entries, NULL);
 	if (!g_option_context_parse(context, &argc, &argv, &error)) {
@@ -1201,10 +1312,11 @@ main(int argc, char *argv[])
 
 	/* Installation runs before GTK, configuration code, or modules. Root
 	 * installs only a system launcher and never starts a privileged browser. */
-	if (((opt_pwa_name != NULL || opt_pwa_container != NULL) && !opt_pwa) ||
+	if (((opt_pwa_name != NULL || opt_pwa_container != NULL || opt_pwa_no_favicon) &&
+	     !opt_pwa) ||
 	    ((opt_pwa || opt_kiosk) && argc != 2)) {
 		g_printerr("gsurf: --pwa/--kiosk require exactly one URI; "
-			"--pwa-name and --pwa-container require --pwa\n");
+			"--pwa-name, --pwa-container and --pwa-no-favicon require --pwa\n");
 		return EXIT_FAILURE;
 	}
 	/* --container places the startup page of a browser session; installing
@@ -1216,16 +1328,25 @@ main(int argc, char *argv[])
 		return EXIT_FAILURE;
 	}
 	/* Listing and uninstalling launchers: no URI, nothing else to do. */
-	if ((opt_list_pwa || opt_uninstall_pwa != NULL) &&
-	    (argc != 1 || opt_pwa || opt_kiosk || (opt_list_pwa && opt_uninstall_pwa != NULL))) {
-		g_printerr("gsurf: --list-pwa and --uninstall-pwa take no URI and "
-			"go alone\n");
-		return EXIT_FAILURE;
+	{
+		gint commands = (opt_list_pwa ? 1 : 0) + (opt_uninstall_pwa != NULL ? 1 : 0) +
+			(opt_pwa_refresh_favicons ? 1 : 0) +
+			(opt_pwa_refresh_favicon != NULL ? 1 : 0);
+
+		if (commands > 0 && (argc != 1 || opt_pwa || opt_kiosk || commands > 1)) {
+			g_printerr("gsurf: --list-pwa, --uninstall-pwa and "
+				"--pwa-refresh-favicon(s) take no URI and go alone\n");
+			return EXIT_FAILURE;
+		}
 	}
 	if (opt_list_pwa)
 		return pwa_list_command();
 	if (opt_uninstall_pwa != NULL)
 		return pwa_uninstall_command(opt_uninstall_pwa);
+	if (opt_pwa_refresh_favicons)
+		return pwa_refresh_command(NULL);
+	if (opt_pwa_refresh_favicon != NULL)
+		return pwa_refresh_command(opt_pwa_refresh_favicon);
 	if (opt_pwa) {
 		g_autofree gchar *executable = NULL;
 		g_autofree gchar *directory = NULL;
@@ -1248,6 +1369,22 @@ main(int argc, char *argv[])
 			return EXIT_FAILURE;
 		}
 		g_print("Installed %s\n", installed);
+		/* The site's favicon by default.  The launcher is already usable,
+		 * so a site that cannot be reached is a warning, not a failure. */
+		if (!opt_pwa_no_favicon) {
+			if (gsurf_pwa_set_favicon(installed, argv[1], &error)) {
+				g_autofree gchar *icon = gsurf_pwa_icon_path(installed);
+
+				g_print("Favicon %s\n", icon);
+			} else {
+				g_autofree gchar *id = pwa_id_for_path(installed);
+
+				g_printerr("gsurf: warning: %s; the launcher keeps its current "
+					"icon (retry with: gsurf --pwa-refresh-favicon %s)\n",
+					error->message, id);
+				g_clear_error(&error);
+			}
+		}
 		return EXIT_SUCCESS;
 	}
 

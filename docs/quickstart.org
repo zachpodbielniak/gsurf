@@ -16,12 +16,14 @@ Optional builds:
 
 #+begin_src sh
 make MCP=1                 # build the MCP server module
-make GTK_BACKEND=gtk4      # WebKitGTK 6.0 / GTK4 (needs webkitgtk-6.0)
+make GTK_BACKEND=gtk4      # WebKitGTK 6.0 / GTK4 (needs webkitgtk-6.0), in build/release-gtk4
 make LRG_BACKEND=1         # add the libregnum/raylib backend (gsurf --lrg, gsurf --lrg=3d)
 make DEBUG=1               # debug symbols, -O0
 make test                  # run the test suite
 sudo make install          # install to /usr/local
 #+end_src
+
+Every build lives under =build/=, one tree per build type and backend: =build/release= and =build/debug= for GTK3, =build/release-gtk4= and =build/debug-gtk4= for GTK4, so the two backends never overwrite each other's objects and =make GTK_BACKEND=gtk4 test= runs the GTK4 binaries. =BUILD_VARIANT=NAME= gives any other side-by-side tree (=make ASAN=1 BUILD_VARIANT=asan= builds into =build/release-asan=). =make clean= removes the current tree only; =make clean-all= removes =build/=. The vendored dependencies always build into their own =build/= directories.
 
 To clean and rebuild in parallel, use either command:
 

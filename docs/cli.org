@@ -34,9 +34,12 @@ gsurf about:blank
 | =--pwa=                | Install the URI as a kiosk desktop app and exit       |
 | =--pwa-name NAME=      | App label; defaults to hostname; requires =--pwa=    |
 | =--pwa-container ID=   | Always open the app in this container; requires =--pwa= |
+| =--pwa-no-favicon=     | Keep the gsurf icon instead of fetching the site's favicon; requires =--pwa= |
 | =--container ID=       | Open the startup page in this container (id or name)  |
 | =--list-pwa=           | List installed PWAs (id, name, container, scope, URL) and exit |
 | =--uninstall-pwa ID=   | Uninstall a PWA by its =--list-pwa= id and exit       |
+| =--pwa-refresh-favicons= | Fetch the favicon again for every installed PWA and exit |
+| =--pwa-refresh-favicon ID[,ID...]= | Fetch the favicon again for these PWAs (comma-separated ids) and exit |
 | =-f, --fullscreen=       | Start in fullscreen                                   |
 | =--lrg[=MODE]=          | Use the libregnum/raylib backend (=LRG_BACKEND=1= builds); see below |
 | =--generate-yaml-config= | Print the default YAML config and exit                |

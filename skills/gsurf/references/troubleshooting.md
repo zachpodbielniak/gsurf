@@ -23,6 +23,7 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 - **`Ctrl+Shift+period` binding never fires**: write it as GDK reports it, or let the normaliser do it: `Ctrl+Shift+.`, `Ctrl+Shift+period` and `Ctrl+Shift+greater` are the same binding. Without `Shift`, `Ctrl+.` is the unshifted key.
 - **Kiosk mode refuses an action**: by design (`gsurf --kiosk`): URL entry, new views, popups, the inspector and the context menu are off whatever is bound. gsurfctl exits 4.
 - **Remove a PWA launcher** (`gsurf --pwa` installs them): `gsurf --list-pwa` shows each one with an ID, name, scope and URL; `gsurf --uninstall-pwa ID` removes it (to the trash where possible). System-wide launchers need `sudo`; a name shared by two apps is refused, so use the ID. A PWA logged out on every launch is in a temporary container (its URL matches no `containers` host rule with `new_tab: temporary`): add a rule, or reinstall with `--pwa-container ID` to pin it.
+- **PWA launcher shows the gsurf icon** instead of the site's: the favicon fetch at `--pwa` time failed (it prints a warning naming each candidate tried; an icon behind a login redirects to the login page and is skipped). Retry with `gsurf --pwa-refresh-favicon ID[,ID...]` or `gsurf --pwa-refresh-favicons`; icons live in `~/.local/share/gsurf/pwa-icons/`. `--pwa-no-favicon` installs without fetching.
 
 ## gsurfctl
 
@@ -41,7 +42,7 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 - **`gdk/gdkkeysyms.h` cannot be included directly** (GTK 4.24): include `<gdk/gdk.h>`.
 - **`LRG_BACKEND=1 but graylib was not found`**: `git submodule update --init --recursive`, or `LIBREGNUM_DIR=<a recursively checked-out libregnum>`.
 - **`upload-pack: not our ref` during submodule update**: a nested submodule commit was never pushed; tell the user.
-- **A warning appears in only one backend**: build both (`BUILDDIR=build-gtk4` for GTK4); zero warnings is required on each.
+- **A warning appears in only one backend**: build both (`GTK_BACKEND=gtk4` builds into `build/release-gtk4`); zero warnings is required on each.
 - **Stale objects after switching flags**: should not happen (`.build-flags` stamp); `make clean-all` if a tree was copied by hand.
 
 ## The 3D tab space (`--lrg=3d`)

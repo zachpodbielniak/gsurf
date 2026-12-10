@@ -4,6 +4,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "pwa-test-server.h"
+
 /* Run gsurf with @argv (NULL-terminated) and return its stdout; *ok gets
  * whether it exited successfully. */
 static gchar *
@@ -92,8 +94,9 @@ test_cli(void)
 	/* Root installation deliberately ignores XDG_DATA_HOME. Never touch the
 	 * real system applications directory from a hermetic test. */
 	if (geteuid() != 0) {
+		/* --pwa-no-favicon: this test never touches the network. */
 		child = g_subprocess_launcher_spawn(launcher, &error, binary, "--pwa",
-			"--pwa-name", "Test App", "https://example.org", NULL);
+			"--pwa-no-favicon", "--pwa-name", "Test App", "https://example.org", NULL);
 		g_assert_no_error(error);
 		g_assert_true(g_subprocess_wait_check(child, NULL, &error));
 		g_assert_no_error(error);
@@ -119,7 +122,7 @@ test_cli(void)
 				"https://example.org", NULL };
 			const gchar *container_pwa[] = { binary, "--pwa", "--container", "work",
 				"https://example.org", NULL };
-			const gchar *pinned[] = { binary, "--pwa", "--pwa-name", "Pinned",
+			const gchar *pinned[] = { binary, "--pwa", "--pwa-no-favicon", "--pwa-name", "Pinned",
 				"--pwa-container", "work", "https://pinned.example.org", NULL };
 			g_autofree gchar *out = NULL;
 			g_autofree gchar *trash = g_build_filename(root, "Trash", NULL);
@@ -183,10 +186,163 @@ test_cli(void)
 	g_assert_cmpint(g_rmdir(root), ==, 0);
 }
 
+/* --pwa fetches the favicon by default (a site without one only warns);
+ * --pwa-refresh-favicon takes comma-separated ids and fails on an unknown
+ * one before fetching anything; --pwa-refresh-favicons does every app;
+ * --uninstall-pwa removes the icon with the launcher. */
+static void
+test_cli_favicon(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GSubprocessLauncher) launcher = NULL;
+	g_autofree gchar *self = g_file_read_link("/proc/self/exe", &error);
+	g_autofree gchar *bindir = NULL;
+	g_autofree gchar *binary = NULL;
+	g_autofree gchar *root = NULL;
+	g_autofree gchar *icons = NULL;
+	g_autofree gchar *home = NULL;
+	g_autofree gchar *touch = NULL;
+	g_autofree gchar *plain = NULL;
+	g_autofree gchar *out = NULL;
+	PwaTestServer *server;
+	gboolean ok = FALSE;
+
+	if (geteuid() == 0) {
+		g_test_skip("root installs system launchers; not from a test");
+		return;
+	}
+	g_assert_no_error(error);
+	bindir = g_path_get_dirname(self);
+	binary = g_build_filename(bindir, "gsurf", NULL);
+	root = g_dir_make_tmp("gsurf-pwa-favicon-cli-XXXXXX", &error);
+	g_assert_no_error(error);
+	icons = g_build_filename(root, "gsurf", "pwa-icons", NULL);
+	server = pwa_test_server_start();
+	home = g_strdup(server->base);
+	touch = pwa_test_server_url(server, "touch/");
+	plain = pwa_test_server_url(server, "plain/");
+
+	launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+		G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+	g_subprocess_launcher_setenv(launcher, "XDG_DATA_HOME", root, TRUE);
+	g_subprocess_launcher_setenv(launcher, "DISPLAY", "", TRUE);
+	g_subprocess_launcher_setenv(launcher, "WAYLAND_DISPLAY", "", TRUE);
+	g_subprocess_launcher_setenv(launcher, "GIO_USE_VFS", "local", TRUE);
+
+	/* 1. Install with favicons; one site has none (a warning only). */
+	{
+		const gchar *a[] = { binary, "--pwa", "--pwa-name", "Home", home, NULL };
+		const gchar *b[] = { binary, "--pwa", "--pwa-name", "Touch", touch, NULL };
+		const gchar *c[] = { binary, "--pwa", "--pwa-name", "Plain", plain, NULL };
+
+		out = run_capture(launcher, &ok, a);
+		g_assert_true(ok);
+		g_assert_nonnull(strstr(out, "Favicon "));
+		g_clear_pointer(&out, g_free);
+		out = run_capture(launcher, &ok, b);
+		g_assert_true(ok);
+		g_assert_nonnull(strstr(out, "Favicon "));
+		g_clear_pointer(&out, g_free);
+		pwa_test_server_set_favicon(server, FALSE);
+		out = run_capture(launcher, &ok, c);
+		g_assert_true(ok);
+		g_assert_null(strstr(out, "Favicon "));
+		g_clear_pointer(&out, g_free);
+		pwa_test_server_set_favicon(server, TRUE);
+	}
+	{
+		g_autoptr(GDir) dir = g_dir_open(icons, 0, &error);
+		guint n = 0;
+
+		g_assert_no_error(error);
+		while (g_dir_read_name(dir) != NULL)
+			n++;
+		g_assert_cmpuint(n, ==, 2);
+	}
+
+	/* 2. Refresh by ids (comma-separated, spaces allowed). */
+	{
+		const gchar *refresh[] = { binary, "--pwa-refresh-favicon", "plain, touch",
+			NULL };
+		const gchar *unknown[] = { binary, "--pwa-refresh-favicon", "plain,nope",
+			NULL };
+		const gchar *empty[] = { binary, "--pwa-refresh-favicon", ",", NULL };
+		const gchar *with_uri[] = { binary, "--pwa-refresh-favicons", home, NULL };
+		const gchar *both[] = { binary, "--pwa-refresh-favicons", "--list-pwa", NULL };
+		const gchar *orphan[] = { binary, "--pwa-no-favicon", home, NULL };
+
+		out = run_capture(launcher, &ok, refresh);
+		g_assert_true(ok);
+		g_assert_nonnull(strstr(out, "Refreshed plain (Plain)"));
+		g_assert_nonnull(strstr(out, "Refreshed touch (Touch)"));
+		g_assert_null(strstr(out, "Refreshed home"));
+		g_clear_pointer(&out, g_free);
+		out = run_capture(launcher, &ok, unknown);
+		g_assert_false(ok);
+		g_assert_null(strstr(out, "Refreshed"));
+		g_clear_pointer(&out, g_free);
+		out = run_capture(launcher, &ok, empty);
+		g_assert_false(ok);
+		g_clear_pointer(&out, g_free);
+		out = run_capture(launcher, &ok, with_uri);
+		g_assert_false(ok);
+		g_clear_pointer(&out, g_free);
+		out = run_capture(launcher, &ok, both);
+		g_assert_false(ok);
+		g_clear_pointer(&out, g_free);
+		out = run_capture(launcher, &ok, orphan);
+		g_assert_false(ok);
+		g_clear_pointer(&out, g_free);
+	}
+
+	/* 3. Refresh all; a failing site fails the run, the others refresh. */
+	{
+		const gchar *all[] = { binary, "--pwa-refresh-favicons", NULL };
+
+		out = run_capture(launcher, &ok, all);
+		g_assert_true(ok);
+		g_assert_nonnull(strstr(out, "Refreshed home"));
+		g_assert_nonnull(strstr(out, "Refreshed plain"));
+		g_assert_nonnull(strstr(out, "Refreshed touch"));
+		g_clear_pointer(&out, g_free);
+		pwa_test_server_set_favicon(server, FALSE);
+		out = run_capture(launcher, &ok, all);
+		g_assert_false(ok);
+		g_assert_nonnull(strstr(out, "Refreshed home"));
+		g_assert_null(strstr(out, "Refreshed plain"));
+		g_clear_pointer(&out, g_free);
+		pwa_test_server_set_favicon(server, TRUE);
+	}
+
+	/* 4. Uninstalling takes the icon along. */
+	{
+		const gchar *names[] = { "home", "plain", "touch" };
+		guint i;
+
+		for (i = 0; i < G_N_ELEMENTS(names); i++) {
+			const gchar *drop[] = { binary, "--uninstall-pwa", names[i], NULL };
+
+			out = run_capture(launcher, &ok, drop);
+			g_assert_true(ok);
+			g_clear_pointer(&out, g_free);
+		}
+		{
+			g_autoptr(GDir) dir = g_dir_open(icons, 0, &error);
+
+			g_assert_no_error(error);
+			g_assert_null(g_dir_read_name(dir));
+		}
+	}
+
+	pwa_test_server_stop(server);
+	remove_tree(root);
+}
+
 int
 main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/pwa/cli", test_cli);
+	g_test_add_func("/pwa/cli-favicon", test_cli_favicon);
 	return g_test_run();
 }

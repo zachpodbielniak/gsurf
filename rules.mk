@@ -191,7 +191,7 @@ $(OUTDIR)/gsurf-keymap-profiles.h: data/keymap-profiles.yaml | $(OUTDIR)
 # Clean rules
 .PHONY: clean clean-all
 clean:
-	rm -rf $(BUILDDIR)/$(BUILD_TYPE)
+	rm -rf $(OUTDIR)
 	rm -f src/gsurf-version.h
 	rm -f deps/crispy/src/crispy-version.h
 

@@ -95,7 +95,7 @@ endif
 #
 # Command-line variables propagate to sub-makes via MAKEFLAGS and override the
 # sub-make's own assignments, so graylib's BUILDDIR is pinned (a gsurf
-# `BUILDDIR=build-lrg' would otherwise move graylib's archives away from
+# `BUILDDIR=/tmp/b' would otherwise move graylib's archives away from
 # $(LRG_GRAYLIB_LIB)), and its GIR is skipped (gsurf's `BUILD_GIR=1' is about
 # Gsurf's GIR; graylib's would only add a g-ir-scanner dependency).
 #
@@ -216,8 +216,7 @@ endif
 
 # Build vendored dependencies (yaml-glib objects + crispy static archive)
 .PHONY: crispy-lib
-# BUILDDIR is pinned for the sub-make: a command-line BUILDDIR (e.g. a
-# separate GTK4 tree, `make GTK_BACKEND=gtk4 BUILDDIR=build-gtk4`) would
+# BUILDDIR is pinned for the sub-make: a command-line BUILDDIR would
 # otherwise propagate and move crispy's archive away from $(CRISPY_LIB).
 crispy-lib:
 	$(MAKE) -C $(CRISPY_DIR) BUILDDIR=build lib
@@ -241,8 +240,9 @@ gir: $(OUTDIR)/$(GIR_FILE) $(OUTDIR)/$(TYPELIB_FILE)
 # Build mcp-glib dependency (only if MCP=1 and deps available)
 ifeq ($(MCP_AVAILABLE),1)
 .PHONY: mcp-glib
+# BUILDDIR pinned as for crispy: MCP_LDFLAGS links deps/mcp-glib/build.
 mcp-glib:
-	$(MAKE) -C deps/mcp-glib
+	$(MAKE) -C deps/mcp-glib BUILDDIR=build
 
 # Build gsurf-mcp relay binary (only if MCP=1)
 .PHONY: gsurf-mcp
@@ -285,7 +285,7 @@ test: gsurf gsurfctl modules $(TEST_BINS)
 	@echo "Running tests..."
 	@failed=0; \
 	echo "  Running test-build-config.sh..."; \
-	if tests/test-build-config.sh "$(MAKE)" "$(BUILDDIR)"; then \
+	if tests/test-build-config.sh "$(MAKE)" "$(BUILDDIR)" "$(BUILD_SUFFIX)"; then \
 		echo "    PASS"; \
 	else \
 		echo "    FAIL"; \
@@ -318,7 +318,7 @@ test: gsurf gsurfctl modules $(TEST_BINS)
 
 # Build-system regression tests only (no compile; see the script's header).
 test-build:
-	tests/test-build-config.sh "$(MAKE)" "$(BUILDDIR)"
+	tests/test-build-config.sh "$(MAKE)" "$(BUILDDIR)" "$(BUILD_SUFFIX)"
 
 # The /gsurf agent skill: its structure (tests/test-skill.sh, the checks of
 # agent-skills' validate-skills.sh) and its installer in a temporary HOME

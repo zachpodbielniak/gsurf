@@ -5,6 +5,20 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "pwa-test-server.h"
+
+/* The width and height of the PNG at @path. */
+static void
+assert_png_size(const gchar *path, gint size)
+{
+	g_autoptr(GError) error = NULL;
+	gint w = 0, h = 0;
+
+	g_assert_nonnull(gdk_pixbuf_get_file_info(path, &w, &h));
+	g_assert_cmpint(w, ==, size);
+	g_assert_cmpint(h, ==, size);
+}
+
 static void
 test_install_and_launch(void)
 {
@@ -370,13 +384,193 @@ test_container(void)
 	g_assert_cmpint(g_rmdir(directory), ==, 0);
 }
 
+/* Favicon discovery: the largest icon offered wins (the manifest's 512,
+ * scaled to 256), then the apple-touch-icon (raster icons are never scaled
+ * up), then /favicon.ico past an undecodable link; nothing usable fails
+ * with NOT_FOUND and writes nothing. */
+static void
+test_fetch_favicon(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *root = g_dir_make_tmp("gsurf-pwa-icon-XXXXXX", &error);
+	g_autofree gchar *icon = NULL;
+	g_autofree gchar *url = NULL;
+	PwaTestServer *server = pwa_test_server_start();
+
+	g_assert_no_error(error);
+	icon = g_build_filename(root, "icons", "a.png", NULL);
+
+	/* 1. Manifest icon, largest. */
+	g_assert_true(gsurf_pwa_fetch_favicon(server->base, icon, &error));
+	g_assert_no_error(error);
+	assert_png_size(icon, 256);
+
+	/* 2. apple-touch-icon (no sizes: counts as 180), &amp; decoded. */
+	url = pwa_test_server_url(server, "touch/");
+	g_assert_true(gsurf_pwa_fetch_favicon(url, icon, &error));
+	g_assert_no_error(error);
+	assert_png_size(icon, 180);
+	g_clear_pointer(&url, g_free);
+
+	/* 3. An undecodable link is skipped for /favicon.ico. */
+	url = pwa_test_server_url(server, "plain/");
+	g_assert_true(gsurf_pwa_fetch_favicon(url, icon, &error));
+	g_assert_no_error(error);
+	assert_png_size(icon, 48);
+
+	/* 4. Nothing usable (favicon.ico redirects to a login page): an error
+	 *    that says so, and the stored icon is left alone. */
+	pwa_test_server_set_favicon(server, FALSE);
+	g_assert_false(gsurf_pwa_fetch_favicon(url, icon, &error));
+	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+	g_assert_nonnull(strstr(error->message, "served an HTML page"));
+	g_clear_error(&error);
+	assert_png_size(icon, 48);
+	pwa_test_server_set_favicon(server, TRUE);
+
+	g_assert_cmpint(g_unlink(icon), ==, 0);
+	g_clear_pointer(&icon, g_free);
+	icon = g_build_filename(root, "icons", NULL);
+	g_assert_cmpint(g_rmdir(icon), ==, 0);
+	g_assert_cmpint(g_rmdir(root), ==, 0);
+	pwa_test_server_stop(server);
+}
+
+/* gsurf_pwa_set_favicon() stores the icon next to the applications
+ * directory and points Icon at it; a reinstall keeps it; a failed refresh
+ * changes nothing; uninstalling removes it with the launcher. */
+static void
+test_set_favicon(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *root = g_dir_make_tmp("gsurf-pwa-seticon-XXXXXX", &error);
+	g_autofree gchar *apps = NULL;
+	g_autofree gchar *path = NULL;
+	g_autofree gchar *again = NULL;
+	g_autofree gchar *icon = NULL;
+	g_autofree gchar *expected = NULL;
+	g_autofree gchar *value = NULL;
+	g_autofree gchar *plain = NULL;
+	g_autoptr(GKeyFile) desktop = g_key_file_new();
+	g_autoptr(GPtrArray) entries = NULL;
+	PwaTestServer *server = pwa_test_server_start();
+	gboolean trashed = FALSE;
+
+	g_assert_no_error(error);
+	apps = g_build_filename(root, "applications", NULL);
+	plain = pwa_test_server_url(server, "plain/");
+	path = gsurf_pwa_install(plain, "Plain", "/bin/true", apps, &error);
+	g_assert_no_error(error);
+
+	/* Installed alone: the gsurf icon. */
+	g_assert_true(g_key_file_load_from_file(desktop, path, G_KEY_FILE_NONE, &error));
+	value = g_key_file_get_string(desktop, "Desktop Entry", "Icon", NULL);
+	g_assert_cmpstr(value, ==, "gsurf");
+	g_clear_pointer(&value, g_free);
+
+	/* <share>/gsurf/pwa-icons/<launcher>.png */
+	icon = gsurf_pwa_icon_path(path);
+	{
+		g_autofree gchar *base = g_path_get_basename(path);
+		g_autofree gchar *stem = g_strndup(base, strlen(base) - strlen(".desktop"));
+
+		expected = g_strdup_printf("%s/gsurf/pwa-icons/%s.png", root, stem);
+	}
+	g_assert_cmpstr(icon, ==, expected);
+
+	g_assert_true(gsurf_pwa_set_favicon(path, plain, &error));
+	g_assert_no_error(error);
+	assert_png_size(icon, 48);
+	g_assert_true(g_key_file_load_from_file(desktop, path, G_KEY_FILE_NONE, &error));
+	value = g_key_file_get_string(desktop, "Desktop Entry", "Icon", NULL);
+	g_assert_cmpstr(value, ==, icon);
+	g_clear_pointer(&value, g_free);
+	/* The rest of the launcher is untouched. */
+	value = g_key_file_get_string(desktop, "Desktop Entry", "X-Gsurf-PWA-URI", NULL);
+	g_assert_cmpstr(value, ==, plain);
+	g_clear_pointer(&value, g_free);
+
+	/* A reinstall (same URI) keeps the stored favicon. */
+	again = gsurf_pwa_install(plain, "Plain Again", "/bin/true", apps, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(again, ==, path);
+	g_assert_true(g_key_file_load_from_file(desktop, path, G_KEY_FILE_NONE, &error));
+	value = g_key_file_get_string(desktop, "Desktop Entry", "Icon", NULL);
+	g_assert_cmpstr(value, ==, icon);
+	g_clear_pointer(&value, g_free);
+
+	/* A failed refresh leaves launcher and icon as they were. */
+	pwa_test_server_set_favicon(server, FALSE);
+	g_assert_false(gsurf_pwa_set_favicon(path, plain, &error));
+	g_assert_nonnull(error);
+	g_clear_error(&error);
+	pwa_test_server_set_favicon(server, TRUE);
+	assert_png_size(icon, 48);
+	g_assert_false(gsurf_pwa_set_favicon(path, NULL, &error));
+	g_clear_error(&error);
+
+	/* Uninstalling removes the icon too. */
+	entries = gsurf_pwa_list(apps, NULL);
+	g_assert_cmpuint(entries->len, ==, 1);
+	g_assert_true(gsurf_pwa_uninstall(g_ptr_array_index(entries, 0), &trashed,
+		&error));
+	g_assert_no_error(error);
+	g_assert_false(g_file_test(path, G_FILE_TEST_EXISTS));
+	g_assert_false(g_file_test(icon, G_FILE_TEST_EXISTS));
+
+	{
+		g_autofree gchar *icons = g_path_get_dirname(icon);
+		g_autofree gchar *gsurf_dir = g_path_get_dirname(icons);
+
+		g_assert_cmpint(g_rmdir(icons), ==, 0);
+		g_assert_cmpint(g_rmdir(gsurf_dir), ==, 0);
+	}
+	g_assert_cmpint(g_rmdir(apps), ==, 0);
+	g_assert_cmpint(g_rmdir(root), ==, 0);
+	pwa_test_server_stop(server);
+}
+
+/* Delete a directory tree (the test's private data dir and trash). */
+static void
+remove_tree(const gchar *path)
+{
+	g_autoptr(GDir) dir = g_dir_open(path, 0, NULL);
+	const gchar *name;
+
+	if (dir != NULL) {
+		while ((name = g_dir_read_name(dir)) != NULL) {
+			g_autofree gchar *child = g_build_filename(path, name, NULL);
+
+			if (g_file_test(child, G_FILE_TEST_IS_DIR) &&
+			    !g_file_test(child, G_FILE_TEST_IS_SYMLINK))
+				remove_tree(child);
+			else
+				g_unlink(child);
+		}
+	}
+	g_rmdir(path);
+}
+
 int
 main(int argc, char **argv)
 {
+	g_autofree gchar *data_home = g_dir_make_tmp("gsurf-pwa-data-XXXXXX", NULL);
+	int status;
+
+	/* A private XDG_DATA_HOME: uninstalling trashes into the test's own
+	 * trash, not the user's.  (G_TEST_OPTION_ISOLATE_DIRS would also hide
+	 * the GSettings schemas libsoup's proxy resolver reads.) */
+	g_assert_nonnull(data_home);
+	g_setenv("XDG_DATA_HOME", data_home, TRUE);
+	g_setenv("GIO_USE_VFS", "local", TRUE);
 	g_test_init(&argc, &argv, NULL);
+	g_test_add_func("/pwa/fetch-favicon", test_fetch_favicon);
+	g_test_add_func("/pwa/set-favicon", test_set_favicon);
 	g_test_add_func("/pwa/install-launch", test_install_and_launch);
 	g_test_add_func("/pwa/invalid-input", test_invalid_input);
 	g_test_add_func("/pwa/list-find-uninstall", test_list_find_uninstall);
 	g_test_add_func("/pwa/container", test_container);
-	return g_test_run();
+	status = g_test_run();
+	remove_tree(data_home);
+	return status;
 }

@@ -16,7 +16,9 @@ G_BEGIN_DECLS
  *
  * Installs a desktop launcher for the exact URI in kiosk mode. Reinstalling
  * the same URI replaces its launcher; names never become filesystem paths.
- * Does not initialize a display, run the browser, or fetch site resources.
+ * Does not initialize a display, run the browser, or fetch site resources:
+ * the launcher uses the gsurf icon, or the favicon gsurf_pwa_set_favicon()
+ * stored for the same URI earlier (a reinstall keeps it).
  *
  * Returns: (transfer full): installed path, or %NULL on failure
  */
@@ -109,11 +111,61 @@ GsurfPwaEntry *gsurf_pwa_find(GPtrArray *entries, const gchar *query, GError **e
  *   %FALSE if it was deleted (no trash on that filesystem)
  * @error: (out) (optional): return location for an error
  *
- * Removes the launcher, to the trash when possible so it can be restored.
+ * Removes the launcher and its stored favicon, to the trash when possible
+ * so they can be restored.
  *
  * Returns: %TRUE on success
  */
 gboolean gsurf_pwa_uninstall(const GsurfPwaEntry *entry, gboolean *out_trashed,
+	GError **error);
+
+/**
+ * gsurf_pwa_icon_path:
+ * @launcher_path: a launcher written by gsurf_pwa_install() (a
+ *   `gsurf-pwa-SHA256.desktop` file)
+ *
+ * Where that launcher's favicon is stored: `gsurf/pwa-icons/` next to its
+ * applications directory, named after the launcher, as a PNG
+ * (`~/.local/share/applications/gsurf-pwa-H.desktop` has
+ * `~/.local/share/gsurf/pwa-icons/gsurf-pwa-H.png`).  The file may not
+ * exist.
+ *
+ * Returns: (transfer full): the icon path
+ */
+gchar *gsurf_pwa_icon_path(const gchar *launcher_path);
+
+/**
+ * gsurf_pwa_fetch_favicon:
+ * @uri: absolute HTTP or HTTPS site URI
+ * @destination: absolute path of the PNG to write
+ * @error: (out) (optional): return location for an error
+ *
+ * Downloads a site's icon and stores it as a PNG.  The page at @uri is read
+ * for its icon links (`<link rel="icon">`, `apple-touch-icon`, and the
+ * icons of a linked web app manifest); the largest one that decodes wins,
+ * and `/favicon.ico` on the page's origin is the last resort.  The image is
+ * scaled to fit 256x256 (a vector icon is rendered at 256) and replaces
+ * @destination atomically.  Blocks on the network (15 s timeout per
+ * request); needs no display.
+ *
+ * Returns: %TRUE when an icon was stored
+ */
+gboolean gsurf_pwa_fetch_favicon(const gchar *uri, const gchar *destination,
+	GError **error);
+
+/**
+ * gsurf_pwa_set_favicon:
+ * @launcher_path: a launcher written by gsurf_pwa_install()
+ * @uri: the launcher's site URI
+ * @error: (out) (optional): return location for an error
+ *
+ * Fetches the site's favicon into gsurf_pwa_icon_path() and points the
+ * launcher's `Icon` key at it.  On failure the launcher and any icon
+ * already stored are left as they were.
+ *
+ * Returns: %TRUE when the favicon was stored and the launcher updated
+ */
+gboolean gsurf_pwa_set_favicon(const gchar *launcher_path, const gchar *uri,
 	GError **error);
 
 G_END_DECLS

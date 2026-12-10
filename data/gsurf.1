@@ -1,4 +1,4 @@
-.TH GSURF 1 "2026" "gsurf 0.8.2" "User Commands"
+.TH GSURF 1 "2026" "gsurf 0.8.3" "User Commands"
 .SH NAME
 gsurf \- GObject Surf, a minimal modular web browser
 .SH SYNOPSIS
@@ -98,11 +98,18 @@ Install the single HTTP(S) URI as a desktop launcher running gsurf in kiosk mode
 then exit without initializing a display. Writes to $XDG_DATA_HOME/applications
 (default ~/.local/share/applications), or /usr/local/share/applications when run
 as effective root. Reinstalling the same URI updates its launcher.
+The site's favicon is fetched by default (see \-\-pwa\-no\-favicon); a site
+that cannot be reached or offers no icon only prints a warning, and the
+launcher uses the gsurf icon.
+.TP
+.B \-\-pwa\-no\-favicon
+Do not fetch the site's favicon; the launcher uses the gsurf icon (or the
+favicon stored for the same URI earlier). Requires \-\-pwa.
 .TP
 .BR \-\-pwa\-name =\fINAME\fR
 Desktop launcher display name. Defaults to the site's hostname. Requires
-\-\-pwa. Launchers use the gsurf icon and ordinary browser storage; this does
-not install a web manifest, offline bundle, or separate profile.
+\-\-pwa. Launchers use the site's favicon (else the gsurf icon) and ordinary
+browser storage; this does not install an offline bundle or separate profile.
 .TP
 .BR \-\-pwa\-container =\fIID\fR
 Always open the installed app in this container: the launcher runs
@@ -130,7 +137,18 @@ Uninstall the PWA with that
 from \-\-list\-pwa (its exact name or URL works too when only one app
 matches; several matches are refused with their ids). The launcher goes to
 the trash where the filesystem has one, otherwise it is deleted.
-System-wide launchers need root, as installing them does.
+System-wide launchers need root, as installing them does. Its stored favicon
+is removed with it.
+.TP
+.B \-\-pwa\-refresh\-favicons
+Fetch the favicon again for every installed PWA (system-wide ones only as
+root), store it and point each launcher at it, then exit. A site that fails
+is reported and keeps its current icon; the exit status is then nonzero.
+.TP
+.BR \-\-pwa\-refresh\-favicon =\fIID\fR[,\fIID\fR...]
+The same for the PWAs with these comma-separated ids from \-\-list\-pwa (an
+exact name or URL works as for \-\-uninstall\-pwa). Every id is looked up
+before anything is fetched, so an unknown one fails at once.
 .SH ADDRESSES
 The positional argument and the address bar share one normalizer.
 A bare host such as
@@ -181,6 +199,10 @@ sudo gsurf \-\-pwa https://dashboard.example.org
 gsurf \-\-pwa \-\-pwa\-container personal https://mail.google.com
 gsurf \-\-list\-pwa
 gsurf \-\-uninstall\-pwa my\-mail
+.br
+gsurf \-\-pwa\-refresh\-favicons
+.br
+gsurf \-\-pwa\-refresh\-favicon grok,forgejo
 .fi
 .SH KEY BINDINGS
 With the default configuration, common bindings include

@@ -107,9 +107,11 @@ its `-fPIC` static archive (`libmcp-glib-1.0.a`) is linked into the `mcp` module
 vendored `deps/` shared object at runtime — the pinned versions ship with us.
 
 Both backends are expected to build: `webkit2gtk-4.1` + `gtk+-3.0` (GTK3) and
-`webkitgtk-6.0` + `gtk4` (GTK4). Build GTK4 in its own tree so the two don't
-clobber each other: `make GTK_BACKEND=gtk4 BUILDDIR=build-gtk4` (same for `test`,
-`test-gui`). `test-gui` needs `xvfb-run` on `PATH` (any wrapper that runs the
+`webkitgtk-6.0` + `gtk4` (GTK4). `GTK_BACKEND=gtk4` builds into its own trees,
+`build/release-gtk4` and `build/debug-gtk4`, so the two don't clobber each
+other and no `BUILDDIR=` is needed: `make GTK_BACKEND=gtk4` (same for `test`,
+`test-gui`). `BUILD_VARIANT=name` gives any other side-by-side tree
+(`build/release-name`); the vendored deps always build into their own `build/`. `test-gui` needs `xvfb-run` on `PATH` (any wrapper that runs the
 command on a private display works).
 `libnotify`/`gcr` are absent; notification/cert features use Gio `GNotification`
 and `GTlsCertificate` instead.

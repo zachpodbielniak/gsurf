@@ -386,7 +386,7 @@ mgr_with_profiles(const gchar *extra)
 }
 
 /* The contents of @relative under the source tree, found by walking up
- * from the test binary (build/<mode>/ or build-gtk4/<mode>/). */
+ * from the test binary (build/<mode>/ or build/<mode>-gtk4/). */
 static gchar *
 read_source_file(const gchar *relative)
 {
