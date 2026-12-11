@@ -562,6 +562,35 @@ modules:
     #    brightness: 90
     #    sepia: 10
 
+  reader:
+    enabled: false
+    # Reader mode (Mozilla Readability, vendored): the commands reader-toggle
+    # (article page in place, again for the original) and reader-theme-next
+    # (cycle themes for this session). See docs/reader.org.
+    # Built-in themes: light, sepia, dark, catppuccin-latte, catppuccin-frappe,
+    # catppuccin-macchiato, catppuccin-mocha (unknown names fall back to light).
+    theme: light
+    font_family: "Charter, 'Bitstream Charter', 'Iowan Old Style', 'Source Serif 4', 'Noto Serif', Georgia, 'DejaVu Serif', serif"
+    heading_font: "Inter, 'Source Sans 3', 'Noto Sans', Cantarell, 'DejaVu Sans', sans-serif"
+    mono_font: "'JetBrains Mono', 'Fira Code', 'Source Code Pro', 'Noto Sans Mono', 'DejaVu Sans Mono', monospace"
+    font_size: 20                   # px, 10-48; the zoom keys scale it too
+    line_height: 1.6                # 1.0-3.0
+    max_width: 70                   # the measure, in ch (30-200)
+    text_align: left                # left | justify
+    # Your own themes (any colour left out comes from the built-in of the
+    # same name, else from light); a name like a built-in replaces it.
+    themes: {}
+    #  paper:
+    #    background: "#fbfaf7"
+    #    foreground: "#222222"
+    #    muted: "#6b6b6b"
+    #    accent: "#b5452f"
+    #    link: "#0b62c4"
+    #    code_background: "#f0eee9"
+    #    selection: "#ffe9a8"
+    # css: "h1 { letter-spacing: 0; }"      # appended to the reader stylesheet
+    # css_file: "~/.config/gsurf/reader.css"
+
   status_bar:
     enabled: false                 # URI, load progress, TLS; no other options
 

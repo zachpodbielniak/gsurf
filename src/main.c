@@ -229,6 +229,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "omnibar",        "Frequency/recency-ranked history completion popup" },
 	{ "playexternal",   "Send media/page/link URI to an external player (mpv)" },
 	{ "proxy_switch",   "Cycle through proxy presets at runtime" },
+	{ "reader",         "Reader mode (Mozilla Readability) with themes and typography" },
 	{ "search_engines", "Prefix-based search engines with default-engine fallback" },
 	{ "session",        "Save and restore open views (tab sessions)" },
 	{ "site_styles",    "Per-URI user CSS stylesheets (surf styles[])" },

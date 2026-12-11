@@ -56,6 +56,7 @@
 #include "config/modules/gsurf-omnibar-config.h"
 #include "config/modules/gsurf-playexternal-config.h"
 #include "config/modules/gsurf-proxy-switch-config.h"
+#include "config/modules/gsurf-reader-config.h"
 #include "config/modules/gsurf-search-engines-config.h"
 #include "config/modules/gsurf-session-config.h"
 #include "config/modules/gsurf-site-styles-config.h"
@@ -119,6 +120,7 @@ G_BEGIN_DECLS
  * @omnibar: `modules.omnibar:`
  * @playexternal: `modules.playexternal:`
  * @proxy_switch: `modules.proxy_switch:`
+ * @reader: `modules.reader:` (since 0.9.0)
  * @search_engines: `modules.search_engines:`
  * @session: `modules.session:`
  * @site_styles: `modules.site_styles:`
@@ -163,6 +165,7 @@ typedef struct _GsurfModuleConfigs
 	GsurfOmnibarConfig          omnibar;
 	GsurfPlayexternalConfig     playexternal;
 	GsurfProxySwitchConfig      proxy_switch;
+	GsurfReaderConfig           reader;
 	GsurfSearchEnginesConfig    search_engines;
 	GsurfSessionConfig          session;
 	GsurfSiteStylesConfig       site_styles;

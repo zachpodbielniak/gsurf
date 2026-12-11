@@ -117,6 +117,15 @@ modules:
         mode: "off"
 ```
 
+Reader mode themed Catppuccin Mocha (it binds no key: bind the commands `reader-toggle` and `reader-theme-next` in a keymap profile, or run them from `M-x` or `gsurfctl call action.run '{"name":"reader-toggle"}'`):
+
+```yaml
+modules:
+  reader:
+    enabled: true
+    theme: catppuccin-mocha
+```
+
 Quote `"off"`, `"on"`, `"yes"` and `"no"` when they are string values; YAML would read them as booleans.
 
 ## Generated starting points

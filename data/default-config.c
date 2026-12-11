@@ -90,6 +90,9 @@ gsurf_config_init(void)
 	/* GSURF_CONFIG_SET_STRING(config->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_NO_SOUND); */
 	/* g_ptr_array_add(config->modules.media.sites,
 	 *     gsurf_media_config_site_new("://([^/]*\\.)?news\\.example/", NULL, TRUE)); */
+	/* Reader mode (docs/reader.org), themed Catppuccin Mocha: */
+	/* config->modules.reader.enabled = TRUE; */
+	/* GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha"); */
 
 	(void)config;
 	return TRUE;

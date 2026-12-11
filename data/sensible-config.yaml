@@ -303,7 +303,7 @@ modules:
 
   # --- Opt-in extras (left disabled here) ---
   # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,
-  # cert_manager, containers, session, proxy_switch, spacesearch, form_autofill (profiles
+  # cert_manager, containers, session, proxy_switch, reader, spacesearch, form_autofill (profiles
   # in a chmod 600 ~/.config/gsurf/autofill.yaml), hardening (LibreWolf-style
   # privacy; see docs/hardening.org), and the MCP server
   # (mcp, requires building with MCP=1) — see data/default-config.yaml.

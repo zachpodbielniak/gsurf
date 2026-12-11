@@ -28,6 +28,7 @@ gsurf is a GLib/GObject web browser — a library-first port of suckless surf.
 - [[file:dark-mode.org][Dark mode]] — native, filter and Dark Reader modes with per-site rules and toggles.
 - [[file:history.org][History]] — the visit log (=URI TAB TITLE TAB EPOCH=), =M-x history=, =history-new-tab=, =history-list= (pruning) and the =exclude= option.
 - [[file:view-source.org][View source]] — the =view-source= command: a page's original response, highlighted with line numbers, in a child tab; =gsurf_view_get_source_async()= for embedders.
+- [[file:reader.org][Reader mode]] — Mozilla Readability article view in place, with Catppuccin, sepia, light, dark and your own themes.
 - [[file:tabs.org][Tabs]] — the tab strip and the tree-style tab sidebar.
 - [[file:media.org][Media]] — muting tabs, the playing-audio indicator, and the =media= module's autoplay policy (allow, no-sound, deny) with per-site rules.
 - [[file:wmux.org][wmux]] — tmux-style panes, windows and a status line in one browser window.

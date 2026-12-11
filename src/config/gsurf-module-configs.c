@@ -39,6 +39,7 @@ static const GsurfModuleConfigClass *const classes[] = {
 	&gsurf_omnibar_config_class,
 	&gsurf_playexternal_config_class,
 	&gsurf_proxy_switch_config_class,
+	&gsurf_reader_config_class,
 	&gsurf_search_engines_config_class,
 	&gsurf_session_config_class,
 	&gsurf_site_styles_config_class,
