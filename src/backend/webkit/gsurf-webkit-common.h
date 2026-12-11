@@ -107,6 +107,12 @@ void gsurf_webkit_common_focus_message(GsurfView *view, JSCValue *value);
  * toggle-fullscreen action can leave it (gsurf_view_exit_page_fullscreen()). */
 void gsurf_webkit_common_track_fullscreen(GsurfView *view, WebKitWebView *webview);
 
+/* Keep @view's #GsurfView:muted and #GsurfView:playing-audio in step with
+ * @webview (since 0.9.0): setting the view's flag mutes the engine
+ * (webkit_web_view_set_is_muted()), and WebKit's is-muted /
+ * is-playing-audio reports flow back into the view. */
+void gsurf_webkit_common_track_audio(GsurfView *view, WebKitWebView *webview);
+
 G_END_DECLS
 
 #endif

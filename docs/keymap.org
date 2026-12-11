@@ -81,6 +81,7 @@ A binding's command is either an action name (the same names =keybinds:= uses, =
 | ~toggle-setting NAME~    | flip a web engine setting for this tab: =javascript=, =images=, =webgl=, =webaudio=, =media_stream=, =webrtc=, =plugins=, =smooth_scrolling=, =caret_browsing=, =site_quirks=, =developer_extras= |
 | ~js CODE~                | run JavaScript in the page                                                       |
 | ~inspector~              | the web inspector                                                                |
+| ~tab-mute-toggle~        | mute or unmute this tab's audio; the echo area says =Muted= / =Unmuted= (since 0.9.0) |
 | ~bookmark-add~           | bookmark this page (the =bookmarks= module)                                      |
 | ~bookmark-open~          | pick a bookmark (the =bookmarks= module)                                         |
 | ~play-external~          | play the page in the external player (the =playexternal= module)                 |

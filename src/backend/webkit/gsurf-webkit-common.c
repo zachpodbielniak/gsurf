@@ -94,6 +94,76 @@ gsurf_webkit_common_track_fullscreen(GsurfView *view, WebKitWebView *webview)
 		G_CALLBACK(on_leave_fullscreen), view);
 }
 
+/* --- audio: mute and playing-audio (since 0.9.0) --- */
+
+/* "notify::is-muted" on the web view: the engine's mute flag changed
+ * (gsurf set it, or WebKit did). Mirror it into the view; the view's
+ * setter stops at an unchanged value, so gsurf's own change ends here. */
+static void
+on_webview_notify_muted(
+	WebKitWebView *webview,
+	GParamSpec    *pspec,
+	gpointer       user_data
+){
+	(void)pspec;
+	gsurf_view_set_muted(GSURF_VIEW(user_data), webkit_web_view_get_is_muted(webview));
+}
+
+/* "notify::is-playing-audio" on the web view: the page started or
+ * stopped making sound. */
+static void
+on_webview_notify_playing_audio(
+	WebKitWebView *webview,
+	GParamSpec    *pspec,
+	gpointer       user_data
+){
+	(void)pspec;
+	gsurf_view_set_playing_audio(GSURF_VIEW(user_data),
+		webkit_web_view_is_playing_audio(webview));
+}
+
+/* "notify::muted" on the GsurfView: someone (the tab-mute-toggle command,
+ * page.mute, the media module) set the flag. Push it into the engine
+ * unless it already agrees (the engine's own report lands here too). */
+static void
+on_view_notify_muted(
+	GsurfView  *view,
+	GParamSpec *pspec,
+	gpointer    user_data
+){
+	WebKitWebView *webview = WEBKIT_WEB_VIEW(user_data);
+	gboolean muted = gsurf_view_get_muted(view);
+
+	(void)pspec;
+	if (webkit_web_view_get_is_muted(webview) != muted)
+		webkit_web_view_set_is_muted(webview, muted);
+}
+
+void
+gsurf_webkit_common_track_audio(GsurfView *view, WebKitWebView *webview)
+{
+	g_return_if_fail(GSURF_IS_VIEW(view));
+	g_return_if_fail(WEBKIT_IS_WEB_VIEW(webview));
+
+	/* 1. Start from the same state: a view muted before its web view
+	 *    existed (a C caller setting the property at construction) wins
+	 *    over the engine's default (unmuted). */
+	if (gsurf_view_get_muted(view))
+		webkit_web_view_set_is_muted(webview, TRUE);
+	gsurf_view_set_playing_audio(view, webkit_web_view_is_playing_audio(webview));
+
+	/* 2. Engine -> view. The view owns the web view, so @view outlives
+	 *    these handlers. */
+	g_signal_connect(webview, "notify::is-muted",
+		G_CALLBACK(on_webview_notify_muted), view);
+	g_signal_connect(webview, "notify::is-playing-audio",
+		G_CALLBACK(on_webview_notify_playing_audio), view);
+
+	/* 3. View -> engine, dropped automatically with the web view. */
+	g_signal_connect_object(view, "notify::muted",
+		G_CALLBACK(on_view_notify_muted), webview, 0);
+}
+
 #define EDITING_FRAME_KEY "gsurf-editing-frame"
 
 void

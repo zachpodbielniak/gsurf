@@ -53,7 +53,7 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =open [URL] [--bg] [--container ID] [--child-of VIEW]= | =open=              | A new tab; an existing file path opens as =file://= (relative to your shell's directory); =--child-of= puts it under =VIEW= in the tab tree |
 | =nav URL=                                            | =navigate=            | Load URL in the view |
 | =back=, =forward=, =stop=, =reload [--hard]=         | =back= ...            | History and loading |
-| =tabs=                                               | =views.list=          | =ID TITLE URI= per view; =*= active, =+= on screen |
+| =tabs=                                               | =views.list=          | =ID TITLE URI= per view; =*= active, =+= on screen; =-j= adds =muted= and =playing_audio= (since 0.9.0) per view |
 | =tab VIEW=                                           | =views.activate=      | Switch to a view |
 | =close [VIEW]=                                       | =views.close=         | Close a view (default the active one; never the last) |
 | =tree=                                               | =tree.get=            | The tab tree, indented |
@@ -122,6 +122,9 @@ gsurfctl text --view 7 | less
 gsurfctl eval 'document.querySelectorAll("a").length'
 gsurfctl screenshot page.png
 gsurfctl action zoom-in
+gsurfctl action tab-mute-toggle            # a command runs like a binding
+gsurfctl call page.mute '{"muted":true}'   # since 0.9.0; no muted: flip
+gsurfctl -j tabs | yq -p json '.[] | select(.playing_audio) | .id'
 gsurfctl mode insert
 gsurfctl keymap doom
 gsurfctl keymap bind doom leader 'o g' open https://gitlab.com

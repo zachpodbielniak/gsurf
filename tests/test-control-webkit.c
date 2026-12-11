@@ -1266,6 +1266,59 @@ test_fill_secret(void)
  * posted the password's first four characters, and the rest in the code
  * field.  Each command here is sent the moment the last one answers.
  */
+/*
+ * page.mute (since 0.9.0): toggles without 'muted', sets with it, and
+ * every change reaches the engine's WebKitWebView and shows in
+ * views.list; a bad 'muted' is an invalid parameter.
+ */
+static void
+test_mute(void)
+{
+	H h;
+	WebKitWebView *native;
+	g_autoptr(JsonNode) node = NULL;
+
+	if (!gsurf_webkit_test_init() || !h_init(&h))
+		return;
+	native = gsurf_webkit_test_native(h.first);
+	g_assert_false(webkit_web_view_get_is_muted(native));
+
+	/* 1. No 'muted': flip it on. */
+	node = rpc(&h, "page.mute", NULL, 0);
+	g_assert_true(json_object_get_boolean_member(obj(node), "muted"));
+	g_assert_false(json_object_get_boolean_member(obj(node), "playing_audio"));
+	g_assert_cmpint(json_object_get_int_member(obj(node), "view"), ==,
+		(gint64)gsurf_view_get_id(h.first));
+	g_clear_pointer(&node, json_node_unref);
+	g_assert_true(gsurf_view_get_muted(h.first));
+	g_assert_true(webkit_web_view_get_is_muted(native));
+
+	/* 2. views.list reports it. */
+	node = rpc(&h, "views.list", NULL, 0);
+	g_assert_true(json_object_get_boolean_member(
+		json_array_get_object_element(json_node_get_array(node), 0), "muted"));
+	g_assert_false(json_object_get_boolean_member(
+		json_array_get_object_element(json_node_get_array(node), 0), "playing_audio"));
+	g_clear_pointer(&node, json_node_unref);
+
+	/* 3. 'muted' sets (idempotent), and false unmutes. */
+	node = rpc(&h, "page.mute", "{\"muted\":true}", 0);
+	g_assert_true(json_object_get_boolean_member(obj(node), "muted"));
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(&h, "page.mute", "{\"muted\":false}", 0);
+	g_assert_false(json_object_get_boolean_member(obj(node), "muted"));
+	g_clear_pointer(&node, json_node_unref);
+	g_assert_false(webkit_web_view_get_is_muted(native));
+
+	/* 4. Errors. */
+	node = rpc(&h, "page.mute", "{\"muted\":\"maybe\"}", -32602);
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(&h, "page.mute", "{\"view\":999999}", -32001);
+	g_clear_pointer(&node, json_node_unref);
+
+	h_free(&h);
+}
+
 static void
 test_typing_settles(void)
 {
@@ -1640,6 +1693,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/control/webkit/events", test_events);
 	g_test_add_func("/gsurf/control/webkit/input", test_input);
 	g_test_add_func("/gsurf/control/webkit/fill-secret", test_fill_secret);
+	g_test_add_func("/gsurf/control/webkit/mute", test_mute);
 	g_test_add_func("/gsurf/control/webkit/typing-settles", test_typing_settles);
 	g_test_add_func("/gsurf/control/webkit/frames", test_frames);
 	g_test_add_func("/gsurf/control/webkit/frames-decoy", test_frames_decoy);

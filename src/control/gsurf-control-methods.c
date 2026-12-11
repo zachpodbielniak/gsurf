@@ -406,8 +406,8 @@ add_string_or_null(JsonBuilder *b, const gchar *name, const gchar *value)
 }
 
 /* The members describing @view (at @index in @window): index, id, uri,
- * title, active, visible, opener_id, parent_id, container (+ name, color,
- * temporary), pane. */
+ * title, active, visible, secret_hold, muted, playing_audio, opener_id,
+ * parent_id, container (+ name, color, temporary), pane. */
 static void
 add_view_members(JsonBuilder *b, GsurfWindow *window, GsurfView *view, guint index)
 {
@@ -436,6 +436,11 @@ add_view_members(JsonBuilder *b, GsurfWindow *window, GsurfView *view, guint ind
 	json_builder_add_boolean_value(b, gsurf_window_get_view_visible(window, view));
 	json_builder_set_member_name(b, "secret_hold");
 	json_builder_add_boolean_value(b, gsurf_view_get_secret_hold(view));
+	/* Audio (since 0.9.0): the tab's mute flag and whether it sounds. */
+	json_builder_set_member_name(b, "muted");
+	json_builder_add_boolean_value(b, gsurf_view_get_muted(view));
+	json_builder_set_member_name(b, "playing_audio");
+	json_builder_add_boolean_value(b, gsurf_view_get_playing_audio(view));
 
 	/* 3. Tree: the opener (fixed) and the tree parent. */
 	json_builder_set_member_name(b, "opener_id");
@@ -4097,6 +4102,48 @@ m_page_secret_hold(GsurfControlServer *server, GsurfControlInvocation *inv, gpoi
 	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
 }
 
+/* page.mute (since 0.9.0): set a view's mute flag ('muted'), or flip it
+ * when 'muted' is absent; replies {view, muted, playing_audio}. */
+static void
+m_page_mute(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	GsurfView *view;
+	gboolean muted = FALSE;
+	g_autoptr(JsonBuilder) b = NULL;
+
+	(void)data;
+	/* 1. The arguments: an optional boolean and the target view. */
+	if (!arg_bool(params, "muted", &muted, &error)) {
+		fail(inv, error);
+		return;
+	}
+	view = target_view(server, params, NULL, &error);
+	if (view == NULL) {
+		fail(inv, error);
+		return;
+	}
+
+	/* 2. Set or toggle. */
+	if (arg_has(params, "muted"))
+		gsurf_view_set_muted(view, muted);
+	else
+		gsurf_view_toggle_muted(view);
+
+	/* 3. The state now. */
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "view");
+	json_builder_add_int_value(b, (gint64)gsurf_view_get_id(view));
+	json_builder_set_member_name(b, "muted");
+	json_builder_add_boolean_value(b, gsurf_view_get_muted(view));
+	json_builder_set_member_name(b, "playing_audio");
+	json_builder_add_boolean_value(b, gsurf_view_get_playing_audio(view));
+	json_builder_end_object(b);
+	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
+}
+
 #define VIEW_DOC "view?: id, index?: int (default: the active view)"
 #define FRAME_DOC "frame?: id | string (a frame id from page.frames, or a site: host, " \
 	"host:port or *.host; default: the main frame)"
@@ -4190,6 +4237,9 @@ static const CoreMethod core_methods[] = {
 	{ "page.secret_hold", "A view's secret hold: {view, secret_hold}; 'hold': true sets it "
 	  "(nothing lifts it but navigating away)", "{hold?: true, " VIEW_DOC "}",
 	  m_page_secret_hold, 0 },
+	{ "page.mute", "Mute or unmute a view's audio: 'muted' sets it, without it the mute "
+	  "flips; returns {view, muted, playing_audio}", "{muted?: bool, " VIEW_DOC "}",
+	  m_page_mute, 0 },
 	{ "page.key", "Press one key: a name (Enter, Tab, Escape, Backspace, Delete, ArrowUp, "
 	  "Home, PageDown, space, ...) or one character, with optional modifiers. Refused in "
 	  "kiosk mode", "{key: string, modifiers?: [ctrl|shift|alt|super], " VIEW_DOC "}",

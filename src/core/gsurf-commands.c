@@ -194,6 +194,27 @@ cmd_toggle_setting(GsurfWindow *window, GsurfView *view, const gchar *args, gpoi
 }
 
 /* ================================================================== */
+/* Media (since 0.9.0; docs/media.org)                                 */
+/* ================================================================== */
+
+/* tab-mute-toggle: mute or unmute this view's page (#GsurfView:muted),
+ * and say which in the echo area. */
+static gboolean
+cmd_tab_mute_toggle(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
+                    GError **error)
+{
+	gboolean muted;
+
+	(void)args;
+	(void)data;
+	if (!need_view(view, "tab-mute-toggle", error))
+		return FALSE;
+	muted = gsurf_view_toggle_muted(view);
+	gsurf_prompt_message(window, muted ? "Muted" : "Unmuted");
+	return TRUE;
+}
+
+/* ================================================================== */
 /* The minibuffer actions (since 0.7.0; docs/minibuffer.org)           */
 /* ================================================================== */
 
@@ -963,4 +984,8 @@ gsurf_commands_register_core(GsurfModuleManager *manager)
 	gsurf_module_manager_register_command(manager, "js",
 		"Run JavaScript in the page",
 		GSURF_COMMAND_TAKES_ARGS, cmd_js, NULL, NULL);
+	/* Media (since 0.9.0). */
+	gsurf_module_manager_register_command(manager, "tab-mute-toggle",
+		"Mute or unmute this tab's audio",
+		GSURF_COMMAND_NONE, cmd_tab_mute_toggle, NULL, NULL);
 }
