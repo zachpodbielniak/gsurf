@@ -115,6 +115,45 @@ test_secret_hold(void)
 	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
 }
 
+/* A locate script's result (0.9.1): a pair of numbers is a point; null or
+ * anything but a pair is "nothing matched"; a pair of non-numbers -- the
+ * nulls JSON makes of NaN and Infinity when a page is not laid out -- is
+ * "matched, no position", never read as (0, 0). */
+static void
+test_parse_located(void)
+{
+	gdouble x = -1, y = -1;
+
+	g_assert_cmpint(gsurf_view_parse_located("[10,20]", &x, &y), ==, GSURF_VIEW_LOCATED_POINT);
+	g_assert_cmpfloat(x, ==, 10);
+	g_assert_cmpfloat(y, ==, 20);
+	g_assert_cmpint(gsurf_view_parse_located("[1.5, -2.25]", &x, &y), ==,
+		GSURF_VIEW_LOCATED_POINT);
+	g_assert_cmpfloat(x, ==, 1.5);
+	g_assert_cmpfloat(y, ==, -2.25);
+
+	x = y = 7;
+	g_assert_cmpint(gsurf_view_parse_located("[null,null]", &x, &y), ==,
+		GSURF_VIEW_LOCATED_NO_POSITION);
+	g_assert_cmpint(gsurf_view_parse_located("[3,null]", &x, &y), ==,
+		GSURF_VIEW_LOCATED_NO_POSITION);
+	g_assert_cmpint(gsurf_view_parse_located("[\"a\",1]", &x, &y), ==,
+		GSURF_VIEW_LOCATED_NO_POSITION);
+	/* x and y untouched without a point. */
+	g_assert_cmpfloat(x, ==, 7);
+	g_assert_cmpfloat(y, ==, 7);
+
+	g_assert_cmpint(gsurf_view_parse_located(NULL, &x, &y), ==, GSURF_VIEW_LOCATED_NOTHING);
+	g_assert_cmpint(gsurf_view_parse_located("null", &x, &y), ==, GSURF_VIEW_LOCATED_NOTHING);
+	g_assert_cmpint(gsurf_view_parse_located("[1]", &x, &y), ==, GSURF_VIEW_LOCATED_NOTHING);
+	g_assert_cmpint(gsurf_view_parse_located("[1,2,3]", &x, &y), ==,
+		GSURF_VIEW_LOCATED_NOTHING);
+	g_assert_cmpint(gsurf_view_parse_located("{\"x\":1}", &x, &y), ==,
+		GSURF_VIEW_LOCATED_NOTHING);
+	g_assert_cmpint(gsurf_view_parse_located("not json", &x, &y), ==,
+		GSURF_VIEW_LOCATED_NOTHING);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -123,6 +162,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/view-input/key-names", test_key_names);
 	g_test_add_func("/gsurf/view-input/locate-quotes", test_locate_script_quotes_the_selector);
 	g_test_add_func("/gsurf/view-input/secret-hold", test_secret_hold);
+	g_test_add_func("/gsurf/view-input/parse-located", test_parse_located);
 
 	return g_test_run();
 }

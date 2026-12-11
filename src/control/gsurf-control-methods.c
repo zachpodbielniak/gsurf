@@ -3665,11 +3665,9 @@ at_located(GObject *source, GAsyncResult *result, gpointer user_data)
 	AtRun *run = user_data;
 	g_autoptr(GError) error = NULL;
 	g_autofree gchar *where = NULL;
-	g_autoptr(JsonParser) parser = json_parser_new();
-	JsonNode *root;
-	JsonArray *xy;
-	gdouble x;
-	gdouble y;
+	GsurfViewLocated located;
+	gdouble x = 0;
+	gdouble y = 0;
 	gdouble frame_x = 0;
 	gdouble frame_y = 0;
 	guint64 frame_id = 0;
@@ -3683,9 +3681,14 @@ at_located(GObject *source, GAsyncResult *result, gpointer user_data)
 	}
 
 	/* A JSON [x, y], or null when nothing matched */
-	if (!json_parser_load_from_data(parser, where, -1, NULL) ||
-	    (root = json_parser_get_root(parser)) == NULL || !JSON_NODE_HOLDS_ARRAY(root) ||
-	    json_array_get_length(xy = json_node_get_array(root)) != 2) {
+	located = gsurf_view_parse_located(where, &x, &y);
+	if (located == GSURF_VIEW_LOCATED_NO_POSITION) {
+		gsurf_control_invocation_return_error(run->inv, GSURF_CONTROL_ERROR_FAILED,
+			"'%s' matches, but it has no position on the page (not laid out)",
+			run->selector);
+		goto out;
+	}
+	if (located != GSURF_VIEW_LOCATED_POINT) {
 		if (run->frame != NULL)
 			gsurf_control_invocation_return_error(run->inv, GSURF_CONTROL_ERROR_NOT_FOUND,
 				"nothing in frame '%s' matches '%s'", run->frame, run->selector);
@@ -3696,8 +3699,8 @@ at_located(GObject *source, GAsyncResult *result, gpointer user_data)
 	}
 	/* the frame's point, moved to the view's; from here on the frame is
 	 * the one found, by id */
-	x = json_array_get_double_element(xy, 0) + frame_x;
-	y = json_array_get_double_element(xy, 1) + frame_y;
+	x += frame_x;
+	y += frame_y;
 	if (run->frame != NULL && frame_id != 0) {
 		g_free(run->frame);
 		run->frame = g_strdup_printf("%" G_GUINT64_FORMAT, frame_id);

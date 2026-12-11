@@ -1101,6 +1101,14 @@ test_frames(void)
 	g_assert_nonnull(view);
 	g_free(callf(&h, "switch_view", FALSE, "{\"view\":%" G_GUINT64_FORMAT "}", id));
 	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(view), "outer-ready") == 0);
+	/* Clicking in the frame needs element positions, which a headless
+	 * mutter denies a second WebKitGTK 6 view (devicePixelRatio = Inf). */
+	if (gsurf_webkit_test_display_unusable(gsurf_webkit_test_native(view))) {
+		g_test_skip("the test display gives this second view devicePixelRatio = Infinity "
+			"(headless mutter + WebKitGTK 6); element positions cannot be measured");
+		h_free(&h);
+		return;
+	}
 	g_free(call(&h, "set_mode", "{\"mode\":\"insert\"}", FALSE));
 
 	/* 1. The frames, the main one first. */
