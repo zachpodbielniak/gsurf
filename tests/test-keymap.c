@@ -900,22 +900,26 @@ typedef struct {
 } ProfileRow;
 
 static const gchar *const cx_keys[] = { "C-f", "C-s", "C-p", "C-P", "b", "C-b", "k",
-	"C-c", NULL };
+	"C-c", "2", "3", "0", "1", "o", "5", "r", "t", "x", "h", "C-v", "Left", "Right", NULL };
 static const gchar *const cx_emacs_keys[] = { "C-f", "C-s", "C-p", "C-P", "b", "2", "3", "0",
-	"1", "o", "5", "r", NULL };
+	"1", "o", "5", "r", "t", "x", "h", "C-v", "Left", "Right", NULL };
 
 static const gchar *const doom_typing[] = {
 	"C-x C-f=find-file", "C-x C-s=save-page", "C-x C-p=print-pdf", "C-x C-P=print",
 	"C-x b=switch-buffer", "M-x=execute-command", "M-SPC b b=switch-buffer",
-	"M-SPC m d=dark-mode-toggle-site", NULL
+	"M-SPC m d=dark-mode-toggle-site", "C-x t u=tab-reopen", "C-x x g=reload-nocache",
+	"C-x 2=layout-command split-window -v", "C-x Left=previous-buffer", NULL
 };
-static const gchar *const doom_normal[] = { "SPC b b", "SPC m d", "] b", "[ b", NULL };
+static const gchar *const doom_normal[] = { "SPC b b", "SPC m d", "] b", "[ b", "C-o",
+	"C-u", "y y", "z a", "SPC b u", "SPC i a", "SPC m C", NULL };
 static const gchar *const emacs_typing[] = {
 	"C-x C-f=find-file", "C-x C-s=save-page", "C-x C-p=print-pdf", "C-x C-P=print",
 	"C-x 2=layout-command split-window -v", "C-x o=layout-command select-pane -t +1",
-	"C-x 5 2=layout-command new-window", "M-x=execute-command", NULL
+	"C-x 5 2=layout-command new-window", "M-x=execute-command", "C-x t u=tab-reopen",
+	"C-x x d=dark-mode-toggle-site", "C-h b=show-keybinds", NULL
 };
-static const gchar *const emacs_normal[] = { "C-n", "C-v", "M-v", "M-<", "l", "SPC", NULL };
+static const gchar *const emacs_normal[] = { "C-n", "C-v", "M-v", "M-<", "l", "SPC", "C-y",
+	"C-u g", NULL };
 static const gchar *const vim_typing[] = { NULL };
 static const gchar *const vim_normal[] = { ":", "o", "b", "y y", "x", "] b", NULL };
 static const gchar *const mine_typing[] = {
