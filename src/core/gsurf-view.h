@@ -514,6 +514,72 @@ void gsurf_view_set_page_fullscreen(GsurfView *self, gboolean fullscreen);
  */
 void gsurf_view_exit_page_fullscreen(GsurfView *self);
 
+/* --- Audio: mute and playing-audio (since 0.9.0; docs/media.org) --- */
+
+/**
+ * gsurf_view_get_muted:
+ * @self: a #GsurfView
+ *
+ * Whether the page's audio is muted (#GsurfView:muted).
+ *
+ * Returns: %TRUE while the page is muted
+ *
+ * Since: 0.9.0
+ */
+gboolean gsurf_view_get_muted(GsurfView *self);
+
+/**
+ * gsurf_view_set_muted:
+ * @self: a #GsurfView
+ * @muted: whether to mute the page
+ *
+ * Mutes or unmutes every sound of the page (media elements and Web
+ * Audio), as the engine's per-page mute does. The flag belongs to the
+ * view: it survives navigations and a web process crash. Notifies
+ * #GsurfView:muted when it changes. Backends without audio keep the flag
+ * only.
+ *
+ * Since: 0.9.0
+ */
+void gsurf_view_set_muted(GsurfView *self, gboolean muted);
+
+/**
+ * gsurf_view_toggle_muted:
+ * @self: a #GsurfView
+ *
+ * Flips #GsurfView:muted (the tab-mute-toggle command).
+ *
+ * Returns: the new state: %TRUE when the page is now muted
+ *
+ * Since: 0.9.0
+ */
+gboolean gsurf_view_toggle_muted(GsurfView *self);
+
+/**
+ * gsurf_view_get_playing_audio:
+ * @self: a #GsurfView
+ *
+ * Whether the page is playing audio, as the engine reports it
+ * (#GsurfView:playing-audio). A muted page that plays still counts.
+ *
+ * Returns: %TRUE while the page plays audio
+ *
+ * Since: 0.9.0
+ */
+gboolean gsurf_view_get_playing_audio(GsurfView *self);
+
+/**
+ * gsurf_view_set_playing_audio:
+ * @self: a #GsurfView
+ * @playing: whether the page plays audio
+ *
+ * Sets #GsurfView:playing-audio and notifies it when it changes. Called
+ * by the backend from the engine's reports; not normally used otherwise.
+ *
+ * Since: 0.9.0
+ */
+void gsurf_view_set_playing_audio(GsurfView *self, gboolean playing);
+
 /* --- Keyboard focus --- */
 
 /**

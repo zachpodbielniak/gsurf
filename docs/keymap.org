@@ -81,6 +81,8 @@ A binding's command is either an action name (the same names =keybinds:= uses, =
 | ~toggle-setting NAME~    | flip a web engine setting for this tab: =javascript=, =images=, =webgl=, =webaudio=, =media_stream=, =webrtc=, =plugins=, =smooth_scrolling=, =caret_browsing=, =site_quirks=, =developer_extras= |
 | ~js CODE~                | run JavaScript in the page                                                       |
 | ~inspector~              | the web inspector                                                                |
+| ~tab-mute-toggle~        | mute or unmute this tab's audio; the echo area says =Muted= / =Unmuted= (since 0.9.0, [[file:media.org][media]]) |
+| ~spell-check-toggle~     | spell checking of page fields on or off, for every tab (since 0.9.0, =browser.spell_check=) |
 | ~bookmark-add~           | bookmark this page (the =bookmarks= module)                                      |
 | ~bookmark-open~          | pick a bookmark (the =bookmarks= module)                                         |
 | ~play-external~          | play the page in the external player (the =playexternal= module)                 |
@@ -258,6 +260,7 @@ The =config-reload= action (doom: =SPC h r r=, as Doom Emacs's =doom/reload=; an
 - the keymap: =keymap.profile= (a switch, with its module switches), =keymap.which_key_delay=, =keymap.profiles=, the flat =keybinds:= and =mousebinds:=;
 - the engine settings (=webkit:=), re-applied to every open tab;
 - the homepage and new-tab address, the user agent, the default zoom (for new tabs), smooth scrolling, =browser.remember_zoom=, the languages;
+- spell checking (=browser.spell_check=, =browser.spell_languages=), re-applied to every web context (since 0.9.0);
 - the =modules:= options, for modules that read them as they go (find-file's history file); modules already running keep the options they started with.
 
 The echo area says =Config reloaded: PATHS=. If a file fails (a YAML syntax error, a C config that does not compile), nothing changes and the echo area says =Config not reloaded: PATH: ERROR=. What only applies at startup needs a restart: the window size and title, storage, network and TLS (=storage:=, =network:=, =tls:=), the control socket, the =--lrg= scene, and turning modules on or off. Kiosk mode refuses the action. Embedders reload their own way: =gsurf_config_reload_from()= takes the run-time values from a freshly loaded config and emits =GsurfConfig::reloaded=.

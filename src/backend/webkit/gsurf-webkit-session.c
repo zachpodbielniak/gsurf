@@ -12,6 +12,7 @@
 #include "core/gsurf-container-registry.h"
 #include "util/gsurf-private-file.h"
 #include "util/gsurf-languages.h"
+#include "core/gsurf-spell-check.h"
 
 /* Map gsurf's cookie policy number onto WebKit's enum. */
 static WebKitCookieAcceptPolicy
@@ -54,6 +55,54 @@ gsurf_webkit_session_apply_languages(WebKitWebContext *ctx)
 	languages = gsurf_languages_resolve(cfg != NULL ?
 		(const gchar * const *)cfg->languages : NULL);
 	webkit_web_context_set_preferred_languages(ctx, (const gchar * const *)languages);
+}
+
+/* --- Spell checking (since 0.9.0) --- */
+
+/* Every web context spell checking was applied to (borrowed; each
+ * removes itself when finalized), so a runtime change reaches them all:
+ * the default context and, on 4.1, each container's. */
+static GSList *spelling_contexts = NULL;
+
+/* A tracked context is being finalized: forget it. */
+static void
+on_spelling_context_gone(gpointer data, GObject *where_the_object_was)
+{
+	(void)data;
+	spelling_contexts = g_slist_remove(spelling_contexts, where_the_object_was);
+}
+
+/* Set @ctx's spell checking from the default config. */
+static void
+apply_spelling_to(WebKitWebContext *ctx)
+{
+	g_auto(GStrv) dictionaries = gsurf_spell_check_get_languages();
+
+	webkit_web_context_set_spell_checking_languages(ctx,
+		(const gchar * const *)dictionaries);
+	webkit_web_context_set_spell_checking_enabled(ctx, gsurf_spell_check_get_enabled());
+}
+
+void
+gsurf_webkit_session_apply_spelling(WebKitWebContext *ctx)
+{
+	if (ctx == NULL)
+		return;
+	/* Track it once, for gsurf_webkit_session_apply_spelling_all(). */
+	if (g_slist_find(spelling_contexts, ctx) == NULL) {
+		spelling_contexts = g_slist_prepend(spelling_contexts, ctx);
+		g_object_weak_ref(G_OBJECT(ctx), on_spelling_context_gone, NULL);
+	}
+	apply_spelling_to(ctx);
+}
+
+void
+gsurf_webkit_session_apply_spelling_all(void)
+{
+	GSList *l;
+
+	for (l = spelling_contexts; l != NULL; l = l->next)
+		apply_spelling_to(WEBKIT_WEB_CONTEXT(l->data));
 }
 
 /* The proxy for a session: @proxy is a container's (a URL, or
@@ -165,6 +214,7 @@ gsurf_webkit_session_prepare_default(void)
 		                       : WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
 	/* One web context in 6.0: containers differ in network sessions. */
 	gsurf_webkit_session_apply_languages(ctx);
+	gsurf_webkit_session_apply_spelling(ctx);
 	prepare_session(webkit_network_session_get_default(),
 		cfg->ephemeral ? NULL : cfg->cookie_jar);
 }
@@ -217,6 +267,7 @@ prepare_context(WebKitWebContext *ctx, const gchar *cookie_path)
 	/* The global proxy; a container with its own gets apply_proxy next. */
 	context_set_proxy(ctx, NULL, NULL);
 	gsurf_webkit_session_apply_languages(ctx);
+	gsurf_webkit_session_apply_spelling(ctx);
 }
 
 static void
@@ -322,4 +373,6 @@ gsurf_webkit_session_install(void)
 {
 	gsurf_container_registry_set_session_backend(
 		gsurf_container_registry_get_default(), &webkit_session_backend);
+	/* spell-check-toggle reaches every context through this. */
+	gsurf_spell_check_set_apply_func(gsurf_webkit_session_apply_spelling_all);
 }

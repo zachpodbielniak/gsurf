@@ -222,6 +222,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "homepage",       "Startup/new-view page and go-home keybind" },
 	{ "inspector",      "Toggle the web inspector / devtools" },
 	{ "mcp",            "MCP server for AI assistant integration (requires MCP=1)" },
+	{ "media",          "Autoplay policy (allow, no-sound, deny) and per-site muting" },
 	{ "minibuffer",     "Emacs-style minibuffer (find-file, buffers, M-x) and which-key echo area" },
 	{ "modal",          "Vim-like modal input and link hinting (vimium-style 'f')" },
 	{ "notifications",  "Desktop notifications (downloads, Web Notifications)" },
@@ -452,6 +453,9 @@ reload_config(GsurfApplication *app, GsurfWindow *window)
 		for (v = 0; views != NULL && v < views->len; v++)
 			gsurf_view_apply_settings(g_ptr_array_index(views, v), live->settings);
 	}
+	/* Spell checking and its dictionaries live on the web contexts
+	 * (browser.spell_check / spell_languages, since 0.9.0). */
+	gsurf_spell_check_apply();
 
 	text = loaded->len > 0
 		? g_strdup_printf("Config reloaded: %s", loaded->str)

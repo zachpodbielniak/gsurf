@@ -38,6 +38,12 @@ browser:
   # preferred first, as BCP 47 tags: [en-US, de]. Empty = the locale's
   # (LANGUAGE / LC_ALL / LC_MESSAGES / LANG); en-US under the C locale.
   languages: []
+  # Spell checking of what you type into page fields (enchant; Fedora:
+  # enchant2 + hunspell-en-US, hunspell-de, ...). spell_languages are
+  # dictionaries as tags or names ([en-US, de_DE]); empty = the
+  # languages above, else the locale's. M-x spell-check-toggle flips it.
+  spell_check: true
+  spell_languages: []
 
 # Default user agent. Empty string = engine default UA.
 user_agent: ""
@@ -371,6 +377,22 @@ modules:
     persist: true                  # remember ended downloads in $XDG_DATA_HOME/gsurf/downloads
     max_entries: 200               # downloads the list (and that file) keeps
     notify: true                   # echo "Downloading x", "Downloaded x → path", ...
+
+  # Autoplay policy and per-site muting (docs/media.org). Off by default:
+  # WebKit's own autoplay behaviour stays. With it on, `autoplay` decides
+  # what pages may play before you interact with them: allow, no-sound
+  # (plays muted) or deny (stays paused; play() is refused). `sites` are
+  # tried in order; `match` is a regular expression searched in the URI.
+  media:
+    enabled: false
+    autoplay: allow                # allow | no-sound | deny
+    sites: []
+    # sites:
+    #   - match: '^https://(www\.)?youtube\.com/'
+    #     autoplay: allow
+    #   - match: '://([^/]*\.)?news\.example/'
+    #     autoplay: deny
+    #     muted: true              # mute the tab while it shows such a page
 
   userscripts:
     enabled: false

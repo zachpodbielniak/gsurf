@@ -25,6 +25,8 @@ browser:
   smooth_scroll: true
   fullscreen_on_start: false
   languages: []                    # [en-US, de]; empty = the locale's
+  spell_check: true                # page fields, via enchant (hunspell-<lang>)
+  spell_languages: []              # [en-US, de]; empty = the languages above
 
 # Empty = engine default UA (the useragent module can override per-site).
 user_agent: ""
@@ -290,6 +292,14 @@ modules:
   notifications:
     enabled: true
     allow_web_notifications: ask
+
+  # Autoplay policy (docs/media.org): left as WebKit does it. Set
+  # enabled: true and autoplay: no-sound (or deny) to keep pages quiet
+  # until you interact with them.
+  media:
+    enabled: false
+    autoplay: allow                # allow | no-sound | deny
+    sites: []
 
   # --- Opt-in extras (left disabled here) ---
   # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,

@@ -29,6 +29,8 @@ browser:
   smooth_scroll: true
   fullscreen_on_start: false
   languages: []                # [en-US, de]; empty = the locale's
+  spell_check: true            # spell-check page fields (below)
+  spell_languages: []          # dictionaries; empty = from languages
 
 user_agent: ""                 # "" = engine default
 
@@ -103,6 +105,27 @@ sites:
   example.com: 1.20
   news.example.org: 0.80
 #+end_src
+
+* Spell checking (=browser.spell_check=, =browser.spell_languages=)
+
+#+begin_src yaml
+browser:
+  languages: [en-US, de]     # the languages pages see
+  spell_check: true          # default; false: no squiggles, no suggestions
+  spell_languages: []        # default: the dictionaries of `languages`
+  # spell_languages: [en-GB, de_DE]   # or name them yourself
+#+end_src
+
+Since 0.9.0 gsurf checks the spelling of what is typed into page fields (=<textarea>=, text =<input>=, =contenteditable=): a misspelled word gets WebKit's red underline, and the context menu over it offers the guesses, /Ignore Spelling/ and /Learn Spelling/ first, before gsurf's own entries (gsurf's context-menu handler only replaces /Open Link in New Window/ and appends the modules' entries; it never removes WebKit's spelling items, and =tests/test-spell-webkit.c= checks that).
+
+- *On or off.* =browser.spell_check= (default =true=). The M-x command =spell-check-toggle= flips it for every tab at once while gsurf runs and says =Spell checking on= / =Spell checking off= in the echo area; the change lasts until gsurf exits or the config is reloaded (=config-reload= takes the file's =spell_check= and =spell_languages= again and applies them to every tab). The core binds no key to it; bind one in a keymap profile (=bindings: { "SPC t s": spell-check-toggle }=) or in =keybinds:= as a command.
+- *Dictionaries.* =browser.spell_languages= lists them, most preferred first, as BCP 47 tags (=en-US=) or dictionary names (=en_US=, =de_DE=); a comma string (="en-US, de"=) works too, as for =languages=. Empty (the default) uses the languages pages see: =browser.languages=, else the locale's, =en-US= under the C locale. Each language becomes the dictionary name enchant and hunspell use: the language in lower case, then =_= and the region in upper case when there is one (=en-US= -> =en_US=, =sr-Latn-RS= -> =sr_RS=, =de= -> =de=); script and variant subtags are dropped and duplicates folded. A list that names no language warns and falls back to the page languages.
+- *Where it applies.* To the web context of every view: the default one and, on WebKitGTK 4.1 (GTK3), the separate context of each container, including temporary ones; on WebKitGTK 6.0 (GTK4) containers share the one context. The =--lrg= backend applies it to its offscreen views too.
+- *Dictionaries must be installed.* WebKit spell-checks through enchant 2, which finds hunspell dictionaries in =/usr/share/hunspell=. A language without an installed dictionary is ignored silently: =webkit_web_context_get_spell_checking_languages()= reports only the ones it loaded. These are runtime packages, not build dependencies (gsurf links nothing new). On Fedora: =enchant2= and =hunspell-en-US= (pulled in by WebKitGTK on most installs), plus =hunspell-<lang>= for every other language (=hunspell-de=, =hunspell-fr=, =hunspell-en-GB= ships in =hunspell-en=). On an immutable image (Silverblue, Immutablue) layer them into the image rather than a toolbox, since WebKit's web process looks on the host.
+- *C config.* =config->spell_check = FALSE;= and =g_strfreev(config->spell_languages); config->spell_languages = g_strsplit("en-GB,de", ",", -1);= (=NULL= = from =languages=).
+- *Embedders.* =gsurf_spell_check_set_enabled()=, =gsurf_spell_check_toggle()= and =gsurf_spell_check_get_languages()= (=core/gsurf-spell-check.h=) work on the default config and push the change into every context through the backend; after changing =spell_check= or =spell_languages= directly, call =gsurf_spell_check_apply()=. =gsurf_languages_to_dictionaries()= and =gsurf_languages_tag_to_dictionary()= (=util/gsurf-languages.h=) are the mapping above.
+
+Tests: =tests/test-languages.c= (the mapping, the YAML keys, a reload, the runtime switch with a counting backend), =tests/test-spell-webkit.c= (=make test-gui=: the default and a container context get the setting and the configured dictionary, the command flips both and back, =spell_check: false= reaches new contexts, the context menu keeps the spelling entries).
 
 * Keymap profiles (=keymap=)
 

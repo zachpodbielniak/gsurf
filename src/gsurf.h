@@ -50,6 +50,7 @@
 #include "core/gsurf-container-registry.h"
 #include "core/gsurf-prompt.h"
 #include "core/gsurf-minibuffer.h"
+#include "core/gsurf-spell-check.h"
 
 /* Window */
 #include "window/gsurf-window.h"

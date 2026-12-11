@@ -372,6 +372,108 @@ test_dup_overrides(void)
 	gsurf_config_free_module_config("session", NULL);
 }
 
+/* modules.media (since 0.9.0): defaults, YAML -> struct, struct -> JSON,
+ * a C config's struct -> the same JSON, deep copies, and every bad value
+ * reported with a fallback. */
+static void
+test_media(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	g_autoptr(GsurfConfig) from_c = config_from(NULL);
+	g_autofree gchar *json = NULL;
+	g_autofree gchar *json_c = NULL;
+	GsurfMediaConfig *copy;
+	GsurfMediaConfigSite *site;
+
+	/* 1. Defaults: off, allow, no sites -- today's behaviour. */
+	g_assert_false(config->modules.media.enabled);
+	g_assert_cmpstr(config->modules.media.autoplay, ==, GSURF_MEDIA_AUTOPLAY_ALLOW);
+	g_assert_nonnull(config->modules.media.sites);
+	g_assert_cmpuint(config->modules.media.sites->len, ==, 0);
+	g_assert_true(gsurf_media_config_autoplay_is_valid("allow"));
+	g_assert_true(gsurf_media_config_autoplay_is_valid("no-sound"));
+	g_assert_true(gsurf_media_config_autoplay_is_valid("deny"));
+	g_assert_false(gsurf_media_config_autoplay_is_valid("block"));
+	g_assert_false(gsurf_media_config_autoplay_is_valid(NULL));
+
+	/* 2. YAML -> struct: the policy and the sites, in order. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  media:\n    enabled: true\n    autoplay: deny\n    sites:\n"
+		"      - match: '^https://video\\.example/'\n        autoplay: allow\n"
+		"      - {match: 'news', muted: true}\n", -1, NULL));
+	g_assert_true(config->modules.media.enabled);
+	g_assert_cmpstr(config->modules.media.autoplay, ==, "deny");
+	g_assert_cmpuint(config->modules.media.sites->len, ==, 2);
+	site = g_ptr_array_index(config->modules.media.sites, 0);
+	g_assert_cmpstr(site->match, ==, "^https://video\\.example/");
+	g_assert_cmpstr(site->autoplay, ==, "allow");
+	g_assert_false(site->muted);
+	site = g_ptr_array_index(config->modules.media.sites, 1);
+	g_assert_cmpstr(site->match, ==, "news");
+	g_assert_null(site->autoplay);
+	g_assert_true(site->muted);
+
+	/* 3. struct -> JSON, as YAML writes it. */
+	json = gsurf_config_dup_module_json(config, "media");
+	g_assert_cmpstr(json, ==, "{\"enabled\":true,\"autoplay\":\"deny\",\"sites\":["
+		"{\"match\":\"^https://video\\\\.example/\",\"autoplay\":\"allow\",\"muted\":false},"
+		"{\"match\":\"news\",\"autoplay\":null,\"muted\":true}]}");
+
+	/* 4. The same from C gives the same JSON. */
+	from_c->modules.media.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(from_c->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_DENY);
+	g_ptr_array_add(from_c->modules.media.sites,
+		gsurf_media_config_site_new("^https://video\\.example/", "allow", FALSE));
+	g_ptr_array_add(from_c->modules.media.sites,
+		gsurf_media_config_site_new("news", NULL, TRUE));
+	json_c = gsurf_config_dup_module_json(from_c, "media");
+	g_assert_cmpstr(json_c, ==, json);
+
+	/* 5. A deep copy shares nothing. */
+	copy = gsurf_config_dup_module_config(config, "media", NULL);
+	g_assert_nonnull(copy);
+	g_assert_true(copy->sites != config->modules.media.sites);
+	g_assert_cmpuint(copy->sites->len, ==, 2);
+	g_assert_true(g_ptr_array_index(copy->sites, 0) !=
+		g_ptr_array_index(config->modules.media.sites, 0));
+	g_assert_cmpstr(((GsurfMediaConfigSite *)g_ptr_array_index(copy->sites, 1))->match, ==,
+		"news");
+	gsurf_config_free_module_config("media", copy);
+
+	/* 6. Bad values: reported, with a fallback each. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[0]: expected a mapping with \"match\"; skipped*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[1].muted: expected true or false*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[1].colour: unknown option*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[2]: expected a mapping with \"match\"; skipped*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.autoplay: \"block\" is not allow, no-sound or deny; using allow*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[0].autoplay: \"loud\" is not allow, no-sound or deny; "
+		"using the default*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  media:\n    autoplay: block\n    sites:\n"
+		"      - just-a-string\n"
+		"      - {match: 'x', autoplay: loud, muted: maybe, colour: red}\n"
+		"      - {autoplay: deny}\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpstr(config->modules.media.autoplay, ==, "allow");
+	g_assert_cmpuint(config->modules.media.sites->len, ==, 1);
+	site = g_ptr_array_index(config->modules.media.sites, 0);
+	g_assert_cmpstr(site->match, ==, "x");
+	g_assert_null(site->autoplay);
+	g_assert_false(site->muted);
+
+	/* 7. An empty policy is the default, quietly; sites: null empties. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  media:\n    autoplay: ''\n    sites: ~\n", -1, NULL));
+	g_assert_cmpstr(config->modules.media.autoplay, ==, "allow");
+	g_assert_cmpuint(config->modules.media.sites->len, ==, 0);
+}
+
 /* Options the shipped config may set to something other than the
  * compiled default, each with its reason. Keep this short: anything
  * else is drift between data/default-config.yaml and the structs. */
@@ -528,6 +630,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/module-configs/c-assignment", test_c_assignment);
 	g_test_add_func("/gsurf/module-configs/reload", test_reload);
 	g_test_add_func("/gsurf/module-configs/dup-overrides", test_dup_overrides);
+	g_test_add_func("/gsurf/module-configs/media", test_media);
 	g_test_add_func("/gsurf/module-configs/shipped-configs", test_shipped_configs);
 	g_test_add_func("/gsurf/module-configs/view-source", test_view_source);
 	return g_test_run();

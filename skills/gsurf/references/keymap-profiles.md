@@ -58,7 +58,7 @@ keymap:
 
 ## Commands a binding runs
 
-An action name (`find-file`, `switch-buffer`, `list-buffers`, `kill-buffer`, `save-page`, `print-pdf`, `print`, `execute-command`, `keyboard-quit`, `next-buffer`, `previous-buffer`, `keymap-profile-next`, or any older one), or a command with arguments: `open URL`, `tab-open URL`, `layout-command CMD` (wmux), `keymap-profile NAME`, `toggle-setting NAME`, `js CODE`, `inspector`, and module ones (`bookmark-add`, `bookmark-open`, `play-external`). Modules add more with `gsurf_module_manager_register_command()`.
+An action name (`find-file`, `switch-buffer`, `list-buffers`, `kill-buffer`, `save-page`, `print-pdf`, `print`, `execute-command`, `keyboard-quit`, `next-buffer`, `previous-buffer`, `keymap-profile-next`, or any older one), or a command with arguments: `open URL`, `tab-open URL`, `layout-command CMD` (wmux), `keymap-profile NAME`, `toggle-setting NAME`, `js CODE`, `inspector`, `tab-mute-toggle` and `spell-check-toggle` (0.9.0; unbound by default), and module ones (`bookmark-add`, `bookmark-open`, `play-external`). Modules add more with `gsurf_module_manager_register_command()`.
 
 ## The minibuffer
 
@@ -73,4 +73,4 @@ An action name (`find-file`, `switch-buffer`, `list-buffers`, `kill-buffer`, `sa
 
 ## Reloading the config
 
-`config-reload` (doom `SPC h r r`, `gsurfctl action config-reload`, M-x) re-reads the YAML and C config; when all load it applies the keymap (profile, profiles, keybinds), the `webkit:` settings to every open tab, homepage/new-tab/user agent/default zoom/languages and `modules:` options for modules that read lazily. Startup-only values (window, storage, network, TLS, control socket, module on/off) need a restart. A load error changes nothing and shows `Config not reloaded: …` in the echo area. Embedders: `gsurf_config_reload_from()` + `GsurfConfig::reloaded`.
+`config-reload` (doom `SPC h r r`, `gsurfctl action config-reload`, M-x) re-reads the YAML and C config; when all load it applies the keymap (profile, profiles, keybinds), the `webkit:` settings to every open tab, homepage/new-tab/user agent/default zoom/languages, spell checking (every web context) and `modules:` options for modules that read lazily. Startup-only values (window, storage, network, TLS, control socket, module on/off) need a restart. A load error changes nothing and shows `Config not reloaded: …` in the echo area. Embedders: `gsurf_config_reload_from()` + `GsurfConfig::reloaded`.

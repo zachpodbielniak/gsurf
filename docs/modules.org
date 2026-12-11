@@ -44,6 +44,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 | =notifications= | notifications     | implemented |
 | =form_autofill= | (new; autofill)   | implemented (off by default; see [[file:form-autofill.org][form-autofill.org]]) |
 | =mcp=         | (new; AI control)   | implemented (=MCP=1=) |
+| =media=       | (new; autoplay policy) | implemented (=GsurfScriptInjector= + =GsurfNavigationHook=; off by default; allow / no-sound / deny before the user interacts, per-site rules and muting; see [[file:media.org][media.org]]) |
 | =wmux=        | tmux(1) panes and windows | implemented (=GsurfWindowLayout= + =GsurfInputHandler= + =GsurfActionHandler=; off by default; see [[file:wmux.org][wmux.org]]) |
 
 * Tier 3 — nice-to-have
@@ -54,7 +55,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 =dlconsole= are intentionally folded into =toggles= and =downloads=
 respectively (they were redundant catalog entries).
 
-All 36 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
+All 37 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
 
 * AI modules (deferred)
 
@@ -242,12 +243,14 @@ Each module's options are a plain struct in =GsurfConfig::modules= (=src/config/
 | =geolocation=    | =GsurfGeolocationConfig=   | =default_policy= (the =default= key: =allow=, =deny=, =ask=)                              |
 | =downloads=      | =GsurfDownloadsConfig=     | =dir=, =persist=, =max_entries=, =notify= (since 0.9.0; [[file:downloads.org][downloads.org]])                         |
 | =view_source=    | =GsurfViewSourceConfig=    | =new_tab=, =max_bytes= (=gint=, > 0), =wrap=, =line_numbers=, =theme= (=catppuccin-mocha=, =catppuccin-latte=); see [[file:view-source.org][view-source.org]] |
+| =media=          | =GsurfMediaConfig=         | =autoplay= (=allow=, =no-sound=, =deny=), =sites= (since 0.9.0)                           |
 
 The list and map members are never =NULL= and a YAML value replaces them whole:
 
 - =search_engines.engines= is a =GPtrArray= of =GsurfSearchEnginesConfigEngine= (=name=, =prefix=, =url=), in the YAML mapping's order; add one made by =gsurf_search_engines_config_engine_new()=. The library default has no engine and no =default=; =data/default-config.yaml= adds =ddg= and =google=.
 - =toggles.keys= is a =GHashTable= of setting name -> key; =g_hash_table_replace()= it with =g_strdup()=ed strings. The library default binds nothing; the shipped config binds the usual keys.
 - =externalpipe.commands= is a =GPtrArray= of =GsurfExternalpipeConfigCommand= (=key=, =command=, =input=) made by =gsurf_externalpipe_config_command_new()=.
+- =media.sites= is a =GPtrArray= of =GsurfMediaConfigSite= (=match=, =autoplay= (=NULL=: the default), =muted=) made by =gsurf_media_config_site_new()=; see [[file:media.org][media.org]].
 
 #+begin_src c
 config->modules.search_engines.enabled = TRUE;
@@ -273,6 +276,10 @@ config->modules.downloads.max_entries = 500;
 config->modules.downloads.notify = FALSE;
 config->modules.view_source.new_tab = FALSE;            /* replace the page instead */
 GSURF_CONFIG_SET_STRING(config->modules.view_source.theme, "catppuccin-latte");
+config->modules.media.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_NO_SOUND);
+g_ptr_array_add(config->modules.media.sites,
+	gsurf_media_config_site_new("^https://(www\\.)?youtube\\.com/", GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE));
 #+end_src
 
 Since 0.8.0 these modules reject keys they never read: =history.dmenu_cmd= (=history.max_entries= is a real option again since 0.9.0), =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.

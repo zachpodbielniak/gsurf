@@ -355,6 +355,9 @@ lrg_view_wire_signals(GsurfLrgView *self)
 
 	g_signal_connect(self->webview, "load-changed", G_CALLBACK(on_load_changed), self);
 	g_signal_connect(self->webview, "notify::title", G_CALLBACK(on_notify_title), self);
+	/* Mute and playing-audio (since 0.9.0): the offscreen web view plays
+	 * sound like any other. */
+	gsurf_webkit_common_track_audio(GSURF_VIEW(self), self->webview);
 	g_signal_connect(self->webview, "notify::uri", G_CALLBACK(on_notify_uri), self);
 	g_signal_connect(self->webview, "notify::estimated-load-progress",
 		G_CALLBACK(on_notify_progress), self);

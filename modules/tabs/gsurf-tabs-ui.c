@@ -105,6 +105,23 @@ view_label(GsurfView *view)
 	return "New Tab";
 }
 
+/* The speaker glyph in front of a tab's title (since 0.9.0): muted, else
+ * playing audio, else nothing. */
+#define AUDIO_GLYPH_MUTED   "\xf0\x9f\x94\x87 "   /* U+1F507 speaker with cancellation stroke */
+#define AUDIO_GLYPH_PLAYING "\xf0\x9f\x94\x8a "   /* U+1F50A speaker with three sound waves */
+
+static const gchar *
+view_audio_glyph(GsurfView *view)
+{
+	if (view == NULL)
+		return "";
+	if (gsurf_view_get_muted(view))
+		return AUDIO_GLYPH_MUTED;
+	if (gsurf_view_get_playing_audio(view))
+		return AUDIO_GLYPH_PLAYING;
+	return "";
+}
+
 /* Whether a container id can be used inside a CSS class name (ids are
  * validated by the registry, but never trust input into CSS). */
 static gboolean
@@ -537,15 +554,18 @@ strip_rebuild(GsurfTabsModule *self)
 		GsurfView *view = gsurf_window_get_nth_view(self->window, i);
 		const gchar *text = view_label(view);
 		guint64 id = gsurf_view_get_id(view);
+		g_autofree gchar *short_label = NULL;
 		g_autofree gchar *label = NULL;
 		GtkWidget *tab;
 		GtkWidget *button;
 		GtkWidget *close;
 
-		label = (g_utf8_strlen(text, -1) > STRIP_LABEL_CHARS)
+		short_label = (g_utf8_strlen(text, -1) > STRIP_LABEL_CHARS)
 			? g_strdup_printf("%.*s…",
 				(int)(g_utf8_offset_to_pointer(text, STRIP_LABEL_CHARS) - text), text)
 			: g_strdup(text);
+		/* The speaker glyph stays visible however long the title. */
+		label = g_strconcat(view_audio_glyph(view), short_label, NULL);
 
 		tab = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 		gsurf_chrome_widget_add_class(tab, "gsurf-tab");
@@ -989,6 +1009,7 @@ row_update_content(GsurfTabsModule *self, GsurfTabsRow *row)
 	const gchar *container_id;
 	g_autofree gchar *wanted_class = NULL;
 	g_autofree gchar *tooltip = NULL;
+	g_autofree gchar *shown = NULL;
 
 	/* A heading's text comes with each sync (row_update_group()). */
 	if (row->kind == GSURF_TAB_ROW_GROUP)
@@ -997,7 +1018,10 @@ row_update_content(GsurfTabsModule *self, GsurfTabsRow *row)
 	container = view_container(self, view);
 	text = view_label(view);
 	container_id = container != NULL ? gsurf_container_get_id(container) : NULL;
-	gtk_label_set_text(GTK_LABEL(row->title), text);
+	/* The title, after the speaker glyph when the tab is muted or
+	 * playing audio (since 0.9.0). */
+	shown = g_strconcat(view_audio_glyph(view), text, NULL);
+	gtk_label_set_text(GTK_LABEL(row->title), shown);
 	gsurf_chrome_image_set_native(row->icon,
 		view != NULL ? gsurf_view_get_favicon(view) : NULL, GSURF_TABS_FAVICON_SIZE);
 
