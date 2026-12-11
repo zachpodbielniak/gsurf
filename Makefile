@@ -380,7 +380,7 @@ tests: test
 # Forces GTK onto Xvfb's X display, so running it from a Wayland session
 # never opens test windows on the user's desktop.
 .PHONY: test-gui
-test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-protocol-webkit $(OUTDIR)/test-adblock-webkit $(OUTDIR)/test-keynav-webkit $(OUTDIR)/test-chrome-lifecycle $(OUTDIR)/test-containers-webkit $(OUTDIR)/test-dark-mode-webkit $(OUTDIR)/test-form-autofill-webkit $(OUTDIR)/test-containers-module-webkit $(OUTDIR)/test-session $(OUTDIR)/test-hardening-webkit $(OUTDIR)/test-tabs-webkit $(OUTDIR)/test-window-layout-webkit $(OUTDIR)/test-wmux-webkit $(OUTDIR)/test-temp-storage-webkit $(OUTDIR)/test-modal-webkit $(OUTDIR)/test-mcp-webkit $(OUTDIR)/test-control-webkit $(OUTDIR)/test-gsurfctl $(OUTDIR)/test-keymap-webkit $(OUTDIR)/test-view-source-webkit \ $(OUTDIR)/test-reader-webkit \
+test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-protocol-webkit $(OUTDIR)/test-adblock-webkit $(OUTDIR)/test-keynav-webkit $(OUTDIR)/test-chrome-lifecycle $(OUTDIR)/test-containers-webkit $(OUTDIR)/test-dark-mode-webkit $(OUTDIR)/test-form-autofill-webkit $(OUTDIR)/test-containers-module-webkit $(OUTDIR)/test-session $(OUTDIR)/test-hardening-webkit $(OUTDIR)/test-tabs-webkit $(OUTDIR)/test-window-layout-webkit $(OUTDIR)/test-wmux-webkit $(OUTDIR)/test-temp-storage-webkit $(OUTDIR)/test-modal-webkit $(OUTDIR)/test-mcp-webkit $(OUTDIR)/test-control-webkit $(OUTDIR)/test-gsurfctl $(OUTDIR)/test-keymap-webkit $(OUTDIR)/test-view-source-webkit $(OUTDIR)/test-reader-webkit \
 	$(OUTDIR)/test-backend-lrg \
 	$(OUTDIR)/test-media-webkit $(OUTDIR)/test-spell-webkit
 	@if ! command -v xvfb-run >/dev/null 2>&1; then \
