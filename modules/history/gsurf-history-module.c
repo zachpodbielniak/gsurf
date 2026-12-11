@@ -57,6 +57,7 @@ typedef struct {
 	gchar              *uri;
 	gchar              *title;     /* newest title-changed, NULL until one */
 	gint64              epoch;     /* the visit time: at commit */
+	gboolean            loaded;    /* the load finished; waiting only for the title */
 	gulong              title_id;
 	gulong              load_id;
 	guint               timeout_id;
@@ -73,6 +74,9 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfHistoryModule, gsurf_history_module,
 
 /* The longest a visit waits for its title before it is written anyway. */
 #define PENDING_TIMEOUT_S 10
+/* After the load finished without a title, how long the title may still
+ * take: WebKit announces it after the load-finished event. */
+#define PENDING_AFTER_LOAD_MS 2000
 
 /* Expand a leading "~/" to the user's home directory. */
 static gchar *
@@ -168,6 +172,7 @@ write_record(GsurfHistoryModule *self, const gchar *uri, const gchar *title, gin
 /* --- Visits waiting for their title --- */
 
 static void pending_flush(Pending *pending);
+static gboolean on_pending_timeout(gpointer user_data);
 static void on_view_gone(gpointer data, GObject *where_the_view_was);
 
 /* The page announced a title: keep the newest one. */
@@ -181,6 +186,9 @@ on_pending_title(GsurfView *view, const gchar *title, gpointer user_data)
 		return;
 	g_free(pending->title);
 	pending->title = g_strdup(title);
+	/* The page finished loading and this was all it still needed. */
+	if (pending->loaded)
+		pending_flush(pending);
 }
 
 /* The load finished: the title is as good as it gets; write it. */
@@ -198,7 +206,15 @@ on_pending_load(GsurfView *view, GsurfLoadEvent event, gpointer user_data)
 		g_free(pending->title);
 		pending->title = g_strdup(gsurf_view_get_title(view));
 	}
-	pending_flush(pending);
+	if (pending->title != NULL) {
+		pending_flush(pending);
+		return;
+	}
+	/* No title yet: WebKit announces it just after load-finished. Wait a
+	 * little longer for it (on_pending_title writes it), then give up. */
+	pending->loaded = TRUE;
+	g_clear_handle_id(&pending->timeout_id, g_source_remove);
+	pending->timeout_id = g_timeout_add(PENDING_AFTER_LOAD_MS, on_pending_timeout, pending);
 }
 
 /* Waited long enough (a page that never finishes loading). */

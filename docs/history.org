@@ -43,7 +43,7 @@ https://example.com/		1765450123
 
 A page has no title when it commits -- the view may even still report the previous page's -- so a visit waits for its title before it is written (since 0.9.0; before, titles logged at commit were empty or the previous page's). The record is written, with the newest title the page announced, at the first of:
 
-- the load finishing (the title the view has then);
+- the load finishing with a title (the one the view has then); WebKit often announces the title just /after/ the load finished, so a load that finished without one waits up to 2 more seconds and is written the moment the title arrives;
 - the same view navigating again (the next visit is written later, after this one, so the file stays in visit order);
 - the view closing;
 - 10 seconds passing (a page that never finishes loading);
@@ -181,7 +181,7 @@ Every storage failure is a warning naming the file (or directory) and the error:
 =tests/test-history.c= loads the real =history.so= into a module manager with temporary XDG storage, a model-only view (hostile titles, recorded loads) and an embedder prompt provider that keeps the requests it is shown -- no display, no network:
 
 - records: three fields with a sane epoch, the empty title field kept, controls percent-encoded or blanked, private storage, every storage failure reported, logging off;
-- titles after the commit: nothing written while the page loads (no stale title), the title the page has when its load finishes, written once; a waiting visit written first, with its announced title, when the view navigates again; a closed view's and a deactivated module's waiting visits written;
+- titles after the commit: nothing written while the page loads (no stale title), the title the page has when its load finishes, written once; a title announced after load-finished (WebKit's order) written at once, and a page without any title written after the grace period; a waiting visit written first, with its announced title, when the view navigates again; a closed view's and a deactivated module's waiting visits written;
 - the shared parser and =find-file='s reader: legacy one- and two-field lines, CRLF, every kind of corrupt or partial line (a nul byte included) skipped, and the time never leaking into a title;
 - options: =exclude= (invalid patterns reported, unanchored matching, reconfigure) and =max_entries= (a cap, =0= for none);
 - the commands: registered on activate with descriptions and listed by M-x, gone on deactivate; the =history= prompt's candidates (order, one per URI, labels, relative times, filtering); =RET= loading here or in a new tab; a host without new tabs, no view, no file, an unreadable file;

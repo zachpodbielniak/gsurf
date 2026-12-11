@@ -1012,6 +1012,52 @@ history_title_after_commit(HistoryFixture *fixture, gconstpointer data)
 	view_title = HOSTILE_TITLE;
 }
 
+/* A GSourceFunc that ends @data's main loop run. */
+static gboolean
+quit_loop(gpointer data)
+{
+	g_main_loop_quit(data);
+	return G_SOURCE_REMOVE;
+}
+
+/* WebKit's order: the load finishes, then the title is announced. The
+ * record waits a moment past load-finished and takes that title; with
+ * no title at all it is written after the short grace period. */
+static void
+history_title_after_finish(HistoryFixture *fixture, gconstpointer data)
+{
+	g_autoptr(GsurfView) view = g_object_new(test_history_view_get_type(), NULL);
+	g_autoptr(GsurfView) untitled = g_object_new(test_history_view_get_type(), NULL);
+	g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+	g_autofree gchar *got = NULL;
+	guint i;
+
+	(void)data;
+	view_title = "";
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "https://late.test/");
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_FINISHED);
+	g_assert_false(g_file_test(fixture->file, G_FILE_TEST_EXISTS));
+	view_title = "Late title";
+	gsurf_view_emit_title_changed(view, "Late title");
+	got = records_of(fixture->file);
+	g_assert_cmpstr(got, ==, "https://late.test/|Late title;");
+
+	/* No title ever: written after the grace period (2 s), untitled. */
+	view_title = "";
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, untitled, "https://none.test/");
+	gsurf_view_emit_load_changed(untitled, GSURF_LOAD_FINISHED);
+	for (i = 0; i < 60; i++) {
+		g_clear_pointer(&got, g_free);
+		got = records_of(fixture->file);
+		if (strstr(got, "none.test") != NULL)
+			break;
+		g_timeout_add(100, quit_loop, loop);
+		g_main_loop_run(loop);
+	}
+	g_assert_cmpstr(got, ==, "https://late.test/|Late title;https://none.test/|;");
+	view_title = HOSTILE_TITLE;
+}
+
 /* A view navigating again before its load finished writes the waiting
  * visit first, with the title it announced, in visit order. */
 static void
@@ -1081,6 +1127,8 @@ main(int argc, char **argv)
 		history_setup, history_records, history_teardown);
 	g_test_add("/gsurf/history/title-after-commit", HistoryFixture, NULL,
 		history_setup, history_title_after_commit, history_teardown);
+	g_test_add("/gsurf/history/title-after-finish", HistoryFixture, NULL,
+		history_setup, history_title_after_finish, history_teardown);
 	g_test_add("/gsurf/history/flush-on-next-navigation", HistoryFixture, NULL,
 		history_setup, history_flush_on_next_navigation, history_teardown);
 	g_test_add("/gsurf/history/flush-on-close-and-deactivate", HistoryFixture, NULL,
