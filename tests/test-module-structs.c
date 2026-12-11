@@ -422,6 +422,7 @@ test_homepage_inspector_from_c(void)
 static void
 test_history_from_c(void)
 {
+	static const gchar *const exclude[] = { "^https://secret\\.test/", NULL };
 	g_autoptr(GError) error = NULL;
 	g_autofree gchar *dir = g_dir_make_tmp("gsurf-history-XXXXXX", &error);
 	g_autofree gchar *file = NULL;
@@ -434,22 +435,32 @@ test_history_from_c(void)
 	config->modules.history.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(config->modules.history.file, file);
 	config->modules.history.log_titles = FALSE;
+	config->modules.history.max_entries = 5;
+	GSURF_CONFIG_SET_STRV(config->modules.history.exclude, exclude);
 	mgr = load_with("history", config);
 	if (mgr == NULL) {
 		gsurf_test_rmtree(dir);
 		return;
 	}
+	/* URI, an empty title field (log_titles off), the visit time; the
+	 * excluded visit is not logged. */
+	gsurf_module_manager_dispatch_after_navigate(mgr, NULL, "https://secret.test/");
 	gsurf_module_manager_dispatch_after_navigate(mgr, NULL, "https://one.test/");
 	g_assert_true(g_file_get_contents(file, &contents, NULL, &error));
-	g_assert_cmpstr(contents, ==, "https://one.test/\n");
+	g_assert_true(g_str_has_prefix(contents, "https://one.test/\t\t"));
+	/* One line: its only newline is the last byte. */
+	g_assert_true(strchr(contents, '\n') == contents + strlen(contents) - 1);
 
-	/* "" turns logging off. */
+	/* "" turns logging off: the file is left as it was. */
 	GSURF_CONFIG_SET_STRING(config->modules.history.file, "");
 	gsurf_module_configure(gsurf_module_manager_get_module(mgr, "history"), config);
 	gsurf_module_manager_dispatch_after_navigate(mgr, NULL, "https://two.test/");
-	g_clear_pointer(&contents, g_free);
-	g_assert_true(g_file_get_contents(file, &contents, NULL, &error));
-	g_assert_cmpstr(contents, ==, "https://one.test/\n");
+	{
+		g_autofree gchar *after = NULL;
+
+		g_assert_true(g_file_get_contents(file, &after, NULL, &error));
+		g_assert_cmpstr(after, ==, contents);
+	}
 	g_assert_true(gsurf_test_rmtree(dir));
 }
 

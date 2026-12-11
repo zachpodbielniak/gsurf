@@ -55,13 +55,38 @@ typedef struct _GsurfView GsurfView;
 gboolean gsurf_commands_perform_action(GsurfWindow *window, GsurfView *view, gint action);
 
 /**
+ * gsurf_commands_parse_history_line: (skip)
+ * @line: one record of the history file, without its newline
+ * @length: the length of @line in bytes, or -1 when it is nul-terminated
+ * @uri: (out) (optional) (transfer full): the URI (field 1)
+ * @title: (out) (optional) (nullable) (transfer full): the title (field
+ *   2), %NULL when the record has none or it is empty
+ * @epoch: (out) (optional): the visit time in seconds since the Unix epoch
+ *   (field 3), 0 when the record has none
+ *
+ * Parses one record of the history module's file: "URI", "URI TAB TITLE"
+ * (the formats before 0.9.0) or "URI TAB TITLE TAB EPOCH" (since 0.9.0;
+ * the title may be empty). A blank line, an empty URI, more than three
+ * fields, an epoch that is not a non-negative decimal number, a nul byte
+ * or text that is not UTF-8 make the record corrupt; nothing is stored
+ * then. A trailing carriage return is ignored.
+ *
+ * Returns: %TRUE when @line is a record
+ *
+ * Since: 0.9.0
+ */
+gboolean gsurf_commands_parse_history_line(const gchar *line, gssize length, gchar **uri,
+                                           gchar **title, gint64 *epoch);
+
+/**
  * gsurf_commands_read_history: (skip)
- * @path: (nullable): the history file (the history module's format:
- *   "URI[TAB title]" lines), %NULL for the default one
+ * @path: (nullable): the history file (the history module's format, see
+ *   gsurf_commands_parse_history_line()), %NULL for the default one
  * @limit: the most entries to keep
  *
  * The history, newest first, one candidate per URI (the label is the
- * last title seen, the detail the URI). Used by find-file.
+ * last title seen, the detail the URI). Corrupt records are skipped. Used
+ * by find-file.
  *
  * Returns: (transfer full) (element-type GsurfPromptCandidate): the entries
  */

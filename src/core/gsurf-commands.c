@@ -361,6 +361,72 @@ gsurf_commands_complete_file(const gchar *input)
 
 /* --- History --- */
 
+gboolean
+gsurf_commands_parse_history_line(const gchar *line, gssize length, gchar **uri,
+                                  gchar **title, gint64 *epoch)
+{
+	const gchar *fields[3];
+	gsize lengths[3];
+	const gchar *p, *end;
+	guint64 seconds = 0;
+	guint n = 0;
+
+	if (uri != NULL)
+		*uri = NULL;
+	if (title != NULL)
+		*title = NULL;
+	if (epoch != NULL)
+		*epoch = 0;
+	if (line == NULL)
+		return FALSE;
+
+	/* 1. The bytes of the record: without a CRLF file's carriage return;
+	 *    a nul byte or invalid UTF-8 (a torn or foreign write) is corrupt. */
+	end = line + (length < 0 ? (gssize)strlen(line) : length);
+	if (end > line && end[-1] == '\r')
+		end--;
+	if (end == line || memchr(line, '\0', (gsize)(end - line)) != NULL ||
+	    !g_utf8_validate(line, end - line, NULL))
+		return FALSE;
+
+	/* 2. Split on tabs: the writer percent-encodes tabs in URIs and turns
+	 *    them into spaces in titles, so every tab is a separator; a fourth
+	 *    field means the line is not one of ours. */
+	p = line;
+	for (;;) {
+		const gchar *tab = memchr(p, '\t', (gsize)(end - p));
+
+		if (n == G_N_ELEMENTS(fields))
+			return FALSE;
+		fields[n] = p;
+		lengths[n] = (gsize)((tab != NULL ? tab : end) - p);
+		n++;
+		if (tab == NULL)
+			break;
+		p = tab + 1;
+	}
+	if (lengths[0] == 0)
+		return FALSE;
+
+	/* 3. The epoch: plain decimal seconds; anything else (an empty field
+	 *    of a partial write, a sign, garbage) makes the record corrupt. */
+	if (n == 3) {
+		g_autofree gchar *text = g_strndup(fields[2], lengths[2]);
+
+		if (!g_ascii_string_to_unsigned(text, 10, 0, G_MAXINT64, &seconds, NULL))
+			return FALSE;
+	}
+
+	/* 4. Hand out what the caller asked for. */
+	if (uri != NULL)
+		*uri = g_strndup(fields[0], lengths[0]);
+	if (title != NULL && n >= 2 && lengths[1] > 0)
+		*title = g_strndup(fields[1], lengths[1]);
+	if (epoch != NULL)
+		*epoch = (gint64)seconds;
+	return TRUE;
+}
+
 GPtrArray *
 gsurf_commands_read_history(const gchar *path, guint limit)
 {
@@ -368,30 +434,38 @@ gsurf_commands_read_history(const gchar *path, guint limit)
 	g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
 	g_autofree gchar *default_path = NULL;
 	g_autofree gchar *data = NULL;
-	g_auto(GStrv) lines = NULL;
-	gint i;
+	const gchar *end, *line_end;
+	gsize length = 0;
 
 	if (path == NULL)
 		path = default_path = g_build_filename(g_get_user_data_dir(), "gsurf", "history", NULL);
-	if (!g_file_get_contents(path, &data, NULL, NULL))
+	if (!g_file_get_contents(path, &data, &length, NULL))
 		return out;
 
-	/* The newest line last in the file comes first; one entry per URI. */
-	lines = g_strsplit(data, "\n", -1);
-	for (i = (gint)g_strv_length(lines) - 1; i >= 0 && out->len < limit; i--) {
-		g_auto(GStrv) fields = NULL;
-		const gchar *uri, *title;
+	/* The newest line last in the file comes first; one entry per URI.
+	 * Walk the lines backwards by hand: a nul byte in a corrupt record
+	 * must not hide the records after it. */
+	line_end = data + length;
+	while (line_end > data && out->len < limit) {
+		g_autofree gchar *uri = NULL;
+		g_autofree gchar *title = NULL;
 
-		if (*lines[i] == '\0')
+		end = line_end;
+		while (line_end > data && line_end[-1] != '\n')
+			line_end--;
+		/* [line_end, end) is one line; step over its newline next time. */
+		if (!gsurf_commands_parse_history_line(line_end, end - line_end, &uri, &title, NULL) ||
+		    g_hash_table_contains(seen, uri)) {
+			if (line_end > data)
+				line_end--;
 			continue;
-		fields = g_strsplit(lines[i], "\t", 2);
-		uri = fields[0];
-		title = fields[1] != NULL && *fields[1] != '\0' ? fields[1] : uri;
-		if (g_hash_table_contains(seen, uri))
-			continue;
-		g_ptr_array_add(out, gsurf_prompt_candidate_new(title, uri, uri, NULL));
+		}
+		g_ptr_array_add(out, gsurf_prompt_candidate_new(title != NULL ? title : uri,
+			uri, uri, NULL));
 		g_hash_table_add(seen, ((GsurfPromptCandidate *)g_ptr_array_index(out,
 			out->len - 1))->value);
+		if (line_end > data)
+			line_end--;
 	}
 	return out;
 }

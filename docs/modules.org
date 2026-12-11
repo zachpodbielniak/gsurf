@@ -217,7 +217,9 @@ Module priorities are signed integers, ordered from lowest to highest when modul
 
 History defaults to =$XDG_DATA_HOME/gsurf/history= (normally =~/.local/share/gsurf/history=). The shipped configurations leave =file= unset to honor that default; a custom =file= still supports =~/=. A later config document that sets only =log_titles= keeps the =file= an earlier one chose (documents merge key by key); a =configure()= with a config whose =file= is unset uses the default again. An explicitly empty =file: ""= disables writes. Storage is created only on the first eligible visit, with mode =0700= for new directories and =0600= for new files, subject to the process umask; existing permissions are preserved.
 
-Each visit appends one line: URI, an optional tab and title, then a newline. ASCII control bytes in URIs are percent-encoded, while ASCII controls in titles become spaces. Existing percent escapes and UTF-8 text are preserved. This keeps page titles from injecting additional records or terminal control bytes. =about:= and =data:= visits are excluded regardless of scheme casing. Existing log contents are not rewritten or sanitized retroactively.
+Each visit appends one line of three tab-separated fields, =URI<TAB>TITLE<TAB>EPOCH= (since 0.9.0; the title may be empty but its field stays, so the visit time in Unix seconds is always field 3). Lines from older versions (=URI= and =URI<TAB>TITLE=) still read; corrupt or partial lines are skipped. ASCII control bytes in URIs are percent-encoded, while ASCII controls in titles become spaces. Existing percent escapes and UTF-8 text are preserved. This keeps page titles from injecting additional records or terminal control bytes. =about:= and =data:= visits are excluded regardless of scheme casing, and so is any URI matching an =exclude= regex. Existing log contents are not rewritten or sanitized retroactively, except by =history-list= deleting records.
+
+Since 0.9.0 the module registers =history= and =history-new-tab= (search the history in the minibuffer, newest first, one entry per URI, and open it here or in a new tab) and =history-list= (=d= marks, =x= deletes every record of the marked pages, rewriting the file atomically with mode =0600=); =max_entries= (default 10000) caps the records they read. [[file:history.org][history.org]] has the format, the commands, the options and the privacy notes.
 
 Directory creation, opening, writing and closing failures produce warnings containing the affected path and error. Later visits retry normally after a storage failure; failed records are not queued for replay. This remains an append-only text log, not a transactional database or a guarantee against disk loss. =tests/test-history.c= covers the real module with temporary XDG storage and a model-only view, without a display or network access.
 
@@ -233,7 +235,7 @@ Each module's options are a plain struct in =GsurfConfig::modules= (=src/config/
 | =bookmarks=      | =GsurfBookmarksConfig=     | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/bookmarks=, =""=: off), =dmenu_cmd=, =key_add=, =key_open= |
 | =playexternal=   | =GsurfPlayexternalConfig=  | =command=, =key=                                                                          |
 | =homepage=       | =GsurfHomepageConfig=      | =uri=, =key_home=                                                                         |
-| =history=        | =GsurfHistoryConfig=       | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/history=, =""=: off), =log_titles=                   |
+| =history=        | =GsurfHistoryConfig=       | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/history=, =""=: off), =log_titles=, =max_entries=, =exclude= (=gchar **=) |
 | =spacesearch=    | =GsurfSpacesearchConfig=   | =url= (=NULL= or =""=: off)                                                               |
 | =inspector=      | =GsurfInspectorConfig=     | =key=                                                                                     |
 | =notifications=  | =GsurfNotificationsConfig= | =allow_web_notifications= (=allow=, =deny=, =ask=)                                        |
@@ -260,10 +262,12 @@ g_ptr_array_add(config->modules.externalpipe.commands,
 	gsurf_externalpipe_config_command_new("Ctrl+Shift+l", "linkextract | dmenu -l 20", "html"));
 
 GSURF_CONFIG_SET_STRING(config->modules.history.file, "~/notes/history");
+config->modules.history.max_entries = 2000;
+GSURF_CONFIG_SET_STRV(config->modules.history.exclude, private_patterns);  /* NULL-terminated */
 GSURF_CONFIG_SET_STRING(config->modules.geolocation.default_policy, "ask");
 #+end_src
 
-Since 0.8.0 these modules reject keys they never read: =history.max_entries= and =dmenu_cmd=, =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.
+Since 0.8.0 these modules reject keys they never read: =history.dmenu_cmd= (=history.max_entries= is a real option again since 0.9.0), =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.
 
 =tests/test-module-structs.c= sets every one of these modules from C, without YAML, and checks the module follows it; it also loads =engines= and =commands= from YAML and checks their JSON (=gsurfctl config modules.<name>=) and deep copies.
 

@@ -218,7 +218,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "frames",         "Read and drive a page's frames, cross-origin ones included" },
 	{ "geolocation",    "Fine-grained geolocation permission policy per-site" },
 	{ "hardening",      "LibreWolf-style privacy hardening with per-site exemptions" },
-	{ "history",        "Log visited URIs to a history file (dmenu integration)" },
+	{ "history",        "Log visited URIs; search and prune them (M-x history)" },
 	{ "homepage",       "Startup/new-view page and go-home keybind" },
 	{ "inspector",      "Toggle the web inspector / devtools" },
 	{ "mcp",            "MCP server for AI assistant integration (requires MCP=1)" },

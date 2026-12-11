@@ -1,0 +1,175 @@
+#+title: History (history module)
+#+description: The visit log, its record format, searching it from the minibuffer and pruning it
+
+* Overview
+
+The =history= module (a port of surf's history patch) appends one line to a plain text file for every page a view commits: the URI, the page title and the time of the visit. The file stays a tool-friendly log -- =grep=, =awk=, =cut= and dmenu read it directly, the URI always first -- and since 0.9.0 gsurf searches it too:
+
+- =M-x history= searches the history in the minibuffer and opens the chosen page in the current view;
+- =M-x history-new-tab= does the same and opens it in a new tab;
+- =M-x history-list= lists the history; =d= marks pages and =x= deletes every record of them from the file.
+
+It is on in the shipped configurations. =find-file= (=C-x C-f=) also offers the history as completions (see [[file:minibuffer.org][minibuffer.org]]), and the =omnibar= module pipes it into dmenu.
+
+#+begin_src yaml
+modules:
+  history:
+    enabled: true
+    # file: ~/.local/share/gsurf/history   # default: $XDG_DATA_HOME/gsurf/history; "" turns it off
+    log_titles: true
+    max_entries: 10000                     # newest records the history prompts read (0: all)
+    exclude: ['[?&]token=', '^https://bank\.example/']   # URIs never logged
+#+end_src
+
+* The record format
+
+** Fields
+
+Each visit is one line of three tab-separated fields:
+
+#+begin_example
+URI<TAB>TITLE<TAB>EPOCH
+https://www.gnu.org/software/emacs/	GNU Emacs - GNU Project	1765450000
+https://example.com/		1765450123
+#+end_example
+
+1. =URI= -- the committed address. ASCII control bytes in it (a tab, a newline, =DEL=) are percent-encoded (=%09=, =%0A=, =%7F=), so reopening the URI keeps its meaning and it can never split a record.
+2. =TITLE= -- the page title as it was when the page committed. ASCII controls in it become spaces, so a page cannot inject records or terminal escapes through its title. With =log_titles: false=, or when the page has no title yet, the field is empty *but still there*: the line keeps both tabs, so the time is always field 3.
+3. =EPOCH= -- the visit time, whole seconds since the Unix epoch (UTC), from =g_get_real_time()=.
+
+=about:= and =data:= visits are never logged, whatever their case, nor any URI an =exclude= pattern matches. Existing records are never rewritten or re-sanitised, except by =history-list= deleting them.
+
+** Backward compatibility
+
+Files written before 0.9.0 hold one- and two-field lines (=URI= and =URI<TAB>TITLE=); the module keeps appending three-field records to the same file, and every reader in gsurf accepts all three shapes side by side. The rules (=gsurf_commands_parse_history_line()=, shared by the module and =find-file=):
+
+- 1 field: a URI with no title and no time;
+- 2 fields: URI and title (an empty title is none), no time;
+- 3 fields: URI, title (maybe empty) and time;
+- a trailing carriage return (a file edited on another system) is ignored.
+
+A line is *corrupt* and skipped -- never fatal, and never hiding the lines after it -- when it is blank, has an empty URI, has more than three fields, has a time that is not a plain non-negative decimal number (a sign, letters, an empty field left by a write cut short), contains a nul byte, or is not UTF-8. Records without a time are shown without one.
+
+** Reading it from the shell
+
+The URI is field 1 and every separator is a tab, so the usual tools work unchanged:
+
+#+begin_src sh
+# Every visit to a site, newest last.
+grep -F 'gnu.org' ~/.local/share/gsurf/history
+
+# Distinct URIs, newest first.
+tac ~/.local/share/gsurf/history | awk -F'\t' '!seen[$1]++ { print $1 }'
+
+# Visits of the last 24 hours, with a readable time.
+awk -F'\t' -v since="$(( $(date +%s) - 86400 ))" \
+	'$3 >= since { print strftime("%F %R", $3), $1 }' ~/.local/share/gsurf/history
+
+# Pick one with dmenu (what the omnibar module runs), print its URI.
+tac ~/.local/share/gsurf/history \
+	| awk -F'\t' -v OFS='\t' '!seen[$1]++ { print $1, $2 }' \
+	| dmenu -l 20 -i | cut -f1
+#+end_src
+
+=awk '!seen[$0]++'= (de-duplicating whole lines) no longer folds repeated visits, since every record now carries its own time: de-duplicate on =$1=. The =omnibar= module's pipeline does so since 0.9.0.
+
+* The commands
+
+The module registers three commands when it is activated and removes them when it is deactivated, so they exist only while history is on. M-x lists them with their descriptions; a keymap profile or a =keybinds:= entry can bind them by name (=M-x history= and friends work in every profile; the shipped profiles' key bindings for them are added separately).
+
+| Command           | Description                                                             |
+|-------------------+-------------------------------------------------------------------------|
+| =history=         | Search the history and open a page in this view                         |
+| =history-new-tab= | Search the history and open a page in a new tab                         |
+| =history-list=    | List the history: d marks pages, x deletes them from the history file   |
+
+All three need a view (the active one) and a history file: with =file: ""= they fail with "history is off". An empty or missing file shows "No history yet" instead of a prompt.
+
+** =history= and =history-new-tab=
+
+A minibuffer prompt, =History: = (=History (new tab): =), over the newest =max_entries= records of the file:
+
+- newest first, *one candidate per URI*: the newest visit of a page wins, so a page visited yesterday and again a minute ago shows once, as "just now";
+- the label is the title (the URI when there is none);
+- the detail column is the URI and how long ago the visit was: =just now= (under a minute), =5m ago=, =3h ago=, =2d ago= (under a week), else the local date (=2026-11-30=); records from before 0.9.0 show only the URI;
+- typing filters fuzzily and orderless over both the title and the URI, as every minibuffer list does ([[file:minibuffer.org][minibuffer.org]]);
+- only a candidate is an answer (=RET= on text that matches nothing does nothing).
+
+=RET= loads the page in the view the command ran in. =history-new-tab= opens it through the host's new-tab handler, exactly like =tab-open= and =find-file-new-tab=; a host that opens no new tabs (an embedder without one) refuses the command up front.
+
+** =history-list= and deleting history
+
+=history-list= shows the same candidates as a list (like =list-buffers=): no input line, =n=/=p= (or the arrows) move, =d= marks a page, =u= unmarks, =x= deletes the marked pages, =RET= opens the selected page in this view, =q= or =C-g= closes the list.
+
+=x= removes *every* record of each marked URI from the file, older visits included, and keeps every other line byte for byte -- corrupt lines too, since they are not the module's to drop. The list then refreshes from the file and the echo area says how many pages and records went ("Deleted 2 pages (3 records) from the history"). The list stays open for more.
+
+The rewrite is atomic: the new contents go to a temporary file in the same directory, which is renamed over the log (=g_file_set_contents_full()= with =G_FILE_SET_CONTENTS_CONSISTENT=), so a crash or a full disk leaves either the old log or the new one, never half of one. The new file is then set to mode =0600=, even when the old one was readable by others. When the rewrite cannot happen (a read-only directory, a full disk) the log is left as it was, and the failure is reported both in the echo area and as a warning naming the file and the error.
+
+Deleting is a read-modify-write of the whole file: a visit appended by *another* gsurf process between the read and the rename is lost. Visits in the same process cannot interleave (everything runs on the main loop).
+
+* Options
+
+| YAML key      | C member                                  | Default                          | Meaning                                                                                         |
+|---------------+-------------------------------------------+----------------------------------+-------------------------------------------------------------------------------------------------|
+| =enabled=     | =config->modules.history.enabled=         | =false= (=true= in shipped configs) | Run the module.                                                                              |
+| =file=        | =config->modules.history.file=            | =NULL=: =$XDG_DATA_HOME/gsurf/history= | The log. =~/= is expanded; a relative path is relative to the launch directory; =""= turns logging (and the commands) off. |
+| =log_titles=  | =config->modules.history.log_titles=      | =true=                           | Write the page title into field 2; off leaves the field empty.                                  |
+| =max_entries= | =config->modules.history.max_entries=     | =10000=                          | How many of the newest records the =history= / =history-list= prompts read, before de-duplication; =0= or less reads every record. Since 0.9.0. |
+| =exclude=     | =config->modules.history.exclude=         | none                             | Regular expressions (GLib/PCRE syntax, unanchored, case-sensitive); a visit whose URI matches any is never logged. Since 0.9.0. |
+
+=max_entries= bounds the prompt, not the file: the log itself grows without limit; prune it with =history-list= or by hand.
+
+=exclude= patterns match the URI as WebKit reports it (before percent-encoding of controls). Anchor them to be precise: =^https://([^/]*\.)?bank\.example/= excludes a site and its subdomains, while =bank= alone excludes every URI containing those letters. A pattern that does not compile is reported (=gsurf history: invalid exclude pattern '...': ...=) and skipped; the others still apply. An excluded visit touches no storage at all, not even to create the directory.
+
+From YAML:
+
+#+begin_src yaml
+modules:
+  history:
+    enabled: true
+    file: ~/notes/browsing-history
+    log_titles: false
+    max_entries: 2000
+    exclude:
+      - '[?&](token|code|state)='
+      - '^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?/'
+#+end_src
+
+From C (=~/.config/gsurf/config.c=):
+
+#+begin_src c
+static const gchar *const history_exclude[] = {
+	"[?&](token|code|state)=",
+	"^https?://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?/",
+	NULL
+};
+
+config->modules.history.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.history.file, "~/notes/browsing-history");
+config->modules.history.log_titles = FALSE;
+config->modules.history.max_entries = 2000;
+GSURF_CONFIG_SET_STRV(config->modules.history.exclude, history_exclude);
+#+end_src
+
+YAML documents merge key by key: a later document that sets only =log_titles= keeps the =file=, =max_entries= and =exclude= an earlier one chose. Every =configure()= rebuilds the module from the whole struct, so dropping =exclude= from the config drops the exclusions.
+
+* Privacy
+
+- *What is logged*: the URI, the title (unless =log_titles: false=) and the time of every committed navigation of every view, private-looking ones included, except =about:=, =data:= and =exclude= matches. Nothing else: no referrer, no container, no form data. Query strings are logged as they are, which is what =exclude= patterns like =[?&]token== are for.
+- *File modes*: the directory is created =0700= and the log =0600= on the first logged visit (subject to the umask); existing permissions are kept on append. =history-list= leaves the rewritten file =0600=.
+- *Turning it off*: =file: ""= stops logging and disables the three commands (the file a previous run wrote stays; delete it yourself). =enabled: false= unloads the module altogether. Neither affects WebKit's own back/forward list of an open tab.
+- *Forgetting*: =M-x history-list=, mark, =x=. Or with the shell: =grep -vF 'example.com' history > history.new && mv history.new history=.
+
+* Errors
+
+Every storage failure is a warning naming the file (or directory) and the error: creating the directory, opening, writing or closing the log, reading it for a prompt, rewriting it for a deletion, and setting its mode. Later visits retry normally; a failed record is not queued. The commands report their own failures in the echo area (M-x) or to the caller of =gsurf_module_manager_execute_command()=. The log is an append-only text file, not a transactional database.
+
+* Tests
+
+=tests/test-history.c= loads the real =history.so= into a module manager with temporary XDG storage, a model-only view (hostile titles, recorded loads) and an embedder prompt provider that keeps the requests it is shown -- no display, no network:
+
+- records: three fields with a sane epoch, the empty title field kept, controls percent-encoded or blanked, private storage, every storage failure reported, logging off;
+- the shared parser and =find-file='s reader: legacy one- and two-field lines, CRLF, every kind of corrupt or partial line (a nul byte included) skipped, and the time never leaking into a title;
+- options: =exclude= (invalid patterns reported, unanchored matching, reconfigure) and =max_entries= (a cap, =0= for none);
+- the commands: registered on activate with descriptions and listed by M-x, gone on deactivate; the =history= prompt's candidates (order, one per URI, labels, relative times, filtering); =RET= loading here or in a new tab; a host without new tabs, no view, no file, an unreadable file;
+- =history-list=: =x= deleting every record of the marked pages, keeping other lines byte for byte, replacing the file by rename (a new inode) with mode =0600=, refreshing the list; an unknown action ignored; a failing rewrite reported and harmless.
