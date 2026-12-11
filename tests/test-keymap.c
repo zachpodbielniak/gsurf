@@ -924,7 +924,7 @@ static const gchar *const emacs_typing[] = {
 	"C-x C-f=find-file", "C-x C-s=save-page", "C-x C-p=print-pdf", "C-x C-P=print",
 	"C-x 2=layout-command split-window -v", "C-x o=layout-command select-pane -t +1",
 	"C-x 5 2=layout-command new-window", "M-x=execute-command", "C-x t u=tab-reopen",
-	"C-x x d=dark-mode-toggle-site", "C-h b=show-keybinds", NULL
+	"C-x x d=dark-mode-toggle-site", "C-h b=describe-bindings", "C-h k=show-keybinds", NULL
 };
 static const gchar *const emacs_normal[] = { "C-n", "C-v", "M-v", "M-<", "l", "SPC", "C-y",
 	"C-u g", NULL };
