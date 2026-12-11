@@ -215,7 +215,11 @@ modules:
   history:
     enabled: true
     # Omit file to use $XDG_DATA_HOME/gsurf/history; "" turns logging off.
+    # Records are "URI<TAB>TITLE<TAB>EPOCH" (docs/history.org); M-x history,
+    # history-new-tab and history-list search and prune them.
     log_titles: true
+    max_entries: 10000             # newest records the history prompts read (0: all)
+    # exclude: ['^https?://([^/]*\.)?bank\.example/', 'token=']  # URI regexes never logged
 
   homepage:
     enabled: true

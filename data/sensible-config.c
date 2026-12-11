@@ -80,6 +80,17 @@ sensible_modules(GsurfModuleConfigs *m)
 	/* --- history, homepage --- */
 	m->history.enabled = TRUE;
 	m->history.log_titles = TRUE;
+	m->history.max_entries = 10000;
+	{
+		/* Never log one-time links or local admin pages (URI regexes). */
+		static const gchar *const history_exclude[] = {
+			"[?&](token|code|state)=",
+			"^https?://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?/",
+			NULL
+		};
+
+		GSURF_CONFIG_SET_STRV(m->history.exclude, history_exclude);
+	}
 	m->homepage.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->homepage.uri, "https://duckduckgo.com");
 	GSURF_CONFIG_SET_STRING(m->homepage.key_home, "Ctrl+Home");

@@ -32,7 +32,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 - **spacesearch** (off). A leading space in the bar forces a search. `url` (`https://duckduckgo.com/?q=%s`; `""` turns it off). (0.8.0 dropped the never-read `engine`.)
 - **omnibar** (off). History completion popup; reads the `history` module's `file`. `key` (`Ctrl+Shift+o`).
 - **bookmarks** (off). `key_add` (`Ctrl+d`), `key_open` (`Ctrl+Shift+d`), `file` (`$XDG_DATA_HOME/gsurf/bookmarks`), `dmenu_cmd` (`dmenu -l 20 -i`); `""` unbinds a key, `file: ""` turns bookmarks off.
-- **history** (on). Appends visits (URI, tab, title) to a text log. `file` (`$XDG_DATA_HOME/gsurf/history`; `""` disables writing), `log_titles` (`true`).
+- **history** (on). Appends visits to a text log, one `URI<TAB>TITLE<TAB>EPOCH` line each (older 1- and 2-field lines still read). Commands: `history`, `history-new-tab` (search it in the minibuffer, open here / in a new tab), `history-list` (`d` marks, `x` deletes the pages' records; atomic rewrite, mode 0600). `file` (`$XDG_DATA_HOME/gsurf/history`; `""` disables writing and the commands), `log_titles` (`true`), `max_entries` (`10000`; records the prompts read, `0`: all), `exclude` (URI regexes never logged). docs/history.org.
   - `keys` replaces all bindings on each configure; a `~` key binds nothing. From C: `g_hash_table_replace(config->modules.toggles.keys, g_strdup("javascript"), g_strdup("Ctrl+Shift+s"))` (setting -> key; the library default binds nothing).
 
 ## Tabs, panes, sessions

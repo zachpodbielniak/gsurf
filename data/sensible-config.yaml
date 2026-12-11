@@ -177,6 +177,9 @@ modules:
     enabled: true
     # Omit file to use $XDG_DATA_HOME/gsurf/history.
     log_titles: true
+    max_entries: 10000             # newest records M-x history reads (0: all)
+    # Never log these (URI regexes): one-time links and local admin pages.
+    exclude: ['[?&](token|code|state)=', '^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?/']
 
   # Go-home key.
   homepage:
