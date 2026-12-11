@@ -88,6 +88,7 @@
 #include "util/gsurf-runtime-dir.h"
 #include "util/gsurf-site-zoom.h"
 #include "util/gsurf-keyseq.h"
+#include "util/gsurf-columns.h"
 
 #undef GSURF_INSIDE
 

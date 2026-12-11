@@ -872,10 +872,10 @@ test_renderer(void)
 	g_assert_cmpstr(line, ==, "C-x-");
 	g_assert_true(gtk_widget_is_visible(part("gsurf-minibuffer-hints")));
 	hints = plain_text(part("gsurf-minibuffer-hints"));
-	g_assert_nonnull(strstr(hints, "C-f find-file"));
-	g_assert_nonnull(strstr(hints, "C-s save-page"));
-	g_assert_nonnull(strstr(hints, "C-p print-pdf"));
-	g_assert_nonnull(strstr(hints, "b switch-buffer"));
+	g_assert_nonnull(strstr(hints, "C-f : find-file"));
+	g_assert_nonnull(strstr(hints, "C-s : save-page"));
+	g_assert_nonnull(strstr(hints, "C-p : print-pdf"));
+	g_assert_nonnull(strstr(hints, "b : switch-buffer"));
 	g_assert_cmpuint(visible_rows(), ==, 0);
 	g_clear_pointer(&line, g_free);
 	g_clear_pointer(&hints, g_free);
@@ -895,12 +895,15 @@ test_renderer(void)
 	type_text("/");
 	spin_until(rows_shown, GUINT_TO_POINTER(GSURF_MINIBUFFER_ROWS), "eight match rows");
 	line = plain_text(part("gsurf-minibuffer-status"));
-	g_assert_true(g_str_has_prefix(line, "Find file: "));
+	/* vertico's counter (0.9.0): the selected match of how many there
+	 * are ("1/10 "), then the prompt and the input. */
+	g_assert_true(g_str_has_prefix(line, "1/"));
+	g_assert_nonnull(strstr(line, " Find file: "));
 	g_assert_nonnull(strstr(line, dir));
 	hints = plain_text(part("gsurf-minibuffer-hints"));
-	g_assert_nonnull(strstr(hints, "RET accept"));
-	g_assert_nonnull(strstr(hints, "TAB complete"));
-	g_assert_nonnull(strstr(hints, "C-g cancel"));
+	g_assert_nonnull(strstr(hints, "RET : accept"));
+	g_assert_nonnull(strstr(hints, "TAB : complete"));
+	g_assert_nonnull(strstr(hints, "C-g : cancel"));
 	g_clear_pointer(&hints, g_free);
 	/* Narrowed fuzzily to one ("f7": file7.txt): one row, its matched
 	 * characters highlighted (bold red, as fzf). */
@@ -925,10 +928,149 @@ test_renderer(void)
 	g_assert_true(gsurf_prompt_request_get_list_mode(gsurf_minibuffer_get_request(mb())));
 	g_assert_cmpuint(visible_rows(), ==, 2);
 	hints = plain_text(part("gsurf-minibuffer-hints"));
-	g_assert_nonnull(strstr(hints, "d mark"));
-	g_assert_nonnull(strstr(hints, "x kill marked"));
+	g_assert_nonnull(strstr(hints, "d : mark"));
+	g_assert_nonnull(strstr(hints, "x : kill marked"));
 	press("q");
 	g_assert_cmpint(state(), !=, GSURF_MINIBUFFER_PROMPT);
+	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
+}
+
+/* ================================================================== */
+/* The which-key grid and aligned matches (0.9.0)                      */
+/* ================================================================== */
+
+/* Whether the toplevel has been given the width in @data. */
+static gboolean
+toplevel_width_near(gpointer data)
+{
+	gint want = GPOINTER_TO_INT(data);
+#ifdef GSURF_BACKEND_GTK4
+	gint have = gtk_widget_get_width(h.toplevel);
+#else
+	gint have = gtk_widget_get_allocated_width(h.toplevel);
+#endif
+
+	/* Client-side decorations add their shadow margins. */
+	return have >= want && have - want <= 80;
+}
+
+static void
+resize_window(gint width, gint height)
+{
+	/* A compositor may have maximized the window to the monitor. */
+	gtk_window_unmaximize(GTK_WINDOW(h.toplevel));
+#ifdef GSURF_BACKEND_GTK4
+	gtk_window_set_default_size(GTK_WINDOW(h.toplevel), width, height);
+#else
+	gtk_window_resize(GTK_WINDOW(h.toplevel), width, height);
+#endif
+	spin_until(toplevel_width_near, GINT_TO_POINTER(width), "the window to take its new width");
+	/* The module redraws from an idle after the allocation. */
+	gsurf_webkit_test_spin(150);
+}
+
+/*
+ * @text's lines, checked to be a which-key grid: in every line the n-th " : "
+ * separator sits at the same character column, so keys and descriptions
+ * line up column by column whatever their lengths. Returns the lines.
+ */
+static GStrv
+grid_text_checked(const gchar *text)
+{
+	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+	g_autoptr(GArray) columns = g_array_new(FALSE, TRUE, sizeof(glong));
+	guint i;
+
+	g_assert_cmpuint(g_strv_length(lines), >=, 1);
+	for (i = 0; lines[i] != NULL; i++) {
+		const gchar *p = lines[i];
+		guint n = 0;
+
+		while ((p = strstr(p, " : ")) != NULL) {
+			glong at = g_utf8_pointer_to_offset(lines[i], p);
+
+			if (n >= columns->len)
+				g_array_append_val(columns, at);
+			else
+				g_assert_cmpint(g_array_index(columns, glong, n), ==, at);
+			n++;
+			p += 3;
+		}
+		/* The first line is full: no later line has more columns. */
+		g_assert_cmpuint(n, <=, columns->len);
+		g_assert_cmpuint(n, >=, 1);
+	}
+	return g_steal_pointer(&lines);
+}
+
+/* The GTK renderer's grid, checked. */
+static GStrv
+grid_lines_checked(void)
+{
+	g_autofree gchar *text = plain_text(part("gsurf-minibuffer-hints"));
+
+	return grid_text_checked(text);
+}
+
+static void
+test_which_key_grid(void)
+{
+	g_auto(GStrv) narrow = NULL;
+	g_auto(GStrv) wide = NULL;
+	guint i;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	harness();
+	reset("doom");
+
+	/* A narrow window: C-x lists its keys in a grid of several rows. */
+	resize_window(640, 600);
+	press("C-x");
+	/* Shown, allocated at the new width, then laid out again for it. */
+	gsurf_webkit_test_spin(300);
+	g_assert_true(gtk_widget_is_visible(part("gsurf-minibuffer-hints")));
+	narrow = grid_lines_checked();
+	g_assert_cmpuint(g_strv_length(narrow), >, 1);
+	/* which-key's order, column-major: the bare digit 0 (C-x 0) comes
+	 * before any C- key, and the first line starts with the first key. */
+	g_assert_null(strstr(narrow[0], "C-x"));
+	press("C-g");
+
+	/* Wider: more columns, so fewer rows -- nothing is fixed. */
+	resize_window(1250, 600);
+	press("C-x");
+	gsurf_webkit_test_spin(300);
+	wide = grid_lines_checked();
+	g_assert_cmpuint(g_strv_length(wide), <, g_strv_length(narrow));
+	/* No line is longer than the window has cells for. */
+	for (i = 0; wide[i] != NULL; i++)
+		g_assert_cmpuint(gsurf_columns_text_width(wide[i]), <=, 1250 / 6);
+	press("C-g");
+
+	/* M-x: every label of the matches in one column, as wide as the
+	 * longest label shown -- the details start where the widest ends. */
+	press("M-x");
+	g_assert_cmpint(state(), ==, GSURF_MINIBUFFER_PROMPT);
+	spin_until(rows_shown, GUINT_TO_POINTER(GSURF_MINIBUFFER_ROWS), "the M-x rows");
+	{
+		g_autoptr(GPtrArray) rows = children_of(part("gsurf-minibuffer-list"));
+		gint chars = -1;
+
+		for (i = 0; i < rows->len; i++) {
+			g_autoptr(GPtrArray) cells = children_of(g_ptr_array_index(rows, i));
+			GtkWidget *name = g_ptr_array_index(cells, cells->len - 2);
+
+			if (chars < 0)
+				chars = gtk_label_get_width_chars(GTK_LABEL(name));
+			g_assert_cmpint(gtk_label_get_width_chars(GTK_LABEL(name)), ==, chars);
+		}
+		/* Sized to the labels (longest M-x command), not the old fixed 32. */
+		g_assert_cmpint(chars, >, 0);
+		g_assert_cmpint(chars, <=, GSURF_MINIBUFFER_LABEL_CHARS);
+	}
+	press("C-g");
+	resize_window(1024, 768);
 	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
 }
 
@@ -996,7 +1138,19 @@ test_overlay(void)
 	g_assert_false(gsurf_minibuffer_get_claimed(mb()));
 	press_keys("C-x");
 	spin_until(overlay_is, "true", "the overlay (echo)");
-	spin_until(overlay_hints_have, "C-f find-file", "the overlay's hint line");
+	spin_until(overlay_hints_have, "C-f : find-file", "the overlay's hint line");
+	/* The overlay lays the grid out as the GTK renderer does: one div a
+	 * row, the separators of each column one above the other. */
+	{
+		g_autofree gchar *grid = gsurf_webkit_test_eval(gsurf_webkit_test_native(
+			gsurf_window_get_active_view(h.window)),
+			"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
+			"var o=[];h.__root.querySelectorAll('.hints > div').forEach(function(d)"
+			"{o.push(d.textContent);});return o.join('\\n');})()");
+		g_auto(GStrv) lines = grid_text_checked(grid);
+
+		g_assert_cmpuint(g_strv_length(lines), >=, 1);
+	}
 	press_keys("C-f");
 	g_assert_cmpint(state(), ==, GSURF_MINIBUFFER_PROMPT);
 	spin_until(overlay_is, "true", "the overlay (prompt)");
@@ -1115,6 +1269,7 @@ main(int argc, char *argv[])
 		g_test_add_data_func(path, &rows[i], test_profile);
 	}
 	g_test_add_func("/gsurf/keymap/webkit/renderer", test_renderer);
+	g_test_add_func("/gsurf/keymap/webkit/which-key-grid", test_which_key_grid);
 	g_test_add_func("/gsurf/keymap/webkit/overlay", test_overlay);
 	g_test_add_func("/gsurf/keymap/webkit/wmux", test_wmux);
 

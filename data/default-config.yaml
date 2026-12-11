@@ -313,15 +313,18 @@ modules:
 
   # ---------- Tier 2: important ----------
 
-  # The minibuffer as GTK widgets at the bottom of the window, szzl's
-  # layout: matches, the status line, a hint line of keys and what they
-  # do (which-key while a sequence is half typed; docs/minibuffer.org).
-  # Without it (or under --lrg) the core draws the same as an overlay in
-  # the page.
+  # The minibuffer as GTK widgets at the bottom of the window, laid out
+  # as Emacs with vertico, marginalia and which-key: matches with their
+  # labels in one column, the status line, and a grid of keys and what
+  # they do (which-key while a sequence is half typed), as many columns
+  # as the window's width allows (docs/minibuffer.org). Without it (or
+  # under --lrg) the core draws the same as an overlay in the page.
   minibuffer:
     enabled: true
     max_rows: 8                    # matches shown at once
-    label_width: 32                # characters of the name column
+    label_width: 48                # most cells of the label column
+    which_key_max_desc: 32         # most cells of a which-key description
+    column_gap: 3                  # cells between which-key columns
 
   modal:
     enabled: true                  # vim-style navigation by default

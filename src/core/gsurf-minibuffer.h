@@ -69,10 +69,32 @@ typedef enum {
 /**
  * GSURF_MINIBUFFER_LABEL_CHARS:
  *
- * The width, in characters, of the label column of a match that also has
- * a detail; the detail follows it, dimmed (szzl's palette layout).
+ * The most cells the label column of the matches takes by default. The
+ * column is as wide as the longest label shown (vertico + marginalia),
+ * at most this and half the window; the detail follows it, dimmed. A
+ * fixed width of 32 before 0.9.0.
  */
-#define GSURF_MINIBUFFER_LABEL_CHARS 32
+#define GSURF_MINIBUFFER_LABEL_CHARS 48
+
+/**
+ * GSURF_MINIBUFFER_WHICH_KEY_DESC_CHARS:
+ *
+ * The most cells a which-key description takes by default before it is
+ * cut with an ellipsis, so one long description cannot take a column of
+ * its own.
+ *
+ * Since: 0.9.0
+ */
+#define GSURF_MINIBUFFER_WHICH_KEY_DESC_CHARS 32
+
+/**
+ * GSURF_MINIBUFFER_COLUMN_GAP:
+ *
+ * The cells between two which-key columns by default.
+ *
+ * Since: 0.9.0
+ */
+#define GSURF_MINIBUFFER_COLUMN_GAP 3
 
 #define GSURF_TYPE_MINIBUFFER (gsurf_minibuffer_get_type())
 

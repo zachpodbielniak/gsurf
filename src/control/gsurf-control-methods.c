@@ -1146,6 +1146,94 @@ m_page_screenshot(GsurfControlServer *server, GsurfControlInvocation *inv, gpoin
 	gsurf_view_get_snapshot_async(view, NULL, shot_done, shot);
 }
 
+/*
+ * window.screenshot: the whole window as the user sees it -- the page
+ * and everything gsurf draws around it (tabs, address bar, minibuffer,
+ * which-key, panes). page.screenshot shows only the page.  A secret
+ * hold on any of the window's views refuses it, as page.screenshot does
+ * for its view: the panes of a split show several pages at once.
+ */
+static void
+m_window_screenshot(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	g_autoptr(GError) shot_error = NULL;
+	g_autoptr(GBytes) bytes = NULL;
+	g_autoptr(JsonBuilder) b = NULL;
+	g_autofree gchar *resolved = NULL;
+	GsurfWindow *window;
+	const gchar *path = NULL;
+	gboolean inline_png = FALSE;
+	gconstpointer png;
+	gsize size = 0;
+	guint i, n;
+
+	(void)data;
+	if (!arg_string(params, "path", &path, &error) ||
+	    !arg_bool(params, "inline", &inline_png, &error)) {
+		fail(inv, error);
+		return;
+	}
+	if ((path == NULL || *path == '\0') && !inline_png) {
+		gsurf_control_invocation_return_error_literal(inv,
+			GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"missing 'path' (the PNG file to write), or 'inline': true");
+		return;
+	}
+	window = get_window(server, &error);
+	if (window == NULL) {
+		fail(inv, error);
+		return;
+	}
+
+	/* Every view of the window may be on screen (wmux panes). */
+	n = gsurf_window_get_n_views(window);
+	for (i = 0; i < n; i++) {
+		if (hold_refuses(gsurf_window_get_nth_view(window, i), "window.screenshot", &error)) {
+			fail(inv, error);
+			return;
+		}
+	}
+
+	bytes = gsurf_window_snapshot_png(window, &shot_error);
+	if (bytes == NULL) {
+		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_FAILED,
+			"screenshot failed: %s", shot_error->message);
+		return;
+	}
+
+	/* Write the file (relative paths: gsurf's launch directory). */
+	png = g_bytes_get_data(bytes, &size);
+	if (path != NULL && *path != '\0') {
+		resolved = gsurf_resolve_path(path);
+		if (!g_file_set_contents_full(resolved, png, (gssize)size,
+				G_FILE_SET_CONTENTS_CONSISTENT, 0600, &shot_error)) {
+			gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_FAILED,
+				"cannot write %s: %s", resolved, shot_error->message);
+			return;
+		}
+	}
+
+	/* {path?, bytes, png_base64?}, as page.screenshot answers. */
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	if (resolved != NULL) {
+		json_builder_set_member_name(b, "path");
+		json_builder_add_string_value(b, resolved);
+	}
+	json_builder_set_member_name(b, "bytes");
+	json_builder_add_int_value(b, (gint64)size);
+	if (inline_png) {
+		g_autofree gchar *encoded = g_base64_encode(png, size);
+
+		json_builder_set_member_name(b, "png_base64");
+		json_builder_add_string_value(b, encoded);
+	}
+	json_builder_end_object(b);
+	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
+}
+
 /* ------------------------------------------------------------------ */
 /* Actions and modes                                                   */
 /* ------------------------------------------------------------------ */
@@ -4169,6 +4257,10 @@ static const CoreMethod core_methods[] = {
 	  "resolve against gsurf's launch directory), and/or return it as 'png_base64' with "
 	  "'inline': true; returns {path?, bytes, png_base64?}",
 	  "{path?: string, inline?: bool, " VIEW_DOC "}", m_page_screenshot, 0 },
+	{ "window.screenshot", "Write a PNG of the whole window -- the page and gsurf's chrome around "
+	  "it (tabs, address bar, minibuffer, panes) -- to 'path', and/or return it as 'png_base64' "
+	  "with 'inline': true; refused while any of its views holds a secret; returns "
+	  "{path?, bytes, png_base64?}", "{path?: string, inline?: bool}", m_window_screenshot, 0 },
 	{ "page.click", "Click in a view: at the element matching 'selector' (scrolled into "
 	  "view first; in 'frame' when given) or at 'x', 'y' (CSS pixels of the view). Native "
 	  "input where the backend has it (GTK3: trusted events). Refused in kiosk mode; "

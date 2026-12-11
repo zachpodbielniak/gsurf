@@ -49,8 +49,13 @@ G_DECLARE_DERIVABLE_TYPE(GsurfWindow, gsurf_window, GSURF, WINDOW, GObject)
  *   added while a layout is set. Must be safe to call more than once for
  *   the same view, as must @insert_view (it also wires).
  *
+ * @snapshot_png: optional (since 0.9.0); render the whole toplevel --
+ *   chrome, minibuffer, panels and the page -- to PNG bytes, or set
+ *   @error and return %NULL.
+ *
  * Virtual table for #GsurfWindow. @set_content and @connect_view took two
- * of the reserved padding slots in 0.4, so the class size is unchanged.
+ * of the reserved padding slots in 0.4, and @snapshot_png a third in 0.9,
+ * so the class size is unchanged.
  */
 struct _GsurfWindowClass
 {
@@ -82,8 +87,29 @@ struct _GsurfWindowClass
 	void     (*set_content)       (GsurfWindow *self, gpointer widget);
 	void     (*connect_view)      (GsurfWindow *self, GsurfView *view);
 
-	gpointer padding[4];
+	/* Screenshots of the whole window (since 0.9.0). */
+	GBytes  *(*snapshot_png)      (GsurfWindow *self, GError **error);
+
+	gpointer padding[3];
 };
+
+/**
+ * gsurf_window_snapshot_png:
+ * @self: a #GsurfWindow
+ * @error: return location for a #GError, or %NULL
+ *
+ * Renders the whole window -- the page, the chrome around it, the
+ * minibuffer and side panels -- into a PNG, as it is on screen now. The
+ * page's own snapshot (gsurf_view_get_snapshot_async()) shows only the
+ * page; this is the one for the browser as a user sees it. A backend
+ * that cannot render its toplevel sets %G_IO_ERROR_NOT_SUPPORTED.
+ *
+ * Returns: (transfer full) (nullable): the PNG bytes, or %NULL with
+ *   @error set
+ *
+ * Since: 0.9.0
+ */
+GBytes     *gsurf_window_snapshot_png(GsurfWindow *self, GError **error);
 
 /* --- View management (handled by the abstract base) --- */
 /**
