@@ -68,8 +68,9 @@ run_cases () {
 		exit 1
 	fi
 
-	# The binary's own list of test paths (GTest's -l), one per line.
-	mapfile -t cases < <(xvfb-run -a "${binary}" -l | grep "^/")
+	# The binary's own list of test paths (GTest's -l): one per line, as
+	# "/path" or, in TAP output (GLib's default), as "# /path".
+	mapfile -t cases < <(xvfb-run -a "${binary}" -l | sed -n 's|^\(# \)\{0,1\}\(/.*\)$|\2|p')
 	# Nothing to split (a suite compiled without its cases, such as
 	# test-backend-lrg without LRG_BACKEND=1): run it once, as is.
 	if [[ ${#cases[@]} -eq 0 ]]
