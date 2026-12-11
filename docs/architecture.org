@@ -100,6 +100,8 @@ While a layout is set the abstract window routes view changes to it instead of t
 
 =gsurf_window_set_layout()= returns =FALSE= with a warning (logged once per window) in kiosk mode, which shows one view by design, and on backends without =set_content= — the libregnum backend renders the page to a texture and has no widget tree to put a layout's root in.
 
+*Window screenshots (since 0.9.0).* =GsurfWindowClass.snapshot_png= (one of the reserved padding slots, so the class size is unchanged) renders the whole toplevel into PNG bytes: GTK3 draws it with =gtk_widget_draw()= into a cairo image surface (WebKit paints its page into the same context), GTK4 snapshots it through =gtk_widget_paintable_new()= and renders the node with the window's own GSK renderer (=gsk_renderer_render_texture()=). =gsurf_window_snapshot_png()= calls it, or sets =G_IO_ERROR_NOT_SUPPORTED= on a backend without it (libregnum has =lrg.screenshot=). The control socket exposes it as =window.screenshot=, refused while any of the window's views holds a secret ([[file:control.org][control.org]]).
+
 *Groups and drops (since 0.4.2).* Five optional vfuncs, each a no-op when unset (the interface struct grew at its end; layouts built against 0.4.1 keep working):
 
 | vfunc | Wrapper | Contract |

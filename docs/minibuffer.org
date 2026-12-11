@@ -10,77 +10,49 @@
 
 Since 0.7.0 every gsurf window has a *minibuffer* at its bottom edge, as Emacs has. It does three things:
 
-- *The echo area.* While a key sequence is half typed (=C-x=, =SPC b=), it shows the keys so far and, on the hint line under them, every key that may follow with what it does, as which-key and szzl's hint line do. Messages (=Quit=, =C-x C-z is undefined=, =Wrote ~/page.mhtml=) show there for three seconds.
+- *The echo area.* While a key sequence is half typed (=C-x=, =SPC b=), it shows the keys so far and, in a grid under them, every key that may follow with what it does, as Emacs's which-key does. Messages (=Quit=, =C-x C-z is undefined=, =Wrote ~/page.mhtml=) show there for three seconds.
 - *Prompts.* Commands that ask for something (find-file, switch-buffer, M-x, ...) read it here with completion: a list of candidates above an input line, narrowed as you type (fuzzy, orderless matching, the matched characters highlighted), the selected one highlighted.
 - *The buffer list.* =list-buffers= shows every tab in a list where keys mark and kill tabs, as Emacs's ibuffer.
 
 The keys that open prompts come from the keymap profile ([[file:keymap.org][keymap.org]]): =C-x C-f= in doom and emacs, =o= in vim, and so on. Every prompt is also an action, so any profile, =keybinds:=, =gsurfctl action find-file= or MCP =run_action= can open it.
 
-Since 0.7.1 it is laid out as the bottom rows of szzl (the TUI music player), three rows from top to bottom:
+Since 0.9.0 it is laid out as Emacs with vertico, marginalia and which-key (0.7.1 to 0.8 followed the bottom rows of szzl), three parts from top to bottom:
 
 #+begin_example
-  GNU Emacs                         https://www.gnu.org/software/emacs/
-  emacs-lisp manual                 https://www.gnu.org/software/emacs/manual/elisp.html
-  Doom Emacs                        https://github.com/doomemacs/doomemacs
- Find file: emacs▏
- RET accept   TAB complete   C-j/C-k move   M-RET as typed   C-g cancel
+  find-file                 Find file: open a file or URL from the minibuffer
+  find-file-new-tab         Find file in a new tab
+  container-reopen-next     Reopen the current page in the next container
+ 2/97 M-x find▏
+   RET : accept     C-j/C-k : move     C-g : cancel
+   TAB : complete     M-RET : as typed
 #+end_example
 
-- *the matches*, in a box above the status line (Catppuccin Mocha /surface0/), at most =max_rows= (8) of them around the selection. Each match's name is in the accent colour (mauve) in a column of =label_width= (32) characters, ellipsized when longer, and its detail (an address, a description) follows it dimmed. A match without a detail (a file name) gets the whole row. The selected match is on a lighter row (/surface1/) in bold; a directory or a container shows its colour as a bar before its name, and a tab marked in the buffer list a red =D=.
-- *the status line* (/mantle/): the prompt in the accent colour and bold, then the input with a thin caret (=▏=) at the cursor. It holds the keys of a half-typed sequence (=C-x-=) and messages too.
-- *the hint line* (/crust/): =key what-it-does= pairs, the key in the accent colour and bold, what it does dimmed. In a prompt it names the prompt's keys; in the buffer list the list's keys (=RET choose  j/k move  d mark  u unmark  x kill marked  q quit=); while a sequence is half typed every key that may follow. It wraps onto more lines when the pairs do not fit, and never splits a pair.
+- *the matches*, in a box above the status line (Catppuccin Mocha /surface0/), at most =max_rows= (8) of them around the selection. Each match's name is in the accent colour (mauve) and its detail (an address, a description) follows it dimmed, every detail starting in the same column: the name column is as wide as the longest name shown, but at most =label_width= (48) cells and half the row (see "Layout" below); a longer name is ellipsized. A match without a detail (a file name) gets the whole row. The selected match is on a lighter row (/surface1/) in bold; a directory or a container shows its colour as a bar before its name, and a tab marked in the buffer list a red =D= (when any row shown has a bar or a mark, every row keeps their two cells free, so the names still line up).
+- *the status line* (/mantle/): vertico's counter, dimmed (=2/97=: the selected match and how many there are), the prompt in the accent colour and bold, then the input with a thin caret (=▏=) at the cursor. It holds the keys of a half-typed sequence (=C-x-=) and messages too.
+- *the key grid* (/crust/): =key : description= cells, as which-key draws them: the key in the accent colour and bold, right-aligned in its column, a dimmed =:=, then what it does (dimmed; a prefix in blue). The cells are filled column by column in as few rows as the window's width allows. In a prompt it names the prompt's keys; in the buffer list the list's keys (=RET : choose=, =j/k : move=, =d : mark=, =u : unmark=, =x : kill marked=, =q : quit=); while a sequence is half typed every key that may follow.
 
-* Using it
+** Layout: columns that follow the width
 
-** Keys in a prompt
+Nothing in the layout is a fixed number of columns: it is computed, in character cells of the monospace font, from the space the window has and the text to show, and computed again whenever the window's width changes (a resize, a move to a monitor of another resolution, a tiling compositor's new layout). The arithmetic is =src/util/gsurf-columns.c=, shared by both renderers and unit-tested without a display (=tests/test-columns.c=).
 
-While a prompt is open it owns every key, even with a page field focused.
+*The key grid.* Each key and each description is measured in cells (wide characters take two). With /r/ rows there are ⌈n / r⌉ columns, filled column by column; each column is as wide as its own longest key, plus the 3-cell separator =" : "=, plus its own longest description, but at most =which_key_max_desc= (32) cells of description: a longer one is cut with =…= so a single long label cannot take a whole column. Columns are =column_gap= (3) cells apart. The grid takes the smallest /r/ whose columns and gaps fit the row; when even one column does not fit, its descriptions are cut down to what the key leaves. The keys are sorted as which-key sorts them: named keys (=DEL=, =RET=, =SPC=, =TAB=, =Left=) first, then single characters by character ignoring case (=o= before =O=), then the same with =C-=, with =C-M-=, with =M-=, and keys with other modifiers last.
 
-| Keys                         | What they do                                                                 |
-|------------------------------+------------------------------------------------------------------------------|
-| printable keys, =SPC=        | type into the input                                                          |
-| =DEL=                        | delete the character before the cursor                                       |
-| =Delete=, =C-d=              | delete the character under the cursor                                        |
-| =Left= / =C-b=, =Right= / =C-f= | move the cursor                                                           |
-| =Home= / =C-a=, =End= / =C-e= | to the start / the end of the input                                         |
-| =C-K= (Ctrl+Shift+k)         | delete to the end of the input (=C-k= moves, below; before 0.7.4 it deleted)  |
-| =C-u=                        | clear the input                                                              |
-| =C-w=, =M-DEL=               | delete the word before the cursor (a path component counts as a word)        |
-| =C-y=                        | yank: paste the clipboard (newlines become spaces)                           |
-| =TAB=                        | complete: the only match; else the longest common start of the matches when it adds to the input; else the selected match (on a directory in find-file: descend into it) |
-| =C-j= / =C-n= / =Down=, =C-k= / =C-p= / =Up= | the next / previous candidate (=C-j= / =C-k= as Doom Emacs's vertico, since 0.7.4) |
-| =Page_Down= / =C-v=, =Page_Up= / =M-v= | ten candidates down / up                                         |
-| =M-<=, =M->=                 | the first / last candidate                                                   |
-| =RET=                        | answer with the selected candidate; with none, the input (unless the prompt requires a match: then =[No match]=) |
-| =M-RET=                      | answer with the input exactly as typed (a new file name, words to search for; =C-j= did this before 0.7.4) |
-| =C-g=, =ESC=                 | quit: close the prompt without answering (=Quit=)                             |
+Worked example: the 25 keys under =C-x= in the doom profile (gsurf 0.9.0 with the default font, measured from screenshots of a full-screen window). At 1280 pixels the grid takes 9 rows in 3 columns; at 2560 pixels 4 rows in 8 columns; at 5120 pixels 2 rows in 13 columns. The same arithmetic decides every case, so a 4K or an ultrawide monitor fills its width instead of leaving most of it empty.
 
-*Matching* is fuzzy and orderless, as fzf with Emacs's orderless style: the input is split on spaces into terms, and a candidate matches when every term's characters occur in order, ignoring case, with anything between them, in its name or its detail column, terms in any order (=dl= finds =Downloads/=, =gh= finds "GitHub", =mail inbox= finds "Mail — https://mail.example.org/inbox"). Each match is scored as fzf scores it: a character at the start of a word (the start, after =/=, =.=, =-=, =_=, a space and other separators, a capital after a lower-case letter) and a run of consecutive characters score higher, and every skipped character costs a little, so =gpr= puts =GsurfPromptRequest.h= before =gsurf-prompt.c=. The best matches come first: a name equal to the input, then names starting with it, then names matching every term, then candidates that match only through their detail (a detail match counts half); within each group by score, then the shorter name, then the original order. Both renderers draw the matched characters in bold red (Catppuccin /red/, as fzf's =hl=); =gsurf_prompt_match_positions()= gives them, and =minibuffer.get= returns them as =label_hl= and =detail_hl=.
+*The matches.* The name column is as wide as the longest name among the matches shown, but no wider than =label_width= cells and half the row, so the details always have room; with short names (M-x commands, file names) the details start right after them instead of at a far fixed column.
 
-*find-file's file names* match the same way, against the part after the last =/= of the input: =~/dl= offers =~/Downloads/=, =~/Documents/sr= its =src/= and =scripts/=, best first (with nothing after the =/=, directories first, then files, by name). Hidden entries show only once that part starts with =.= (and then only hidden ones). Since 0.7.2; 0.7.1 matched substrings, and file names by their start only.
-
-** Keys in the buffer list
-
-| Keys                                   | What they do                                         |
-|----------------------------------------+------------------------------------------------------|
-| =n=, =j=, =C-j=, =C-n=, =Down=         | next tab                                             |
-| =p=, =k=, =C-k=, =C-p=, =Up=           | previous tab                                         |
-| =g= / =M-<=, =G= / =M->=               | first / last tab                                     |
-| =d=                                    | mark the tab to be killed, move down                 |
-| =u=                                    | unmark it, move down                                 |
-| =U=                                    | unmark all                                           |
-| =x=                                    | kill the marked tabs (never a window's last tab); the list stays open |
-| =RET=, =o=                             | switch to the tab                                    |
-| =q=, =C-g=, =ESC=                      | close the list                                       |
+*Recomputing.* The module follows the width of its own area (GTK3 =size-allocate=, GTK4 a zero-height =GtkDrawingArea= sensor's =resize=, see =gsurf_chrome_watch_width()= in =modules/include/gsurf-chrome-compat.h=) and lays the grid out again in an idle callback after a new width. The key grid's label is ellipsized, so a grid laid out for a wide window never stops the window from being made narrower (0.9.0's GUI test caught exactly that). The HTML overlay measures the page's =innerWidth= and its font's cell width, and lays itself out again on the page's =resize= event.
 
 ** The echo area (which-key)
 
-A key that starts a sequence shows =C-x-= on the status line, and on the hint line every key that may follow and what it does, tersely as which-key does: the label the profile gives (="+buffer"=, ="Split the pane: new one below"=), else the command the key runs (=find-file=, =save-page=, =layout-command split-window -h=), or =+prefix= (in blue) for a key that starts a longer sequence:
+A key that starts a sequence shows =C-x-= on the status line, and in the key grid every key that may follow and what it does, tersely as which-key does: the label the profile gives (="+buffer"=, ="Split the pane: new one below"=), else the command the key runs (=find-file=, =save-page=, =layout-command split-window -h=), or =+prefix= (in blue) for a key that starts a longer sequence:
 
 #+begin_example
  C-x-
- C-f find-file   C-s save-page   C-w save-page   C-p print-pdf   C-P print   b switch-buffer
- C-b list-buffers   k kill-buffer   C-c quit   C-= zoom-in   C-- zoom-out   C-0 zoom-reset
+  Left : previous-buffer          b : switch-buffer        C-+ : zoom-in        C-s : save-page
+ Right : next-buffer              h : home                 C-- : zoom-out       C-v : Edit the current URI…
+     0 : Close the pane           k : kill-buffer          C-0 : zoom-reset     C-w : container-reopen-next
+     1 : Maximize the pane (…     o : Next pane (other…    C-b : list-buffers
 #+end_example
 
  It updates at each further key and closes when the sequence completes or ends. =keymap.which_key_delay= (default 0) delays the list; with -1 only the keys typed are echoed.
@@ -109,10 +81,18 @@ The echo area reports the outcome: =Wrote ~/Downloads/page.mhtml=, =Printing fai
 
 Two renderers exist:
 
-- the =minibuffer= module (on by default): GTK3/GTK4 widgets packed below the view area in the layout above, Catppuccin Mocha colours. Options: =max_rows= (matches shown at once, 1 to 100, default 8) and =label_width= (characters of the name column, 8 to 200, default 32). =columns= (0.7.0's which-key grid) is still accepted and has no effect: the hint line wraps instead. It claims the window (=gsurf_minibuffer_set_claimed()=). Its parts are named =gsurf-minibuffer-list=, =gsurf-minibuffer-status= and =gsurf-minibuffer-hints= (GTK widget names, for tests and themes);
-- the HTML overlay in the core: a closed shadow root at the bottom of the active page, drawn from =gsurf_minibuffer_render_json()= in the same layout and colours (=GSURF_MINIBUFFER_ROWS= matches, a =GSURF_MINIBUFFER_LABEL_CHARS= column).
+- the =minibuffer= module (on by default): GTK3/GTK4 widgets packed below the view area in the layout above, Catppuccin Mocha colours. Options:
+  - =max_rows=: matches shown at once, 1 to 100, default 8;
+  - =label_width=: the most cells of the name column, 8 to 200, default 48 (since 0.9.0 the column is as wide as the longest name shown, at most this; before, a fixed 32);
+  - =which_key_max_desc=: the most cells of a description in the key grid before it is cut with =…=, 8 to 200, default 32 (since 0.9.0);
+  - =column_gap=: cells between two columns of the key grid, 1 to 16, default 3 (since 0.9.0);
+  - =columns=: 0.7.0's fixed column count, still accepted and without effect: the grid takes as many columns as the width allows.
+  A value out of range is reported (=g_warning=) and the default kept. It claims the window (=gsurf_minibuffer_set_claimed()=). Its parts are named =gsurf-minibuffer-list=, =gsurf-minibuffer-status= and =gsurf-minibuffer-hints= (GTK widget names, for tests and themes);
+- the HTML overlay in the core: a closed shadow root at the bottom of the active page, drawn from =gsurf_minibuffer_render_json()= in the same layout and colours with the default options (=GSURF_MINIBUFFER_ROWS= matches, a name column of at most =GSURF_MINIBUFFER_LABEL_CHARS= cells, descriptions of at most =GSURF_MINIBUFFER_WHICH_KEY_DESC_CHARS=, =GSURF_MINIBUFFER_COLUMN_GAP= between columns), laid out again when the page is resized.
 
-Both draw the hint line from =gsurf_minibuffer_get_hints()= (=hints= in the JSON): the prompt's or the list's keys, or the continuations of a half-typed sequence labelled tersely.
+Both draw the key grid from =gsurf_minibuffer_get_hints()= (=hints= in the JSON): the prompt's or the list's keys, or the continuations of a half-typed sequence labelled tersely, sorted in which-key's order by the core (since 0.9.0), so every renderer -- an embedder's too -- lists them alike.
+
+*Live candidates (since 0.9.0).* =gsurf_prompt_request_set_candidates()= emits =GsurfPromptRequest::candidates-changed=; the core minibuffer then matches the input against the new candidates at once and keeps the selected candidate selected by its value (its label may change, as a download's progress does). A prompt whose candidates change while it is open -- the download list, the history list after a deletion -- needs nothing else.
 
 0.7.0 on GTK3 drew neither the matches nor the which-key entries (the module's root is no-show-all, so rows packed after it started were never shown); 0.7.1 shows each row, and =tests/test-keymap-webkit.c= (=/gsurf/keymap/webkit/renderer=) checks every drawn part is visible on both toolkits. Every window no renderer claims gets it: the =--lrg= backends (no GTK chrome), a config with the =minibuffer= module off, an embedder that loads no modules.
 
@@ -121,14 +101,18 @@ modules:
   minibuffer:
     enabled: true
     max_rows: 8
-    label_width: 32
+    label_width: 48
+    which_key_max_desc: 32
+    column_gap: 3
 #+end_src
 
-*From C (since 0.8.0).* The options are the struct =GsurfMinibufferConfig=, =config->modules.minibuffer= (=max_rows=, =label_width=, =columns=, all =gint=); a size out of range set from C is reported and its default used, as from YAML. A value that is not a whole number in YAML is reported by the config loader.
+*From C (since 0.8.0).* The options are the struct =GsurfMinibufferConfig=, =config->modules.minibuffer= (=max_rows=, =label_width=, =columns=, =which_key_max_desc=, =column_gap=, all =gint=); a size out of range set from C is reported and its default used, as from YAML. A value that is not a whole number in YAML is reported by the config loader.
 
 #+begin_src c
 config->modules.minibuffer.max_rows = 12;
 config->modules.minibuffer.label_width = 40;
+config->modules.minibuffer.which_key_max_desc = 28;   /* since 0.9.0 */
+config->modules.minibuffer.column_gap = 2;            /* since 0.9.0 */
 #+end_src
 
 ** Requests and the provider chain
@@ -200,7 +184,8 @@ An embedder that keeps gsurf's minibuffer but draws it itself (a terminal, a 3D 
 - =gsurfctl call minibuffer.get= (control method =minibuffer.get=) returns the active window's minibuffer: =state= (=hidden=, =echo=, =message=, =prompt=), =prompt=, =input=, =cursor=, =list=, =selected=, =matches= (=label=, =detail=, =color=, =marked=, and =label_hl= / =detail_hl=: the character offsets the input matched), =sequence=, =entries= (=key=, =description=, =prefix=) and =message=.
 - =gsurfctl keymap press 'C-x b'= (=keymap.press=, MCP =press_keys=) types keys as the keyboard would: an open prompt gets them first, then the keymap profile. =gsurfctl keymap press 'C-x b' && gsurfctl keymap press 'm a i l RET'= switches to the tab named "mail".
 - Events: the =keymap= topic carries =keymap.pending= (the echo area) and =keymap.message=.
+- =gsurfctl window-screenshot FILE= (control method =window.screenshot=, since 0.9.0) writes a PNG of the whole window, the minibuffer included -- =gsurfctl screenshot= shows only the page. Handy to see the layout at a given width: run gsurf under a headless compositor of that size (for example =xvfb-run --size 5120x1440 gsurf --fullscreen=), open a sequence with =gsurfctl call page.key '{"key":"x","modifiers":["ctrl"]}'= and take the screenshot.
 
 * Tests
 
-=tests/test-prompt.c= (headless): fuzzy matching, scores, positions and ranking, requests, the provider chain (embedder, module, core), every key of the prompt and the buffer list, the echo area and messages, the JSON, file name completion, history and path detection. =tests/test-keymap-webkit.c= (=make test-gui=, GTK3 and GTK4) drives a real window per keymap profile: the echo area after each key, the matched characters highlighted in both renderers, find-file loading a page, switch-buffer, kill-buffer, the buffer list's marks, M-x with an argument prompt, save-page writing MHTML, print-pdf writing a PDF, print opening the dialog, chords in a focused field, the HTML overlay, and switch-buffer across wmux windows.
+=tests/test-columns.c= (headless): the layout arithmetic -- empty and single items, column-major order, the exact-fit boundary, per-column widths, the description cap, a window narrower than one column, a sweep of widths (never overflowing, every item placed once, rows never growing as the width does), the name column rule, which-key's key order, and measuring and cutting text with wide and combining characters. =tests/test-prompt.c= (headless): fuzzy matching, scores, positions and ranking, requests, the provider chain (embedder, module, core), every key of the prompt and the buffer list, the echo area and messages (keys in which-key's order), live candidates (=candidates-changed=, the selection kept by value), the JSON, file name completion, history and path detection. =tests/test-keymap-webkit.c= (=make test-gui=, GTK3 and GTK4) drives a real window per keymap profile: the echo area after each key, the matched characters highlighted in both renderers, find-file loading a page, switch-buffer, kill-buffer, the buffer list's marks, M-x with an argument prompt, save-page writing MHTML, print-pdf writing a PDF, print opening the dialog, chords in a focused field, the HTML overlay (its key grid aligned too), switch-buffer across wmux windows, and (=/gsurf/keymap/webkit/which-key-grid=, since 0.9.0) the key grid itself: every column's separators one above the other, fewer rows when the window is made wider, no line longer than the window, and the M-x names in one shared column.
