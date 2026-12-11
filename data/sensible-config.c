@@ -110,6 +110,9 @@ sensible_modules(GsurfModuleConfigs *m)
 	/* --- downloads, bookmarks, playexternal, inspector --- */
 	m->downloads.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->downloads.dir, "~/Downloads");
+	m->downloads.persist = TRUE;
+	m->downloads.max_entries = 200;
+	m->downloads.notify = TRUE;
 	m->bookmarks.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->bookmarks.file, "~/.local/share/gsurf/bookmarks");
 	GSURF_CONFIG_SET_STRING(m->bookmarks.dmenu_cmd, "dmenu -l 20 -i");

@@ -18,6 +18,7 @@
 #include "gsurf-enums.h"
 #include "module/gsurf-module.h"
 #include "core/gsurf-view.h"
+#include "core/gsurf-download.h"
 #include "core/gsurf-application.h"
 #include "config/gsurf-config.h"
 
@@ -551,6 +552,21 @@ void                gsurf_module_manager_dispatch_inject_scripts(GsurfModuleMana
 void                gsurf_module_manager_dispatch_apply_settings(GsurfModuleManager *self, GsurfView *view, gpointer settings, const gchar *uri);
 GsurfPermissionVerdict gsurf_module_manager_dispatch_permission(GsurfModuleManager *self, GsurfView *view, const gchar *type, const gchar *origin);
 gchar              *gsurf_module_manager_dispatch_decide_destination(GsurfModuleManager *self, const gchar *uri, const gchar *suggested);
+/**
+ * gsurf_module_manager_add_download:
+ * @self: a #GsurfModuleManager
+ * @download: a #GsurfDownload the backend just started
+ *
+ * Announces a download: emits #GsurfModuleManager::download-added with
+ * @download. The WebKit backends call it once per download, right after
+ * gsurf_module_manager_dispatch_decide_destination(), with a
+ * #GsurfDownload they keep up to date (progress, bytes, destination,
+ * state) and whose gsurf_download_cancel() stops the transfer. Listeners
+ * (the downloads module) take their own reference.
+ *
+ * Since: 0.9.0
+ */
+void                gsurf_module_manager_add_download(GsurfModuleManager *self, GsurfDownload *download);
 GsurfTlsDecision    gsurf_module_manager_dispatch_verify_cert(GsurfModuleManager *self, const gchar *host, guint tls_errors);
 GsurfFilterVerdict  gsurf_module_manager_dispatch_filter_request(GsurfModuleManager *self, GsurfView *view, const gchar *uri, gchar **redirect_uri);
 /**

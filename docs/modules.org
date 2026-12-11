@@ -35,7 +35,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 | =omnibar=     | omnibar             | implemented |
 | =bookmarks=   | bookmarking         | implemented |
 | =externalpipe=| externalpipe        | implemented |
-| =downloads=   | dlconsole/download  | implemented |
+| =downloads=   | dlconsole/download  | implemented (destinations; since 0.9.0 the =downloads= list, =downloads-open-dir=, a persist file and =downloads.list= / =download.cancel=; see [[file:downloads.org][downloads.org]]) |
 | =userscripts= | script.js           | implemented |
 | =site_styles= | styles[]            | implemented |
 | =uri_params=  | uriparams[]         | implemented |
@@ -238,7 +238,7 @@ Each module's options are a plain struct in =GsurfConfig::modules= (=src/config/
 | =inspector=      | =GsurfInspectorConfig=     | =key=                                                                                     |
 | =notifications=  | =GsurfNotificationsConfig= | =allow_web_notifications= (=allow=, =deny=, =ask=)                                        |
 | =geolocation=    | =GsurfGeolocationConfig=   | =default_policy= (the =default= key: =allow=, =deny=, =ask=)                              |
-| =downloads=      | =GsurfDownloadsConfig=     | =dir=                                                                                     |
+| =downloads=      | =GsurfDownloadsConfig=     | =dir=, =persist=, =max_entries=, =notify= (since 0.9.0; [[file:downloads.org][downloads.org]])                         |
 
 The list and map members are never =NULL= and a YAML value replaces them whole:
 
@@ -261,6 +261,11 @@ g_ptr_array_add(config->modules.externalpipe.commands,
 
 GSURF_CONFIG_SET_STRING(config->modules.history.file, "~/notes/history");
 GSURF_CONFIG_SET_STRING(config->modules.geolocation.default_policy, "ask");
+
+config->modules.downloads.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.downloads.dir, "~/Downloads/web");
+config->modules.downloads.max_entries = 500;
+config->modules.downloads.notify = FALSE;
 #+end_src
 
 Since 0.8.0 these modules reject keys they never read: =history.max_entries= and =dmenu_cmd=, =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.

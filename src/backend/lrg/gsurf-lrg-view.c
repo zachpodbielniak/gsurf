@@ -15,6 +15,7 @@
 #include "util/gsurf-kiosk.h"
 #include "backend/webkit/gsurf-webkit-protocol.h"
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-session.h"
 #include "backend/webkit/gsurf-webkit-content.h"
 #include "backend/lrg/gsurf-lrg-view.h"
 #include "backend/lrg/gsurf-lrg-engine.h"
@@ -93,33 +94,6 @@ on_permission_request(WebKitWebView *wv, WebKitPermissionRequest *req,
 		return TRUE;
 	}
 	return FALSE;
-}
-
-static gboolean
-on_download_decide_destination(WebKitDownload *download, const gchar *suggested,
-                               gpointer user_data)
-{
-	WebKitURIRequest *req = webkit_download_get_request(download);
-	const gchar *uri = req ? webkit_uri_request_get_uri(req) : NULL;
-	g_autofree gchar *path = gsurf_module_manager_dispatch_decide_destination(
-		gsurf_module_manager_get_default(), uri, suggested);
-	g_autofree gchar *file_uri = NULL;
-
-	if (path == NULL)
-		return FALSE;
-
-	file_uri = g_filename_to_uri(path, NULL, NULL);
-	if (file_uri != NULL)
-		webkit_download_set_destination(download, file_uri);
-	return TRUE;
-}
-
-static void
-on_download_started(WebKitWebContext *context, WebKitDownload *download,
-                    gpointer user_data)
-{
-	g_signal_connect(download, "decide-destination",
-		G_CALLBACK(on_download_decide_destination), user_data);
 }
 
 static void
@@ -391,8 +365,9 @@ lrg_view_wire_signals(GsurfLrgView *self)
 		G_CALLBACK(on_permission_request), self);
 	g_signal_connect(self->webview, "load-failed-with-tls-errors",
 		G_CALLBACK(on_load_failed_tls), self);
-	g_signal_connect(webkit_web_view_get_context(self->webview), "download-started",
-		G_CALLBACK(on_download_started), self);
+	/* Downloads: one tracker per context, shared with the GTK views
+	 * (destination modules, the GsurfDownload mirror, cancellation). */
+	gsurf_webkit_session_track_downloads(self->webview);
 	g_signal_connect(self->webview, "mouse-target-changed",
 		G_CALLBACK(on_mouse_target_changed), self);
 	g_signal_connect(self->webview, "notify::favicon",

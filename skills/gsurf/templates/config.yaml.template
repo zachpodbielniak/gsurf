@@ -60,7 +60,7 @@ modules:
   frames:         { enabled: true }   # page.frames; frame on text/eval/click/type
   homepage:       { enabled: true, uri: "about:blank" }
   history:        { enabled: true, log_titles: true }
-  downloads:      { enabled: true, dir: "~/Downloads" }
+  downloads:      { enabled: true, dir: "~/Downloads", persist: true, max_entries: 200, notify: true }
   notifications:  { enabled: true, allow_web_notifications: ask }
   site_styles:    { enabled: true }
   cookie_policy:  { enabled: true, policy: no-third-party }

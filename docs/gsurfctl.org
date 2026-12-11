@@ -61,6 +61,8 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =collapse VIEW [on/off]=                             | =tree.collapse=       | Fold a subtree in the tab sidebar |
 | =containers=                                         | =containers.list=     | =ID NAME N views= |
 | =reopen VIEW CONTAINER=                              | =containers.reopen=   | Reopen in a container (an id, =temporary=, =default=); prints the new view |
+| =downloads=                                          | =downloads.list=      | =ID STATE PROGRESS SIZE FILENAME DESTINATION= per download, oldest first; =PROGRESS= is a percentage over a known size, else =-=; needs the downloads module (since 0.9.0) |
+| =download-cancel ID=                                 | =download.cancel=     | Cancel the running download =ID= (an id from =downloads=); prints it, now =cancelled=; exit 1 for an unknown or ended one (since 0.9.0) |
 | =title=, =uri=, =text=                               | =page.*=              | The page's title, URI, rendered text |
 | =eval JS=                                            | =page.eval=           | Run JavaScript; strings print as they are, other values as JSON |
 | =screenshot FILE=                                    | =page.screenshot=     | A PNG of the visible page (relative to your shell's directory) |
@@ -122,6 +124,8 @@ gsurfctl text --view 7 | less
 gsurfctl eval 'document.querySelectorAll("a").length'
 gsurfctl screenshot page.png
 gsurfctl action zoom-in
+gsurfctl downloads && gsurfctl download-cancel 3
+gsurfctl -j downloads | yq -p json '.[] | select(.state == "active") | .id'
 gsurfctl mode insert
 gsurfctl keymap doom
 gsurfctl keymap bind doom leader 'o g' open https://gitlab.com
