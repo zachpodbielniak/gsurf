@@ -48,6 +48,7 @@ static const GsurfModuleConfigClass *const classes[] = {
 	&gsurf_uri_params_config_class,
 	&gsurf_useragent_config_class,
 	&gsurf_userscripts_config_class,
+	&gsurf_view_source_config_class,
 	&gsurf_wmux_config_class,
 	NULL
 };

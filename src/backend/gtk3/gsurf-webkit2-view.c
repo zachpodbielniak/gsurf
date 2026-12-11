@@ -879,6 +879,13 @@ gsurf_webkit2_view_export_page(GsurfView *view, GsurfViewExport kind, const gcha
 	gsurf_webkit_common_export_page(view, GSURF_WEBKIT2_VIEW(view)->webview, kind, path, task);
 }
 
+/* The page's original bytes for view-source (since 0.9.0). */
+static void
+gsurf_webkit2_view_get_source(GsurfView *view, GTask *task)
+{
+	gsurf_webkit_common_get_source(GSURF_WEBKIT2_VIEW(view)->webview, task);
+}
+
 static void
 gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 {
@@ -928,6 +935,7 @@ gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 	view_class->add_cookie_async = gsurf_webkit2_view_add_cookie_async;
 	view_class->send_page_message = gsurf_webkit2_view_send_page_message;
 	view_class->export_page = gsurf_webkit2_view_export_page;
+	view_class->get_source = gsurf_webkit2_view_get_source;
 	view_class->set_proxy = gsurf_webkit2_view_set_proxy;
 	view_class->register_script_message = gsurf_webkit2_view_register_script_message;
 	view_class->add_user_script_in_world = gsurf_webkit2_view_add_user_script_in_world;

@@ -252,6 +252,15 @@ modules:
     enabled: true
     key: "Ctrl+Shift+i"
 
+  # M-x view-source: the original response, highlighted, in a child tab.
+  view_source:
+    enabled: true
+    new_tab: true
+    max_bytes: 8388608
+    wrap: true
+    line_numbers: true
+    theme: catppuccin-mocha
+
   # Respect the system light/dark preference (legacy "auto"). For a forced
   # dark web use native | filter | dynamic and per-site rules (dark-mode.org);
   # Ctrl+Alt+d toggles everything, Ctrl+Alt+Shift+d the current site.

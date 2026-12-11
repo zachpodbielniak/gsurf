@@ -31,6 +31,10 @@ The abstract =GsurfView= exposes =load_uri=, =reload=, =go_back/forward=,
 (as =gpointer=), etc., plus signals =load-changed=, =uri-changed=,
 =title-changed=, =progress-changed=, =web-process-terminated=.
 
+** Page source (since 0.9.0)
+
+=gsurf_view_get_source_async()= / =_finish()= read the original bytes of the page's main resource (the response body, not the live DOM) and its MIME type. The wrapper makes a =GTask= (source object: the view) and hands it to the class vfunc =get_source(view, task)=, which takes the task and completes it with a =GBytes= (=g_task_return_pointer()= with =g_bytes_unref()=) after leaving the MIME type in the task data (a =g_strdup()=ed string, freed with =g_free()=); =_finish()= propagates both. A class without the vfunc fails with =G_IO_ERROR_NOT_SUPPORTED=. The vfunc took one of =GsurfViewClass='s padding slots (5 remain), so the class size did not change. The WebKit backends (GTK3, GTK4 and the offscreen WebKit of LRG) share =gsurf_webkit_common_get_source()=: =webkit_web_view_get_main_resource()= (none: =G_IO_ERROR_NOT_FOUND=), =webkit_web_resource_get_response()= for the type and =webkit_web_resource_get_data()= for the bytes, from WebKit's cache. The =view_source= module is its user; see [[file:view-source.org][view-source.org]].
+
 ** View identity, opener and container
 
 Every =GsurfView= gets a process-unique =id= at construction (=gsurf_view_lookup()= finds a live view by it). Construct-only properties record where it came from:

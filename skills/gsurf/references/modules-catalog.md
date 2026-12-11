@@ -1,6 +1,6 @@
 # Modules catalog
 
-All 35 modules, what they do, and every key each one reads under `modules.<name>`. "On" means the shipped default config sets `enabled: true`; a module with no `enabled: true` in the merged config stays off. `gsurf --list-modules` prints the same names. Keys are read at startup (each `configure()` call); restart after editing.
+All 36 modules, what they do, and every key each one reads under `modules.<name>`. "On" means the shipped default config sets `enabled: true`; a module with no `enabled: true` in the merged config stays off. `gsurf --list-modules` prints the same names. Keys are read at startup (each `configure()` call); restart after editing.
 
 **Typed options (0.8.0).** A ported module's options are a C struct, `config->modules.<name>` in a C config (members named like the keys; e.g. `config->modules.modal.hint_font_size = 15`). For those modules (so far session, wmux, modal, minibuffer, chromebar, status_bar, find_bar, omnibar) an unknown key or a value of the wrong type is reported at load (`gsurf: config: modules.<name>.<key>: ...`), and the dead keys the default config used to list for them are gone.
 
@@ -69,6 +69,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 - **site_styles** (on). Per-site CSS (surf `styles[]`): `default` (a CSS file for every page), `rules: [{ match: "URL-PATTERN", file: "path.css" }]` or `{ match: …, css: "body{…}" }` (`match` is a WebKit URL pattern such as `https://*.example.org/*`, not a regex; `file` wins over `css`). C: `GsurfSiteStylesConfig` (`default_file`, `rules` + `gsurf_site_styles_config_rule_new(match)`).
 - **userscripts** (off). `global` (the default config names `~/.config/gsurf/script.js`), `dir` (every `*.js` in it; default config `~/.config/gsurf/scripts`), `inject_time` (`start` | `end`, default `end`; anything else warns), `rules` (`"URL-PATTERN": "path.js"` mapping; WebKit URL patterns, not regexes). C: `GsurfUserscriptsConfig` (`rules` + `gsurf_userscripts_config_rule_new(match, file)`).
 - **inspector** (off). `key` (`Ctrl+Shift+i`, `""` unbinds) opens the web inspector (it turns developer extras on itself; kiosk mode disables it).
+- **view_source** (on; since 0.9.0). The `view-source` command (no key of its own: `M-x view-source`, `gsurfctl action view-source`, or bind the command line): the page's original response bytes (not the live DOM), highlighted (HTML, CSS, JS/JSON; other types plain) with line numbers, in an active child tab titled `Source: <title>` on `about:blank#view-source` (no scripts, strict CSP). `new_tab` (`true`; `false` replaces the page, taking its history entry), `max_bytes` (`8388608`; more shows the start and a notice; below 1 warns), `wrap` (`true`), `line_numbers` (`true`), `theme` (`catppuccin-mocha` | `catppuccin-latte`; another warns). C: `GsurfViewSourceConfig`. Embedders: `gsurf_view_get_source_async()` / `_finish()` (bytes + MIME type). See docs/view-source.org.
 
 ## External programs
 

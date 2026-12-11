@@ -1016,6 +1016,13 @@ lrg_view_export_page(GsurfView *view, GsurfViewExport kind, const gchar *path, G
 	gsurf_webkit_common_export_page(view, GSURF_LRG_VIEW(view)->webview, kind, path, task);
 }
 
+/* The page's original bytes for view-source (since 0.9.0). */
+static void
+lrg_view_get_source(GsurfView *view, GTask *task)
+{
+	gsurf_webkit_common_get_source(GSURF_LRG_VIEW(view)->webview, task);
+}
+
 static void
 gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 {
@@ -1058,6 +1065,7 @@ gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 	view_class->add_cookie_async = lrg_view_add_cookie_async;
 	view_class->send_page_message = lrg_view_send_page_message;
 	view_class->export_page = lrg_view_export_page;
+	view_class->get_source = lrg_view_get_source;
 	view_class->set_proxy = lrg_view_set_proxy;
 }
 

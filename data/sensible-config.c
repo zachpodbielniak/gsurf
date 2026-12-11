@@ -121,6 +121,14 @@ sensible_modules(GsurfModuleConfigs *m)
 	m->inspector.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->inspector.key, "Ctrl+Shift+i");
 
+	/* --- view_source: M-x view-source, in a child tab --- */
+	m->view_source.enabled = TRUE;
+	m->view_source.new_tab = TRUE;
+	m->view_source.max_bytes = 8 * 1024 * 1024;
+	m->view_source.wrap = TRUE;
+	m->view_source.line_numbers = TRUE;
+	GSURF_CONFIG_SET_STRING(m->view_source.theme, "catppuccin-mocha");
+
 	/* --- dark_mode, status_bar, permissions --- */
 	m->dark_mode.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->dark_mode.mode, "auto");

@@ -65,6 +65,7 @@
 #include "config/modules/gsurf-uri-params-config.h"
 #include "config/modules/gsurf-useragent-config.h"
 #include "config/modules/gsurf-userscripts-config.h"
+#include "config/modules/gsurf-view-source-config.h"
 #include "config/modules/gsurf-wmux-config.h"
 
 G_BEGIN_DECLS
@@ -126,6 +127,7 @@ G_BEGIN_DECLS
  * @uri_params: `modules.uri_params:`
  * @useragent: `modules.useragent:`
  * @userscripts: `modules.userscripts:`
+ * @view_source: `modules.view_source:` (since 0.9.0)
  * @wmux: `modules.wmux:`
  *
  * The options of every built-in module, one struct each.
@@ -168,6 +170,7 @@ typedef struct _GsurfModuleConfigs
 	GsurfUriParamsConfig        uri_params;
 	GsurfUseragentConfig        useragent;
 	GsurfUserscriptsConfig      userscripts;
+	GsurfViewSourceConfig       view_source;
 	GsurfWmuxConfig             wmux;
 } GsurfModuleConfigs;
 
