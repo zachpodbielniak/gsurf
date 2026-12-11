@@ -132,6 +132,15 @@ keybinds:
   "Ctrl+q": quit
   # `?` (GDK keyval name "question") opens the live keybinding overlay.
   "question": show-keybinds
+  # Since 0.9.0: browser keys bound to commands (a keybinds: value that
+  # is no action runs as a command line). Every keymap profile has them,
+  # unless the profile binds the same chord first (emacs: C-h is help).
+  "F1": describe-bindings          # search every key binding and run one
+  "Ctrl+h": history                # search the history (history module)
+  "Ctrl+Shift+y": downloads        # the downloads list (downloads module)
+  "Ctrl+m": tab-mute-toggle        # mute or unmute this tab
+  "Ctrl+Alt+r": reader-toggle      # reader mode (reader module)
+  "Ctrl+u": view-source            # this page's source (view_source module)
   # Open the address bar.  Under --lrg this drives the libregnum window's
   # built-in URL editor; on GTK the chromebar module handles it (Escape
   # there returns to the page).

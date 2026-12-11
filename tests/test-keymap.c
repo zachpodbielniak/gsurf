@@ -114,7 +114,9 @@ stub_command(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer u
 /* The commands the built-in profiles bind that modules register (their
  * registration is checked against the real modules in
  * test_module_commands()). */
-static const gchar *const module_commands[] = { "bookmark-add", "bookmark-open", "play-external", NULL };
+static const gchar *const module_commands[] = { "bookmark-add", "bookmark-open", "play-external",
+	"history", "history-new-tab", "history-list", "downloads", "downloads-open-dir",
+	"reader-toggle", "reader-theme-next", "view-source", NULL };
 
 /* Install the recorder once: the recorder module on the default module
  * manager, and stubs for every registered command and the module ones. */
@@ -408,7 +410,8 @@ test_manager_inherit(void)
 	g_assert_cmpstr(command, ==, "tab-close");
 	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC h b b", &command), ==,
 		GSURF_KEYMAP_MATCH_COMMAND);
-	g_assert_cmpstr(command, ==, "show-keybinds");
+	/* Searchable since 0.9.0, as Doom's own SPC h b b. */
+	g_assert_cmpstr(command, ==, "describe-bindings");
 	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC h r r", &command), ==,
 		GSURF_KEYMAP_MATCH_COMMAND);
 	g_assert_cmpstr(command, ==, "config-reload");
@@ -838,9 +841,14 @@ test_execute_command(void)
 static void
 test_module_commands(void)
 {
-	static const struct { const gchar *module; const gchar *commands[3]; } cases[] = {
-		{ "bookmarks",    { "bookmark-add", "bookmark-open", NULL } },
-		{ "playexternal", { "play-external", NULL, NULL } },
+	static const struct { const gchar *module; const gchar *commands[4]; } cases[] = {
+		{ "bookmarks",    { "bookmark-add", "bookmark-open", NULL, NULL } },
+		{ "playexternal", { "play-external", NULL, NULL, NULL } },
+		/* Since 0.9.0. */
+		{ "history",      { "history", "history-new-tab", "history-list", NULL } },
+		{ "downloads",    { "downloads", "downloads-open-dir", NULL, NULL } },
+		{ "reader",       { "reader-toggle", "reader-theme-next", NULL, NULL } },
+		{ "view_source",  { "view-source", NULL, NULL, NULL } },
 	};
 	GsurfModuleManager *def = gsurf_module_manager_get_default();
 	g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);

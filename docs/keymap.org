@@ -364,14 +364,10 @@ gsurf's own keys. The profile binds nothing: the config's =keybinds:= and the mo
 
 ** Profile: =vim=
 
-The modal module (on in this profile) provides the Vim motions: =h= =j= =k= =l=, =d= / =u=, =gg= / =G=, =H= / =L=, =r=, =gt= / =gT=, =gi=, =f= / =F= hints, =i= / =a= INSERT. The profile adds:
+The modal module (on in this profile) provides the Vim motions: =h= =j= =k= =l=, =d= / =u=, =gg= / =G=, =H= / =L=, =r=, =gt= / =gT=, =gi=, =f= / =F= hints, =i= / =a= INSERT. Since 0.9.0 the =g= prefix also holds the browser commands, Vimium-style: =g ?= the key bindings, =g H= history, =g d= downloads, =g m= mute, =g r= reader mode and =g s= the source (Vimium's =gs=). The profile adds:
 
 | Keys | State | Command | What it does |
 |------+-------+---------+--------------|
-| ~y y~ | normal | ~copy-url~ | Copy the current URI |
-| ~Z Z~ | normal | ~quit~ | Quit |
-| ~[ b~ | normal | ~previous-buffer~ | Previous tab (buffer) |
-| ~] b~ | normal | ~next-buffer~ | Next tab (buffer) |
 | ~:~ | normal | ~execute-command~ | Run a command by name (M-x) |
 | ~o~ | normal | ~find-file~ | Find file: open a file or URL from the minibuffer |
 | ~O~ | normal | ~find-file-new-tab~ | Find file in a new tab |
@@ -381,12 +377,22 @@ The modal module (on in this profile) provides the Vim motions: =h= =j= =k= =l=,
 | ~X~ | normal | ~tab-reopen~ | Reopen the last closed tab |
 | ~J~ | normal | ~previous-buffer~ | Previous tab (buffer) |
 | ~K~ | normal | ~next-buffer~ | Next tab (buffer) |
+| ~y y~ | normal | ~copy-url~ | Copy the current URI |
 | ~p~ | normal | ~paste-url~ | Paste a URI and load it |
 | ~/~ | normal | ~find~ | Find in page |
+| ~Z Z~ | normal | ~quit~ | Quit |
+| ~[ b~ | normal | ~previous-buffer~ | Previous tab (buffer) |
+| ~] b~ | normal | ~next-buffer~ | Next tab (buffer) |
+| ~g ?~ | normal | ~describe-bindings~ | Search the key bindings |
+| ~g H~ | normal | ~history~ | Search the history |
+| ~g d~ | normal | ~downloads~ | The downloads list |
+| ~g m~ | normal | ~tab-mute-toggle~ | Mute or unmute this tab |
+| ~g r~ | normal | ~reader-toggle~ | Reader mode |
+| ~g s~ | normal | ~view-source~ | View the page source |
 
 ** Profile: =doom=
 
-The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=, =f= hints, =i=); wmux keeps =C-b= and =C-h= / =C-j= / =C-k= / =C-l=. With the =containers= module running, =C-x C-w= reopens the tab in the next container (=container-reopen-next=, as =Ctrl+Alt+c=; the profile's =modules.containers.bindings=, see "Module bindings"); without it =C-x C-w= is unbound. The profile adds the Emacs control chords everywhere, =SPC= as leader and =SPC m= as local leader (=M-SPC= and =M-SPC m= in every state). Since 0.8.6 it carries every =C-x= chord of the =emacs= profile too (panes on =C-x 2/3/0/1/o=, wmux windows on =C-x 5=, bookmarks on =C-x r=, Emacs's tab-bar keys on =C-x t=, the toggles on =C-x x=), plus the evil keys a browser needs: =C-o= / =C-i= back and forward (the jump list), =C-d= / =C-u= half pages, =y y=, =p=, =P= (reopen the closed tab), =O=, =Z Z= and =z a= (fold the tab's subtree). Three =emacs= keys stay out of doom because evil or wmux owns them: =C-h b= (=C-h= is wmux's pane-left; use =SPC h k=), =C-u g= (=C-u= is half-page-up; use =SPC m R=) and =C-y= (use =p=):
+The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=, =f= hints, =i=); wmux keeps =C-b= and =C-h= / =C-j= / =C-k= / =C-l=. With the =containers= module running, =C-x C-w= reopens the tab in the next container (=container-reopen-next=, as =Ctrl+Alt+c=; the profile's =modules.containers.bindings=, see "Module bindings"); without it =C-x C-w= is unbound. The profile adds the Emacs control chords everywhere, =SPC= as leader and =SPC m= as local leader (=M-SPC= and =M-SPC m= in every state). Since 0.8.6 it carries every =C-x= chord of the =emacs= profile too (panes on =C-x 2/3/0/1/o=, wmux windows on =C-x 5=, bookmarks on =C-x r=, Emacs's tab-bar keys on =C-x t=, the toggles on =C-x x=), plus the evil keys a browser needs: =C-o= / =C-i= back and forward (the jump list), =C-d= / =C-u= half pages, =y y=, =p=, =P= (reopen the closed tab), =O=, =Z Z= and =z a= (fold the tab's subtree). Since 0.9.0 it also binds the new browser commands where Doom keeps the like: =SPC h b b= searches the key bindings (=describe-bindings=, Doom's own key for it; =SPC h k= keeps the overlay), =SPC s h= / =SPC f h= search the history and =SPC s H= opens a page from it in a new tab, =SPC o h= the history list, =SPC o d= / =SPC o D= the downloads and their directory, =SPC t m= mutes the tab, =SPC t s= toggles spell checking (Doom's =SPC t s=), =SPC t r= / =SPC m e= reader mode and =SPC t R= its next theme, =SPC m v= the page source, and =g ?= in the normal state; the =C-x= chords below carry them too. Three =emacs= keys stay out of doom because evil or wmux owns them: =C-h b= (=C-h= is wmux's pane-left; use =SPC h k=), =C-u g= (=C-u= is half-page-up; use =SPC m R=) and =C-y= (use =p=):
 
 | Keys | State | Command | What it does |
 |------+-------+---------+--------------|
@@ -444,6 +450,15 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~C-x {~ | global | ~layout-command resize-pane -L 5~ | Move a pane border left 5% |
 | ~C-x +~ | global | ~layout-command select-layout -E~ | Even out the pane sizes |
 | ~C-x r l~ | global | ~bookmark-open~ | Open a bookmark |
+| ~C-x d~ | global | ~downloads~ | The downloads list (dired) |
+| ~C-x t h~ | global | ~history-new-tab~ | History, opened in a new tab |
+| ~C-x x h~ | global | ~history~ | Search the history |
+| ~C-x x H~ | global | ~history-list~ | The history list (delete pages) |
+| ~C-x x m~ | global | ~tab-mute-toggle~ | Mute or unmute this tab |
+| ~C-x x $~ | global | ~spell-check-toggle~ | Toggle spell checking |
+| ~C-x x r~ | global | ~reader-toggle~ | Reader mode (eww-readable) |
+| ~C-x x R~ | global | ~reader-theme-next~ | Next reader theme |
+| ~C-x x v~ | global | ~view-source~ | View the page source |
 | ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |
 | ~C-g~ | global | ~keyboard-quit~ | Quit: cancel keys, stop loading, leave the field |
 | ~] b~ | normal | ~next-buffer~ | Next tab (buffer) |
@@ -458,6 +473,7 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~O~ | normal | ~find-file-new-tab~ | Find file in a new tab |
 | ~Z Z~ | normal | ~quit~ | Quit |
 | ~z a~ | normal | ~tab-tree-collapse~ | Collapse or expand the current tab's subtree |
+| ~g ?~ | normal | ~describe-bindings~ | Search the key bindings |
 | ~SPC SPC~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
 | ~SPC .~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
 | ~SPC ,~ | leader | ~switch-buffer~ | Switch to another tab (buffer) by name |
@@ -477,6 +493,7 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC b M~ | leader | ~tab-move-up~ | Move the current tab up |
 | ~SPC f f~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
 | ~SPC f F~ | leader | ~find-file-new-tab~ | Find file in a new tab |
+| ~SPC f h~ | leader | ~history~ | Search the history |
 | ~SPC f p~ | leader | ~paste-url~ | Paste a URI and load it |
 | ~SPC f r~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
 | ~SPC f o~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
@@ -484,6 +501,8 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC f s~ | leader | ~save-page~ | Save the page to a file (MHTML) |
 | ~SPC f y~ | leader | ~copy-url~ | Copy the current URI |
 | ~SPC s s~ | leader | ~find~ | Find in page |
+| ~SPC s h~ | leader | ~history~ | Search the history |
+| ~SPC s H~ | leader | ~history-new-tab~ | History, opened in a new tab |
 | ~SPC w s~ | leader | ~layout-command split-window -v~ | Split the pane: new one below |
 | ~SPC w v~ | leader | ~layout-command split-window -h~ | Split the pane: new one to the right |
 | ~SPC w w~ | leader | ~layout-command display-panes~ | Show pane numbers to pick one |
@@ -525,12 +544,19 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC t D~ | leader | ~dark-mode-toggle-site~ | Toggle dark mode for the current site |
 | ~SPC t F~ | leader | ~toggle-fullscreen~ | Toggle fullscreen |
 | ~SPC t k~ | leader | ~keymap-profile-next~ | Switch to the next keymap profile |
+| ~SPC t m~ | leader | ~tab-mute-toggle~ | Mute or unmute this tab |
+| ~SPC t s~ | leader | ~spell-check-toggle~ | Toggle spell checking |
+| ~SPC t r~ | leader | ~reader-toggle~ | Reader mode |
+| ~SPC t R~ | leader | ~reader-theme-next~ | Next reader theme |
 | ~SPC o b~ | leader | ~bookmark-open~ | Open a bookmark |
 | ~SPC o p~ | leader | ~tab-sidebar-toggle~ | Show or hide the tree-style tab sidebar |
 | ~SPC o P~ | leader | ~tab-tree-collapse~ | Collapse or expand the current tab's subtree |
+| ~SPC o h~ | leader | ~history-list~ | The history list (delete pages) |
+| ~SPC o d~ | leader | ~downloads~ | The downloads list |
+| ~SPC o D~ | leader | ~downloads-open-dir~ | Open the download directory |
 | ~SPC i a~ | leader | ~form-autofill~ | Fill the focused form from an autofill profile |
 | ~SPC h k~ | leader | ~show-keybinds~ | Show all keybindings |
-| ~SPC h b b~ | leader | ~show-keybinds~ | Show all keybindings |
+| ~SPC h b b~ | leader | ~describe-bindings~ | Search the key bindings |
 | ~SPC h r r~ | leader | ~config-reload~ | Reload the config files (keys, settings) |
 | ~SPC h r R~ | leader | ~reload-nocache~ | Reload, bypassing the cache |
 | ~SPC q q~ | leader | ~quit~ | Quit |
@@ -540,6 +566,8 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC m R~ | localleader | ~reload-nocache~ | Reload, bypassing the cache |
 | ~SPC m c~ | localleader | ~container-reopen-next~ | Reopen the current page in the next container |
 | ~SPC m C~ | localleader | ~container-new-temp~ | Open a tab in a new temporary container |
+| ~SPC m e~ | localleader | ~reader-toggle~ | Reader mode |
+| ~SPC m v~ | localleader | ~view-source~ | View the page source |
 | ~SPC m i~ | localleader | ~inspector~ | Show the web inspector |
 | ~SPC m p~ | localleader | ~play-external~ | Play in the external player |
 | ~SPC m s~ | localleader | ~save-page~ | Save the page to a file (MHTML) |
@@ -548,7 +576,7 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 
 ** Profile: =emacs=
 
-No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its hints remain on =M-j=. The wmux prefix is =C-z= and its root keys =C-h= / =C-j= / =C-k= / =C-l= are unbound; =C-x 2/3/0/1/o= and =C-x 5= drive panes and wmux windows, and =C-x ^= / =C-x {= / =C-x }= / =C-x += size them. Since 0.8.6 Emacs's tab-bar keys work on tabs (=C-x t 2=, =C-x t 0=, =C-x t o=, =C-x t u= reopens the closed tab, =C-x t f= finds a file in a new tab, =C-x t m= moves it), =C-x <left>= / =C-x <right>= switch tabs as previous-buffer / next-buffer, =C-x C-v= edits the current URI, =C-x h= goes home, and the browser's toggles sit on =C-x x= (Emacs's buffer-actions map: =C-x x g= reloads without the cache, =d= / =D= dark mode, =j= / =i= / =c= JavaScript, images, caret browsing, =I= the inspector, =a= autofill, =n= a temporary container, =s= the tab sidebar). They stay off =C-c=, which would take Ctrl+c copy from every page. With the =containers= module running, =C-x C-w= reopens the tab in the next container (=container-reopen-next=), as in doom:
+No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its hints remain on =M-j=. The wmux prefix is =C-z= and its root keys =C-h= / =C-j= / =C-k= / =C-l= are unbound; =C-x 2/3/0/1/o= and =C-x 5= drive panes and wmux windows, and =C-x ^= / =C-x {= / =C-x }= / =C-x += size them. Since 0.8.6 Emacs's tab-bar keys work on tabs (=C-x t 2=, =C-x t 0=, =C-x t o=, =C-x t u= reopens the closed tab, =C-x t f= finds a file in a new tab, =C-x t m= moves it), =C-x <left>= / =C-x <right>= switch tabs as previous-buffer / next-buffer, =C-x C-v= edits the current URI, =C-x h= goes home, and the browser's toggles sit on =C-x x= (Emacs's buffer-actions map: =C-x x g= reloads without the cache, =d= / =D= dark mode, =j= / =i= / =c= JavaScript, images, caret browsing, =I= the inspector, =a= autofill, =n= a temporary container, =s= the tab sidebar). They stay off =C-c=, which would take Ctrl+c copy from every page. Since 0.9.0 the same map holds the new browser commands -- =C-x x h= / =C-x x H= the history and its list, =C-x t h= history into a new tab, =C-x d= the downloads (as dired), =C-x x m= mute, =C-x x $= spell checking (Emacs's =M-$= family), =C-x x r= / =C-x x R= reader mode and its theme, =C-x x v= the source -- and, as eww binds them when not typing, =H= the history, =R= reader mode (=eww-readable=) and =v= the source (=eww-view-source=); =C-h b= is now the searchable =describe-bindings= (=C-h k= keeps the overlay). With the =containers= module running, =C-x C-w= reopens the tab in the next container (=container-reopen-next=), as in doom:
 
 | Keys | State | Command | What it does |
 |------+-------+---------+--------------|
@@ -606,11 +634,24 @@ No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its 
 | ~C-x {~ | global | ~layout-command resize-pane -L 5~ | Move a pane border left 5% |
 | ~C-x +~ | global | ~layout-command select-layout -E~ | Even out the pane sizes |
 | ~C-x r l~ | global | ~bookmark-open~ | Open a bookmark |
-| ~C-h b~ | global | ~show-keybinds~ | Show all keybindings |
+| ~C-x d~ | global | ~downloads~ | The downloads list (dired) |
+| ~C-x t h~ | global | ~history-new-tab~ | History, opened in a new tab |
+| ~C-x x h~ | global | ~history~ | Search the history |
+| ~C-x x H~ | global | ~history-list~ | The history list (delete pages) |
+| ~C-x x m~ | global | ~tab-mute-toggle~ | Mute or unmute this tab |
+| ~C-x x $~ | global | ~spell-check-toggle~ | Toggle spell checking |
+| ~C-x x r~ | global | ~reader-toggle~ | Reader mode (eww-readable) |
+| ~C-x x R~ | global | ~reader-theme-next~ | Next reader theme |
+| ~C-x x v~ | global | ~view-source~ | View the page source |
+| ~C-h b~ | global | ~describe-bindings~ | Search the key bindings (describe-bindings) |
+| ~C-h k~ | global | ~show-keybinds~ | Show all keybindings |
 | ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |
 | ~C-g~ | global | ~keyboard-quit~ | Quit: cancel keys, stop loading, leave the field |
 | ~C-y~ | normal | ~paste-url~ | Paste a URI and load it |
 | ~C-u g~ | normal | ~reload-nocache~ | Reload, bypassing the cache |
+| ~H~ | normal | ~history~ | Search the history (eww's H) |
+| ~R~ | normal | ~reader-toggle~ | Reader mode (eww-readable) |
+| ~v~ | normal | ~view-source~ | View the page source (eww-view-source) |
 | ~C-n~ | normal | ~scroll-down~ | Scroll down |
 | ~C-p~ | normal | ~scroll-up~ | Scroll up |
 | ~C-f~ | normal | ~scroll-right~ | Scroll right |

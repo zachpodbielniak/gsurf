@@ -5,7 +5,7 @@
 
 The =view_source= module adds one command, =view-source=. It reads the original bytes of the current page (the response the server sent for the page's document), renders them as a highlighted listing with line numbers, and shows that listing in a new tab whose opener is the page's tab, so the tab tree shows it as the page's child. The new tab is titled =Source: <page title>= and becomes active. With =new_tab: false= the listing replaces the page in its own view instead.
 
-It is enabled in the shipped configs (=data/default-config.yaml=, =data/sensible-config.{yaml,c}=). Run it with =M-x view-source= (minibuffer), =gsurfctl action view-source=, or a key bound to the command line =view-source= in a keymap profile or the =keybinds:= map. The module binds no key of its own.
+It is enabled in the shipped configs (=data/default-config.yaml=, =data/sensible-config.{yaml,c}=). Run it with =M-x view-source= (minibuffer), =gsurfctl action view-source=, or a key: =Ctrl+u= in every profile (as in Firefox and Chromium), =SPC m v= and =C-x x v= in =doom=, =v= (eww's =eww-view-source=) and =C-x x v= in =emacs=, =g s= in =vim= (Vimium's).
 
 The bytes come from a core view API, =gsurf_view_get_source_async()= / =_finish()= (since 0.9.0), which any embedder can call; see [[*The view API (embedders)][The view API]].
 
@@ -129,7 +129,7 @@ GSURF_CONFIG_SET_STRING(config->modules.view_source.theme, "catppuccin-latte");
 
 The command is registered when the module activates and removed when it deactivates, with the description "Show this page's original source (highlighted, in a child tab)" (=M-x= lists it). It returns at once: the bytes are read asynchronously and the tab appears when they arrive. It fails only without a view (=G_IO_ERROR_NOT_FOUND=); later failures (no page, an unsupported backend) are reported in the echo area. If the page's view closes before the bytes arrive, nothing is shown.
 
-Bind it like any command line, for example in the YAML =keybinds:= map (=Ctrl+u: view-source=) or in a keymap profile (="C-x v": view-source=); gsurf's own profiles do not bind it yet.
+Bind it like any command line, for example in the YAML =keybinds:= map (=Ctrl+u: view-source=) or in a keymap profile (="C-x v": view-source=) -- the shipped profiles' keys are listed at the top.
 
 * The view API (embedders)
 

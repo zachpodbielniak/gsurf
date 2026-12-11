@@ -246,6 +246,14 @@ gsurf_config_init(void)
 	gsurf_config_set_keybind(config, "F11",          GSURF_ACTION_TOGGLE_FULLSCREEN);
 	gsurf_config_set_keybind(config, "Ctrl+q",       GSURF_ACTION_QUIT);
 	gsurf_config_set_keybind(config, "?",            GSURF_ACTION_SHOW_KEYBINDS);
+	/* Since 0.9.0: keys bound to commands, in every keymap profile unless
+	 * the profile binds the chord first (emacs: C-h is help). */
+	gsurf_config_set_keybind_command(config, "F1",           "describe-bindings");
+	gsurf_config_set_keybind_command(config, "Ctrl+h",       "history");
+	gsurf_config_set_keybind_command(config, "Ctrl+Shift+y", "downloads");
+	gsurf_config_set_keybind_command(config, "Ctrl+m",       "tab-mute-toggle");
+	gsurf_config_set_keybind_command(config, "Ctrl+Alt+r",   "reader-toggle");
+	gsurf_config_set_keybind_command(config, "Ctrl+u",       "view-source");
 
 	/* --lrg=3d (docs/lrg-3d.org); elsewhere these keys reach the page */
 	gsurf_config_set_keybind(config, "Alt+Shift+a",         GSURF_ACTION_LRG_CYCLE_ARRANGEMENT);
