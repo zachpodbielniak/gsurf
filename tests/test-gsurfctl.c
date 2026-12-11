@@ -15,9 +15,9 @@
  *     output, call with JSON and K=V, a failed call (exit 1), kiosk
  *     refusals (exit 4), -q, watch;
  *   - with GSURF_TEST_GUI=1, a real gsurf started under the display:
- *     open, tabs, tree, action, wmux, panes, mode, watch, -a, leaving a
- *     page's fullscreen (Escape, toggle-fullscreen), and exit 3 once it
- *     has quit.
+ *     open, tabs, tree, action, wmux, panes, mode, watch, -a, a window
+ *     screenshot, leaving a page's fullscreen (Escape, toggle-fullscreen),
+ *     and exit 3 once it has quit.
  */
 
 #include <gsurf.h>
@@ -555,7 +555,31 @@ test_real_gsurf(void)
 	ASSERT_HAS(out, "[guitest]");
 	g_free(out);
 
-	/* 7. A page holding an element fullscreen (a video's fullscreen
+	/* 7. window-screenshot: a PNG of the whole window (chrome and page),
+	 *    a real image of a plausible size read from its IHDR chunk. */
+	{
+		g_autofree gchar *shot = g_build_filename(tmp_root, "window.png", NULL);
+		g_autofree gchar *png = NULL;
+		gsize len = 0;
+		guint32 width, height;
+
+		ctl(0, &out, "window-screenshot", shot, NULL);
+		ASSERT_HAS(out, shot);
+		g_free(out);
+		g_assert_true(g_file_get_contents(shot, &png, &len, NULL));
+		g_assert_cmpuint(len, >, 24);
+		g_assert_cmpmem(png, 8, "\x89PNG\r\n\x1a\n", 8);
+		width = GUINT32_FROM_BE(*(guint32 *)(png + 16));
+		height = GUINT32_FROM_BE(*(guint32 *)(png + 20));
+		g_assert_cmpuint(width, >=, 200);
+		g_assert_cmpuint(height, >=, 150);
+		/* The same image inline, base64 in the JSON answer. */
+		ctl(0, &out, "-j", "call", "window.screenshot", "{\"inline\":true}", NULL);
+		ASSERT_HAS(out, "\"png_base64\":\"iVBORw0KGgo");
+		g_free(out);
+	}
+
+	/* 8. A page holding an element fullscreen (a video's fullscreen
 	 *    button) leaves it on Escape, although Escape is bound to stop
 	 *    and modal is on, and on toggle-fullscreen (F11). Script calls
 	 *    from the API count as a user gesture, so requestFullscreen()
@@ -577,7 +601,7 @@ test_real_gsurf(void)
 	wait_fullscreen(FALSE);
 #undef ENTER_FULLSCREEN_JS
 
-	/* 8. It quits: the instance is gone. */
+	/* 9. It quits: the instance is gone. */
 	g_subprocess_send_signal(browser, SIGTERM);
 	g_assert_true(g_subprocess_wait(browser, NULL, NULL));
 	ctl(3, NULL, "-i", "guitest", "tabs", NULL);

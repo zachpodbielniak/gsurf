@@ -20,6 +20,7 @@ struct _GsurfGtk4Window
 	GsurfWindow parent_instance;
 
 	GtkWidget *window;  /* GtkWindow toplevel */
+	GdkPaintable *shot_paintable; /* window.screenshot's view of the toplevel */
 	GtkWidget *vbox;    /* content box */
 	GtkWidget *hbox;    /* side panels + the view stack */
 	GtkWidget *stack;   /* GtkStack of view widgets */
@@ -642,6 +643,7 @@ gsurf_gtk4_window_dispose(GObject *object)
 
 	/* A layout leaves first, while its root and the stack still exist. */
 	gsurf_window_set_layout(GSURF_WINDOW(self), NULL);
+	g_clear_object(&self->shot_paintable);
 	if (self->window != NULL) {
 		/* Teardown moves the focus: no typing reports from a dying window. */
 		g_signal_handlers_disconnect_by_func(self->window, on_focus_widget, self);
@@ -680,8 +682,12 @@ gsurf_gtk4_window_snapshot_png(GsurfWindow *window, GError **error)
 		return NULL;
 	}
 
-	/* Record the window's current frame as a render node. */
-	paintable = gtk_widget_paintable_new(self->window);
+	/* Record the window's current frame as a render node. One paintable
+	 * for the window's life: a widget paintable keeps the last image it
+	 * was given, while a new one has none until the next frame. */
+	if (self->shot_paintable == NULL)
+		self->shot_paintable = gtk_widget_paintable_new(self->window);
+	paintable = g_object_ref(self->shot_paintable);
 	snapshot = gtk_snapshot_new();
 	gdk_paintable_snapshot(paintable, GDK_SNAPSHOT(snapshot), (gdouble)width, (gdouble)height);
 	node = gtk_snapshot_free_to_node(g_steal_pointer(&snapshot));
