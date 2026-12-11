@@ -526,6 +526,14 @@ execute_action(GsurfApplication *app, GsurfWindow *window,
 		return TRUE;
 	}
 	case GSURF_ACTION_TOGGLE_FULLSCREEN:
+		/* A page holding a video fullscreen fullscreened the window
+		 * behind gsurf's back: toggling would only re-request what
+		 * the page already has. Leave the page's fullscreen, which
+		 * restores the window too. */
+		if (view != NULL && gsurf_view_get_page_fullscreen(view)) {
+			gsurf_view_exit_page_fullscreen(view);
+			return TRUE;
+		}
 		gsurf_window_set_fullscreen(window, !gsurf_window_get_fullscreen(window));
 		return TRUE;
 	case GSURF_ACTION_NEXT_BUFFER:
@@ -634,6 +642,15 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state,
 	/* An open minibuffer prompt (find-file, M-x, ...) owns every key. */
 	if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, state))
 		return TRUE;
+
+	/* A page holding an element fullscreen (a video) leaves it on a bare
+	 * Escape, as in every browser. This goes ahead of the keymaps and
+	 * modules: the core table binds Escape to `stop` and modal takes it
+	 * for its own modes, so the engine would never see it. */
+	if (is_escape && !has_mod && view != NULL && gsurf_view_get_page_fullscreen(view)) {
+		gsurf_view_exit_page_fullscreen(view);
+		return TRUE;
+	}
 
 	typing = gsurf_module_manager_is_typing(mgr, view) && !has_mod && !is_escape;
 

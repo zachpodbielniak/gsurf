@@ -15,8 +15,9 @@
  *     output, call with JSON and K=V, a failed call (exit 1), kiosk
  *     refusals (exit 4), -q, watch;
  *   - with GSURF_TEST_GUI=1, a real gsurf started under the display:
- *     open, tabs, tree, action, wmux, panes, mode, watch, -a, and exit 3
- *     once it has quit.
+ *     open, tabs, tree, action, wmux, panes, mode, watch, -a, leaving a
+ *     page's fullscreen (Escape, toggle-fullscreen), and exit 3 once it
+ *     has quit.
  */
 
 #include <gsurf.h>
@@ -417,6 +418,31 @@ test_servers(void)
 /* A real gsurf                                                        */
 /* ------------------------------------------------------------------ */
 
+/*
+ * wait_fullscreen:
+ * @want: whether the active page should be fullscreen
+ *
+ * Polls (bounded) the active page's document.fullscreenElement through
+ * gsurfctl until it matches @want: entering and leaving fullscreen
+ * round-trips through the toplevel window, so it is not immediate.
+ */
+static void
+wait_fullscreen(gboolean want)
+{
+	const gchar *expect = want ? "true" : "false";
+	guint i;
+
+	for (i = 0; i < 100; i++) {
+		g_autofree gchar *out = NULL;
+
+		ctl(0, &out, "-j", "eval", "!!document.fullscreenElement", NULL);
+		if (g_strcmp0(g_strstrip(out), expect) == 0)
+			return;
+		g_usleep(100000);
+	}
+	g_error("the page never became %s", want ? "fullscreen" : "windowed");
+}
+
 static void
 test_real_gsurf(void)
 {
@@ -529,7 +555,29 @@ test_real_gsurf(void)
 	ASSERT_HAS(out, "[guitest]");
 	g_free(out);
 
-	/* 7. It quits: the instance is gone. */
+	/* 7. A page holding an element fullscreen (a video's fullscreen
+	 *    button) leaves it on Escape, although Escape is bound to stop
+	 *    and modal is on, and on toggle-fullscreen (F11). Script calls
+	 *    from the API count as a user gesture, so requestFullscreen()
+	 *    is allowed. */
+#define ENTER_FULLSCREEN_JS \
+	"document.body.innerHTML='<div id=fs>video</div>';" \
+	"document.getElementById('fs').requestFullscreen();1"
+#ifdef GSURF_BACKEND_GTK3
+	/* Only GTK3's page.key is native input that runs gsurf's key
+	 * handler; GTK4's is a script event the page alone sees. */
+	ctl(0, NULL, "-q", "eval", ENTER_FULLSCREEN_JS, NULL);
+	wait_fullscreen(TRUE);
+	ctl(0, NULL, "-q", "call", "page.key", "{\"key\":\"Escape\"}", NULL);
+	wait_fullscreen(FALSE);
+#endif
+	ctl(0, NULL, "-q", "eval", ENTER_FULLSCREEN_JS, NULL);
+	wait_fullscreen(TRUE);
+	ctl(0, NULL, "action", "toggle-fullscreen", NULL);
+	wait_fullscreen(FALSE);
+#undef ENTER_FULLSCREEN_JS
+
+	/* 8. It quits: the instance is gone. */
 	g_subprocess_send_signal(browser, SIGTERM);
 	g_assert_true(g_subprocess_wait(browser, NULL, NULL));
 	ctl(3, NULL, "-i", "guitest", "tabs", NULL);

@@ -792,6 +792,7 @@ gsurf_webkit2_view_constructed(GObject *object)
 		G_CALLBACK(on_notify_uri), self);
 	g_signal_connect(self->webview, "notify::estimated-load-progress",
 		G_CALLBACK(on_notify_progress), self);
+	gsurf_webkit_common_track_fullscreen(GSURF_VIEW(self), self->webview);
 	g_signal_connect(self->webview, "web-process-terminated",
 		G_CALLBACK(on_web_process_terminated), self);
 	g_signal_connect(self->webview, "decide-policy",
