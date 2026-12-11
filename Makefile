@@ -380,6 +380,18 @@ tests: test
 # Forces GTK onto Xvfb's X display, so running it from a Wayland session
 # never opens test windows on the user's desktop.
 .PHONY: test-gui
+# How test-gui runs the suites that open a fresh window per test case.
+# Under the headless mutter of xvfb-run a WebKitGTK 6 view in a second
+# toplevel window of one process gets an infinite devicePixelRatio (a NaN
+# zoom, 1px fonts) -- a test-display artefact (headless wlroots and real
+# sessions are fine) -- so on GTK4 those suites run each case in its own
+# process (tests/run-gui-cases.sh). Every other suite runs whole.
+ifeq ($(GTK_BACKEND),gtk4)
+GUI_RUN_CASES := tests/run-gui-cases.sh
+else
+GUI_RUN_CASES := xvfb-run -a
+endif
+
 test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-protocol-webkit $(OUTDIR)/test-adblock-webkit $(OUTDIR)/test-keynav-webkit $(OUTDIR)/test-chrome-lifecycle $(OUTDIR)/test-containers-webkit $(OUTDIR)/test-dark-mode-webkit $(OUTDIR)/test-form-autofill-webkit $(OUTDIR)/test-containers-module-webkit $(OUTDIR)/test-session $(OUTDIR)/test-hardening-webkit $(OUTDIR)/test-tabs-webkit $(OUTDIR)/test-window-layout-webkit $(OUTDIR)/test-wmux-webkit $(OUTDIR)/test-temp-storage-webkit $(OUTDIR)/test-modal-webkit $(OUTDIR)/test-mcp-webkit $(OUTDIR)/test-control-webkit $(OUTDIR)/test-gsurfctl $(OUTDIR)/test-keymap-webkit $(OUTDIR)/test-view-source-webkit $(OUTDIR)/test-reader-webkit \
 	$(OUTDIR)/test-backend-lrg \
 	$(OUTDIR)/test-media-webkit $(OUTDIR)/test-spell-webkit
@@ -415,7 +427,7 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	 xvfb-run -a $(OUTDIR)/test-reader-webkit || exit $$?; \
 	echo "Running form autofill WebKit tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
-	 xvfb-run -a $(OUTDIR)/test-form-autofill-webkit || exit $$?; \
+	 $(GUI_RUN_CASES) $(OUTDIR)/test-form-autofill-webkit || exit $$?; \
 	echo "Running containers module (host assignment, actions) tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-containers-module-webkit || exit $$?; \
@@ -433,7 +445,7 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	 xvfb-run -a $(OUTDIR)/test-window-layout-webkit || exit $$?; \
 	echo "Running wmux pane multiplexer tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
-	 xvfb-run -a $(OUTDIR)/test-wmux-webkit || exit $$?; \
+	 $(GUI_RUN_CASES) $(OUTDIR)/test-wmux-webkit || exit $$?; \
 	echo "Running temporary-container storage (IndexedDB blobs) tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-temp-storage-webkit || exit $$?; \
@@ -442,10 +454,10 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	 xvfb-run -a $(OUTDIR)/test-modal-webkit || exit $$?; \
 	echo "Running MCP tools (views, tree, containers, wmux, modes) tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
-	 xvfb-run -a $(OUTDIR)/test-mcp-webkit || exit $$?; \
+	 $(GUI_RUN_CASES) $(OUTDIR)/test-mcp-webkit || exit $$?; \
 	echo "Running control socket (core methods, events) tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
-	 xvfb-run -a $(OUTDIR)/test-control-webkit || exit $$?; \
+	 $(GUI_RUN_CASES) $(OUTDIR)/test-control-webkit || exit $$?; \
 	echo "Running keymap profiles and the minibuffer (every profile)..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-keymap-webkit || exit $$?; \

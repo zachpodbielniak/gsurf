@@ -220,6 +220,30 @@ gsurf_webkit_test_eval(WebKitWebView *view, const gchar *expression)
 	return gsurf_webkit_test_eval_in(view, NULL, expression);
 }
 
+/*
+ * gsurf_webkit_test_display_unusable:
+ * @view: a view with a page loaded
+ *
+ * Whether the test display has left @view without a usable layout: its
+ * page sees a devicePixelRatio that is not a finite number. Under the
+ * headless mutter of xvfb-run, every WebKitGTK 6 view after the first in
+ * a process gets devicePixelRatio = Infinity (no element then has a
+ * position, zoom reads NaN); real sessions do not. A test that needs
+ * element positions in such a view skips with the reason (see
+ * docs/configuration.org) instead of failing on the display.
+ *
+ * Returns: %TRUE when the layout cannot be measured
+ */
+static inline gboolean
+gsurf_webkit_test_display_unusable(WebKitWebView *view)
+{
+	gchar *finite = gsurf_webkit_test_eval(view, "String(isFinite(devicePixelRatio))");
+	gboolean unusable = g_strcmp0(finite, "true") != 0;
+
+	g_free(finite);
+	return unusable;
+}
+
 /* The native WebKitWebView of a GsurfView. */
 static inline WebKitWebView *
 gsurf_webkit_test_native(GsurfView *view)

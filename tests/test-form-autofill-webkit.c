@@ -220,13 +220,14 @@ eval_world(Fixture *f, const gchar *expr)
 	return gsurf_webkit_test_eval_in(f->native, WORLD, expr);
 }
 
-/* Poll (bounded) until @expr is "true" in @world (NULL = main). */
+/* Poll (bounded: about ten seconds, for a loaded machine running the
+ * whole gate) until @expr is "true" in @world (NULL = main). */
 static void
 wait_true(Fixture *f, const gchar *world, const gchar *expr)
 {
 	guint i;
 
-	for (i = 0; i < 200; i++) {
+	for (i = 0; i < 400; i++) {
 		g_autofree gchar *v = gsurf_webkit_test_eval_in(f->native, world, expr);
 
 		if (g_strcmp0(v, "true") == 0)
@@ -507,11 +508,16 @@ test_suggest_and_pick(void)
 	wait_true(&f, WORLD, "!__gsurfAutofill.state().open");
 	assert_main(&f, "String(document.querySelector('[data-gsurf-autofill]'))", "null");
 
-	/* Refocus another field: open again; Down, Down, Enter picks 'work'. */
+	/* Refocus another field: open again; Down, Down, Enter picks 'work'.
+	 * Wait for the list itself, then for the highlight, before each step:
+	 * under load the dropdown can open before its entries are in, and a
+	 * key pressed then is ignored (Enter would pick the wrong profile). */
 	focus(&f, "a-org");
-	wait_true(&f, WORLD, "__gsurfAutofill.state().open");
+	wait_true(&f, WORLD, "__gsurfAutofill.state().open && "
+		"__gsurfAutofill.state().list.length >= 2");
 	g_free(eval_world(&f, "__gsurfAutofill.key('ArrowDown')"));
 	g_free(eval_world(&f, "__gsurfAutofill.key('ArrowDown')"));
+	wait_true(&f, WORLD, "__gsurfAutofill.state().sel === 1");
 	g_free(eval_world(&f, "__gsurfAutofill.key('Enter')"));
 	wait_true(&f, NULL, "document.getElementById('a-org').value==='Example Corp'");
 	assert_value(&f, "a-email", "zed.work@example.com");

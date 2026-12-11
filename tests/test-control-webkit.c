@@ -1404,6 +1404,14 @@ test_frames(void)
 	view = gsurf_view_lookup((guint64)id);
 	g_assert_nonnull(view);
 	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(view), "outer-ready") == 0);
+	/* Positions in the page are needed; a headless mutter denies them to a
+	 * second WebKitGTK 6 view (devicePixelRatio = Infinity). */
+	if (gsurf_webkit_test_display_unusable(gsurf_webkit_test_native(view))) {
+		g_test_skip("the test display gives this second view devicePixelRatio = Infinity "
+			"(headless mutter + WebKitGTK 6); element positions cannot be measured");
+		h_free(&h);
+		return;
+	}
 	node = rpc(&h, "mode.set", "{\"mode\":\"insert\"}", 0);
 	g_clear_pointer(&node, json_node_unref);
 
@@ -1558,6 +1566,14 @@ test_frames_decoy(void)
 	view = gsurf_view_lookup((guint64)id);
 	g_assert_nonnull(view);
 	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(view), "outer-ready") == 0);
+	/* Positions in the page are needed; a headless mutter denies them to a
+	 * second WebKitGTK 6 view (devicePixelRatio = Infinity). */
+	if (gsurf_webkit_test_display_unusable(gsurf_webkit_test_native(view))) {
+		g_test_skip("the test display gives this second view devicePixelRatio = Infinity "
+			"(headless mutter + WebKitGTK 6); element positions cannot be measured");
+		h_free(&h);
+		return;
+	}
 	node = rpc(&h, "mode.set", "{\"mode\":\"insert\"}", 0);
 	g_clear_pointer(&node, json_node_unref);
 
@@ -1650,6 +1666,14 @@ test_frames_focus_stolen(void)
 	g_clear_pointer(&node, json_node_unref);
 	view = gsurf_view_lookup((guint64)id);
 	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(view), "outer-ready") == 0);
+	/* Positions in the page are needed; a headless mutter denies them to a
+	 * second WebKitGTK 6 view (devicePixelRatio = Infinity). */
+	if (gsurf_webkit_test_display_unusable(gsurf_webkit_test_native(view))) {
+		g_test_skip("the test display gives this second view devicePixelRatio = Infinity "
+			"(headless mutter + WebKitGTK 6); element positions cannot be measured");
+		h_free(&h);
+		return;
+	}
 	node = rpc(&h, "mode.set", "{\"mode\":\"insert\"}", 0);
 	g_clear_pointer(&node, json_node_unref);
 

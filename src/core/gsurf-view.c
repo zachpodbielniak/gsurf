@@ -1101,6 +1101,42 @@ gsurf_view_locate_script(const gchar *selector)
 		sel);
 }
 
+/* Whether @node is a JSON number (an int or a double, not null). */
+static gboolean
+json_is_number(JsonNode *node)
+{
+	GType type;
+
+	if (node == NULL || !JSON_NODE_HOLDS_VALUE(node))
+		return FALSE;
+	type = json_node_get_value_type(node);
+	return type == G_TYPE_INT64 || type == G_TYPE_DOUBLE;
+}
+
+GsurfViewLocated
+gsurf_view_parse_located(const gchar *json, gdouble *x, gdouble *y)
+{
+	g_autoptr(JsonParser) parser = json_parser_new();
+	JsonNode *root;
+	JsonArray *xy;
+
+	g_return_val_if_fail(x != NULL && y != NULL, GSURF_VIEW_LOCATED_NOTHING);
+
+	/* null, or anything but a pair: nothing matched. */
+	if (json == NULL || !json_parser_load_from_data(parser, json, -1, NULL) ||
+	    (root = json_parser_get_root(parser)) == NULL || !JSON_NODE_HOLDS_ARRAY(root) ||
+	    json_array_get_length(xy = json_node_get_array(root)) != 2)
+		return GSURF_VIEW_LOCATED_NOTHING;
+
+	/* A pair of non-numbers: matched, but NaN/Infinity became null. */
+	if (!json_is_number(json_array_get_element(xy, 0)) ||
+	    !json_is_number(json_array_get_element(xy, 1)))
+		return GSURF_VIEW_LOCATED_NO_POSITION;
+	*x = json_array_get_double_element(xy, 0);
+	*y = json_array_get_double_element(xy, 1);
+	return GSURF_VIEW_LOCATED_POINT;
+}
+
 /*
  * The JavaScript fallback: DOM events dispatched from the page itself,
  * for a backend with no native input.  Not trusted (isTrusted is false),

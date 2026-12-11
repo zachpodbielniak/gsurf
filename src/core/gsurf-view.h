@@ -386,6 +386,41 @@ guint        gsurf_view_keyval_from_name(const gchar *name);
  */
 gchar       *gsurf_view_locate_script(const gchar *selector);
 
+/**
+ * GsurfViewLocated:
+ * @GSURF_VIEW_LOCATED_POINT: the element was found and has a position
+ * @GSURF_VIEW_LOCATED_NOTHING: nothing matched (the script gave null, or
+ *   something that is not a pair)
+ * @GSURF_VIEW_LOCATED_NO_POSITION: an element matched, but its position
+ *   is not a number (NaN or infinite: the page is not laid out)
+ *
+ * What gsurf_view_parse_located() made of a locate script's result.
+ *
+ * Since: 0.9.1
+ */
+typedef enum {
+	GSURF_VIEW_LOCATED_POINT,
+	GSURF_VIEW_LOCATED_NOTHING,
+	GSURF_VIEW_LOCATED_NO_POSITION
+} GsurfViewLocated;
+
+/**
+ * gsurf_view_parse_located:
+ * @json: (nullable): what gsurf_view_locate_script() evaluated to, as JSON
+ * @x: (out): the x of the point (only for %GSURF_VIEW_LOCATED_POINT)
+ * @y: (out): the y of the point (only for %GSURF_VIEW_LOCATED_POINT)
+ *
+ * Reads a locate script's result. JavaScript turns a NaN or infinite
+ * coordinate into null in JSON, so a matched element whose box cannot be
+ * measured comes back as [null, null]; that is told apart from "nothing
+ * matched" instead of being read as numbers.
+ *
+ * Returns: what was found
+ *
+ * Since: 0.9.1
+ */
+GsurfViewLocated gsurf_view_parse_located(const gchar *json, gdouble *x, gdouble *y);
+
 /* --- Secret hold (since 0.5.13) --- */
 
 /**

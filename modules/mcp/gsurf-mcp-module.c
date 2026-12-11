@@ -477,9 +477,6 @@ locate(GsurfView *view, const gchar *frame, const gchar *selector, gdouble *x, g
 	g_autoptr(GError) error = NULL;
 	JsCtx at = { 0 };
 	g_autofree gchar *where = run_js_in_frame_sync(view, frame, selector, script, &at, &error);
-	g_autoptr(JsonParser) parser = json_parser_new();
-	JsonNode *root;
-	JsonArray *xy;
 
 	if (where == NULL) {
 		if (error != NULL && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
@@ -492,16 +489,22 @@ locate(GsurfView *view, const gchar *frame, const gchar *selector, gdouble *x, g
 		}
 		return FALSE;
 	}
-	if (!json_parser_load_from_data(parser, where, -1, NULL) ||
-	    (root = json_parser_get_root(parser)) == NULL || !JSON_NODE_HOLDS_ARRAY(root) ||
-	    json_array_get_length(xy = json_node_get_array(root)) != 2) {
+	switch (gsurf_view_parse_located(where, x, y)) {
+	case GSURF_VIEW_LOCATED_POINT:
+		break;
+	case GSURF_VIEW_LOCATED_NO_POSITION:
+		*error_text = g_strdup_printf("'%s' matches, but it has no position on the page "
+			"(not laid out)", selector);
+		return FALSE;
+	case GSURF_VIEW_LOCATED_NOTHING:
+	default:
 		*error_text = frame != NULL
 			? g_strdup_printf("nothing in frame '%s' matches '%s'", frame, selector)
 			: g_strdup_printf("nothing on the page matches '%s'", selector);
 		return FALSE;
 	}
-	*x = json_array_get_double_element(xy, 0) + at.frame_x;
-	*y = json_array_get_double_element(xy, 1) + at.frame_y;
+	*x += at.frame_x;
+	*y += at.frame_y;
 	if (where_frame != NULL)
 		*where_frame = at;
 	return TRUE;

@@ -215,10 +215,32 @@ gsurf_webkit_content_add_filter(WebKitWebView *view, const gchar *identifier,
 
 /* --- web-process extensions --- */
 
+#ifdef GSURF_BACKEND_GTK4
+/* Paths the WebKit sandbox already exposes read-only to every web
+ * process; only other locations need adding. */
+static gboolean
+is_system_path(const gchar *path)
+{
+	static const gchar *const system[] = { "/usr/", "/lib/", "/lib64/", "/app/", NULL };
+	guint i;
+
+	for (i = 0; system[i] != NULL; i++)
+		if (g_str_has_prefix(path, system[i]))
+			return TRUE;
+	return FALSE;
+}
+#endif
+
 static void
 on_initialize_extensions(WebKitWebContext *context, gpointer user_data)
 {
+#ifdef GSURF_BACKEND_GTK4
+	/* Sandboxed web processes: copies in the directory the sandbox was
+	 * given when the context was attached (see attach_context). */
+	g_autofree gchar *dir = gsurf_web_process_extension_build_copy_directory();
+#else
 	g_autofree gchar *dir = gsurf_web_process_extension_get_directory();
+#endif
 	g_autoptr(GVariant) data = NULL;
 
 	if (dir == NULL)
@@ -242,6 +264,22 @@ gsurf_webkit_content_attach_context(WebKitWebContext *context)
 		return;
 	g_object_set_data(G_OBJECT(context), "gsurf-web-process-attached", GINT_TO_POINTER(1));
 #ifdef GSURF_BACKEND_GTK4
+	/* WebKitGTK 6 always sandboxes the web process, which sees only
+	 * system paths and the paths its context was given: extensions in a
+	 * build tree, under $HOME or behind links in $XDG_RUNTIME_DIR were
+	 * invisible to it and silently never loaded (https-only, adblock
+	 * scriptlets, frames). The extensions are copied into one directory
+	 * per gsurf process (on_initialize_extensions), whose fixed path is
+	 * given to the sandbox here. A path can be given only before the
+	 * context's first subprocess -- giving one later is fatal -- so the
+	 * GTK4 glue attaches the default context on its very first use,
+	 * before any session policy, preparation or view can start one. */
+	{
+		g_autofree gchar *dir = gsurf_web_process_extension_get_link_directory();
+
+		if (dir != NULL && !is_system_path(dir))
+			webkit_web_context_add_path_to_sandbox(context, dir, TRUE);
+	}
 	g_signal_connect(context, "initialize-web-process-extensions",
 		G_CALLBACK(on_initialize_extensions), NULL);
 #else

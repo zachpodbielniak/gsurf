@@ -57,6 +57,42 @@ void gsurf_web_process_extension_unregister(const gchar *name);
 gchar *gsurf_web_process_extension_get_directory(void);
 
 /**
+ * gsurf_web_process_extension_build_copy_directory:
+ *
+ * Fills this process's extension directory (see
+ * gsurf_web_process_extension_get_link_directory()) with a copy of every
+ * registered extension, named "NAME-FILE.so", replacing what an earlier
+ * call left there, for an engine whose web processes run in a sandbox
+ * (WebKitGTK 6). A sandbox shows the web process only system paths and
+ * the paths its context was given before it started; this directory's
+ * path is fixed for the process's life, so it can be given to the
+ * sandbox before any extension is registered, and copies -- unlike the
+ * symbolic links of gsurf_web_process_extension_get_directory() -- do
+ * not point outside it.
+ *
+ * Returns: (transfer full) (nullable): the directory, or %NULL when no
+ *   extension is registered or the directory cannot be filled
+ *
+ * Since: 0.9.1
+ */
+gchar *gsurf_web_process_extension_build_copy_directory(void);
+
+/**
+ * gsurf_web_process_extension_get_link_directory:
+ *
+ * The per-process directory of symbolic links that
+ * gsurf_web_process_extension_get_directory() fills when several
+ * extensions are registered ($XDG_RUNTIME_DIR/gsurf/webext-PID), created
+ * if missing so a sandbox can be told about it before the links exist.
+ *
+ * Returns: (transfer full) (nullable): the directory, or %NULL if it
+ *   cannot be created
+ *
+ * Since: 0.9.1
+ */
+gchar *gsurf_web_process_extension_get_link_directory(void);
+
+/**
  * gsurf_web_process_extension_get_user_data:
  *
  * Returns: (transfer full): an `a{sv}` dictionary mapping each registered

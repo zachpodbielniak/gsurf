@@ -112,7 +112,11 @@ Both backends are expected to build: `webkit2gtk-4.1` + `gtk+-3.0` (GTK3) and
 other and no `BUILDDIR=` is needed: `make GTK_BACKEND=gtk4` (same for `test`,
 `test-gui`). `BUILD_VARIANT=name` gives any other side-by-side tree
 (`build/release-name`); the vendored deps always build into their own `build/`. `test-gui` needs `xvfb-run` on `PATH` (any wrapper that runs the
-command on a private display works).
+command on a private display works). With `GTK_BACKEND=gtk4` the suites that open a window per
+case run each case in its own process (`tests/run-gui-cases.sh`): a headless mutter gives a WebKitGTK 6
+view in a second toplevel window an infinite devicePixelRatio. GTK4 web-process
+extensions must be readable inside WebKit's sandbox: see "Web-process extensions and
+the WebKitGTK 6 sandbox" in docs/architecture.org.
 `libnotify`/`gcr` are absent; notification/cert features use Gio `GNotification`
 and `GTlsCertificate` instead.
 
