@@ -76,6 +76,11 @@ void     gsurf_webkit_common_export_page(GsurfView *view, WebKitWebView *webview
                                          GsurfViewExport kind, const gchar *path,
                                          GTask *task);
 
+/* GsurfViewClass.get_source for a WebKit view (since 0.9.0): the main
+ * resource's data (webkit_web_resource_get_data()) as a #GBytes, with the
+ * response's MIME type as the task data. Takes @task. */
+void     gsurf_webkit_common_get_source(WebKitWebView *webview, GTask *task);
+
 void     gsurf_webkit_common_add_cookie_async(GsurfView *view, WebKitCookieManager *manager,
                                               const GsurfCookie *cookie,
                                               GCancellable *cancellable,

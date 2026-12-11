@@ -1,0 +1,182 @@
+#+TITLE: View source
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+The =view_source= module adds one command, =view-source=. It reads the original bytes of the current page (the response the server sent for the page's document), renders them as a highlighted listing with line numbers, and shows that listing in a new tab whose opener is the page's tab, so the tab tree shows it as the page's child. The new tab is titled =Source: <page title>= and becomes active. With =new_tab: false= the listing replaces the page in its own view instead.
+
+It is enabled in the shipped configs (=data/default-config.yaml=, =data/sensible-config.{yaml,c}=). Run it with =M-x view-source= (minibuffer), =gsurfctl action view-source=, or a key bound to the command line =view-source= in a keymap profile or the =keybinds:= map. The module binds no key of its own.
+
+The bytes come from a core view API, =gsurf_view_get_source_async()= / =_finish()= (since 0.9.0), which any embedder can call; see [[*The view API (embedders)][The view API]].
+
+* Where the bytes come from
+
+=gsurf_view_get_source_async()= asks the backend for the *main resource* of the page: the document of the main frame, as WebKit received it. On the WebKit backends (GTK3, GTK4 and LRG) that is =webkit_web_view_get_main_resource()= and =webkit_web_resource_get_data()=, read from WebKit's resource cache (no second request goes to the server); the MIME type is the response's (=webkit_web_resource_get_response()=, =webkit_uri_response_get_mime_type()=). The bytes are the response body after content decoding (gzip, brotli), in the page's own encoding.
+
+This is deliberately *not* the live DOM:
+
+- A page built by JavaScript (a single-page application, a framework that renders on the client) shows its bootstrap document: the =<script>= tags and the empty =<div id="root">=, not what the scripts later drew. To see the current DOM, use the inspector (=inspector= module) or =gsurfctl eval 'document.documentElement.outerHTML'=.
+- Edits a script makes after load (a rewritten body, a changed title) are not in the listing. The tab's title uses the page's *current* title, though, since that is what the user knows the tab by.
+- A page loaded with =gsurf_view_load_html()= gives back the HTML it was loaded with (MIME type =text/html=).
+- A plain-text, CSS, JavaScript or JSON resource opened directly gives its own bytes and type.
+
+A view that never loaded a page fails with =G_IO_ERROR_NOT_FOUND=; a backend without the vfunc fails with =G_IO_ERROR_NOT_SUPPORTED= (the command reports either in the echo area, =view-source: <message>=, and in the log).
+
+* The rendered page
+
+** Layout
+
+- A header line: "Source", the page's address, then the MIME type, the number of lines and the size of the response.
+- A notice, when the body is larger than =max_bytes= (see [[*Limits][Limits]]).
+- The lines. Each source line is one element (=<div class="l">=); line breaks are LF, CRLF or a lone CR, and a final line break does not add an empty line (a file of =a\nb\n= has two lines). An empty body says so instead.
+- Line numbers (=line_numbers: true=) are a CSS counter drawn in a gutter on the left. They are not part of the text, so selecting and copying the listing copies exactly the source, without numbers.
+- =wrap: true= wraps long lines (continuation lines stay clear of the gutter); =wrap: false= keeps each line on one row and the page scrolls sideways.
+- Tabs are 4 columns wide. The font is the first of JetBrains Mono, Fira Code, Source Code Pro, DejaVu Sans Mono, Liberation Mono, then =monospace=.
+- =theme= picks the palette: =catppuccin-mocha= (dark, the default) or =catppuccin-latte= (light). The palette is a set of CSS custom properties on =:root= (=--bg=, =--fg=, =--gutter-bg=, =--comment=, =--tag=, =--attr=, =--value=, ...), set inline in the page's own style sheet.
+
+** Highlighting by MIME type
+
+The language follows the response's MIME type (parameters such as =; charset== are ignored):
+
+| MIME type                                                                       | Highlighted as                                     |
+|---------------------------------------------------------------------------------+----------------------------------------------------|
+| =text/html=, =application/xhtml+xml=, =text/xml=, =application/xml=, =*+xml= (SVG) | HTML                                               |
+| =text/css=                                                                      | CSS                                                |
+| any =*javascript*= or =*ecmascript*= type, =application/json=, =text/json=, =*+json= | JavaScript / JSON                                  |
+| anything else (=text/plain=, images, unknown)                                   | plain text: escaped, no spans                      |
+
+Each language is a small, single-pass tokenizer (=modules/view_source/gsurf-view-source-render.c=). Every construct that does not close (a tag, a quoted value, a comment) simply runs to the end of the text, as it does in a browser.
+
+*HTML.*
+
+| Token                        | CSS class | Rule                                                                                                                                       |
+|------------------------------+-----------+--------------------------------------------------------------------------------------------------------------------------------------------|
+| Doctype, declaration, PI     | =d=       | =<!DOCTYPE ...>=, any other =<!...>=, =<?...>=, up to the next =>=                                                                          |
+| Comment                      | =c=       | =<!--= to =-->=; the abrupt =<!-->= and =<!--->= are complete comments                                                                       |
+| CDATA                        | =cd=      | =<![CDATA[= to =]]>=                                                                                                                        |
+| Tag punctuation              | =p=       | =<=, =</=, =>=, =/>= and the === of an attribute                                                                                           |
+| Tag name                     | =t=       | after =<= or =</=, when the next character is a letter (=a < b= and =<3= are text)                                                         |
+| Attribute name               | =a=       | up to whitespace, ===, =>= or =/=                                                                                                           |
+| Attribute value              | =v=       | double- or single-quoted (quotes included, may span lines; a =>= inside does not end the tag) or unquoted up to whitespace or =>=            |
+| Character reference          | =e=       | =&name;= (the =;= is required), =&#123;= and =&#x7B;= (the =;= optional), in text and in =<title>= / =<textarea>=; inside a value the value is one token |
+
+The contents of =<script>= are JavaScript (below) up to the matching =</script>= (case-insensitive, followed by whitespace, =/= or =>=), so a string holding ="</div>"= is a string, not a tag. A =<script type=...>= that is not JavaScript or JSON (=text/template=, =text/x-handlebars=) is plain text up to its end tag. =<style>= contents are CSS. =<title>= and =<textarea>= contents are text with character references and no tags.
+
+*CSS.* Comments (=c=), single- and double-quoted strings with backslash escapes (=s=; a line break ends an unterminated one), at-rules such as =@media= (=at=), =!important= (=k=), numbers with their unit (=12px=, =1.5em=, =50%=; =n=; not the =1= of =h1= nor the digits of a hex colour) and property names (=a=): a name at the start of a declaration inside a block, followed by =:=, whose statement ends in =;= or =}= (so =a:hover {= nested in =@media= stays a selector).
+
+*JavaScript and JSON.* Line and block comments (=c=); single- and double-quoted strings (=s=; they end at an unescaped line break) and template literals (=s=, they may span lines; =${...}= is not parsed); regular expression literals (=r=), recognised where an operand may start (at the beginning, after an operator or an opening bracket, or after =return=, =typeof=, =case= and similar keywords) and not after a name, a number, =)= or =]= (a division); keywords such as =const=, =function=, =return=, =true=, =null= (=k=); numbers including =0x1F=, =1e-3=, =.5= and =10n= (=n=).
+
+** Encoding
+
+The bytes are shown as UTF-8: =g_utf8_make_valid()= turns every invalid sequence into U+FFFD, and NUL bytes become U+FFFD too (an HTML document cannot carry U+0000). A page served in another charset (ISO-8859-1, Shift_JIS) shows its non-ASCII bytes as U+FFFD; converting it is not done yet. Every character is HTML-escaped (=<=, =>=, =&=, ="=, ='=) before it reaches the listing, so nothing in the source is ever parsed as markup.
+
+** Safety: no scripts, CSP, a harmless base URI
+
+The listing is built by gsurf and loaded with =gsurf_view_load_html()=, never by navigating to the page:
+
+- *No scripts.* The listing contains no =<script>= element, no event handler attribute and no link, image or frame of any kind: the source is text inside escaped spans.
+- *Content-Security-Policy.* A =<meta http-equiv="Content-Security-Policy">= allows only the listing's own inline style: =default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'=. Even a bug in the escaping could not load or run anything. A =<meta name="referrer" content="no-referrer">= goes with it.
+- *Base URI.* The listing is loaded under =about:blank#view-source=, not the page's address, so it has none of the page's origin rights (cookies, storage) and a relative URL in the source resolves to nothing. The fragment marks a source tab in the address bar and in saved sessions (a restored one is a blank page).
+
+Module scripts and styles injected into every page (user scripts, site styles, dark mode) still apply to the listing as they apply to any page: they are the user's own and run in their own worlds, which the page's CSP does not govern.
+
+* Options
+
+#+begin_src yaml
+modules:
+  view_source:
+    enabled: true
+    new_tab: true              # false: replace the page (it takes its history entry)
+    max_bytes: 8388608         # 8 MiB; a bigger page shows its start and a notice
+    wrap: true                 # wrap long lines
+    line_numbers: true
+    theme: catppuccin-mocha    # catppuccin-mocha | catppuccin-latte
+#+end_src
+
+| Key            | Type        | Default            | Meaning                                                                                                                                                         |
+|----------------+-------------+--------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| =enabled=      | bool        | =false= (library); =true= in the shipped configs | Load and activate the module (registers the command).                                                                                                           |
+| =new_tab=      | bool        | =true=             | Show the source in a new, active tab whose opener is the page's view (in the page's container). =false= replaces the page's content in its view instead. |
+| =max_bytes=    | integer > 0 | =8388608= (8 MiB)  | The most bytes shown; more show the first =max_bytes= with a notice. A value below 1 is reported and the default is used.                                       |
+| =wrap=         | bool        | =true=             | Wrap long lines; =false= scrolls sideways.                                                                                                                      |
+| =line_numbers= | bool        | =true=             | Show the line-number gutter.                                                                                                                                    |
+| =theme=        | string      | =catppuccin-mocha= | =catppuccin-mocha= or =catppuccin-latte=. =""= / =null= is the default; an unknown name is reported and the default is used.                                    |
+
+With =new_tab: false= the listing takes over the page's own history entry (that is how WebKit's =load_html= works), so /Back/ goes to the page *before* the one whose source you looked at; open the page again to get back to it. A view with no window to add a tab to (an embedder without a =GsurfWindow=) always shows the listing in place.
+
+Options are read when the module is configured (startup, =config-reload=); a request already running keeps the options it started with.
+
+** From C
+
+The options are a plain struct, =GsurfViewSourceConfig=, at =config->modules.view_source= in a C config, one member per key above with the same name (=max_bytes= is a =gint=; =theme= is set with =GSURF_CONFIG_SET_STRING()=). The module checks them in =configure()= exactly as it checks YAML.
+
+#+begin_src c
+config->modules.view_source.enabled = TRUE;
+config->modules.view_source.new_tab = FALSE;            /* in place */
+config->modules.view_source.max_bytes = 2 * 1024 * 1024;
+config->modules.view_source.wrap = FALSE;
+config->modules.view_source.line_numbers = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.view_source.theme, "catppuccin-latte");
+#+end_src
+
+=gsurfctl config get modules.view_source= prints the struct as JSON.
+
+* The command
+
+| Command       | Arguments | What it does                                                                                     |
+|---------------+-----------+--------------------------------------------------------------------------------------------------|
+| =view-source= | none      | Fetch the current view's source and show it, in a child tab (=new_tab=) or in place.             |
+
+The command is registered when the module activates and removed when it deactivates, with the description "Show this page's original source (highlighted, in a child tab)" (=M-x= lists it). It returns at once: the bytes are read asynchronously and the tab appears when they arrive. It fails only without a view (=G_IO_ERROR_NOT_FOUND=); later failures (no page, an unsupported backend) are reported in the echo area. If the page's view closes before the bytes arrive, nothing is shown.
+
+Bind it like any command line, for example in the YAML =keybinds:= map (=Ctrl+u: view-source=) or in a keymap profile (="C-x v": view-source=); gsurf's own profiles do not bind it yet.
+
+* The view API (embedders)
+
+#+begin_src c
+void    gsurf_view_get_source_async (GsurfView *self, GCancellable *cancellable,
+                                     GAsyncReadyCallback callback, gpointer user_data);
+GBytes *gsurf_view_get_source_finish(GsurfView *self, GAsyncResult *result,
+                                     gchar **mime_type, GError **error);
+#+end_src
+
+=_finish()= returns the main resource's bytes (=transfer full=) and, through =mime_type= (optional, =transfer full=, may be =NULL= when the engine knows none), the response's MIME type. Errors: =G_IO_ERROR_NOT_FOUND= (no page loaded), =G_IO_ERROR_NOT_SUPPORTED= (a backend without the vfunc), =G_IO_ERROR_CANCELLED=, or the engine's own error. The task's source object is the view.
+
+#+begin_src c
+static void
+on_source(GObject *source, GAsyncResult *result, gpointer user_data)
+{
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *mime = NULL;
+	g_autoptr(GBytes) bytes = NULL;
+	gsize length = 0;
+
+	bytes = gsurf_view_get_source_finish(GSURF_VIEW(source), result, &mime, &error);
+	if (bytes == NULL) {
+		g_printerr("no source: %s\n", error->message);
+		return;
+	}
+	g_bytes_get_data(bytes, &length);
+	g_print("%s, %" G_GSIZE_FORMAT " bytes\n", mime != NULL ? mime : "unknown type", length);
+}
+
+/* ... */
+gsurf_view_get_source_async(view, NULL, on_source, NULL);
+#+end_src
+
+A backend implements the =GsurfViewClass.get_source= vfunc (since 0.9.0; it took one padding slot): it completes the =GTask= it is given (taking it) with a =GBytes= through =g_task_return_pointer(task, bytes, (GDestroyNotify)g_bytes_unref)=, after setting the task data to a =g_strdup()=ed MIME type (or =NULL=) freed with =g_free()=. The WebKit backends share =gsurf_webkit_common_get_source()= (=src/backend/webkit/gsurf-webkit-common.c=).
+
+* Limits
+
+- =max_bytes= (8 MiB by default) caps what is rendered; the cut is moved back to the start of a UTF-8 character, so no character is split, and a notice says how much was shown ("Showing the first 8.4 MB of 12.3 MB (8388608 of 12345678 bytes): ...", sizes as =g_format_size()= writes them). The whole body is still read from WebKit's cache; only the rendering is capped.
+- The rendered listing is roughly 3-5 times the size of the source (escaping and spans), all in one document; a body near the cap takes a moment to lay out. Highlighting is linear in the size of the body, whatever the line lengths: a minified one-line bundle of megabytes is one (wrapped) line.
+- The bytes are the main frame's document only: frames, scripts and style sheets the page loads are not included (open their address to see them).
+- Not UTF-8: shown with U+FFFD (see [[*Encoding][Encoding]]).
+- The tokenizers are deliberately small: CSS selectors and JavaScript identifiers are not coloured, template literal substitutions are not parsed, and the regular-expression rule is the usual heuristic, which can misread a =/= after =}=.
+- The LRG backend reads the source like the GTK ones (it is offscreen WebKit); a future WPE engine will need its own =get_source=.
+
+* Tests
+
+- =tests/test-view-source.c= (headless, =make test=) compiles the renderer in and covers: MIME types and theme names; the HTML tokenizer (doctype, declarations and processing instructions, tags, attribute names and values with double, single and no quotes, values spanning lines, comments including abrupt and unterminated ones, CDATA, entities with and without =;=, =<script>= contents as JavaScript, a template =<script>= as text, =<style>= as CSS, =<title>= as text with entities, case-insensitive end tags); the CSS and JavaScript/JSON tokenizers (strings, escapes, comments, template literals, regular expressions against divisions, keywords, numbers, at-rules, properties against nested selectors); 400 rounds of random input through every tokenizer checking that tokens are sorted, disjoint and inside the text and that the rendered lines read back as the input; escaping of =< > & " '=; line counting for LF, CRLF, lone CR and final breaks, including a CRLF split between two tokens; spans closed and reopened across lines; a 2 MiB single line in linear time; the page (CSP, no script, escaped title, themes, wrap and gutter classes); invalid UTF-8 and NUL bytes; empty bodies; the =max_bytes= notice and its UTF-8-safe cut; the typed config (defaults, YAML, bad types, unknown keys, JSON); the real module (command registered on activate and removed on deactivate, failing without a view, bad =theme= and =max_bytes= reported, reconfiguration).
+- =tests/test-module-configs.c= checks =modules.view_source= defaults, YAML and C assignments, and that =data/default-config.yaml= turns it on with exactly the library defaults.
+- =tests/test-view-source-webkit.c= (=make test-gui=, GTK3 and GTK4) serves a page whose script rewrites its body and title after load, and checks that =gsurf_view_get_source_async()= returns the served bytes and MIME type; that =view-source= opens an active child tab (opener set) titled =Source: Mutated= on =about:blank#view-source= whose lines read back as exactly the served bytes, with every kind of highlight span, no script, image or frame, the CSP and the line-number counter; that =new_tab: false= replaces the page in place (and Back goes to the page before it); that =max_bytes= shows the first bytes and the notice; that a =text/plain= resource is shown without spans; and that a view with no page fails with =G_IO_ERROR_NOT_FOUND=.

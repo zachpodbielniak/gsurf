@@ -470,6 +470,53 @@ test_shipped_configs(void)
 	}
 }
 
+/* modules.view_source (0.9.0): defaults, YAML, a wrong type kept out,
+ * and a C config's assignments; data/default-config.yaml turns it on
+ * with exactly these defaults (test_shipped_configs). */
+static void
+test_view_source(void)
+{
+	g_autoptr(GsurfConfig) defaults = config_from(NULL);
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n  view_source:\n    enabled: true\n    new_tab: false\n"
+		"    max_bytes: 65536\n    wrap: false\n    line_numbers: false\n"
+		"    theme: catppuccin-latte\n");
+	g_autoptr(GsurfConfig) shipped = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+
+	g_assert_false(defaults->modules.view_source.enabled);
+	g_assert_true(defaults->modules.view_source.new_tab);
+	g_assert_cmpint(defaults->modules.view_source.max_bytes, ==, 8388608);
+	g_assert_true(defaults->modules.view_source.wrap);
+	g_assert_true(defaults->modules.view_source.line_numbers);
+	g_assert_cmpstr(defaults->modules.view_source.theme, ==, "catppuccin-mocha");
+
+	g_assert_true(config->modules.view_source.enabled);
+	g_assert_false(config->modules.view_source.new_tab);
+	g_assert_cmpint(config->modules.view_source.max_bytes, ==, 65536);
+	g_assert_false(config->modules.view_source.wrap);
+	g_assert_false(config->modules.view_source.line_numbers);
+	g_assert_cmpstr(config->modules.view_source.theme, ==, "catppuccin-latte");
+
+	/* A boolean that is not one is reported; the value stays. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.view_source.wrap*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  view_source:\n    wrap: sometimes\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_false(config->modules.view_source.wrap);
+
+	/* What a C config does. */
+	config->modules.view_source.max_bytes = 1024;
+	GSURF_CONFIG_SET_STRING(config->modules.view_source.theme, "catppuccin-mocha");
+	g_assert_cmpint(config->modules.view_source.max_bytes, ==, 1024);
+	g_assert_cmpstr(config->modules.view_source.theme, ==, "catppuccin-mocha");
+
+	/* The shipped default config enables it. */
+	g_assert_true(gsurf_config_load_from_file(shipped, "data/default-config.yaml", &error));
+	g_assert_no_error(error);
+	g_assert_true(shipped->modules.view_source.enabled);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -482,5 +529,6 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/module-configs/reload", test_reload);
 	g_test_add_func("/gsurf/module-configs/dup-overrides", test_dup_overrides);
 	g_test_add_func("/gsurf/module-configs/shipped-configs", test_shipped_configs);
+	g_test_add_func("/gsurf/module-configs/view-source", test_view_source);
 	return g_test_run();
 }

@@ -743,6 +743,60 @@ gsurf_webkit_common_export_page(GsurfView *view, WebKitWebView *webview, GsurfVi
 	}
 }
 
+/* ===================================================================
+ * View source (since 0.9.0)
+ * =================================================================== */
+
+/* The main resource's data arrived: hand it to the task as a #GBytes.
+ * WebKit reports an empty body as %NULL without an error, which is an
+ * empty #GBytes here, not a failure. */
+static void
+on_source_data(GObject *source, GAsyncResult *result, gpointer user_data)
+{
+	GTask *task = user_data;
+	g_autoptr(GError) error = NULL;
+	guchar *data;
+	gsize length = 0;
+
+	data = webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(source), result,
+		&length, &error);
+	if (error != NULL) {
+		g_task_return_error(task, g_steal_pointer(&error));
+	} else {
+		g_task_return_pointer(task,
+			data != NULL ? g_bytes_new_take(data, length) : g_bytes_new(NULL, 0),
+			(GDestroyNotify)g_bytes_unref);
+	}
+	g_object_unref(task);
+}
+
+void
+gsurf_webkit_common_get_source(WebKitWebView *webview, GTask *task)
+{
+	WebKitWebResource *resource;
+	WebKitURIResponse *response;
+	const gchar *mime = NULL;
+
+	/* 1. The main resource is the document of the main frame; a view that
+	 *    never loaded anything has none. */
+	resource = webview != NULL ? webkit_web_view_get_main_resource(webview) : NULL;
+	if (resource == NULL) {
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			"the view has no page to read the source of");
+		g_object_unref(task);
+		return;
+	}
+
+	/* 2. The MIME type of its response (text/html for load_html pages). */
+	response = webkit_web_resource_get_response(resource);
+	if (response != NULL)
+		mime = webkit_uri_response_get_mime_type(response);
+	g_task_set_task_data(task, g_strdup(mime), g_free);
+
+	/* 3. The bytes, from WebKit's resource cache (not the network again). */
+	webkit_web_resource_get_data(resource, g_task_get_cancellable(task), on_source_data, task);
+}
+
 void
 gsurf_webkit_common_add_cookie_async(GsurfView *view, WebKitCookieManager *manager,
                                      const GsurfCookie *cookie, GCancellable *cancellable,

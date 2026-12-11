@@ -1630,6 +1630,55 @@ gsurf_view_export_finish(GsurfView *self, GAsyncResult *result, GError **error)
 	return g_task_propagate_boolean(G_TASK(result), error);
 }
 
+/* ===================================================================
+ * View source (since 0.9.0)
+ *
+ * The original bytes of the main resource, for the view_source module and
+ * embedders. The backend's get_source vfunc completes the task made here
+ * with a #GBytes and leaves the MIME type in the task data.
+ * =================================================================== */
+
+void
+gsurf_view_get_source_async(GsurfView *self, GCancellable *cancellable,
+                            GAsyncReadyCallback callback, gpointer user_data)
+{
+	GsurfViewClass *klass;
+	GTask *task;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	task = g_task_new(self, cancellable, callback, user_data);
+	g_task_set_source_tag(task, gsurf_view_get_source_async);
+
+	/* A backend without the vfunc (one that renders no web resources of
+	 * its own) cannot give the bytes. */
+	klass = GSURF_VIEW_GET_CLASS(self);
+	if (klass->get_source == NULL) {
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+			"reading the page source is not supported by this backend");
+		g_object_unref(task);
+		return;
+	}
+	klass->get_source(self, task);   /* takes the task */
+}
+
+GBytes *
+gsurf_view_get_source_finish(GsurfView *self, GAsyncResult *result, gchar **mime_type,
+                             GError **error)
+{
+	GBytes *bytes;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), NULL);
+	g_return_val_if_fail(g_task_is_valid(result, self), NULL);
+
+	/* The MIME type rides in the task data (set by the backend before it
+	 * returned the bytes); it is only meaningful on success. */
+	bytes = g_task_propagate_pointer(G_TASK(result), error);
+	if (mime_type != NULL)
+		*mime_type = bytes != NULL ? g_strdup(g_task_get_task_data(G_TASK(result))) : NULL;
+	return bytes;
+}
+
 gboolean
 gsurf_view_add_cookie_finish(GsurfView *self, GAsyncResult *result, GError **error)
 {

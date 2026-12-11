@@ -504,6 +504,16 @@ modules:
     enabled: false
     key: "Ctrl+Shift+i"
 
+  # The `view-source` command (M-x view-source): the page's original
+  # response, highlighted, in a child tab. See docs/view-source.org.
+  view_source:
+    enabled: true
+    new_tab: true                   # false: replace the page (it takes its history entry)
+    max_bytes: 8388608              # 8 MiB; a bigger page shows its start + a notice
+    wrap: true                      # wrap long lines
+    line_numbers: true
+    theme: catppuccin-mocha         # catppuccin-mocha | catppuccin-latte
+
   spacesearch:
     enabled: false
     url: "https://duckduckgo.com/?q=%s"   # input starting with a space searches here

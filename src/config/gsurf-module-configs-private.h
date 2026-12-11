@@ -50,6 +50,7 @@ extern const GsurfModuleConfigClass gsurf_toggles_config_class;
 extern const GsurfModuleConfigClass gsurf_uri_params_config_class;
 extern const GsurfModuleConfigClass gsurf_useragent_config_class;
 extern const GsurfModuleConfigClass gsurf_userscripts_config_class;
+extern const GsurfModuleConfigClass gsurf_view_source_config_class;
 extern const GsurfModuleConfigClass gsurf_wmux_config_class;
 
 /* Every module's defaults (@configs is zeroed first). */
