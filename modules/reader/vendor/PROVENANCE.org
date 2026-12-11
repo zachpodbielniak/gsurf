@@ -1,0 +1,55 @@
+#+TITLE: Vendored Mozilla Readability — provenance
+#+OPTIONS: toc:nil num:nil
+
+* What is here
+
+| File                               | Origin                                                                  |
+|------------------------------------+-------------------------------------------------------------------------|
+| =Readability-0.6.0.js=             | =Readability.js= at tag =0.6.0=, byte for byte                          |
+| =Readability-readerable-0.6.0.js=  | =Readability-readerable.js= at tag =0.6.0=, byte for byte               |
+| =LICENSE=                          | =LICENSE.md= at tag =0.6.0=, byte for byte (the Apache-2.0 notice)      |
+| =LICENSE-2.0.txt=                  | The full Apache License 2.0 text, from https://www.apache.org/licenses/LICENSE-2.0.txt |
+
+The =reader= module compiles both scripts into =reader.so= through a GResource (see =modules/reader/Makefile=) and evaluates them, followed by gsurf's own =js/reader.js=, in the isolated script world =gsurf-reader= when =reader-toggle= runs. Nothing in this directory is modified; gsurf's own code lives in =modules/reader/js/=.
+
+Both files were read in full before they were vendored: they are the DOM-only extraction algorithm and its quick readerability check, with no network access, no =eval=/=Function=, no storage and no globals beyond =Readability=, =isProbablyReaderable=, =isNodeVisible= and =REGEXPS= (all confined to the isolated world).
+
+* Source
+
+- Project: Mozilla Readability, https://github.com/mozilla/readability
+- Licence: Apache License 2.0 (Copyright (c) 2010 Arc90 Inc), compatible with gsurf's AGPL-3.0-or-later (Apache-2.0 code may be combined into a GPLv3/AGPLv3 work).
+- Tag: =0.6.0= (commit =b81a8d97bfd5c6cc6dc2ba7c88eca9e696e62354=, tagged 2025-03-03), the latest release tag on 2026-12-11.
+- URLs (fetched with =curl -sSLf=):
+  - https://github.com/mozilla/readability/raw/0.6.0/Readability.js
+  - https://github.com/mozilla/readability/raw/0.6.0/Readability-readerable.js
+  - https://github.com/mozilla/readability/raw/0.6.0/LICENSE.md
+- Retrieved: 2026-12-11.
+
+* Checksums (sha256)
+
+| File                               | sha256                                                             |
+|------------------------------------+--------------------------------------------------------------------|
+| =Readability-0.6.0.js=             | =34dcab3d0832d0019f02990eed6b6124e029e8c32b9f0c6f2550544ff8dff174= |
+| =Readability-readerable-0.6.0.js=  | =a98d28805804c1986ceed470678a3f409f150ee7f1d227f8c8239c005d21de65= |
+| =LICENSE= (=LICENSE.md=)           | =a5b1e8181751ce05b85b7bfaa832b785e87086250a5148e679d17ca9bdcfa958= |
+| =LICENSE-2.0.txt=                  | =cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30= |
+
+* How to update
+
+Run these in a fresh, empty scratch directory (never inside the repository), then copy the files in.
+
+#+begin_src sh
+curl -sSL 'https://api.github.com/repos/mozilla/readability/tags?per_page=5' | yq -p json '.[].name'
+tag=0.N.N
+for f in Readability.js Readability-readerable.js LICENSE.md; do
+	curl -sSLfO "https://github.com/mozilla/readability/raw/$tag/$f"
+done
+sha256sum Readability.js Readability-readerable.js LICENSE.md
+#+end_src
+
+1. Read both scripts in full (=git diff --no-index= against the vendored copies helps): no network access, no =eval=, the =Readability(doc, options).parse()= and =isProbablyReaderable(doc)= entry points unchanged, and the licence still Apache-2.0.
+2. =git rm= the old files, copy =Readability.js= to =Readability-<tag>.js=, =Readability-readerable.js= to =Readability-readerable-<tag>.js= and =LICENSE.md= to =LICENSE=.
+3. Update =READABILITY_VERSION= in =modules/reader/Makefile= and the =#define GSURF_READER_READABILITY_VERSION= in =gsurf-reader-module.c=.
+4. Update this file (tag, commit, date, URLs, sha256 table) and the version in =docs/reader.org=.
+5. Run =make test= and =make test-gui= on both backends: =test-reader-webkit= extracts the article fixture with the new version.
+6. Commit the import on its own (=chore(reader): update vendored Readability to <tag>=).

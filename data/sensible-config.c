@@ -77,6 +77,9 @@ sensible_modules(GsurfModuleConfigs *m)
 	/* tmux-style panes (wmux) are opt-in: m->wmux.enabled = TRUE;
 	 * docs/wmux.org has a cookbook of setups. */
 
+	/* Reader mode is opt-in: m->reader.enabled = TRUE; then bind
+	 * reader-toggle / reader-theme-next (docs/reader.org). */
+
 	/* --- history, homepage --- */
 	m->history.enabled = TRUE;
 	m->history.log_titles = TRUE;

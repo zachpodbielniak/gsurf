@@ -81,6 +81,9 @@ gsurf_config_init(void)
 	/* config->modules.session.enabled = TRUE; */
 	/* config->modules.session.auto_restore = TRUE; */
 	/* GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s"); */
+	/* Reader mode (docs/reader.org), themed Catppuccin Mocha: */
+	/* config->modules.reader.enabled = TRUE; */
+	/* GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha"); */
 
 	(void)config;
 	return TRUE;

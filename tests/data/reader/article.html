@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Quiet Engineering of Long-Lived Software | The Workshop Gazette</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta property="og:site_name" content="The Workshop Gazette">
+<meta property="og:title" content="The Quiet Engineering of Long-Lived Software">
+<meta name="author" content="Ada Marsh">
+<meta name="description" content="Why the programs that last are the ones that were built to be boring.">
+<link rel="stylesheet" href="/static/site.css">
+<style>
+	body { font-family: Arial, sans-serif; background: #fff; color: #111; margin: 0; }
+	.site-nav { background: #c00; color: #fff; padding: 12px; }
+	.site-nav a { color: #fff; margin-right: 1em; }
+	.layout { display: flex; }
+	.ad-banner, .sidebar { background: #ffe; border: 2px dashed #f90; padding: 1em; }
+	#comments { background: #eee; padding: 1em; }
+	.newsletter-popup { position: fixed; bottom: 0; right: 0; background: #fc0; padding: 2em; }
+</style>
+<script>
+	window.pageTracker = { hits: 1 };
+</script>
+</head>
+<body>
+<header class="site-header">
+	<div class="masthead"><a href="/">The Workshop Gazette</a></div>
+	<nav class="site-nav" role="navigation">
+		<a href="/news">News</a>
+		<a href="/features">Features</a>
+		<a href="/opinion">Opinion</a>
+		<a href="/subscribe">Subscribe now and save 40%</a>
+		<a href="/login">Sign in</a>
+	</nav>
+</header>
+
+<div class="ad-banner" id="top-ad">
+	<p>ADVERTISEMENT: Buy the Ultra Gizmo 3000, the last gadget you will ever need. Limited time offer, act now!</p>
+</div>
+
+<div class="layout">
+<main id="main-content">
+<article class="post hentry">
+	<h1 class="entry-title">The Quiet Engineering of Long-Lived Software</h1>
+	<p class="byline">By <span class="author" itemprop="author">Ada Marsh</span> &middot; <time datetime="2026-11-30">30 November 2026</time></p>
+
+	<div class="entry-content">
+		<p>Most software dies young. It is written for a launch, patched for a quarter, and quietly replaced when the team that understood it moves on. A small number of programs, though, keep running for decades: the text editor that outlived three operating systems, the build tool nobody dares to replace, the accounting system that still closes the books every month. When you look closely at these survivors, a pattern appears, and it is not the one the conference talks would lead you to expect.</p>
+
+		<p>The programs that last are rarely the clever ones. They are the ones whose authors made a long series of small, unglamorous decisions in favour of the person who would read the code next. They chose plain data formats over bespoke ones, wrote the error message before the feature, and resisted the temptation to abstract a thing until they had seen it three times. None of these choices makes a good demo. Together they make software that can be understood, and software that can be understood can be kept alive.</p>
+
+		<h2>Boring on purpose</h2>
+
+		<p>The first habit is a deliberate preference for the boring option. A boring dependency is one whose failure modes are already documented by thousands of people who hit them before you. A boring file format is one you can open in a text editor at three in the morning, when the clever binary format has corrupted itself and its only tool is the program that just crashed. A boring architecture is one a new colleague can sketch on a whiteboard after a week.</p>
+
+		<blockquote>
+			<p>Every interesting thing in a system is a thing that can surprise you. Spend your surprises where they buy you something.</p>
+		</blockquote>
+
+		<p>This is not an argument against new ideas. It is an argument for budgeting them. A long-lived system usually has one or two genuinely novel parts, the parts that justify its existence, surrounded by a great deal of deliberately ordinary machinery. The ordinary machinery is what lets the novel part keep working after its author has left. You can read more about this budget in <a href="/features/innovation-tokens">our earlier piece on innovation tokens</a>, or in the <a href="https://example.org/essays/choose-boring">original essay that coined the idea</a>.</p>
+
+		<figure>
+			<img src="/images/workbench.svg" alt="A tidy workbench with labelled drawers" width="640" height="320">
+			<figcaption>Labelled drawers are a data format too: anyone can find the screws without asking the person who sorted them.</figcaption>
+		</figure>
+
+		<h2>Errors are the interface</h2>
+
+		<p>The second habit is treating error messages as the real user interface. When a long-lived program fails, the person reading the message is almost never the person who wrote it. They do not know which configuration file was read, which default was assumed, or which network call timed out. A good error names the thing it was trying to do, the input that made it fail, and, where possible, what to try next.</p>
+
+		<p>Compare two messages from the same imaginary tool. The first says <code>error: invalid value</code>. The second says <code>config.yaml:14: reader.font_size: 300 is outside 10-48; using 48</code>. The second message took perhaps a minute longer to write. It will save every future reader far more than a minute, and it turns a mystery into a fix.</p>
+
+		<pre><code>static gint
+clamp_int(const gchar *key, gint value, gint min, gint max)
+{
+	if (value &lt; min || value &gt; max) {
+		g_warning("%s: %d is outside %d-%d", key, value, min, max);
+		return CLAMP(value, min, max);
+	}
+	return value;
+}</code></pre>
+
+		<p>Notice that the function above does two jobs at once: it keeps the program running with a sensible value, and it tells the operator exactly what it did. Long-lived software tends to be forgiving in what it accepts and loud about what it forgave.</p>
+
+		<h2>Three rules for the next reader</h2>
+
+		<p>Teams that maintain old systems well tend to converge on a handful of rules. They are not written down as a manifesto; they show up in code review, again and again, until they become habit:</p>
+
+		<ol>
+			<li><strong>Write the test that would have caught the bug</strong>, before you fix the bug, and make sure it fails first.</li>
+			<li><strong>Keep the documentation next to the change</strong>, in the same commit, so the two cannot drift apart.</li>
+			<li><strong>Prefer deleting code to adding it</strong>, and celebrate a pull request that makes the system smaller.</li>
+		</ol>
+
+		<p>None of these rules is new. What distinguishes the teams whose software lasts is that they apply them when it is inconvenient: on a Friday afternoon, under a deadline, to a one-line change that surely could not break anything.</p>
+
+		<h3>A note on measuring it</h3>
+
+		<p>It is tempting to measure maintainability with a single number, and every attempt to do so has failed in an instructive way. Line counts reward verbosity, complexity scores reward splitting functions until nothing can be read in one place, and coverage rewards tests that assert nothing. The best measure anyone has found is still the oldest one: hand the code to someone who has never seen it, and watch how long it takes them to change it safely.</p>
+
+		<table>
+			<caption>Rough lifetimes reported by the maintainers we interviewed</caption>
+			<thead>
+				<tr><th>System</th><th>First release</th><th>Still in use</th><th>Maintainers</th></tr>
+			</thead>
+			<tbody>
+				<tr><td>Text editor</td><td>1985</td><td>Yes</td><td>4</td></tr>
+				<tr><td>Build tool</td><td>1977</td><td>Yes</td><td>2</td></tr>
+				<tr><td>Ledger system</td><td>1998</td><td>Yes</td><td>1</td></tr>
+				<tr><td>Chat client</td><td>2009</td><td>No</td><td>0</td></tr>
+			</tbody>
+		</table>
+
+		<p>The software that survives, in the end, is the software someone was able to keep caring about. Boring choices, loud errors and small, honest changes are how its authors made that caring cheap enough to last.</p>
+	</div>
+
+	<footer class="entry-footer">
+		<div class="share-links social">
+			<a href="/share/twitter">Share on Twitter</a>
+			<a href="/share/facebook">Share on Facebook</a>
+			<a href="/share/email">Email this story</a>
+		</div>
+		<div class="tags">Tags: <a href="/tag/software">software</a>, <a href="/tag/maintenance">maintenance</a></div>
+	</footer>
+</article>
+
+<section id="comments" class="comments-area">
+	<h2>42 Comments</h2>
+	<div class="comment"><p class="comment-author">grumpy_dev</p><p>First! Also this is exactly why I still use the old version of everything.</p></div>
+	<div class="comment"><p class="comment-author">lurker99</p><p>Great article but I disagree about the boring part, my startup uses twelve databases.</p></div>
+	<form class="comment-form"><textarea name="comment"></textarea><button>Post comment</button></form>
+</section>
+</main>
+
+<aside class="sidebar" id="sidebar">
+	<h3>Trending</h3>
+	<ul>
+		<li><a href="/t/1">You will not believe these ten keyboard shortcuts</a></li>
+		<li><a href="/t/2">Celebrity switches text editors, fans outraged</a></li>
+		<li><a href="/t/3">Sponsored: Cloud solutions for the modern enterprise</a></li>
+	</ul>
+	<div class="ad-banner">SPONSORED CONTENT: Enterprise synergy platforms</div>
+</aside>
+</div>
+
+<footer class="site-footer">
+	<p>&copy; 2026 The Workshop Gazette. All rights reserved. <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a></p>
+</footer>
+
+<div class="newsletter-popup" id="newsletter-popup">Subscribe to our newsletter for daily updates!</div>
+<script>
+	document.getElementById('newsletter-popup').addEventListener('click', function () { window.pageTracker.hits++; });
+</script>
+</body>
+</html>

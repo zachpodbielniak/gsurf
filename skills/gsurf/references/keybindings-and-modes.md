@@ -71,7 +71,7 @@ Action names accept `-` or `_` (`reload-nocache` = `reload_nocache`). The C enum
 | Zoom, find | `zoom-in`, `zoom-out`, `zoom-reset`, `find`, `find-next`, `find-prev` |
 | Tabs (tabs module) | `tab-new`, `tab-close`, `tab-next`, `tab-prev`, `tab-reopen`, `tab-sidebar-toggle`, `tab-tree-collapse`, `tab-move-up`, `tab-move-down` |
 | Modes (modal) | `enter-normal-mode`, `enter-insert-mode`, `follow-hints`, `follow-hints-new-view` |
-| Modules | `container-new-temp`, `container-reopen-next` (containers), `dark-mode-toggle`, `dark-mode-toggle-site` (dark_mode), `form-autofill` (form_autofill), `pane-split-right`, `pane-split-down` (wmux; no default key) |
+| Modules | `container-new-temp`, `container-reopen-next` (containers), `dark-mode-toggle`, `dark-mode-toggle-site` (dark_mode), `form-autofill` (form_autofill), `reader-toggle`, `reader-theme-next` (reader; no default key), `pane-split-right`, `pane-split-down` (wmux; no default key) |
 | Misc | `toggle-fullscreen`, `copy-url`, `paste-url`, `quit`, `show-keybinds` |
 | 3D (`--lrg=3d`) | `lrg-cycle-arrangement`, `lrg-cycle-environment`, `lrg-reading`, `lrg-history`, `lrg-focus`, `lrg-pin`, `lrg-unpin-all`, `lrg-camera-reset`, `lrg-overview`, `lrg-orbit-left`, `lrg-orbit-right`, `lrg-orbit-up`, `lrg-orbit-down`, `lrg-zoom-in`, `lrg-zoom-out` |
 

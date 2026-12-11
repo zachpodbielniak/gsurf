@@ -40,6 +40,7 @@ extern const GsurfModuleConfigClass gsurf_notifications_config_class;
 extern const GsurfModuleConfigClass gsurf_omnibar_config_class;
 extern const GsurfModuleConfigClass gsurf_playexternal_config_class;
 extern const GsurfModuleConfigClass gsurf_proxy_switch_config_class;
+extern const GsurfModuleConfigClass gsurf_reader_config_class;
 extern const GsurfModuleConfigClass gsurf_search_engines_config_class;
 extern const GsurfModuleConfigClass gsurf_session_config_class;
 extern const GsurfModuleConfigClass gsurf_site_styles_config_class;

@@ -50,11 +50,11 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 
 =spacesearch=, =inspector=, =dark_mode=, =status_bar=, =geolocation=,
 =containers= (=GsurfNavigationHook= + =GsurfInputHandler= + =GsurfActionHandler=; see [[file:containers.org][containers.org]]),
-=session=, and =proxy_switch= are implemented. =dark_mode= has native, filter and Dark Reader (vendored) modes with per-site rules and global/per-site toggles; see [[file:dark-mode.org][Dark mode]]. =webgl_toggle= and
+=session=, =proxy_switch= and =reader= are implemented. =dark_mode= has native, filter and Dark Reader (vendored) modes with per-site rules and global/per-site toggles; see [[file:dark-mode.org][Dark mode]]. =reader= is a themeable reader mode on Mozilla Readability (vendored) with Catppuccin, sepia, light and dark themes; see [[file:reader.org][Reader mode]]. =webgl_toggle= and
 =dlconsole= are intentionally folded into =toggles= and =downloads=
 respectively (they were redundant catalog entries).
 
-All 35 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
+All 36 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
 
 * AI modules (deferred)
 
@@ -205,6 +205,36 @@ The key moves the active view's session to the next preset (wrapping), starting 
 config->modules.proxy_switch.enabled = TRUE;
 g_ptr_array_add(config->modules.proxy_switch.presets, gsurf_proxy_switch_config_preset_new("direct", ""));
 g_ptr_array_add(config->modules.proxy_switch.presets, gsurf_proxy_switch_config_preset_new("tor", "socks5://127.0.0.1:9050"));
+#+end_src
+
+* Reader mode (=reader=)
+
+#+begin_src yaml
+modules:
+  reader:
+    enabled: true
+    theme: catppuccin-mocha        # light | sepia | dark | catppuccin-{latte,frappe,macchiato,mocha} | a user theme
+    font_size: 20                  # px (10-48)
+    line_height: 1.6               # 1.0-3.0
+    max_width: 70                  # ch (30-200)
+    text_align: left               # left | justify
+    themes:                        # name -> colours; a built-in's name replaces it
+      paper: { background: "#fbfaf7", foreground: "#222222", link: "#0b62c4" }
+#+end_src
+
+The module registers two commands (no default key; bind them in a keymap profile or =keybinds:=): =reader-toggle= swaps the page for a clean article page in place (Mozilla Readability, vendored; the URL does not change), and again reloads the original; =reader-theme-next= cycles the themes for the session. A page with no article shows "No article found" and is left alone. Unknown themes fall back to =light= and out-of-range numbers are clamped, each with a warning. See [[file:reader.org][reader.org]] for the palettes, every option and custom CSS.
+
+*From C:* =config->modules.reader= (=GsurfReaderConfig=). =themes= is an ordered =GPtrArray= of =GsurfReaderConfigTheme= (=name= plus eleven colour strings, =NULL= = inherit) that frees its elements; =gsurfctl config get modules.reader= shows it as a =NAME: {colours}= object in order.
+
+#+begin_src c
+GsurfReaderConfigTheme *paper = gsurf_reader_config_theme_new("paper");
+
+config->modules.reader.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha");
+config->modules.reader.font_size = 21;
+paper->background = g_strdup("#fbfaf7");
+paper->link = g_strdup("#0b62c4");
+g_ptr_array_add(config->modules.reader.themes, paper);
 #+end_src
 
 * Reconfiguring settings modules

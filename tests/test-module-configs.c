@@ -13,7 +13,10 @@
  *     across documents, a C config assigning fields, reload, dup with
  *     overrides, and that the shipped configs (data/default-config.yaml,
  *     data/sensible-config.yaml) load without a warning and leave every
- *     ported module at its defaults where they agree.
+ *     ported module at its defaults where they agree;
+ *   - modules.reader: the `themes` map (order, inheritance-by-NULL,
+ *     replacement), shapes it refuses, the YAML -> struct -> JSON round
+ *     trip and C assignment with deep copies.
  */
 
 #include <gsurf.h>
@@ -372,6 +375,251 @@ test_dup_overrides(void)
 	gsurf_config_free_module_config("session", NULL);
 }
 
+/* ===================================================================
+ * modules.reader: the themes map and the typography fields
+ * =================================================================== */
+
+/* The theme of @config->modules.reader named @name, or NULL. */
+static const GsurfReaderConfigTheme *
+reader_theme(GsurfConfig *config, const gchar *name)
+{
+	GPtrArray *themes = config->modules.reader.themes;
+	guint i;
+
+	for (i = 0; i < themes->len; i++) {
+		const GsurfReaderConfigTheme *theme = g_ptr_array_index(themes, i);
+
+		if (g_strcmp0(theme->name, name) == 0)
+			return theme;
+	}
+	return NULL;
+}
+
+/* Defaults: light, no user themes, 20px / 1.6 / 70ch, left, no CSS. */
+static void
+test_reader_defaults(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	const GsurfReaderConfig *reader = &config->modules.reader;
+
+	g_assert_false(reader->enabled);
+	g_assert_cmpstr(reader->theme, ==, "light");
+	g_assert_nonnull(reader->themes);
+	g_assert_cmpuint(reader->themes->len, ==, 0);
+	g_assert_cmpstr(reader->font_family, ==, GSURF_READER_DEFAULT_FONT_FAMILY);
+	g_assert_cmpstr(reader->heading_font, ==, GSURF_READER_DEFAULT_HEADING_FONT);
+	g_assert_cmpstr(reader->mono_font, ==, GSURF_READER_DEFAULT_MONO_FONT);
+	g_assert_cmpint(reader->font_size, ==, 20);
+	g_assert_cmpfloat_with_epsilon(reader->line_height, 1.6, 1e-9);
+	g_assert_cmpint(reader->max_width, ==, 70);
+	g_assert_cmpstr(reader->text_align, ==, "left");
+	g_assert_null(reader->css);
+	g_assert_null(reader->css_file);
+}
+
+/* The `themes` map loads in file order, colours it leaves out stay
+ * unset (they inherit in the module), and a later document replaces the
+ * whole map. */
+static void
+test_reader_themes_map(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n"
+		"  reader:\n"
+		"    enabled: true\n"
+		"    theme: catppuccin-mocha\n"
+		"    font_size: 22\n"
+		"    line_height: 1.75\n"
+		"    max_width: 64\n"
+		"    text_align: justify\n"
+		"    themes:\n"
+		"      paper:\n"
+		"        background: '#fbfaf7'\n"
+		"        foreground: '#222222'\n"
+		"        link: '#0b62c4'\n"
+		"        code_foreground: '#b5452f'\n"
+		"      catppuccin-mocha:\n"
+		"        link: '#74c7ec'\n"
+		"      night: {background: black, foreground: 'rgb(220 220 220)'}\n");
+	const GsurfReaderConfig *reader = &config->modules.reader;
+	const GsurfReaderConfigTheme *paper, *mocha, *night;
+
+	g_assert_true(reader->enabled);
+	g_assert_cmpstr(reader->theme, ==, "catppuccin-mocha");
+	g_assert_cmpint(reader->font_size, ==, 22);
+	g_assert_cmpfloat_with_epsilon(reader->line_height, 1.75, 1e-9);
+	g_assert_cmpint(reader->max_width, ==, 64);
+	g_assert_cmpstr(reader->text_align, ==, "justify");
+
+	/* 1. Three themes, in the file's order. */
+	g_assert_cmpuint(reader->themes->len, ==, 3);
+	g_assert_cmpstr(((GsurfReaderConfigTheme *)g_ptr_array_index(reader->themes, 0))->name,
+		==, "paper");
+	g_assert_cmpstr(((GsurfReaderConfigTheme *)g_ptr_array_index(reader->themes, 1))->name,
+		==, "catppuccin-mocha");
+	g_assert_cmpstr(((GsurfReaderConfigTheme *)g_ptr_array_index(reader->themes, 2))->name,
+		==, "night");
+
+	/* 2. Only the colours a theme sets are set. */
+	paper = reader_theme(config, "paper");
+	g_assert_cmpstr(paper->background, ==, "#fbfaf7");
+	g_assert_cmpstr(paper->foreground, ==, "#222222");
+	g_assert_cmpstr(paper->link, ==, "#0b62c4");
+	g_assert_cmpstr(paper->code_foreground, ==, "#b5452f");
+	g_assert_null(paper->muted);
+	g_assert_null(paper->selection);
+	mocha = reader_theme(config, "catppuccin-mocha");
+	g_assert_cmpstr(mocha->link, ==, "#74c7ec");
+	g_assert_null(mocha->background);
+	night = reader_theme(config, "night");
+	g_assert_cmpstr(night->background, ==, "black");
+	g_assert_cmpstr(night->foreground, ==, "rgb(220 220 220)");
+
+	/* 3. A later document replaces the map as a whole; null empties it. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    themes:\n      solo: {accent: red}\n", -1, NULL));
+	g_assert_cmpuint(reader->themes->len, ==, 1);
+	g_assert_cmpstr(reader_theme(config, "solo")->accent, ==, "red");
+	g_assert_cmpstr(reader->theme, ==, "catppuccin-mocha");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    themes: ~\n", -1, NULL));
+	g_assert_cmpuint(reader->themes->len, ==, 0);
+}
+
+/* Shapes the loader refuses: each is reported, the rest still loads. */
+static void
+test_reader_bad_shapes(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n  reader:\n    themes:\n      keep: {accent: teal}\n");
+	const GsurfReaderConfig *reader = &config->modules.reader;
+	const GsurfReaderConfigTheme *theme;
+
+	/* 1. `themes` that is not a mapping: reported, the old map kept. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.themes: expected a mapping of theme name -> colours*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    themes: [a, b]\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpuint(reader->themes->len, ==, 1);
+	g_assert_cmpstr(reader_theme(config, "keep")->accent, ==, "teal");
+
+	/* 2. A theme that is not a mapping is skipped; an unknown colour and a
+	 *    colour that is not a scalar are dropped, the theme is kept. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.themes.flat: expected a mapping of colours; skipped*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.themes.odd: unknown colour 'bogus'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.themes.odd.background*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    themes:\n"
+		"      flat: '#000'\n"
+		"      odd: {bogus: red, background: [1, 2], link: blue}\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpuint(reader->themes->len, ==, 1);
+	theme = reader_theme(config, "odd");
+	g_assert_nonnull(theme);
+	g_assert_null(theme->background);
+	g_assert_cmpstr(theme->link, ==, "blue");
+
+	/* 3. Numbers of the wrong type keep their value (the module clamps
+	 *    the right type, see tests/test-reader.c). */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.font_size: expected a whole number, not 'big'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.line_height: expected a number, not 'tall'*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    font_size: big\n    line_height: tall\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpint(reader->font_size, ==, 20);
+	g_assert_cmpfloat_with_epsilon(reader->line_height, 1.6, 1e-9);
+
+	/* 4. A key the module does not have. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.reader.colour*unknown option*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    colour: red\n", -1, NULL));
+	g_test_assert_expected_messages();
+}
+
+/* YAML -> struct -> JSON -> (JSON is YAML) struct -> the same JSON. */
+static void
+test_reader_round_trip(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n"
+		"  reader:\n"
+		"    theme: paper\n"
+		"    font_family: \"'Noto Serif', serif\"\n"
+		"    font_size: 18\n"
+		"    line_height: 1.5\n"
+		"    css: 'h1 { color: red; }'\n"
+		"    css_file: ~/.config/gsurf/reader.css\n"
+		"    themes:\n"
+		"      paper: {background: '#fbfaf7', selection: '#ffe9a8'}\n"
+		"      zebra: {foreground: '#000', border: '#ccc'}\n");
+	g_autoptr(GsurfConfig) again = NULL;
+	g_autofree gchar *json = gsurf_config_dup_module_json(config, "reader");
+	g_autofree gchar *json_again = NULL;
+	g_autofree gchar *yaml = NULL;
+
+	/* The JSON carries every option and the map in order. */
+	g_assert_nonnull(strstr(json, "\"themes\":{\"paper\":{\"background\":\"#fbfaf7\","
+		"\"selection\":\"#ffe9a8\"},\"zebra\":{\"foreground\":\"#000\",\"border\":\"#ccc\"}}"));
+	g_assert_nonnull(strstr(json, "\"font_size\":18"));
+	g_assert_nonnull(strstr(json, "\"css_file\":\"~/.config/gsurf/reader.css\""));
+
+	/* Loading it back gives the same struct. */
+	yaml = g_strdup_printf("modules:\n  reader: %s\n", json);
+	again = config_from(yaml);
+	json_again = gsurf_config_dup_module_json(again, "reader");
+	g_assert_cmpstr(json_again, ==, json);
+}
+
+/* A C config: themes made with _new(), deep copies, the struct freed. */
+static void
+test_reader_c_assignment(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	GsurfReaderConfigTheme *theme;
+	GsurfReaderConfigTheme *copy;
+	GsurfReaderConfig *dup;
+
+	config->modules.reader.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha");
+	config->modules.reader.font_size = 21;
+	theme = gsurf_reader_config_theme_new("paper");
+	theme->background = g_strdup("#fbfaf7");
+	theme->link = g_strdup("#0b62c4");
+	g_ptr_array_add(config->modules.reader.themes, theme);
+
+	/* 1. A theme copy owns its strings. */
+	copy = gsurf_reader_config_theme_copy(theme);
+	g_assert_cmpstr(copy->name, ==, "paper");
+	g_assert_cmpstr(copy->link, ==, "#0b62c4");
+	g_assert_true(copy->link != theme->link);
+	g_assert_null(copy->muted);
+	gsurf_reader_config_theme_free(copy);
+	gsurf_reader_config_theme_free(NULL);
+
+	/* 2. The struct copies deep, overrides apply to the copy only. */
+	{
+		g_autoptr(YamlParser) parser = NULL;
+		YamlMapping *overrides = mapping_from("theme: sepia\n", &parser);
+
+		dup = gsurf_config_dup_module_config(config, "reader", overrides);
+	}
+	g_assert_nonnull(dup);
+	g_assert_cmpstr(dup->theme, ==, "sepia");
+	g_assert_cmpint(dup->font_size, ==, 21);
+	g_assert_cmpuint(dup->themes->len, ==, 1);
+	g_assert_true(g_ptr_array_index(dup->themes, 0) != theme);
+	g_assert_cmpstr(((GsurfReaderConfigTheme *)g_ptr_array_index(dup->themes, 0))->background,
+		==, "#fbfaf7");
+	g_assert_cmpstr(config->modules.reader.theme, ==, "catppuccin-mocha");
+	gsurf_config_free_module_config("reader", dup);
+}
+
 /* Options the shipped config may set to something other than the
  * compiled default, each with its reason. Keep this short: anything
  * else is drift between data/default-config.yaml and the structs. */
@@ -482,5 +730,10 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/module-configs/reload", test_reload);
 	g_test_add_func("/gsurf/module-configs/dup-overrides", test_dup_overrides);
 	g_test_add_func("/gsurf/module-configs/shipped-configs", test_shipped_configs);
+	g_test_add_func("/gsurf/module-configs/reader/defaults", test_reader_defaults);
+	g_test_add_func("/gsurf/module-configs/reader/themes-map", test_reader_themes_map);
+	g_test_add_func("/gsurf/module-configs/reader/bad-shapes", test_reader_bad_shapes);
+	g_test_add_func("/gsurf/module-configs/reader/round-trip", test_reader_round_trip);
+	g_test_add_func("/gsurf/module-configs/reader/c-assignment", test_reader_c_assignment);
 	return g_test_run();
 }
