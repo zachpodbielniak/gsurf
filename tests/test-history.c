@@ -41,11 +41,16 @@ G_DEFINE_TYPE(TestHistoryView, test_history_view, GSURF_TYPE_VIEW)
 static gchar *last_loaded = NULL;   /* the last URI a test view loaded */
 static gchar *last_new_tab = NULL;  /* the last URI opened in a "new tab" */
 
+/* What a test view reports as its title: hostile by default; a test may
+ * point it elsewhere (the title a page gets after its commit). */
+#define HOSTILE_TITLE "café\nforged\rrecord\tfield\033[31m"
+static const gchar *view_title = HOSTILE_TITLE;
+
 static const gchar *
 test_history_title(GsurfView *view)
 {
 	(void)view;
-	return "café\nforged\rrecord\tfield\033[31m";
+	return view_title;
 }
 
 static void
@@ -310,6 +315,8 @@ history_records(HistoryFixture *fixture, gconstpointer data)
 	g_assert_false(g_file_test(fixture->dir, G_FILE_TEST_EXISTS));
 	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view,
 		"https://example.test/a\n\r\t\001\177?q=café%20");
+	/* Written once the page has loaded (and has its title). */
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_FINISHED);
 	gsurf_module_manager_dispatch_after_navigate(fixture->manager, NULL, "https://second.test");
 	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "ABOUT:blank");
 	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "DaTa:text/plain,secret");
@@ -439,6 +446,7 @@ history_epoch_roundtrip(HistoryFixture *fixture, gconstpointer data)
 
 	(void)data;
 	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "https://titled.test/");
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_FINISHED);
 	gsurf_module_manager_dispatch_after_navigate(fixture->manager, NULL, "https://untitled.test/");
 	g_assert_true(g_file_get_contents(fixture->file, &contents, NULL, NULL));
 	lines = g_strsplit(contents, "\n", -1);
@@ -949,6 +957,114 @@ history_list_delete_failure(HistoryFixture *fixture, gconstpointer data)
 
 
 
+/* ================================================================== */
+/* Titles arrive after the commit (0.9.0)                              */
+/* ================================================================== */
+
+/* The file's records parsed as "uri|title;" pairs, for compact checks. */
+static gchar *
+records_of(const gchar *path)
+{
+	g_autofree gchar *contents = NULL;
+	g_auto(GStrv) lines = NULL;
+	GString *out = g_string_new(NULL);
+	guint i;
+
+	if (!g_file_get_contents(path, &contents, NULL, NULL))
+		return g_string_free(out, FALSE);
+	lines = g_strsplit(contents, "\n", -1);
+	for (i = 0; lines[i] != NULL; i++) {
+		g_autofree gchar *uri = NULL;
+		g_autofree gchar *title = NULL;
+		gint64 epoch = 0;
+
+		if (gsurf_commands_parse_history_line(lines[i], -1, &uri, &title, &epoch))
+			g_string_append_printf(out, "%s|%s;", uri, title != NULL ? title : "");
+	}
+	return g_string_free(out, FALSE);
+}
+
+/* At commit a view still reports the previous page's title; the record
+ * waits and takes the title the page has when it finishes loading. */
+static void
+history_title_after_commit(HistoryFixture *fixture, gconstpointer data)
+{
+	g_autoptr(GsurfView) view = g_object_new(test_history_view_get_type(), NULL);
+	g_autofree gchar *got = NULL;
+
+	(void)data;
+	view_title = "The previous page";
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "https://new.test/");
+	/* Nothing written yet: no stale title in the log. */
+	g_assert_false(g_file_test(fixture->file, G_FILE_TEST_EXISTS));
+	view_title = "The new page";
+	gsurf_view_emit_title_changed(view, "The new page");
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_COMMITTED);
+	g_assert_false(g_file_test(fixture->file, G_FILE_TEST_EXISTS));
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_FINISHED);
+	got = records_of(fixture->file);
+	g_assert_cmpstr(got, ==, "https://new.test/|The new page;");
+	/* Written once: a second FINISHED adds nothing. */
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_FINISHED);
+	g_clear_pointer(&got, g_free);
+	got = records_of(fixture->file);
+	g_assert_cmpstr(got, ==, "https://new.test/|The new page;");
+	view_title = HOSTILE_TITLE;
+}
+
+/* A view navigating again before its load finished writes the waiting
+ * visit first, with the title it announced, in visit order. */
+static void
+history_flush_on_next_navigation(HistoryFixture *fixture, gconstpointer data)
+{
+	g_autoptr(GsurfView) view = g_object_new(test_history_view_get_type(), NULL);
+	g_autofree gchar *got = NULL;
+
+	(void)data;
+	view_title = "";
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "https://a.test/");
+	gsurf_view_emit_title_changed(view, "Page A");
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "https://b.test/");
+	got = records_of(fixture->file);
+	g_assert_cmpstr(got, ==, "https://a.test/|Page A;");
+	view_title = "Page B";
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_FINISHED);
+	g_clear_pointer(&got, g_free);
+	got = records_of(fixture->file);
+	g_assert_cmpstr(got, ==, "https://a.test/|Page A;https://b.test/|Page B;");
+	view_title = HOSTILE_TITLE;
+}
+
+/* A view closed while its visit waits still gets the visit logged, with
+ * whatever title was announced; so does a module that is deactivated. */
+static void
+history_flush_on_close_and_deactivate(HistoryFixture *fixture, gconstpointer data)
+{
+	GsurfView *closing = g_object_new(test_history_view_get_type(), NULL);
+	g_autoptr(GsurfView) open = g_object_new(test_history_view_get_type(), NULL);
+	g_autofree gchar *got = NULL;
+
+	(void)data;
+	view_title = "";
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, closing, "https://closed.test/");
+	gsurf_view_emit_title_changed(closing, "Closed early");
+	g_object_unref(closing);
+	got = records_of(fixture->file);
+	g_assert_cmpstr(got, ==, "https://closed.test/|Closed early;");
+
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, open, "https://open.test/");
+	gsurf_module_deactivate(fixture->module);
+	g_clear_pointer(&got, g_free);
+	got = records_of(fixture->file);
+	g_assert_cmpstr(got, ==, "https://closed.test/|Closed early;https://open.test/|;");
+	/* Deactivated: the view's later signals reach nothing. */
+	gsurf_view_emit_load_changed(open, GSURF_LOAD_FINISHED);
+	g_clear_pointer(&got, g_free);
+	got = records_of(fixture->file);
+	g_assert_cmpstr(got, ==, "https://closed.test/|Closed early;https://open.test/|;");
+	view_title = HOSTILE_TITLE;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -963,6 +1079,12 @@ main(int argc, char **argv)
 	g_test_init(&argc, &argv, NULL);
 	g_test_add("/gsurf/history/records", HistoryFixture, NULL,
 		history_setup, history_records, history_teardown);
+	g_test_add("/gsurf/history/title-after-commit", HistoryFixture, NULL,
+		history_setup, history_title_after_commit, history_teardown);
+	g_test_add("/gsurf/history/flush-on-next-navigation", HistoryFixture, NULL,
+		history_setup, history_flush_on_next_navigation, history_teardown);
+	g_test_add("/gsurf/history/flush-on-close-and-deactivate", HistoryFixture, NULL,
+		history_setup, history_flush_on_close_and_deactivate, history_teardown);
 	g_test_add("/gsurf/history/reconfigure", HistoryFixture, NULL,
 		history_setup, history_reconfigure, history_teardown);
 	g_test_add("/gsurf/history/directory-failure", HistoryFixture, NULL,
