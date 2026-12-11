@@ -34,6 +34,7 @@ extern const GsurfModuleConfigClass gsurf_history_config_class;
 extern const GsurfModuleConfigClass gsurf_homepage_config_class;
 extern const GsurfModuleConfigClass gsurf_inspector_config_class;
 extern const GsurfModuleConfigClass gsurf_mcp_config_class;
+extern const GsurfModuleConfigClass gsurf_media_config_class;
 extern const GsurfModuleConfigClass gsurf_minibuffer_config_class;
 extern const GsurfModuleConfigClass gsurf_modal_config_class;
 extern const GsurfModuleConfigClass gsurf_notifications_config_class;

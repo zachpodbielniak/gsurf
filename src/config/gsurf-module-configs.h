@@ -49,6 +49,7 @@
 #include "config/modules/gsurf-homepage-config.h"
 #include "config/modules/gsurf-inspector-config.h"
 #include "config/modules/gsurf-mcp-config.h"
+#include "config/modules/gsurf-media-config.h"
 #include "config/modules/gsurf-minibuffer-config.h"
 #include "config/modules/gsurf-modal-config.h"
 #include "config/modules/gsurf-notifications-config.h"
@@ -110,6 +111,7 @@ G_BEGIN_DECLS
  * @homepage: `modules.homepage:`
  * @inspector: `modules.inspector:`
  * @mcp: `modules.mcp:`
+ * @media: `modules.media:` (since 0.9.0)
  * @minibuffer: `modules.minibuffer:`
  * @modal: `modules.modal:`
  * @notifications: `modules.notifications:`
@@ -152,6 +154,7 @@ typedef struct _GsurfModuleConfigs
 	GsurfHomepageConfig         homepage;
 	GsurfInspectorConfig        inspector;
 	GsurfMcpConfig              mcp;
+	GsurfMediaConfig            media;
 	GsurfMinibufferConfig       minibuffer;
 	GsurfModalConfig            modal;
 	GsurfNotificationsConfig    notifications;

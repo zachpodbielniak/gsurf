@@ -9,6 +9,7 @@
 #include "boxed/gsurf-hit-test.h"
 #include "boxed/gsurf-menu-item.h"
 #include "module/gsurf-module-manager.h"
+#include "config/gsurf-config.h"
 
 /* --- focus tracking --- */
 
@@ -137,6 +138,22 @@ on_view_notify_muted(
 	(void)pspec;
 	if (webkit_web_view_get_is_muted(webview) != muted)
 		webkit_web_view_set_is_muted(webview, muted);
+}
+
+WebKitWebsitePolicies *
+gsurf_webkit_common_new_website_policies(void)
+{
+	GsurfConfig *config = gsurf_config_get_default();
+
+	/* WebKit's own default (allow without sound on current WebKitGTK)
+	 * stays unless the media module is configured on: then the module's
+	 * page script decides, and the engine must not refuse sound first,
+	 * or `autoplay: allow` could not allow anything. The policy is fixed
+	 * for the web view's life (construct-only), which is why the module
+	 * enforces its per-site rules in the page instead. */
+	if (config == NULL || !config->modules.media.enabled)
+		return NULL;
+	return webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, NULL);
 }
 
 void

@@ -274,6 +274,14 @@ modules:
     enabled: true
     allow_web_notifications: ask
 
+  # Autoplay policy (docs/media.org): left as WebKit does it. Set
+  # enabled: true and autoplay: no-sound (or deny) to keep pages quiet
+  # until you interact with them.
+  media:
+    enabled: false
+    autoplay: allow                # allow | no-sound | deny
+    sites: []
+
   # --- Opt-in extras (left disabled here) ---
   # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,
   # cert_manager, containers, session, proxy_switch, spacesearch, form_autofill (profiles

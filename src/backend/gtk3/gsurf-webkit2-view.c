@@ -731,6 +731,8 @@ create_native_view(GsurfWebkit2View *self)
 	GsurfView *opener = gsurf_view_get_opener(view);
 	g_autoptr(WebKitUserContentManager) ucm = webkit_user_content_manager_new();
 	g_autoptr(WebKitSettings) settings = webkit_settings_new();
+	/* Autoplay: the engine's default, or ALLOW for the media module. */
+	g_autoptr(WebKitWebsitePolicies) policies = gsurf_webkit_common_new_website_policies();
 	WebKitWebContext *ctx;
 
 	if (gsurf_view_get_related(view) && opener != NULL &&
@@ -739,6 +741,7 @@ create_native_view(GsurfWebkit2View *self)
 			"related-view", gsurf_view_get_native_widget(opener),
 			"user-content-manager", ucm,
 			"settings", settings,
+			"website-policies", policies,
 			NULL);
 	}
 
@@ -750,6 +753,7 @@ create_native_view(GsurfWebkit2View *self)
 		"web-context", ctx,
 		"user-content-manager", ucm,
 		"settings", settings,
+		"website-policies", policies,
 		NULL);
 }
 

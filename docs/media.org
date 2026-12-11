@@ -1,0 +1,187 @@
+#+TITLE: Media: mute, playing audio and the autoplay policy
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+Since 0.9.0 gsurf knows whether a tab makes sound and can silence it, and can decide what pages may play before you have touched them:
+
+| Piece                       | Where                                   | What it does                                                                                                   |
+|-----------------------------+-----------------------------------------+----------------------------------------------------------------------------------------------------------------|
+| =GsurfView:muted=           | core (=core/gsurf-view.h=)              | the tab's mute flag; setting it mutes every sound of the page (media elements and Web Audio)                   |
+| =GsurfView:playing-audio=   | core                                    | whether the page is playing audio, as the engine reports it                                                    |
+| =tab-mute-toggle=           | core command (M-x, keymap profiles)     | mutes or unmutes the active tab and says =Muted= / =Unmuted= in the echo area                                  |
+| speaker glyph               | =tabs= module                           | 🔇 before the title of a muted tab, 🔊 before a tab playing audio, in the sidebar and in the strip              |
+| =page.mute=, view JSON      | control socket (=gsurfctl=)             | set or flip a tab's mute; =muted= and =playing_audio= in every view object (=gsurfctl tabs=, =views.list=)     |
+| =media= module              | =modules/media/= (off by default)       | autoplay policy =allow= / =no-sound= / =deny=, per-site rules, per-site muting                                 |
+
+Nothing changes for an existing configuration: the mute flag starts off, the core binds no key to =tab-mute-toggle=, and the =media= module ships disabled, so WebKit's own autoplay behaviour stays until you turn it on.
+
+* Muting a tab
+
+** The view API
+
+A #GsurfView carries two boolean properties, both notified only when the value changes (=G_PARAM_EXPLICIT_NOTIFY=):
+
+- =muted= (read-write): =gsurf_view_get_muted()=, =gsurf_view_set_muted()=, =gsurf_view_toggle_muted()= (returns the new state). The flag belongs to the tab, not to the document: it survives navigations and a web-process crash, and a new tab starts unmuted.
+- =playing-audio= (read-only to the property system): =gsurf_view_get_playing_audio()=. A muted page that keeps playing still counts as playing (the glyph then shows 🔇). It drops to =FALSE= when the page stops, navigates away, or its web process dies. Backends report it with =gsurf_view_set_playing_audio()=.
+
+#+begin_src c
+static void
+on_audio_changed(
+	GsurfView  *view,
+	GParamSpec *pspec,
+	gpointer    user_data
+){
+	/* Called once per real change of either property. */
+	g_print("tab %" G_GUINT64_FORMAT ": %s%s\n", gsurf_view_get_id(view),
+		gsurf_view_get_muted(view) ? "muted " : "",
+		gsurf_view_get_playing_audio(view) ? "playing" : "silent");
+}
+
+g_signal_connect(view, "notify::muted", G_CALLBACK(on_audio_changed), NULL);
+g_signal_connect(view, "notify::playing-audio", G_CALLBACK(on_audio_changed), NULL);
+gsurf_view_set_muted(view, TRUE);            /* or g_object_set(view, "muted", TRUE, NULL) */
+#+end_src
+
+*Backends.* The flag lives in the core view, so it is backend-neutral. The WebKit backends (GTK3/webkit2gtk-4.1, GTK4/webkitgtk-6.0 and the offscreen view of =--lrg=) keep it in step with the engine through =gsurf_webkit_common_track_audio()=: a change of =GsurfView:muted= calls =webkit_web_view_set_is_muted()=, and WebKit's own =notify::is-muted= and =notify::is-playing-audio= flow back into the view. The view's setters stop at an unchanged value, so the two directions cannot loop. A backend without audio keeps the flag and never reports playing audio.
+
+** The command
+
+=tab-mute-toggle= is a core command (registered by =gsurf_commands_register_core()=, like =inspector= and =toggle-setting=): M-x lists it, a keymap profile binding can run it, and so can =gsurfctl action tab-mute-toggle= (=action.run= runs commands as a binding does). It acts on the tab it is run in and says =Muted= or =Unmuted= in the echo area. The core binds no key to it; bind one in a profile:
+
+#+begin_src yaml
+keymap:
+  profiles:
+    doom:
+      leader:
+        bindings:
+          "t m": tab-mute-toggle
+#+end_src
+
+** The tab indicator
+
+The =tabs= module draws a speaker glyph in front of a tab's title, in the tree sidebar row and in the strip button: 🔇 (U+1F507) while the tab is muted, else 🔊 (U+1F50A) while it plays audio, else nothing. It listens to =notify::muted= and =notify::playing-audio= of every tab and redraws only that tab's row (and the strip), so the glyph appears as soon as the sound starts. The glyph is part of the label text, so a theme's font must have the two emoji (Noto Color Emoji on Fedora: =google-noto-color-emoji-fonts=).
+
+** The control socket
+
+Every view object (=views.list=, =view.info=, =gsurfctl tabs=, =gsurfctl -j tabs=) carries =muted= and =playing_audio=. =page.mute= sets a tab's mute:
+
+| Params                           | Result                              |
+|----------------------------------+-------------------------------------|
+| ={muted?: bool, view?, index?}=  | ={view, muted, playing_audio}=      |
+
+Without =muted= it flips the flag; =muted: true= / =false= sets it (setting the current value is a no-op). A =muted= that is not a boolean (=true=/=false=, or the strings =on=/=off=/=yes=/=no=/=1=/=0=) is =-32602=; an unknown view =-32001=. From the shell:
+
+#+begin_src sh
+gsurfctl call page.mute                       # flip the active tab
+gsurfctl call page.mute '{"muted":true,"view":7}'
+gsurfctl -j tabs | yq -p json '.[] | select(.playing_audio) | .id'
+#+end_src
+
+* Autoplay policy (the =media= module)
+
+** Configuration
+
+#+begin_src yaml
+modules:
+  media:
+    enabled: true
+    autoplay: no-sound             # allow | no-sound | deny (default: allow)
+    sites:                         # tried in order
+      - match: '^https://(www\.)?youtube\.com/'
+        autoplay: allow            # this site may play with sound
+      - match: '://([^/]*\.)?news\.example/'
+        autoplay: deny
+        muted: true                # and its tab is muted while it shows it
+      - match: '^https://meet\.example\.org/'
+        muted: true                # muted, default autoplay policy
+#+end_src
+
+| Key               | Type             | Default  | Meaning                                                                                                          |
+|-------------------+------------------+----------+------------------------------------------------------------------------------------------------------------------|
+| =enabled=         | bool             | =false=  | run the module                                                                                                    |
+| =autoplay=        | string           | =allow=  | the policy of pages no site gives one: =allow=, =no-sound= or =deny=                                             |
+| =sites=           | list of mappings | =[]=     | per-site rules, in order                                                                                          |
+| =sites[].match=   | string (regex)   | required | a regular expression searched for in the page's URI (not anchored: add =^= yourself)                             |
+| =sites[].autoplay= | string          | none     | the policy of matching pages; without it the site only mutes                                                      |
+| =sites[].muted=   | bool             | =false=  | mute the tab while it shows a matching page                                                                       |
+
+The policy of a page is the =autoplay= of the *first* site whose =match= matches the page's URI and that sets =autoplay=; with none, the default =autoplay=. A site that sets only =muted= does not stop the search.
+
+Invalid values are reported when the config loads and fall back: an unknown default (=autoplay: block=) warns and uses =allow= (an empty one quietly does); an unknown site policy warns and the site uses the default; a site without =match=, an element that is not a mapping and a key the module does not know are reported and skipped. When the module configures it also compiles each =match= with GLib's regex engine and skips (with a warning) a site whose expression does not compile.
+
+** What each policy does
+
+"Activation" is the user interacting with the page: a click, a tap or a key press in it (=navigator.userActivation.hasBeenActive=, or a trusted =pointerdown= / =mousedown= / =keydown= / =touchstart= seen in the frame where the engine lacks that API). Before it:
+
+| Policy     | =<video autoplay>= / =<audio autoplay>=  | a page's =element.play()=                                    | media that starts anyway            |
+|------------+------------------------------------------+--------------------------------------------------------------+-------------------------------------|
+| =allow=    | plays, with sound                        | plays, with sound                                            | -                                   |
+| =no-sound= | plays, muted                             | the element is muted, then it plays (the promise resolves)    | muted at once; kept muted           |
+| =deny=     | does not start (stays paused)            | rejected with a =NotAllowedError= =DOMException=, as an engine block does | paused at once               |
+
+After activation everything plays: =play()= runs as the page asked and nothing is paused or muted any more. An element =no-sound= muted stays muted (unmute it with its controls, or the page does on your click); that is how the engines' own "muted autoplay" behaves too.
+
+=allow= everywhere (the default, or a config whose every site says =allow=) injects nothing at all.
+
+** Per-site muting
+
+A site with =muted: true= mutes the tab (=GsurfView:muted=) when a page whose URI it matches commits, so the tab shows 🔇 and stays silent even after you interact with the page. Navigating that tab to a page no such site matches unmutes it, *but only when the module muted it*: a tab that was already muted (by you) is left muted, and once you change the mute yourself (=tab-mute-toggle=, =page.mute=, the API) the mute is yours and the module will not undo it. The module watches each tab's =notify::muted= to tell its own changes from yours. Muting follows committed main-frame navigations (the =after_navigate= hook the gsurf binary dispatches); an embedder that wants it dispatches =gsurf_module_manager_dispatch_after_navigate()= the same way.
+
+** Regular expressions
+
+=match= is searched for (not anchored) in the full URI, as =useragent= and =dark_mode= rules are. Write it so that both GLib's PCRE (used for muting and to validate the rule) and JavaScript's =RegExp= (used in the page) read it the same way, which the common subset does: literals, =.=, =\.=, =*=, =+=, =?=, ={n,m}=, character classes, =\d= / =\w= / =\s=, groups, =|=, =^= and =$=. Lookbehind, possessive quantifiers and inline flags are not portable. Examples:
+
+| Expression                              | Matches                                           |
+|-----------------------------------------+---------------------------------------------------|
+| ='^https://(www\.)?youtube\.com/'=      | YouTube pages, not =notyoutube.com=               |
+| ='://([^/]*\.)?example\.org(:\d+)?/'=   | example.org and its subdomains, any scheme/port   |
+| ='^http://localhost:'=                  | any local development server                      |
+| ='/watch\?v='=                          | a path anywhere                                   |
+
+In YAML use single quotes so backslashes stay as they are.
+
+** From C
+
+The options are =config->modules.media= (=GsurfMediaConfig=, =config/modules/gsurf-media-config.h=): =enabled=, =autoplay= (an owned string; =GSURF_MEDIA_AUTOPLAY_ALLOW=, =GSURF_MEDIA_AUTOPLAY_NO_SOUND=, =GSURF_MEDIA_AUTOPLAY_DENY=) and =sites=, a =GPtrArray= of =GsurfMediaConfigSite= (=match=, =autoplay= (=NULL=: the default), =muted=) that frees its elements and is never =NULL=:
+
+#+begin_src c
+config->modules.media.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_DENY);
+g_ptr_array_add(config->modules.media.sites,
+	gsurf_media_config_site_new("^https://(www\\.)?youtube\\.com/",
+		GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE));
+g_ptr_array_add(config->modules.media.sites,
+	gsurf_media_config_site_new("://([^/]*\\.)?news\\.example/", NULL, TRUE));
+#+end_src
+
+=gsurf_media_config_autoplay_is_valid()= tells a known policy name. The module checks a C config the same way as YAML (an unknown policy or a broken expression is reported in =configure()=). =gsurfctl config get modules.media= shows the options as JSON, a site without a policy as ="autoplay": null=.
+
+** How it is enforced, and why in the page
+
+The module adds one user script, at document start, in the page's own script world, to every frame of every tab made while it is configured (=GsurfScriptInjector=). The script carries the default policy and the sites that set one, as JSON, and:
+
+1. works out the page's policy itself, by matching the sites against the *top-level* page's URI (=window.top.location.href=); a cross-origin frame, which cannot read that, matches the top page's origin (=location.ancestorOrigins=), so a video embedded in a denied page is denied too, and one embedded in an allowed page is allowed;
+2. replaces =HTMLMediaElement.prototype.play= with a wrapper that, before activation, rejects (=deny=) or mutes the element first (=no-sound=);
+3. registers capture-phase listeners on =window=, before any page script can register its own, that catch what does not call =play()=: =loadstart= (=deny= clears the element's =autoplay=, =no-sound= mutes it), =play= and =playing= (=deny= pauses, =no-sound= mutes) and, for =no-sound=, =volumechange= (unmuting before activation is undone).
+
+Why the page and not the engine: WebKit's own autoplay policy (=WebKitWebsitePolicies=, the =website-policies= property of a =WebKitWebView=) is /construct-only/. It is fixed for the whole life of the web view, so it cannot follow per-site rules as the tab navigates from one site to another, and changing it would mean replacing the web view (losing history, scroll position and the web process). Generating a different script per navigation does not work either: user scripts are installed per view, and the new document may start parsing before the UI process hears about the navigation, so the right script could arrive too late. A script that decides at document start, from the document's own URI, is always in time and follows redirects, back/forward and in-page links without any round trip.
+
+The engine still has a say: on current WebKitGTK (2.5x) a web view's default autoplay policy is =WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND=, which would refuse sound before activation even where the module says =allow=. So while =modules.media.enabled= is set, new web views are constructed with =WEBKIT_AUTOPLAY_ALLOW= (=gsurf_webkit_common_new_website_policies()=) and the module alone decides. With the module off, no policy is passed and WebKit's default stays: nothing changes for existing setups.
+
+** Limitations
+
+- *Options are per tab.* A tab keeps the script it was made with: a =config-reload= or a C config change reaches tabs opened afterwards. Per-site muting uses the current options on every navigation.
+- *Web Audio.* =AudioContext= is not covered: a page that makes sound with Web Audio before any interaction is not stopped (WebKit starts an =AudioContext= suspended until a gesture under its own policy, but the module turns that off while enabled). Mute the tab (=muted: true= on the site, or =tab-mute-toggle=) to silence it; the engine's mute covers Web Audio.
+- *Cross-origin frames* match the top page's origin, not its full URI: a rule with a path (='/watch'=) does not reach a cross-origin frame. Frames the engine does not run user scripts in (=about:blank= and =srcdoc= frames created by script) are not covered by the wrapper, but their elements' events still reach the listeners when they are in the document.
+- *Sites that play again on your gesture.* Many players call =play()= again on the first click; that is activation, so it plays. That is the point of the policy: you decide by interacting.
+- *Not a security boundary.* The script runs in the page's world; a page determined to play (for example by keeping a reference to the original =play= from a frame without the script, then defeating the listeners) can. It stops ordinary autoplay, not hostile pages.
+- *Detection of activation.* Where WebKit lacks =navigator.userActivation=, only trusted input seen by the frame counts; activation in a parent frame then does not carry into its children. Scripts run through the WebKit API (=gsurfctl eval=, MCP =execute_javascript=) count as a user gesture for WebKit, so they activate the page.
+
+* Tests
+
+- =tests/test-media.c= (headless, =make test=): =GsurfView:muted= / =:playing-audio= notify once per change, the toggle, the property interface, a crash clearing playing-audio but not the mute; =tab-mute-toggle=; the real =media.so= on a recording view: no script when every page is allowed, one document-start script per view carrying the policy and only the sites with a policy, a second =configure()= replacing everything, bad input reported and skipped or defaulted; per-site muting (mute on a match, unmute only the module's own mute, a mute the user made or changed left alone).
+- =tests/test-module-configs.c=: =modules.media= defaults, YAML -> struct -> JSON and the same JSON from a C struct, deep copies, every bad value reported with its fallback, and the shipped configs leaving it at the defaults.
+- =tests/test-media-webkit.c= (=make test-gui=, both toolkits): a real WebKit view and a loopback HTTP server under two host names, with a square-wave WAV made by the test (no tool needed; headless, GStreamer plays into its fake sink): the mute round trip view <-> =WebKitWebView=, =playing-audio= following an audible page, the engine policy left alone without the module and =ALLOW= with it, =deny= (=<audio autoplay>= stays paused, =play()= rejects with =NotAllowedError=, after a click it plays), =no-sound= (plays muted), and a site rule overriding the default, in cross-origin frames too. The pages make their own attempts and report through the title; nothing is evaluated before they did, since a script run through the WebKit API is a user gesture.
+- =tests/test-tabs-webkit.c=: the speaker glyph in the sidebar and the strip, following both properties.
+- =tests/test-control.c=, =tests/test-control-webkit.c=: =page.mute= (toggle, set, errors) reaching the =WebKitWebView=, and =muted= / =playing_audio= in =views.list=.

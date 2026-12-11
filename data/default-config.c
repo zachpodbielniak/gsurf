@@ -54,6 +54,7 @@ gsurf_config_init(void)
 	 *     NULL = the locale's, en-US under the C locale --- */
 	/* g_strfreev(config->languages); config->languages = g_strsplit("en-US,de", ",", -1); */
 
+
 	/* --- 3D (--lrg=3d, docs/lrg-3d.org) --- */
 	/* g_free(config->lrg_arrangement); config->lrg_arrangement = g_strdup("grid"); */
 	/* g_free(config->lrg_environment); config->lrg_environment = g_strdup("sky"); */
@@ -81,6 +82,10 @@ gsurf_config_init(void)
 	/* config->modules.session.enabled = TRUE; */
 	/* config->modules.session.auto_restore = TRUE; */
 	/* GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s"); */
+	/* config->modules.media.enabled = TRUE;  (autoplay policy, docs/media.org) */
+	/* GSURF_CONFIG_SET_STRING(config->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_NO_SOUND); */
+	/* g_ptr_array_add(config->modules.media.sites,
+	 *     gsurf_media_config_site_new("://([^/]*\\.)?news\\.example/", NULL, TRUE)); */
 
 	(void)config;
 	return TRUE;

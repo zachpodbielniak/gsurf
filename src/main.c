@@ -222,6 +222,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "homepage",       "Startup/new-view page and go-home keybind" },
 	{ "inspector",      "Toggle the web inspector / devtools" },
 	{ "mcp",            "MCP server for AI assistant integration (requires MCP=1)" },
+	{ "media",          "Autoplay policy (allow, no-sound, deny) and per-site muting" },
 	{ "minibuffer",     "Emacs-style minibuffer (find-file, buffers, M-x) and which-key echo area" },
 	{ "modal",          "Vim-like modal input and link hinting (vimium-style 'f')" },
 	{ "notifications",  "Desktop notifications (downloads, Web Notifications)" },

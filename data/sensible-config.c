@@ -130,6 +130,13 @@ sensible_modules(GsurfModuleConfigs *m)
 	GSURF_CONFIG_SET_STRING(m->geolocation.default_policy, "deny");
 	m->notifications.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->notifications.allow_web_notifications, "ask");
+
+	/* --- media: autoplay left as WebKit does it (docs/media.org); turn
+	 *     it on with no-sound or deny to keep pages quiet until used --- */
+	m->media.enabled = FALSE;
+	GSURF_CONFIG_SET_STRING(m->media.autoplay, GSURF_MEDIA_AUTOPLAY_ALLOW);
+	/* g_ptr_array_add(m->media.sites, gsurf_media_config_site_new(
+	 *     "^https://(www\\.)?youtube\\.com/", GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE)); */
 }
 
 G_MODULE_EXPORT gboolean

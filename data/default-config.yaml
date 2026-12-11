@@ -362,6 +362,22 @@ modules:
     enabled: true
     dir: "~/Downloads"
 
+  # Autoplay policy and per-site muting (docs/media.org). Off by default:
+  # WebKit's own autoplay behaviour stays. With it on, `autoplay` decides
+  # what pages may play before you interact with them: allow, no-sound
+  # (plays muted) or deny (stays paused; play() is refused). `sites` are
+  # tried in order; `match` is a regular expression searched in the URI.
+  media:
+    enabled: false
+    autoplay: allow                # allow | no-sound | deny
+    sites: []
+    # sites:
+    #   - match: '^https://(www\.)?youtube\.com/'
+    #     autoplay: allow
+    #   - match: '://([^/]*\.)?news\.example/'
+    #     autoplay: deny
+    #     muted: true              # mute the tab while it shows such a page
+
   userscripts:
     enabled: false
     global: "~/.config/gsurf/script.js"
