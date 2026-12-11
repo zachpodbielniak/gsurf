@@ -960,7 +960,11 @@ resize_window(gint width, gint height)
 	/* A compositor may have maximized the window to the monitor. */
 	gtk_window_unmaximize(GTK_WINDOW(h.toplevel));
 #ifdef GSURF_BACKEND_GTK4
+	/* GTK4 applies a default size when the window is shown, so a mapped
+	 * window that must grow is hidden and shown again at the new size. */
+	gtk_widget_set_visible(h.toplevel, FALSE);
 	gtk_window_set_default_size(GTK_WINDOW(h.toplevel), width, height);
+	gtk_window_present(GTK_WINDOW(h.toplevel));
 #else
 	gtk_window_resize(GTK_WINDOW(h.toplevel), width, height);
 #endif
