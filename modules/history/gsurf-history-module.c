@@ -41,7 +41,26 @@ struct _GsurfHistoryModule
 	gboolean   log_titles;
 	gint       max_entries;  /* records the prompts read; <= 0: all */
 	GPtrArray *exclude;      /* (element-type GRegex): URIs never logged */
+	GHashTable *pending;     /* GsurfView* (weak) -> Pending: visits awaiting a title */
 };
+
+/*
+ * A visit waiting for its title. At commit (after_navigate) the page has
+ * no title yet -- the view may even still report the previous page's --
+ * so the record is written once the page has one: when the load
+ * finishes, when the view navigates again or goes away, or after
+ * PENDING_TIMEOUT_S, with the newest title the page announced.
+ */
+typedef struct {
+	GsurfHistoryModule *self;      /* the module (outlives every entry) */
+	GsurfView          *view;      /* weak: cleared when the view goes */
+	gchar              *uri;
+	gchar              *title;     /* newest title-changed, NULL until one */
+	gint64              epoch;     /* the visit time: at commit */
+	gulong              title_id;
+	gulong              load_id;
+	guint               timeout_id;
+} Pending;
 
 static void gsurf_history_nav_hook_init(GsurfNavigationHookInterface *iface);
 
@@ -51,6 +70,9 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfHistoryModule, gsurf_history_module,
 		gsurf_history_nav_hook_init))
 
 #define DEFAULT_MAX_ENTRIES 10000
+
+/* The longest a visit waits for its title before it is written anyway. */
+#define PENDING_TIMEOUT_S 10
 
 /* Expand a leading "~/" to the user's home directory. */
 static gchar *
@@ -83,27 +105,20 @@ is_excluded(GsurfHistoryModule *self, const gchar *uri)
 /* Writing records                                                     */
 /* ================================================================== */
 
+/* Append one record, "URI\tTITLE\tEPOCH\n", creating the storage when
+ * needed. Failures are reported (with the path) and not retried. */
 static void
-gsurf_history_after_navigate(GsurfNavigationHook *hook, GsurfView *view, const gchar *uri)
+write_record(GsurfHistoryModule *self, const gchar *uri, const gchar *title, gint64 epoch)
 {
-	GsurfHistoryModule *self = GSURF_HISTORY_MODULE(hook);
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GFile) file = NULL;
 	g_autoptr(GFileOutputStream) stream = NULL;
 	g_autoptr(GString) record = NULL;
 	g_autofree gchar *dir = NULL;
-	const gchar *title;
 	const guchar *p;
 
-	if (!logging_on(self) || uri == NULL || *uri == '\0')
-		return;
-	/* Skip internal/non-web schemes, then whatever the user excluded;
-	 * both before any storage is touched, so an excluded visit leaves no
-	 * trace (not even an empty file). */
-	if (g_ascii_strncasecmp(uri, "about:", 6) == 0 ||
-	    g_ascii_strncasecmp(uri, "data:", 5) == 0)
-		return;
-	if (is_excluded(self, uri))
+	/* Logging may have been turned off while the visit waited. */
+	if (!logging_on(self))
 		return;
 
 	/* Create storage lazily, including after an external directory removal.
@@ -134,13 +149,13 @@ gsurf_history_after_navigate(GsurfNavigationHook *hook, GsurfView *view, const g
 	/* Field 2, the title, is always there (maybe empty) so the visit
 	 * time stays field 3 for awk/cut users and the reader. */
 	g_string_append_c(record, '\t');
-	title = (self->log_titles && view != NULL) ? gsurf_view_get_title(view) : NULL;
+	if (!self->log_titles)
+		title = NULL;
 	for (p = (const guchar *)(title != NULL ? title : ""); *p != '\0'; p++)
 		g_string_append_c(record, (*p < 0x20 || *p == 0x7f) ? ' ' : (gchar)*p);
 
 	/* Field 3: the visit time, whole seconds since the Unix epoch. */
-	g_string_append_printf(record, "\t%" G_GINT64_FORMAT "\n",
-		g_get_real_time() / G_USEC_PER_SEC);
+	g_string_append_printf(record, "\t%" G_GINT64_FORMAT "\n", epoch);
 
 	/* Report both write and close failures. The automatic stream cleanup
 	 * also closes the descriptor when writing fails before explicit close. */
@@ -148,6 +163,174 @@ gsurf_history_after_navigate(GsurfNavigationHook *hook, GsurfView *view, const g
 	                              record->len, NULL, NULL, &error) ||
 	    !g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, &error))
 		g_warning("gsurf history: cannot save '%s': %s", self->file, error->message);
+}
+
+/* --- Visits waiting for their title --- */
+
+static void pending_flush(Pending *pending);
+static void on_view_gone(gpointer data, GObject *where_the_view_was);
+
+/* The page announced a title: keep the newest one. */
+static void
+on_pending_title(GsurfView *view, const gchar *title, gpointer user_data)
+{
+	Pending *pending = user_data;
+
+	(void)view;
+	if (title == NULL || *title == '\0')
+		return;
+	g_free(pending->title);
+	pending->title = g_strdup(title);
+}
+
+/* The load finished: the title is as good as it gets; write it. */
+static void
+on_pending_load(GsurfView *view, GsurfLoadEvent event, gpointer user_data)
+{
+	Pending *pending = user_data;
+
+	if (event != GSURF_LOAD_FINISHED)
+		return;
+	/* The finished load is this visit's (a newer navigation would have
+	 * written it already), so the view's title is the page's: the one it
+	 * announced, or one set without an announcement. */
+	if (gsurf_view_get_title(view) != NULL && *gsurf_view_get_title(view) != '\0') {
+		g_free(pending->title);
+		pending->title = g_strdup(gsurf_view_get_title(view));
+	}
+	pending_flush(pending);
+}
+
+/* Waited long enough (a page that never finishes loading). */
+static gboolean
+on_pending_timeout(gpointer user_data)
+{
+	Pending *pending = user_data;
+
+	pending->timeout_id = 0;
+	pending_flush(pending);
+	return G_SOURCE_REMOVE;
+}
+
+/* Disconnect @pending from its view and drop it (no write). */
+static void
+pending_free(gpointer data)
+{
+	Pending *pending = data;
+
+	if (pending->view != NULL) {
+		g_clear_signal_handler(&pending->title_id, pending->view);
+		g_clear_signal_handler(&pending->load_id, pending->view);
+		g_object_remove_weak_pointer(G_OBJECT(pending->view), (gpointer *)&pending->view);
+	}
+	g_clear_handle_id(&pending->timeout_id, g_source_remove);
+	g_free(pending->uri);
+	g_free(pending->title);
+	g_free(pending);
+}
+
+/* Write @pending's record and forget it (removing it from the table
+ * frees it). */
+static void
+pending_flush(Pending *pending)
+{
+	GsurfHistoryModule *self = pending->self;
+	GsurfView *view = pending->view;
+
+	/* Only live views are in the table here: a dead one went through
+	 * on_view_gone(), which removed its entry. */
+	g_return_if_fail(view != NULL);
+	write_record(self, pending->uri, pending->title, pending->epoch);
+	g_object_weak_unref(G_OBJECT(view), on_view_gone, self);
+	g_hash_table_remove(self->pending, view);
+}
+
+/* The view went away with a visit waiting: write it with what it has.
+ * The table's key (the view's address) is dead now, so look the entry
+ * up by value. */
+static void
+on_view_gone(gpointer data, GObject *where_the_view_was)
+{
+	GsurfHistoryModule *self = data;
+	Pending *pending = g_hash_table_lookup(self->pending, where_the_view_was);
+
+	if (pending == NULL)
+		return;
+	/* The signals died with the view; nothing to disconnect. */
+	pending->title_id = pending->load_id = 0;
+	g_hash_table_steal(self->pending, where_the_view_was);
+	pending->view = NULL;
+	write_record(self, pending->uri, pending->title, pending->epoch);
+	pending_free(pending);
+}
+
+/* Write every waiting visit now (deactivate, reconfigure, finalize). */
+static void
+flush_all_pending(GsurfHistoryModule *self)
+{
+	GHashTableIter iter;
+	gpointer key, value;
+
+	if (self->pending == NULL)
+		return;
+	g_hash_table_iter_init(&iter, self->pending);
+	while (g_hash_table_iter_next(&iter, &key, &value)) {
+		Pending *pending = value;
+
+		write_record(self, pending->uri, pending->title, pending->epoch);
+		g_object_weak_unref(G_OBJECT(pending->view), on_view_gone, self);
+		g_hash_table_iter_remove(&iter);
+	}
+}
+
+/*
+ * A committed navigation: decide whether it is logged, then wait for its
+ * title (see Pending). A view's earlier visit still waiting is written
+ * first, with the title it got. Without a view (a test, an embedder that
+ * reports navigations only) there is no title to wait for: written now.
+ */
+static void
+gsurf_history_after_navigate(GsurfNavigationHook *hook, GsurfView *view, const gchar *uri)
+{
+	GsurfHistoryModule *self = GSURF_HISTORY_MODULE(hook);
+	gint64 epoch = g_get_real_time() / G_USEC_PER_SEC;
+	Pending *pending;
+
+	if (!logging_on(self) || uri == NULL || *uri == '\0')
+		return;
+	/* Skip internal/non-web schemes, then whatever the user excluded;
+	 * both before any storage is touched, so an excluded visit leaves no
+	 * trace (not even an empty file). */
+	if (g_ascii_strncasecmp(uri, "about:", 6) == 0 ||
+	    g_ascii_strncasecmp(uri, "data:", 5) == 0)
+		return;
+	if (is_excluded(self, uri))
+		return;
+
+	if (view == NULL || !self->log_titles) {
+		write_record(self, uri, NULL, epoch);
+		return;
+	}
+
+	/* The previous visit of this view, if it still waits. */
+	pending = g_hash_table_lookup(self->pending, view);
+	if (pending != NULL)
+		pending_flush(pending);
+
+	/* Wait for this one's title. */
+	pending = g_new0(Pending, 1);
+	pending->self = self;
+	pending->view = view;
+	g_object_add_weak_pointer(G_OBJECT(view), (gpointer *)&pending->view);
+	g_object_weak_ref(G_OBJECT(view), on_view_gone, self);
+	pending->uri = g_strdup(uri);
+	pending->epoch = epoch;
+	pending->title_id = g_signal_connect(view, "title-changed",
+		G_CALLBACK(on_pending_title), pending);
+	pending->load_id = g_signal_connect(view, "load-changed",
+		G_CALLBACK(on_pending_load), pending);
+	pending->timeout_id = g_timeout_add_seconds(PENDING_TIMEOUT_S, on_pending_timeout, pending);
+	g_hash_table_insert(self->pending, view, pending);
 }
 
 static void
@@ -592,6 +775,9 @@ gsurf_history_configure(GsurfModule *module, gpointer config_ptr)
 	const GsurfHistoryConfig *opts = (config != NULL) ? &config->modules.history : NULL;
 	guint i;
 
+	/* 0. Visits waiting for a title belong to the old settings' file. */
+	flush_all_pending(self);
+
 	/* 1. The file and the title switch. */
 	g_free(self->file);
 	self->file = (opts != NULL && opts->file != NULL) ? expand_path(opts->file) : default_file();
@@ -638,7 +824,7 @@ gsurf_history_deactivate(GsurfModule *module)
 {
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 
-	(void)module;
+	flush_all_pending(GSURF_HISTORY_MODULE(module));
 	gsurf_module_manager_unregister_command(mgr, "history");
 	gsurf_module_manager_unregister_command(mgr, "history-new-tab");
 	gsurf_module_manager_unregister_command(mgr, "history-list");
@@ -649,6 +835,8 @@ gsurf_history_module_finalize(GObject *object)
 {
 	GsurfHistoryModule *self = GSURF_HISTORY_MODULE(object);
 
+	flush_all_pending(self);
+	g_clear_pointer(&self->pending, g_hash_table_unref);
 	g_clear_pointer(&self->file, g_free);
 	g_clear_pointer(&self->exclude, g_ptr_array_unref);
 
@@ -677,6 +865,7 @@ gsurf_history_module_init(GsurfHistoryModule *self)
 	self->log_titles = TRUE;
 	self->max_entries = DEFAULT_MAX_ENTRIES;
 	self->exclude = g_ptr_array_new_with_free_func((GDestroyNotify)g_regex_unref);
+	self->pending = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, pending_free);
 }
 
 G_MODULE_EXPORT GType

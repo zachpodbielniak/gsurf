@@ -34,10 +34,22 @@ https://example.com/		1765450123
 #+end_example
 
 1. =URI= -- the committed address. ASCII control bytes in it (a tab, a newline, =DEL=) are percent-encoded (=%09=, =%0A=, =%7F=), so reopening the URI keeps its meaning and it can never split a record.
-2. =TITLE= -- the page title as it was when the page committed. ASCII controls in it become spaces, so a page cannot inject records or terminal escapes through its title. With =log_titles: false=, or when the page has no title yet, the field is empty *but still there*: the line keeps both tabs, so the time is always field 3.
+2. =TITLE= -- the page's title. ASCII controls in it become spaces, so a page cannot inject records or terminal escapes through its title. With =log_titles: false=, or for a page that never gets a title, the field is empty *but still there*: the line keeps both tabs, so the time is always field 3.
 3. =EPOCH= -- the visit time, whole seconds since the Unix epoch (UTC), from =g_get_real_time()=.
 
 =about:= and =data:= visits are never logged, whatever their case, nor any URI an =exclude= pattern matches. Existing records are never rewritten or re-sanitised, except by =history-list= deleting them.
+
+** When a record is written
+
+A page has no title when it commits -- the view may even still report the previous page's -- so a visit waits for its title before it is written (since 0.9.0; before, titles logged at commit were empty or the previous page's). The record is written, with the newest title the page announced, at the first of:
+
+- the load finishing (the title the view has then);
+- the same view navigating again (the next visit is written later, after this one, so the file stays in visit order);
+- the view closing;
+- 10 seconds passing (a page that never finishes loading);
+- the module being deactivated or reconfigured (=history= off, a new =file=), or gsurf quitting.
+
+The time in field 3 is always the commit's, not the write's. A navigation reported without a view (an embedder calling =gsurf_module_manager_dispatch_after_navigate()= with =NULL=), or with =log_titles: false=, has no title to wait for and is written at once.
 
 ** Backward compatibility
 
@@ -169,6 +181,7 @@ Every storage failure is a warning naming the file (or directory) and the error:
 =tests/test-history.c= loads the real =history.so= into a module manager with temporary XDG storage, a model-only view (hostile titles, recorded loads) and an embedder prompt provider that keeps the requests it is shown -- no display, no network:
 
 - records: three fields with a sane epoch, the empty title field kept, controls percent-encoded or blanked, private storage, every storage failure reported, logging off;
+- titles after the commit: nothing written while the page loads (no stale title), the title the page has when its load finishes, written once; a waiting visit written first, with its announced title, when the view navigates again; a closed view's and a deactivated module's waiting visits written;
 - the shared parser and =find-file='s reader: legacy one- and two-field lines, CRLF, every kind of corrupt or partial line (a nul byte included) skipped, and the time never leaking into a title;
 - options: =exclude= (invalid patterns reported, unanchored matching, reconfigure) and =max_entries= (a cap, =0= for none);
 - the commands: registered on activate with descriptions and listed by M-x, gone on deactivate; the =history= prompt's candidates (order, one per URI, labels, relative times, filtering); =RET= loading here or in a new tab; a host without new tabs, no view, no file, an unreadable file;
