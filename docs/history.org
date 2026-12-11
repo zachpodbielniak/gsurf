@@ -87,7 +87,15 @@ tac ~/.local/share/gsurf/history \
 
 * The commands
 
-The module registers three commands when it is activated and removes them when it is deactivated, so they exist only while history is on. M-x lists them with their descriptions; a keymap profile or a =keybinds:= entry can bind them by name (=M-x history= and friends work in every profile; the shipped profiles' key bindings for them are added separately).
+The module registers three commands when it is activated and removes them when it is deactivated, so they exist only while history is on. M-x lists them with their descriptions; a keymap profile or a =keybinds:= entry can bind them by name (=M-x history= and friends work in every profile). The shipped keys:
+
+| Command           | Every profile | =doom=                   | =emacs=                 | =vim=  |
+|-------------------+---------------+--------------------------+-------------------------+--------|
+| =history=         | =Ctrl+h=      | =SPC s h=, =SPC f h=, =C-x x h= | =H= (eww), =C-x x h= | =g H=  |
+| =history-new-tab= |               | =SPC s H=, =C-x t h=     | =C-x t h=               |        |
+| =history-list=    |               | =SPC o h=, =C-x x H=     | =C-x x H=               |        |
+
+A profile's own chord wins over the core table: in =emacs= and =doom=, =C-h= is not history (help, and wmux's pane-left).
 
 | Command           | Description                                                             |
 |-------------------+-------------------------------------------------------------------------|

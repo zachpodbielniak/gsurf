@@ -25,7 +25,7 @@ modules:
     notify: true         # echo-area messages
 #+end_src
 
-The commands have no default key; bind them in a keymap profile or a key binding (=downloads=, =downloads-open-dir=), or run them with =M-x=.
+Keys (since 0.9.0): =Ctrl+Shift+y= opens the list in every profile (as in Firefox); =doom= adds =SPC o d= (and =SPC o D= for =downloads-open-dir=), =doom= and =emacs= have =C-x d= (as dired), and =vim= =g d=. =M-x downloads= works everywhere, and any profile or =keybinds:= entry can bind the command names.
 
 * How a download reaches the module
 
