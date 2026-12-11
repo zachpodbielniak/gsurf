@@ -70,10 +70,12 @@ run_cases () {
 
 	# The binary's own list of test paths (GTest's -l), one per line.
 	mapfile -t cases < <(xvfb-run -a "${binary}" -l | grep "^/")
+	# Nothing to split (a suite compiled without its cases, such as
+	# test-backend-lrg without LRG_BACKEND=1): run it once, as is.
 	if [[ ${#cases[@]} -eq 0 ]]
 	then
-		echo "run-gui-cases.sh: ${binary} lists no test cases" >&2
-		exit 1
+		xvfb-run -a "${binary}"
+		return
 	fi
 
 	for case_path in "${cases[@]}"
