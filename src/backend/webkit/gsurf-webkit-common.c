@@ -56,6 +56,44 @@ const gchar gsurf_webkit_focus_tracker_js[] =
 	"window.addEventListener('pageshow',function(ev){if(ev.persisted)snd();},true);"
 	"if(top)snd();else{var a0=deep();if(ed(a0)){watch(a0);post(true);}}})()";
 
+/* "enter-fullscreen": the page asked for fullscreen. Record it and let
+ * WebKit go on (FALSE), which fullscreens the toplevel window. */
+static gboolean
+on_enter_fullscreen(
+	WebKitWebView *webview,
+	gpointer       user_data
+){
+	(void)webview;
+	gsurf_view_set_page_fullscreen(GSURF_VIEW(user_data), TRUE);
+	return FALSE;
+}
+
+/* "leave-fullscreen": the page left fullscreen (its exit button,
+ * document.exitFullscreen(), a navigation). Record it; WebKit restores
+ * the window (FALSE). */
+static gboolean
+on_leave_fullscreen(
+	WebKitWebView *webview,
+	gpointer       user_data
+){
+	(void)webview;
+	gsurf_view_set_page_fullscreen(GSURF_VIEW(user_data), FALSE);
+	return FALSE;
+}
+
+void
+gsurf_webkit_common_track_fullscreen(GsurfView *view, WebKitWebView *webview)
+{
+	g_return_if_fail(GSURF_IS_VIEW(view));
+	g_return_if_fail(WEBKIT_IS_WEB_VIEW(webview));
+
+	/* The view owns the web view, so @view outlives these handlers. */
+	g_signal_connect(webview, "enter-fullscreen",
+		G_CALLBACK(on_enter_fullscreen), view);
+	g_signal_connect(webview, "leave-fullscreen",
+		G_CALLBACK(on_leave_fullscreen), view);
+}
+
 #define EDITING_FRAME_KEY "gsurf-editing-frame"
 
 void

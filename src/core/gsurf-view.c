@@ -32,6 +32,7 @@ typedef struct {
 	gpointer   session;       /* native session acquired from the registry */
 	gboolean   acquired;      /* whether release() is owed */
 	gboolean   secret_hold;   /* a secret was typed into this document */
+	gboolean   page_fullscreen; /* the page holds an element fullscreen */
 } GsurfViewPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE(GsurfView, gsurf_view, G_TYPE_OBJECT)
@@ -46,6 +47,7 @@ enum {
 	PROP_OPENER_ID,
 	PROP_EDITING,
 	PROP_SECRET_HOLD,
+	PROP_PAGE_FULLSCREEN,
 	N_PROPS
 };
 
@@ -191,6 +193,7 @@ gsurf_view_get_property(GObject *object, guint prop_id,
 	case PROP_OPENER_ID:    g_value_set_uint64(value, priv->opener_id); break;
 	case PROP_EDITING:      g_value_set_boolean(value, priv->editing); break;
 	case PROP_SECRET_HOLD:  g_value_set_boolean(value, priv->secret_hold); break;
+	case PROP_PAGE_FULLSCREEN: g_value_set_boolean(value, priv->page_fullscreen); break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
 	}
@@ -286,6 +289,20 @@ gsurf_view_class_init(GsurfViewClass *klass)
 	 * Since: 0.5.13
 	 */
 	props[PROP_SECRET_HOLD] = g_param_spec_boolean("secret-hold", NULL, NULL,
+		FALSE, G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+	/**
+	 * GsurfView:page-fullscreen:
+	 *
+	 * Whether the page holds an element fullscreen (a video's fullscreen
+	 * button, element.requestFullscreen()), as the engine reports it
+	 * (gsurf_view_get_page_fullscreen()). This is the page's own state,
+	 * not the window's #GsurfWindow fullscreen toggle: Escape and the
+	 * toggle-fullscreen action leave it first
+	 * (gsurf_view_exit_page_fullscreen()).
+	 *
+	 * Since: 0.8.5
+	 */
+	props[PROP_PAGE_FULLSCREEN] = g_param_spec_boolean("page-fullscreen", NULL, NULL,
 		FALSE, G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
 	g_object_class_install_properties(object_class, N_PROPS, props);
 
@@ -1389,6 +1406,53 @@ gsurf_view_blur_editable(GsurfView *self)
 	gsurf_view_set_editing(self, FALSE);
 }
 
+/* --- Page fullscreen --- */
+
+gboolean
+gsurf_view_get_page_fullscreen(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	priv = gsurf_view_get_instance_private(self);
+	return priv->page_fullscreen;
+}
+
+void
+gsurf_view_set_page_fullscreen(GsurfView *self, gboolean fullscreen)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	priv = gsurf_view_get_instance_private(self);
+	fullscreen = fullscreen != FALSE;
+	if (priv->page_fullscreen == fullscreen)
+		return;
+	priv->page_fullscreen = fullscreen;
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_PAGE_FULLSCREEN]);
+}
+
+void
+gsurf_view_exit_page_fullscreen(GsurfView *self)
+{
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	/* The engines have no API to leave the page's fullscreen, so ask the
+	 * document, as the page's own exit button does: the standard call,
+	 * else the prefixed one (older WebKit, a video element's own
+	 * webkitEnterFullscreen()). A rejected promise (nothing fullscreen
+	 * any more) is swallowed. The engine's leave-fullscreen report then
+	 * clears #GsurfView:page-fullscreen. */
+	gsurf_view_run_javascript_async(self,
+		"(function(){var d=document;"
+		"if(d.fullscreenElement&&d.exitFullscreen)"
+		"{d.exitFullscreen().catch(function(){});return;}"
+		"if(d.webkitFullscreenElement&&d.webkitExitFullscreen)d.webkitExitFullscreen();})()",
+		NULL, NULL, NULL);
+}
+
 /* --- Keyboard focus --- */
 
 void
@@ -1786,8 +1850,9 @@ gsurf_view_emit_web_process_terminated(GsurfView *self)
 {
 	g_return_if_fail(GSURF_IS_VIEW(self));
 
-	/* The page is gone, and its focused field with it. */
+	/* The page is gone, and its focused field and fullscreen with it. */
 	gsurf_view_set_editing(self, FALSE);
+	gsurf_view_set_page_fullscreen(self, FALSE);
 	g_signal_emit(self, signals[SIG_WEB_PROCESS_TERMINATED], 0);
 }
 

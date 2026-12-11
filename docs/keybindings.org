@@ -192,6 +192,7 @@ The page has keyboard focus when the window opens and after every tab switch, so
 - =Enter= loads the address and gives focus back to the page, so =j=/=k=/=f= work on what loads.
 - =Escape= in the address bar abandons the edit: the bar shows the current URI again and the page takes focus.
 - =Escape= in a page field (one you clicked, or one the page focused itself with =autofocus=) blurs the field, so the next key is a command again. This is core behaviour and works without the =modal= module.
+- =Escape= while the page holds something fullscreen (a video's fullscreen button, =element.requestFullscreen()=) leaves the page's fullscreen, as in any browser, ahead of every binding and mode (since 0.8.5; before that =stop= and =modal= took the key and the video stayed fullscreen). =F11= (=toggle-fullscreen=) does the same while the page is fullscreen, and toggles the window's own fullscreen otherwise.
 - =Escape= anywhere else runs the =stop= binding.
 - Shortcut chords that the address bar or find box doesn't use itself (=Ctrl+t=, =Ctrl+w=, =Ctrl+q=, =Ctrl+Tab=, =F11=, ...) still work while typing in them. Editing keys (=Ctrl+a=/=c=/=v=/=x=/=z=, arrows, Home/End) stay with the field.
 

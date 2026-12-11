@@ -101,6 +101,12 @@ extern const gchar gsurf_webkit_focus_tracker_js[];
  * focus has already left can therefore not override the current one. */
 void gsurf_webkit_common_focus_message(GsurfView *view, JSCValue *value);
 
+/* Follow @webview's "enter-fullscreen" / "leave-fullscreen" into @view's
+ * #GsurfView:page-fullscreen (since 0.8.5). WebKit still performs the
+ * switch itself; gsurf only needs to know, so Escape and the
+ * toggle-fullscreen action can leave it (gsurf_view_exit_page_fullscreen()). */
+void gsurf_webkit_common_track_fullscreen(GsurfView *view, WebKitWebView *webview);
+
 G_END_DECLS
 
 #endif

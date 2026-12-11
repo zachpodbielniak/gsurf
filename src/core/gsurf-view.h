@@ -459,6 +459,49 @@ void gsurf_view_set_editing(GsurfView *self, gboolean editing);
  */
 void gsurf_view_blur_editable(GsurfView *self);
 
+/* --- Page fullscreen --- */
+
+/**
+ * gsurf_view_get_page_fullscreen:
+ * @self: a #GsurfView
+ *
+ * Whether the page holds an element fullscreen (a video's fullscreen
+ * button, element.requestFullscreen()). The backend keeps this updated
+ * from the engine's enter/leave fullscreen reports and clears it when the
+ * web process dies. Changes are notified as #GsurfView:page-fullscreen.
+ *
+ * Returns: %TRUE while the page is fullscreen
+ *
+ * Since: 0.8.5
+ */
+gboolean gsurf_view_get_page_fullscreen(GsurfView *self);
+
+/**
+ * gsurf_view_set_page_fullscreen:
+ * @self: a #GsurfView
+ * @fullscreen: whether the page is fullscreen
+ *
+ * Sets the page fullscreen state and notifies #GsurfView:page-fullscreen
+ * when it changes. Called by the backend; not normally used otherwise.
+ *
+ * Since: 0.8.5
+ */
+void gsurf_view_set_page_fullscreen(GsurfView *self, gboolean fullscreen);
+
+/**
+ * gsurf_view_exit_page_fullscreen:
+ * @self: a #GsurfView
+ *
+ * Asks the page to leave fullscreen (document.exitFullscreen()), the way
+ * its own exit button does. Asynchronous: #GsurfView:page-fullscreen
+ * turns %FALSE when the engine reports the exit. Does nothing when the
+ * page is not fullscreen. Bound to Escape, and to the toggle-fullscreen
+ * action, while the page is fullscreen.
+ *
+ * Since: 0.8.5
+ */
+void gsurf_view_exit_page_fullscreen(GsurfView *self);
+
 /* --- Keyboard focus --- */
 
 /**
