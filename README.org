@@ -40,11 +40,11 @@ Working today:
   config via crispy).
 - Module system: =GsurfModule= base, =GsurfModuleManager= (GModule loading,
   interface auto-detection, priority hook dispatch), 8 hook interfaces.
-- *34 modules* covering the common surf patches + an MCP server — search engines,
+- *38 modules* covering the common surf patches + an MCP server — search engines,
   history, homepage, vim modal navigation, tabs (strip + Sidebery-style tree sidebar: links opened from a tab nest under it, drag and drop to re-parent, a per-tab context menu, grouped by wmux window with wmux on), an address bar, adblock,
   LibreWolf-style privacy hardening, cookie policy, toggles, find, downloads, userscripts,
   site styles, per-URI params, useragent, certificate exceptions, bookmarks, omnibar, externalpipe,
-  playexternal, dark mode (per-site, Dark Reader), status bar, inspector, geolocation/notification
+  playexternal, media (autoplay policy, per-site muting), dark mode (per-site, Dark Reader), status bar, inspector, view source, reader mode (Readability, themeable), geolocation/notification
   policy, proxy switching, containers, session, spacesearch, form autofill, =wmux= (tmux in the
   browser: split a window into panes with =C-b %= / =C-b "=, move with =C-h/j/k/l=, several
   layouts per window with a status line, layouts saved with the session, tabs dragged from the sidebar into panes; off by default),

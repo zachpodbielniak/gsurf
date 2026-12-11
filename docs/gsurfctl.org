@@ -53,7 +53,7 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =open [URL] [--bg] [--container ID] [--child-of VIEW]= | =open=              | A new tab; an existing file path opens as =file://= (relative to your shell's directory); =--child-of= puts it under =VIEW= in the tab tree |
 | =nav URL=                                            | =navigate=            | Load URL in the view |
 | =back=, =forward=, =stop=, =reload [--hard]=         | =back= ...            | History and loading |
-| =tabs=                                               | =views.list=          | =ID TITLE URI= per view; =*= active, =+= on screen |
+| =tabs=                                               | =views.list=          | =ID TITLE URI= per view; =*= active, =+= on screen; =-j= adds =muted= and =playing_audio= (since 0.9.0) per view |
 | =tab VIEW=                                           | =views.activate=      | Switch to a view |
 | =close [VIEW]=                                       | =views.close=         | Close a view (default the active one; never the last) |
 | =tree=                                               | =tree.get=            | The tab tree, indented |
@@ -61,9 +61,12 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =collapse VIEW [on/off]=                             | =tree.collapse=       | Fold a subtree in the tab sidebar |
 | =containers=                                         | =containers.list=     | =ID NAME N views= |
 | =reopen VIEW CONTAINER=                              | =containers.reopen=   | Reopen in a container (an id, =temporary=, =default=); prints the new view |
+| =downloads=                                          | =downloads.list=      | =ID STATE PROGRESS SIZE FILENAME DESTINATION= per download, oldest first; =PROGRESS= is a percentage over a known size, else =-=; needs the downloads module (since 0.9.0) |
+| =download-cancel ID=                                 | =download.cancel=     | Cancel the running download =ID= (an id from =downloads=); prints it, now =cancelled=; exit 1 for an unknown or ended one (since 0.9.0) |
 | =title=, =uri=, =text=                               | =page.*=              | The page's title, URI, rendered text |
 | =eval JS=                                            | =page.eval=           | Run JavaScript; strings print as they are, other values as JSON |
 | =screenshot FILE=                                    | =page.screenshot=     | A PNG of the visible page (relative to your shell's directory) |
+| =window-screenshot FILE=                             | =window.screenshot=   | A PNG of the whole window: the page and gsurf's chrome (tabs, address bar, minibuffer, panes); prints the path (since 0.9.0) |
 | =3d=                                                 | =lrg.state=           | The =--lrg=3d= scene: =3d  ARRANGEMENT  ENVIRONMENT  [reading]  [moving]  (N panels)=; =-j= adds pinned tabs with placements and camera bookmarks |
 | =3d-arrange [ID]=                                    | =lrg.arrange=         | Set the tab arrangement (=carousel=, =grid=, =free=, =single-panel=, =stack=); no ID: the next one |
 | =3d-env [ID]=                                        | =lrg.environment=     | Set the environment (=studio=, =sky=, =workshop=, =cockpit=, =void=); no ID: the next one |
@@ -121,7 +124,13 @@ gsurfctl reopen 7 temporary
 gsurfctl text --view 7 | less
 gsurfctl eval 'document.querySelectorAll("a").length'
 gsurfctl screenshot page.png
+gsurfctl window-screenshot window.png   # the whole window, minibuffer included
 gsurfctl action zoom-in
+gsurfctl downloads && gsurfctl download-cancel 3
+gsurfctl -j downloads | yq -p json '.[] | select(.state == "active") | .id'
+gsurfctl action tab-mute-toggle            # a command runs like a binding
+gsurfctl call page.mute '{"muted":true}'   # since 0.9.0; no muted: flip
+gsurfctl -j tabs | yq -p json '.[] | select(.playing_audio) | .id'
 gsurfctl mode insert
 gsurfctl keymap doom
 gsurfctl keymap bind doom leader 'o g' open https://gitlab.com

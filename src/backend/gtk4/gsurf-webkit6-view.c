@@ -561,6 +561,8 @@ create_native_view(GsurfWebkit6View *self)
 	GsurfView *opener = gsurf_view_get_opener(view);
 	g_autoptr(WebKitUserContentManager) ucm = webkit_user_content_manager_new();
 	g_autoptr(WebKitSettings) settings = webkit_settings_new();
+	/* Autoplay: the engine's default, or ALLOW for the media module. */
+	g_autoptr(WebKitWebsitePolicies) policies = gsurf_webkit_common_new_website_policies();
 	gpointer session = gsurf_view_get_session(view);
 
 	if (gsurf_view_get_related(view) && opener != NULL &&
@@ -569,6 +571,7 @@ create_native_view(GsurfWebkit6View *self)
 			"related-view", gsurf_view_get_native_widget(opener),
 			"user-content-manager", ucm,
 			"settings", settings,
+			"website-policies", policies,
 			NULL);
 	}
 	return g_object_new(WEBKIT_TYPE_WEB_VIEW,
@@ -576,6 +579,7 @@ create_native_view(GsurfWebkit6View *self)
 		"network-session", session != NULL ? session : webkit_network_session_get_default(),
 		"user-content-manager", ucm,
 		"settings", settings,
+		"website-policies", policies,
 		NULL);
 }
 
@@ -639,6 +643,7 @@ gsurf_webkit6_view_constructed(GObject *object)
 	g_signal_connect(self->webview, "notify::estimated-load-progress",
 		G_CALLBACK(on_notify_progress), self);
 	gsurf_webkit_common_track_fullscreen(GSURF_VIEW(self), self->webview);
+	gsurf_webkit_common_track_audio(GSURF_VIEW(self), self->webview);
 	g_signal_connect(self->webview, "web-process-terminated",
 		G_CALLBACK(on_web_process_terminated), self);
 	g_signal_connect(self->webview, "context-menu", G_CALLBACK(on_context_menu), self);
@@ -714,6 +719,13 @@ gsurf_webkit6_view_export_page(GsurfView *v, GsurfViewExport kind, const gchar *
 	gsurf_webkit_common_export_page(v, GSURF_WEBKIT6_VIEW(v)->webview, kind, path, task);
 }
 
+/* The page's original bytes for view-source (since 0.9.0). */
+static void
+gsurf_webkit6_view_get_source(GsurfView *v, GTask *task)
+{
+	gsurf_webkit_common_get_source(GSURF_WEBKIT6_VIEW(v)->webview, task);
+}
+
 static void
 gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 {
@@ -760,6 +772,7 @@ gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 	vc->add_cookie_async = gsurf_webkit6_view_add_cookie_async;
 	vc->send_page_message = gsurf_webkit6_view_send_page_message;
 	vc->export_page = gsurf_webkit6_view_export_page;
+	vc->get_source = gsurf_webkit6_view_get_source;
 	vc->set_proxy = gsurf_webkit6_view_set_proxy;
 	vc->get_snapshot_async = gsurf_webkit6_view_get_snapshot_async;
 	vc->get_snapshot_finish = gsurf_webkit6_view_get_snapshot_finish;

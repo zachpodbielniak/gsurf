@@ -125,6 +125,13 @@ typedef struct {
  * @export_page: save or print the page (#GsurfViewExport) and complete
  *   @task (taken; its source object is the view) with a boolean;
  *   gsurf_view_export_finish() propagates it (since 0.7.0)
+ * @get_source: fetch the original bytes of the page's main resource (the
+ *   response body, not the live DOM) and complete @task (taken; its source
+ *   object is the view) with a #GBytes (g_task_return_pointer() with
+ *   g_bytes_unref()), after setting the task data to the response's MIME
+ *   type (a g_strdup()ed string, or %NULL, freed with g_free());
+ *   gsurf_view_get_source_finish() propagates both. %NULL fails with
+ *   %G_IO_ERROR_NOT_SUPPORTED (since 0.9.0)
  *
  * Virtual table for #GsurfView. Backend subclasses fill this in.
  */
@@ -219,10 +226,15 @@ struct _GsurfViewClass
 	gboolean     (*add_cookie_finish)           (GsurfView *self, GAsyncResult *result,
 	                                             GError **error);
 
+	/* --- View source (since 0.9.0) ---
+	 * The main resource's original response body and MIME type, for the
+	 * view_source module (see gsurf_view_get_source_async()). */
+	void         (*get_source)                  (GsurfView *self, GTask *task);
+
 	/* Room to grow: a new vfunc takes a slot (and the padding shrinks by
 	 * one) so the class size stays the same.  send_page_message had no
 	 * slot left and grew the class; this restores the original 8. */
-	gpointer padding[6];
+	gpointer padding[5];
 };
 
 /* --- Navigation --- */
@@ -502,6 +514,72 @@ void gsurf_view_set_page_fullscreen(GsurfView *self, gboolean fullscreen);
  */
 void gsurf_view_exit_page_fullscreen(GsurfView *self);
 
+/* --- Audio: mute and playing-audio (since 0.9.0; docs/media.org) --- */
+
+/**
+ * gsurf_view_get_muted:
+ * @self: a #GsurfView
+ *
+ * Whether the page's audio is muted (#GsurfView:muted).
+ *
+ * Returns: %TRUE while the page is muted
+ *
+ * Since: 0.9.0
+ */
+gboolean gsurf_view_get_muted(GsurfView *self);
+
+/**
+ * gsurf_view_set_muted:
+ * @self: a #GsurfView
+ * @muted: whether to mute the page
+ *
+ * Mutes or unmutes every sound of the page (media elements and Web
+ * Audio), as the engine's per-page mute does. The flag belongs to the
+ * view: it survives navigations and a web process crash. Notifies
+ * #GsurfView:muted when it changes. Backends without audio keep the flag
+ * only.
+ *
+ * Since: 0.9.0
+ */
+void gsurf_view_set_muted(GsurfView *self, gboolean muted);
+
+/**
+ * gsurf_view_toggle_muted:
+ * @self: a #GsurfView
+ *
+ * Flips #GsurfView:muted (the tab-mute-toggle command).
+ *
+ * Returns: the new state: %TRUE when the page is now muted
+ *
+ * Since: 0.9.0
+ */
+gboolean gsurf_view_toggle_muted(GsurfView *self);
+
+/**
+ * gsurf_view_get_playing_audio:
+ * @self: a #GsurfView
+ *
+ * Whether the page is playing audio, as the engine reports it
+ * (#GsurfView:playing-audio). A muted page that plays still counts.
+ *
+ * Returns: %TRUE while the page plays audio
+ *
+ * Since: 0.9.0
+ */
+gboolean gsurf_view_get_playing_audio(GsurfView *self);
+
+/**
+ * gsurf_view_set_playing_audio:
+ * @self: a #GsurfView
+ * @playing: whether the page plays audio
+ *
+ * Sets #GsurfView:playing-audio and notifies it when it changes. Called
+ * by the backend from the engine's reports; not normally used otherwise.
+ *
+ * Since: 0.9.0
+ */
+void gsurf_view_set_playing_audio(GsurfView *self, gboolean playing);
+
 /* --- Keyboard focus --- */
 
 /**
@@ -634,6 +712,46 @@ void gsurf_view_export_async(GsurfView *self, GsurfViewExport kind, const gchar 
  * Since: 0.7.0
  */
 gboolean gsurf_view_export_finish(GsurfView *self, GAsyncResult *result, GError **error);
+
+/* --- View source (since 0.9.0) --- */
+
+/**
+ * gsurf_view_get_source_async:
+ * @self: a #GsurfView
+ * @cancellable: (nullable): a #GCancellable
+ * @callback: (scope async) (closure user_data): called when the bytes are read
+ * @user_data: data for @callback
+ *
+ * Reads the original bytes of the page's main resource: the response body
+ * as the server sent it (after content decoding), not the live DOM. A page
+ * that builds itself with JavaScript therefore shows its bootstrap
+ * document, not what it later rendered. Finish with
+ * gsurf_view_get_source_finish(), which also gives the response's MIME
+ * type. A view with no page fails with %G_IO_ERROR_NOT_FOUND; a backend
+ * that cannot read resources fails with %G_IO_ERROR_NOT_SUPPORTED.
+ *
+ * Since: 0.9.0
+ */
+void gsurf_view_get_source_async(GsurfView *self, GCancellable *cancellable,
+                                 GAsyncReadyCallback callback, gpointer user_data);
+
+/**
+ * gsurf_view_get_source_finish:
+ * @self: a #GsurfView
+ * @result: the #GAsyncResult given to the callback
+ * @mime_type: (out) (optional) (nullable) (transfer full): return location
+ *   for the response's MIME type ("text/html"), or %NULL when unknown
+ * @error: return location for a #GError
+ *
+ * Finishes gsurf_view_get_source_async().
+ *
+ * Returns: (transfer full) (nullable): the main resource's bytes, or
+ *   %NULL with @error set
+ *
+ * Since: 0.9.0
+ */
+GBytes *gsurf_view_get_source_finish(GsurfView *self, GAsyncResult *result,
+                                     gchar **mime_type, GError **error);
 
 /**
  * gsurf_view_add_cookie_async:

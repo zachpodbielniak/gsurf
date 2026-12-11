@@ -406,8 +406,8 @@ add_string_or_null(JsonBuilder *b, const gchar *name, const gchar *value)
 }
 
 /* The members describing @view (at @index in @window): index, id, uri,
- * title, active, visible, opener_id, parent_id, container (+ name, color,
- * temporary), pane. */
+ * title, active, visible, secret_hold, muted, playing_audio, opener_id,
+ * parent_id, container (+ name, color, temporary), pane. */
 static void
 add_view_members(JsonBuilder *b, GsurfWindow *window, GsurfView *view, guint index)
 {
@@ -436,6 +436,11 @@ add_view_members(JsonBuilder *b, GsurfWindow *window, GsurfView *view, guint ind
 	json_builder_add_boolean_value(b, gsurf_window_get_view_visible(window, view));
 	json_builder_set_member_name(b, "secret_hold");
 	json_builder_add_boolean_value(b, gsurf_view_get_secret_hold(view));
+	/* Audio (since 0.9.0): the tab's mute flag and whether it sounds. */
+	json_builder_set_member_name(b, "muted");
+	json_builder_add_boolean_value(b, gsurf_view_get_muted(view));
+	json_builder_set_member_name(b, "playing_audio");
+	json_builder_add_boolean_value(b, gsurf_view_get_playing_audio(view));
 
 	/* 3. Tree: the opener (fixed) and the tree parent. */
 	json_builder_set_member_name(b, "opener_id");
@@ -1144,6 +1149,94 @@ m_page_screenshot(GsurfControlServer *server, GsurfControlInvocation *inv, gpoin
 	/* Relative paths resolve against the directory gsurf started in. */
 	shot->path = (path != NULL && *path != '\0') ? gsurf_resolve_path(path) : NULL;
 	gsurf_view_get_snapshot_async(view, NULL, shot_done, shot);
+}
+
+/*
+ * window.screenshot: the whole window as the user sees it -- the page
+ * and everything gsurf draws around it (tabs, address bar, minibuffer,
+ * which-key, panes). page.screenshot shows only the page.  A secret
+ * hold on any of the window's views refuses it, as page.screenshot does
+ * for its view: the panes of a split show several pages at once.
+ */
+static void
+m_window_screenshot(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	g_autoptr(GError) shot_error = NULL;
+	g_autoptr(GBytes) bytes = NULL;
+	g_autoptr(JsonBuilder) b = NULL;
+	g_autofree gchar *resolved = NULL;
+	GsurfWindow *window;
+	const gchar *path = NULL;
+	gboolean inline_png = FALSE;
+	gconstpointer png;
+	gsize size = 0;
+	guint i, n;
+
+	(void)data;
+	if (!arg_string(params, "path", &path, &error) ||
+	    !arg_bool(params, "inline", &inline_png, &error)) {
+		fail(inv, error);
+		return;
+	}
+	if ((path == NULL || *path == '\0') && !inline_png) {
+		gsurf_control_invocation_return_error_literal(inv,
+			GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"missing 'path' (the PNG file to write), or 'inline': true");
+		return;
+	}
+	window = get_window(server, &error);
+	if (window == NULL) {
+		fail(inv, error);
+		return;
+	}
+
+	/* Every view of the window may be on screen (wmux panes). */
+	n = gsurf_window_get_n_views(window);
+	for (i = 0; i < n; i++) {
+		if (hold_refuses(gsurf_window_get_nth_view(window, i), "window.screenshot", &error)) {
+			fail(inv, error);
+			return;
+		}
+	}
+
+	bytes = gsurf_window_snapshot_png(window, &shot_error);
+	if (bytes == NULL) {
+		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_FAILED,
+			"screenshot failed: %s", shot_error->message);
+		return;
+	}
+
+	/* Write the file (relative paths: gsurf's launch directory). */
+	png = g_bytes_get_data(bytes, &size);
+	if (path != NULL && *path != '\0') {
+		resolved = gsurf_resolve_path(path);
+		if (!g_file_set_contents_full(resolved, png, (gssize)size,
+				G_FILE_SET_CONTENTS_CONSISTENT, 0600, &shot_error)) {
+			gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_FAILED,
+				"cannot write %s: %s", resolved, shot_error->message);
+			return;
+		}
+	}
+
+	/* {path?, bytes, png_base64?}, as page.screenshot answers. */
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	if (resolved != NULL) {
+		json_builder_set_member_name(b, "path");
+		json_builder_add_string_value(b, resolved);
+	}
+	json_builder_set_member_name(b, "bytes");
+	json_builder_add_int_value(b, (gint64)size);
+	if (inline_png) {
+		g_autofree gchar *encoded = g_base64_encode(png, size);
+
+		json_builder_set_member_name(b, "png_base64");
+		json_builder_add_string_value(b, encoded);
+	}
+	json_builder_end_object(b);
+	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
 }
 
 /* ------------------------------------------------------------------ */
@@ -4097,6 +4190,48 @@ m_page_secret_hold(GsurfControlServer *server, GsurfControlInvocation *inv, gpoi
 	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
 }
 
+/* page.mute (since 0.9.0): set a view's mute flag ('muted'), or flip it
+ * when 'muted' is absent; replies {view, muted, playing_audio}. */
+static void
+m_page_mute(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	GsurfView *view;
+	gboolean muted = FALSE;
+	g_autoptr(JsonBuilder) b = NULL;
+
+	(void)data;
+	/* 1. The arguments: an optional boolean and the target view. */
+	if (!arg_bool(params, "muted", &muted, &error)) {
+		fail(inv, error);
+		return;
+	}
+	view = target_view(server, params, NULL, &error);
+	if (view == NULL) {
+		fail(inv, error);
+		return;
+	}
+
+	/* 2. Set or toggle. */
+	if (arg_has(params, "muted"))
+		gsurf_view_set_muted(view, muted);
+	else
+		gsurf_view_toggle_muted(view);
+
+	/* 3. The state now. */
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "view");
+	json_builder_add_int_value(b, (gint64)gsurf_view_get_id(view));
+	json_builder_set_member_name(b, "muted");
+	json_builder_add_boolean_value(b, gsurf_view_get_muted(view));
+	json_builder_set_member_name(b, "playing_audio");
+	json_builder_add_boolean_value(b, gsurf_view_get_playing_audio(view));
+	json_builder_end_object(b);
+	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
+}
+
 #define VIEW_DOC "view?: id, index?: int (default: the active view)"
 #define FRAME_DOC "frame?: id | string (a frame id from page.frames, or a site: host, " \
 	"host:port or *.host; default: the main frame)"
@@ -4169,6 +4304,10 @@ static const CoreMethod core_methods[] = {
 	  "resolve against gsurf's launch directory), and/or return it as 'png_base64' with "
 	  "'inline': true; returns {path?, bytes, png_base64?}",
 	  "{path?: string, inline?: bool, " VIEW_DOC "}", m_page_screenshot, 0 },
+	{ "window.screenshot", "Write a PNG of the whole window -- the page and gsurf's chrome around "
+	  "it (tabs, address bar, minibuffer, panes) -- to 'path', and/or return it as 'png_base64' "
+	  "with 'inline': true; refused while any of its views holds a secret; returns "
+	  "{path?, bytes, png_base64?}", "{path?: string, inline?: bool}", m_window_screenshot, 0 },
 	{ "page.click", "Click in a view: at the element matching 'selector' (scrolled into "
 	  "view first; in 'frame' when given) or at 'x', 'y' (CSS pixels of the view). Native "
 	  "input where the backend has it (GTK3: trusted events). Refused in kiosk mode; "
@@ -4190,6 +4329,9 @@ static const CoreMethod core_methods[] = {
 	{ "page.secret_hold", "A view's secret hold: {view, secret_hold}; 'hold': true sets it "
 	  "(nothing lifts it but navigating away)", "{hold?: true, " VIEW_DOC "}",
 	  m_page_secret_hold, 0 },
+	{ "page.mute", "Mute or unmute a view's audio: 'muted' sets it, without it the mute "
+	  "flips; returns {view, muted, playing_audio}", "{muted?: bool, " VIEW_DOC "}",
+	  m_page_mute, 0 },
 	{ "page.key", "Press one key: a name (Enter, Tab, Escape, Backspace, Delete, ArrowUp, "
 	  "Home, PageDown, space, ...) or one character, with optional modifiers. Refused in "
 	  "kiosk mode", "{key: string, modifiers?: [ctrl|shift|alt|super], " VIEW_DOC "}",

@@ -218,16 +218,18 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "frames",         "Read and drive a page's frames, cross-origin ones included" },
 	{ "geolocation",    "Fine-grained geolocation permission policy per-site" },
 	{ "hardening",      "LibreWolf-style privacy hardening with per-site exemptions" },
-	{ "history",        "Log visited URIs to a history file (dmenu integration)" },
+	{ "history",        "Log visited URIs; search and prune them (M-x history)" },
 	{ "homepage",       "Startup/new-view page and go-home keybind" },
 	{ "inspector",      "Toggle the web inspector / devtools" },
 	{ "mcp",            "MCP server for AI assistant integration (requires MCP=1)" },
+	{ "media",          "Autoplay policy (allow, no-sound, deny) and per-site muting" },
 	{ "minibuffer",     "Emacs-style minibuffer (find-file, buffers, M-x) and which-key echo area" },
 	{ "modal",          "Vim-like modal input and link hinting (vimium-style 'f')" },
 	{ "notifications",  "Desktop notifications (downloads, Web Notifications)" },
 	{ "omnibar",        "Frequency/recency-ranked history completion popup" },
 	{ "playexternal",   "Send media/page/link URI to an external player (mpv)" },
 	{ "proxy_switch",   "Cycle through proxy presets at runtime" },
+	{ "reader",         "Reader mode (Mozilla Readability) with themes and typography" },
 	{ "search_engines", "Prefix-based search engines with default-engine fallback" },
 	{ "session",        "Save and restore open views (tab sessions)" },
 	{ "site_styles",    "Per-URI user CSS stylesheets (surf styles[])" },
@@ -238,6 +240,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "uri_params",     "Per-domain web engine setting overrides (surf uriparams[])" },
 	{ "useragent",      "Dynamic and per-domain user-agent switching" },
 	{ "userscripts",    "Inject global and per-domain user JavaScript" },
+	{ "view_source",    "Show a page's original source, highlighted, in a child tab" },
 	{ "wmux",           "tmux-style panes, windows and status line in one browser window" },
 	{ NULL, NULL }
 };
@@ -451,6 +454,9 @@ reload_config(GsurfApplication *app, GsurfWindow *window)
 		for (v = 0; views != NULL && v < views->len; v++)
 			gsurf_view_apply_settings(g_ptr_array_index(views, v), live->settings);
 	}
+	/* Spell checking and its dictionaries live on the web contexts
+	 * (browser.spell_check / spell_languages, since 0.9.0). */
+	gsurf_spell_check_apply();
 
 	text = loaded->len > 0
 		? g_strdup_printf("Config reloaded: %s", loaded->str)

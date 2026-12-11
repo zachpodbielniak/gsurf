@@ -67,6 +67,7 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfTabsModule, gsurf_tabs_module,
 #define MAX_DEPTH_MAX     (64)
 
 static void on_view_title_changed(GsurfView *view, const gchar *title, gpointer user_data);
+static void on_view_audio_changed(GsurfView *view, GParamSpec *pspec, gpointer user_data);
 static void on_view_favicon_changed(GsurfView *view, gpointer user_data);
 
 /* ------------------------------------------------------------------ */
@@ -162,7 +163,8 @@ apply_tree_order(GsurfTabsModule *self)
 	self->syncing = FALSE;
 }
 
-/* Watch a view's title and favicon for its row. */
+/* Watch a view's title, favicon and audio state (the speaker glyph,
+ * since 0.9.0) for its row. */
 static void
 watch_view(GsurfTabsModule *self, GsurfView *view)
 {
@@ -170,6 +172,8 @@ watch_view(GsurfTabsModule *self, GsurfView *view)
 		return;
 	g_signal_connect(view, "title-changed", G_CALLBACK(on_view_title_changed), self);
 	g_signal_connect(view, "favicon-changed", G_CALLBACK(on_view_favicon_changed), self);
+	g_signal_connect(view, "notify::muted", G_CALLBACK(on_view_audio_changed), self);
+	g_signal_connect(view, "notify::playing-audio", G_CALLBACK(on_view_audio_changed), self);
 }
 
 static void
@@ -554,6 +558,14 @@ on_view_title_changed(GsurfView *view, const gchar *title, gpointer user_data)
 static void
 on_view_favicon_changed(GsurfView *view, gpointer user_data)
 {
+	gsurf_tabs_ui_update_tab(GSURF_TABS_MODULE(user_data), gsurf_view_get_id(view));
+}
+
+/* Muted or playing-audio changed: the row's speaker glyph. */
+static void
+on_view_audio_changed(GsurfView *view, GParamSpec *pspec, gpointer user_data)
+{
+	(void)pspec;
 	gsurf_tabs_ui_update_tab(GSURF_TABS_MODULE(user_data), gsurf_view_get_id(view));
 }
 

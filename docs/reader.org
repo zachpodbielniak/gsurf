@@ -1,0 +1,309 @@
+#+TITLE: Reader mode
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+The =reader= module turns a cluttered article page into a clean, themed page that is pleasant to read: the article's title, site, byline and an estimated reading time over the article itself, on one comfortable column, with navigation, adverts, sidebars, comment threads and pop-ups gone. It works like Firefox's Reader View and uses the same extraction engine, Mozilla's [[https://github.com/mozilla/readability][Readability]] (vendored, version 0.6.0).
+
+- *In place.* The page's document is replaced where it stands: there is no navigation, the URL in the address bar stays the same, history gets no new entry, and the links in the article keep working (they are made absolute) as do its images.
+- *Reversible.* Running the command again reloads the original page.
+- *Themeable.* Seven built-in themes (=light=, =sepia=, =dark= and the four Catppuccin flavours), your own themes in YAML or C, and typography options (fonts, size, line height, measure, alignment) plus your own CSS. Every theme is a set of CSS custom properties, so switching themes restyles an open reader page at once.
+- *Off by default.* Enable it and bind its two commands to keys; the module binds no keys itself.
+
+| Command             | What it does                                                                                                                         |
+|---------------------+--------------------------------------------------------------------------------------------------------------------------------------|
+| =reader-toggle=     | Shows the active view's article in reader mode; in reader mode, reloads the original page. "No article found" when there is none. |
+| =reader-theme-next= | Switches to the next theme (built-ins, then yours, wrapping) for this session, live on every page in reader mode, and names it.      |
+
+#+begin_src yaml
+modules:
+  reader:
+    enabled: true
+    theme: catppuccin-mocha
+keybinds:
+  "Ctrl+Alt+r": reader-toggle
+  "Ctrl+Alt+Shift+r": reader-theme-next
+#+end_src
+
+* How extraction works
+
+=reader-toggle= evaluates one script in the active view's main frame, inside the isolated script world =gsurf-reader=: the vendored =Readability.js= and =Readability-readerable.js=, then gsurf's page engine (=modules/reader/js/reader.js=), then =__gsurf_reader.enter(<state>)= with the theme and typography. An isolated world shares the DOM with the page but none of its JavaScript globals, so the page can neither call the engine nor replace =Readability= with something else; the page's own world never sees any of it.
+
+The engine then:
+
+1. Asks =isProbablyReaderable(document)= whether the page looks like an article (paragraphs of real length, outside navigation and comment containers).
+2. Parses =document.cloneNode(true)= with =new Readability(clone).parse()=. Readability rewrites its input heavily, so it only ever sees the clone: the live page is not touched until an article is found. Readability scores the page's blocks (paragraph length, commas, class and id names such as =article= or =comment=, link density), keeps the best container and its related siblings, drops forms, share bars, hidden nodes and junk, resolves relative links and image sources against the page's base URL, and reads the title, byline, site name, language and direction from the page's metadata (JSON-LD, Open Graph, Dublin Core, =<meta name="author">=, a =byline= element).
+3. Decides whether there is an article (see below). If not, it answers "none" and the page stays exactly as it was.
+4. Builds the reader page in an inert document (=document.implementation.createHTMLDocument()=: nothing loads or runs there): the stylesheet, a header with the site name (or host), title, byline and reading time, a rule, and the article. The article HTML is cleaned once more: =<script>=, =<style>=, =<link>=, =<meta>=, =<base>=, =<object>=, =<embed>=, form controls and =<noscript>= are removed, as are inline event handlers (=on*=), =style= attributes and =javascript:= URLs.
+5. Swaps it in: the new =<html>= replaces the page's =document.documentElement= (taking the page's stylesheets with it), constructed stylesheets (=document.adoptedStyleSheets=) are dropped, =document.title= is set to the article title (the tab and window title follow), and the view scrolls to the top.
+6. Applies the theme and typography, and starts a small =MutationObserver= that removes nodes a still-running page script adds straight under =<html>= or =<body>= (a newsletter pop-up timer, a consent banner).
+
+The reading time is the article's word count (each CJK character counts as a word) divided by 230 words per minute, rounded, at least one minute.
+
+** When it finds no article
+
+The page is treated as having no article, and left alone with the message "No article found" in the echo area, when:
+
+- Readability returns nothing (an empty page, a page that is all navigation), or
+- the extracted text is shorter than 500 characters (Readability's own threshold) *and* =isProbablyReaderable()= said no. Short real articles still work when the page looks like one; a sign-up form, a search page or a dashboard does not.
+
+Pages that are mostly an application (web mail, chat, maps) usually fail this way, which is what you want. A page whose article is built by JavaScript after load works once the article is in the DOM. Content in cross-origin frames is not seen.
+
+** Errors
+
+An exception in the engine is logged (=g_warning= in the =gsurf-reader= log domain) and shown as "Reader mode failed: <message>"; the page is not changed. A backend without script worlds (none ships today) shows "Reader mode is not available here".
+
+* Toggling and toggling back
+
+The module keeps a per-view flag. =reader-toggle= on a view that is not in reader mode runs the extraction above; when the engine answers "on" the flag is set. =reader-toggle= on a view in reader mode clears the flag and reloads the page (=gsurf_view_reload()=, from the cache where possible), which brings back the original document, scripts and all.
+
+The flag also clears by itself when a new document commits in that view: following a link out of the article, going back, reloading. Same-document navigations (an in-article =#footnote= link) keep reader mode. If the page is somehow already the reader page while the flag is clear, the engine notices (the =data-gsurf-reader= attribute on =<html>=) and answers "already", which sets the flag, so the next toggle reloads.
+
+Reader mode is per view: other tabs and panes are not affected, and a new tab opens pages normally.
+
+* Commands
+
+| Command             | Arguments | Description                                                          |
+|---------------------+-----------+----------------------------------------------------------------------|
+| =reader-toggle=     | none      | "Show this page's article in reader mode, or the original page again" |
+| =reader-theme-next= | none      | "Switch reader mode to the next theme (this session)"                 |
+
+Both are registered when the module activates and removed when it deactivates. Bind them like any command: in =keybinds:= (a value that is not an action is a command line), in a keymap profile, from =M-x=, or over the control socket:
+
+#+begin_src sh
+gsurfctl call action.run '{"name": "reader-toggle"}'
+gsurfctl call action.run '{"name": "reader-theme-next"}'
+#+end_src
+
+=reader-theme-next= goes through the theme list in order (the built-ins in the order below, a user theme that shadows a built-in in the built-in's place, then the other user themes in the order the config lists them), wrapping at the end. The choice is kept for the session only: it is never written to the config. A reconfigure keeps it as long as the configured =theme= did not change and the chosen theme still exists. The new theme is applied at once to every view in reader mode, and its name shown ("Reader theme: catppuccin-mocha").
+
+* Options
+
+** In YAML
+
+Every key, with its default:
+
+#+begin_src yaml
+modules:
+  reader:
+    enabled: false
+    theme: light                    # a built-in or a name from themes
+    font_family: "Charter, 'Bitstream Charter', 'Iowan Old Style', 'Source Serif 4', 'Noto Serif', Georgia, 'DejaVu Serif', serif"
+    heading_font: "Inter, 'Source Sans 3', 'Noto Sans', Cantarell, 'DejaVu Sans', sans-serif"
+    mono_font: "'JetBrains Mono', 'Fira Code', 'Source Code Pro', 'Noto Sans Mono', 'DejaVu Sans Mono', monospace"
+    font_size: 20                   # CSS px, 10-48
+    line_height: 1.6                # 1.0-3.0
+    max_width: 70                   # the measure in ch, 30-200
+    text_align: left                # left | justify
+    themes: {}                      # name -> colours, see "Writing a theme"
+    # css: ""                       # appended to the reader stylesheet
+    # css_file: ""                  # a CSS file appended after css
+#+end_src
+
+| Key            | Type            | Default                  | Notes                                                                                     |
+|----------------+-----------------+--------------------------+-------------------------------------------------------------------------------------------|
+| =enabled=      | bool            | =false=                  | Run the module (registers the commands).                                                   |
+| =theme=        | string          | =light=                  | The theme reader mode starts in. Unknown: a warning listing the known names, and =light=.  |
+| =themes=       | mapping         | ={}=                     | User themes: name -> colours. Replaced as a whole by a later config document.            |
+| =font_family=  | CSS font list   | a serif stack            | Body text.                                                                                 |
+| =heading_font= | CSS font list   | a sans-serif stack       | Title, headings, site line, byline, captions, table headers.                               |
+| =mono_font=    | CSS font list   | a monospace stack        | Code, =kbd=, =samp=.                                                                       |
+| =font_size=    | integer (px)    | =20=                     | Clamped to 10-48 with a warning. Everything else scales with it (=em=).                    |
+| =line_height=  | number          | =1.6=                    | Body line height; clamped to 1.0-3.0 with a warning.                                       |
+| =max_width=    | integer (=ch=)  | =70=                     | The column width; clamped to 30-200 with a warning.                                        |
+| =text_align=   | string          | =left=                   | =left= or =justify= (case-insensitive; justified text is hyphenated). Anything else: =left=. |
+| =css=          | string          | none                     | Extra CSS, appended after the reader stylesheet and theme.                                 |
+| =css_file=     | path            | none                     | A CSS file appended after =css=; =~/= and relative paths resolved as for other modules.    |
+
+** From C
+
+The options are the struct =config->modules.reader= (=GsurfReaderConfig=, =#include <gsurf/gsurf.h>=), one member per key. Strings are owned: set them with =GSURF_CONFIG_SET_STRING()=. =themes= is a =GPtrArray= of =GsurfReaderConfigTheme= that frees its elements; make one with =gsurf_reader_config_theme_new(name)= and set its colour members with =g_strdup()=.
+
+#+begin_src c
+G_MODULE_EXPORT gboolean
+gsurf_config_init(void)
+{
+	GsurfConfig *config = gsurf_config_get_default();
+	GsurfReaderConfig *reader = &config->modules.reader;
+
+	reader->enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(reader->theme, "catppuccin-mocha");
+	reader->font_size = 21;
+	reader->line_height = 1.65;
+	reader->max_width = 68;
+	GSURF_CONFIG_SET_STRING(reader->text_align, "left");
+	GSURF_CONFIG_SET_STRING(reader->font_family, "'Noto Serif', serif");
+	GSURF_CONFIG_SET_STRING(reader->css_file, "~/.config/gsurf/reader.css");
+	return TRUE;
+}
+#+end_src
+
+| Member         | C type         | Default                                 |
+|----------------+----------------+-----------------------------------------|
+| =enabled=      | =gboolean=     | =FALSE=                                 |
+| =theme=        | =gchar *=      | ="light"=                               |
+| =themes=       | =GPtrArray *=  | empty (never =NULL=)                    |
+| =font_family=  | =gchar *=      | =GSURF_READER_DEFAULT_FONT_FAMILY=      |
+| =heading_font= | =gchar *=      | =GSURF_READER_DEFAULT_HEADING_FONT=     |
+| =mono_font=    | =gchar *=      | =GSURF_READER_DEFAULT_MONO_FONT=        |
+| =font_size=    | =gint=         | =20=                                    |
+| =line_height=  | =gdouble=      | =1.6=                                   |
+| =max_width=    | =gint=         | =70=                                    |
+| =text_align=   | =gchar *=      | ="left"=                                |
+| =css=          | =gchar *=      | =NULL=                                  |
+| =css_file=     | =gchar *=      | =NULL=                                  |
+
+A =NULL= or empty =theme=, font or =text_align= means the default. Values set from C are checked by the module exactly like values from YAML.
+
+** Validation
+
+The YAML loader checks shapes: =themes= must be a mapping of mappings, colours must be scalars, a colour key it does not know is reported and dropped, and numbers must be numbers (a wrong type keeps the previous value). The module's =configure()= then checks values, for YAML and C alike, each with a =g_warning= naming the key:
+
+- an unknown =theme= -> =light=;
+- =font_size=, =line_height= and =max_width= outside their range -> clamped to the nearest bound;
+- a =text_align= other than =left= / =justify= -> =left=;
+- a font list or colour that could break out of its CSS declaration (it contains =;=, ={=, =}=, =<=, =>=, =\= or a control character, or is longer than 256 bytes) -> the default font, or the inherited colour;
+- an unreadable or non-UTF-8 =css_file= -> skipped (the inline =css= still applies).
+
+In the page, each colour and font list is also passed through =CSS.supports()= before it is used, so a value the engine does not understand falls back to the built-in default instead of breaking the stylesheet.
+
+* Built-in themes
+
+In cycle order. The Catppuccin themes use the official palette ([[https://github.com/catppuccin/palette][catppuccin/palette]]): =background= = base, =foreground= = text, =muted= = subtext0, =accent= = mauve, =link= = blue, =code_background= = mantle, =selection= = surface1, =heading= = lavender, =quote= = subtext1, =code_foreground= = peach, =border= = surface0. Latte's lavender is too light for headings on its base (about 3:1), so Latte headings use text.
+
+| Theme                  | background | foreground | muted     | accent    | link      | code_background | selection | heading   | quote     | code_foreground | border    |
+|------------------------+------------+------------+-----------+-----------+-----------+-----------------+-----------+-----------+-----------+-----------------+-----------|
+| =light=                | =#fdfdfc=  | =#1f2328=  | =#656d76= | =#8250df= | =#0969da= | =#f3f4f6=       | =#cde4ff= | =#111418= | =#3d444d= | =#1f2328=       | =#d8dee4= |
+| =sepia=                | =#f4ecd8=  | =#5b4636=  | =#8a7560= | =#b4531f= | =#9c4a18= | =#ebe0c6=       | =#e3cfa5= | =#47352a= | =#6b5442= | =#5b4636=       | =#dccdaa= |
+| =dark=                 | =#1c1b22=  | =#e3e3e6=  | =#9a9aa2= | =#a68bf0= | =#7cb4ff= | =#26252e=       | =#3d3a55= | =#f4f4f6= | =#c4c4cc= | =#e3e3e6=       | =#36353f= |
+| =catppuccin-latte=     | =#eff1f5=  | =#4c4f69=  | =#6c6f85= | =#8839ef= | =#1e66f5= | =#e6e9ef=       | =#bcc0cc= | =#4c4f69= | =#5c5f77= | =#fe640b=       | =#ccd0da= |
+| =catppuccin-frappe=    | =#303446=  | =#c6d0f5=  | =#a5adce= | =#ca9ee6= | =#8caaee= | =#292c3c=       | =#51576d= | =#babbf1= | =#b5bfe2= | =#ef9f76=       | =#414559= |
+| =catppuccin-macchiato= | =#24273a=  | =#cad3f5=  | =#a5adcb= | =#c6a0f6= | =#8aadf4= | =#1e2030=       | =#494d64= | =#b7bdf8= | =#b8c0e0= | =#f5a97f=       | =#363a4f= |
+| =catppuccin-mocha=     | =#1e1e2e=  | =#cdd6f4=  | =#a6adc8= | =#cba6f7= | =#89b4fa= | =#181825=       | =#45475a= | =#b4befe= | =#bac2de= | =#fab387=       | =#313244= |
+
+The page's =color-scheme= follows the background's luminance (dark below 0.35), so scrollbars and form controls match the theme.
+
+** Where each colour is used
+
+| Colour            | Custom property      | Used for                                                                          |
+|-------------------+----------------------+-----------------------------------------------------------------------------------|
+| =background=      | =--reader-bg=        | The page.                                                                         |
+| =foreground=      | =--reader-fg=        | Body text and code blocks.                                                        |
+| =muted=           | =--reader-muted=     | Byline and reading time, captions, =h5=/=h6=.                                     |
+| =accent=          | =--reader-accent=    | Site line, blockquote bar, list markers.                                          |
+| =link=            | =--reader-link=      | Links.                                                                            |
+| =code_background= | =--reader-code-bg=   | Code blocks, inline code, =kbd=, table headers.                                   |
+| =selection=       | =--reader-selection= | Selected text, =<mark>=.                                                          |
+| =heading=         | =--reader-heading=   | Title and headings (optional).                              |
+| =quote=           | =--reader-quote=     | Blockquote text (optional).                                 |
+| =code_foreground= | =--reader-code-fg=   | Inline code and =kbd= (optional).                           |
+| =border=          | =--reader-border=    | The header rule, =<hr>=, code block and table borders (optional). |
+
+Typography is in custom properties too: =--reader-font=, =--reader-heading-font=, =--reader-mono-font=, =--reader-font-size=, =--reader-line-height=, =--reader-max-width= and =--reader-text-align=.
+
+* Writing a theme
+
+A theme is a name and up to eleven colours (any CSS colour: =#rrggbb=, =rgb()=, =hsl()=, a named colour). Seven are the core set; =heading=, =quote=, =code_foreground= and =border= are optional refinements, inherited like any other colour you leave out. A colour you leave out is inherited: from the built-in theme of the same name if your theme shadows one, otherwise from =light=. So a theme can be complete, or just a tweak.
+
+** In YAML
+
+#+begin_src yaml
+modules:
+  reader:
+    enabled: true
+    theme: paper
+    themes:
+      # A complete new theme (appended after the built-ins in the cycle).
+      paper:
+        background: "#fbfaf7"
+        foreground: "#222222"
+        muted: "#6b6b6b"
+        accent: "#b5452f"
+        link: "#0b62c4"
+        code_background: "#f0eee9"
+        selection: "#ffe9a8"
+        heading: "#111111"
+      # A tweak of a built-in: Mocha with sapphire links; it keeps its
+      # place in the cycle and every other Mocha colour.
+      catppuccin-mocha:
+        link: "#74c7ec"
+#+end_src
+
+Quote =#= colours: an unquoted =#= starts a YAML comment.
+
+** In C
+
+#+begin_src c
+GsurfReaderConfigTheme *paper = gsurf_reader_config_theme_new("paper");
+GsurfReaderConfigTheme *mocha = gsurf_reader_config_theme_new("catppuccin-mocha");
+
+paper->background = g_strdup("#fbfaf7");
+paper->foreground = g_strdup("#222222");
+paper->muted = g_strdup("#6b6b6b");
+paper->accent = g_strdup("#b5452f");
+paper->link = g_strdup("#0b62c4");
+paper->code_background = g_strdup("#f0eee9");
+paper->selection = g_strdup("#ffe9a8");
+g_ptr_array_add(config->modules.reader.themes, paper);
+
+mocha->link = g_strdup("#74c7ec");
+g_ptr_array_add(config->modules.reader.themes, mocha);
+
+GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "paper");
+#+end_src
+
+=gsurf_reader_config_theme_copy()= and =gsurf_reader_config_theme_free()= copy and free a theme; the array frees the themes it holds.
+
+* Overriding the stylesheet: css and css_file
+
+=css= and then the contents of =css_file= are appended in a =<style>= element after the reader stylesheet and the theme rule, so they win over both at equal specificity. The reader page's structure:
+
+| Selector                           | Element                                           |
+|------------------------------------+---------------------------------------------------|
+| =html[data-gsurf-reader]=          | The reader document (=data-gsurf-reader-theme= names the theme) |
+| =body.gsurf-reader=                | The body                                          |
+| =main.gsurf-reader-page=           | The centred column                                |
+| =header.gsurf-reader-header=       | Site line, title, byline and time                 |
+| =.gsurf-reader-site=               | The site name (or host)                           |
+| =h1.gsurf-reader-title=            | The article title                                 |
+| =.gsurf-reader-meta=               | Byline and reading time                           |
+| =.gsurf-reader-byline=, =.gsurf-reader-time= | Their two parts                         |
+| =hr.gsurf-reader-rule=             | The rule under the header                         |
+| =article.gsurf-reader-content=     | The article                                       |
+
+#+begin_src yaml
+modules:
+  reader:
+    css: |
+      .gsurf-reader-title { font-size: 2.6em; }
+      .gsurf-reader-content p:first-of-type::first-letter {
+        float: left; font-size: 3.2em; line-height: .9; padding-right: .08em;
+        color: var(--reader-accent);
+      }
+    css_file: ~/.config/gsurf/reader.css
+#+end_src
+
+Use the custom properties (=var(--reader-accent)=) so your rules follow theme changes. The extra CSS is re-applied with every theme change and reconfigure.
+
+* Zoom
+
+The reader page sizes everything in =em= from =font_size=, so the usual zoom keys (=zoom-in=, =zoom-out=, =zoom-reset=; =Ctrl+plus=, =Ctrl+minus=, =Ctrl+0= by default) resize the text and the column together, and a site's remembered zoom (=browser.remember_zoom=) applies to its reader page as well. Change =font_size= for a different default size everywhere.
+
+* Notes and limits
+
+- Scripts of the original page keep running in the background until the toggle back (their timers, listeners on =window=). They cannot see the engine, and the guard removes what they add to the top of the page, but a script that rewrites the article nodes themselves can. Toggling back (a reload) stops them.
+- Only the main frame is extracted; articles inside iframes are not found.
+- Pagination is not followed: a multi-page article shows its current page.
+- Kiosk mode refuses registered commands, so reader mode is not available there.
+
+* Vendored Readability: version, licence and provenance
+
+=modules/reader/vendor/= holds Mozilla Readability *0.6.0* (=Readability.js= and =Readability-readerable.js=, unmodified), its =LICENSE= notice and the full Apache License 2.0 text. Readability is Apache-2.0 (Copyright (c) 2010 Arc90 Inc), which may be combined into gsurf's AGPL-3.0-or-later. =modules/reader/vendor/PROVENANCE.org= records the tag and commit, the download URLs and date, the sha256 of every file and how to update. The scripts are compiled into =reader.so= as a compressed GResource (=modules/reader/Makefile=), so the module is one file and reads nothing at run time.
+
+* Tests
+
+| Test                                    | What it covers                                                                                                                                                                                                                                                       |
+|-----------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| =tests/test-module-configs.c= (=reader/*=) | The typed config: defaults, the =themes= map (file order, unset colours, replacement, null), the shapes the loader refuses, YAML -> struct -> JSON -> struct round trip, C assignment and deep copies, and the shipped configs staying at the defaults.          |
+| =tests/test-reader.c=                   | The real =reader.so= headless: the theme list and the Mocha palette, user themes and inheritance, every validation (unknown theme, clamps, alignment, fonts, colours, =css_file=) from YAML and C, reconfiguration and the session theme, command registration, the toggle protocol (world, script, flag, reload, committed loads), "No article found", theme cycling, view and module lifetimes. |
+| =tests/test-reader-webkit.c=            | Real WebKit (=make test-gui=, both toolkits) on =tests/data/reader/=: a news article with navigation, adverts, sidebar, comments and a pop-up gives the article with title, site, byline and paragraphs, nothing else, the same URL, working links and images and styled code; Mocha's custom properties and colours; =reader-theme-next= live; a YAML theme with typography and CSS; toggling back restores the original page; a sign-up form gives "No article found" and is unchanged. |

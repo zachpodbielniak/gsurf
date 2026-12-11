@@ -2,7 +2,7 @@
 name: gsurf
 description: >
   Drive a running gsurf browser with gsurfctl (tabs, panes, page text, events, 3D tabs via --lrg=3d);
-  configure it in YAML or config.c (35 modules, wmux, tree tabs, containers, keys, keymap profiles);
+  configure it in YAML or config.c (38 modules, wmux, tree tabs, containers, keys, keymap profiles);
   write modules, embed libgsurf, build, troubleshoot.
 ---
 
@@ -60,7 +60,7 @@ gsurf is a library-first web browser written in C on GLib/GObject: a port of suc
    - gsurfctl's options go before or after the command, command flags (`--bg`, `--view VIEW`) after it; after `wmux`, `eval` and `call` the rest of the line is literal, so put options before those.
    - Check the exit status: 0 ok, 1 the command failed, 2 usage error, 3 no instance or cannot connect, 4 refused by kiosk mode.
    - `gsurfctl open URL` adds a tab to a running gsurf; `gsurf URL` starts a new browser process. Use `open` unless the user wants a new process.
-   - `wmux`, `panes`, `windows` need `modules.wmux.enabled: true`; `tree`, `move`, `collapse` need the `tabs` module; `mode` needs `modal`. The error says which module to enable.
+   - `wmux`, `panes`, `windows` need `modules.wmux.enabled: true`; `tree`, `move`, `collapse` need the `tabs` module; `mode` needs `modal`; `downloads`, `download-cancel ID` need `downloads` (on by default). The error says which module to enable.
    - The `3d*` commands need a gsurf started with `--lrg=3d` (a `LRG_BACKEND=1` build); anywhere else they fail with `this window is not a 3D scene`. Check with `gsurfctl 3d` before scripting the scene.
    - Script a repeatable session from [templates/gsurfctl-session.sh.template](templates/gsurfctl-session.sh.template).
 

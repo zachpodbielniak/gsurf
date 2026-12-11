@@ -17,7 +17,8 @@
  * into its own subtree; a plain click still activates) through the rows'
  * real drag source and drop target handlers, and that a tab opened from
  * the page's context menu ("Open Link in New Tab") is a background child
- * of its page in the tree.
+ * of its page in the tree, and (since 0.9.0) that a muted or sounding tab
+ * shows its speaker glyph in the sidebar and the strip.
  *
  * Runs only with GSURF_TEST_GUI=1 (make test-gui).
  */
@@ -33,6 +34,14 @@
 #define SIDEBAR_WIDTH  (200)
 #define WINDOW_WIDTH   (1200)
 #define WINDOW_HEIGHT  (800)
+/* Spin (bounded) until @cond holds. */
+#define WAIT_FOR(cond) G_STMT_START { \
+	guint wait_i_; \
+	for (wait_i_ = 0; wait_i_ < 400 && !(cond); wait_i_++) \
+		gsurf_webkit_test_spin(25); \
+	g_assert_true(cond); \
+} G_STMT_END
+
 #define LONG_TITLE \
 	"A very long page title that would push a naive sidebar far wider " \
 	"than its configured width if the label were allowed to ask for it"
@@ -524,6 +533,106 @@ test_context_menu_child(void)
 	t_free(&t);
 }
 
+/* ------------------------------------------------------------------ */
+/* The speaker glyph (since 0.9.0)                                     */
+/* ------------------------------------------------------------------ */
+
+#define GLYPH_MUTED   "\xf0\x9f\x94\x87 "
+#define GLYPH_PLAYING "\xf0\x9f\x94\x8a "
+
+/* The text of @view's sidebar row title. */
+static const gchar *
+row_title(T *t, GsurfView *view)
+{
+	GtkWidget *row = row_for(t->toplevel, gsurf_view_get_id(view));
+	GtkWidget *label;
+
+	g_assert_nonnull(row);
+	label = find_named(row, "gsurf-tab-title");
+	g_assert_nonnull(label);
+	return gtk_label_get_text(GTK_LABEL(label));
+}
+
+/* Every strip tab button's label under @root, joined with "|". */
+static void
+collect_buttons(GtkWidget *root, GString *out)
+{
+	if (GTK_IS_BUTTON(root) && gtk_button_get_label(GTK_BUTTON(root)) != NULL)
+		g_string_append_printf(out, "%s|", gtk_button_get_label(GTK_BUTTON(root)));
+#ifdef GSURF_BACKEND_GTK4
+	{
+		GtkWidget *child;
+
+		for (child = gtk_widget_get_first_child(root); child != NULL;
+		     child = gtk_widget_get_next_sibling(child))
+			collect_buttons(child, out);
+	}
+#else
+	if (GTK_IS_CONTAINER(root)) {
+		g_autoptr(GList) children = gtk_container_get_children(GTK_CONTAINER(root));
+		GList *l;
+
+		for (l = children; l != NULL; l = l->next)
+			collect_buttons(l->data, out);
+	}
+#endif
+}
+
+static gchar *
+strip_labels(T *t)
+{
+	GtkWidget *strip = find_named(t->toplevel, "gsurf-tab-strip");
+	GString *out = g_string_new(NULL);
+
+	g_assert_nonnull(strip);
+	collect_buttons(strip, out);
+	return g_string_free(out, FALSE);
+}
+
+/* A muted tab shows a muted speaker before its title, a tab playing audio
+ * (not muted) a sounding one, in the sidebar and in the strip; each
+ * change of GsurfView:muted / :playing-audio redraws at once. */
+static void
+test_audio_glyph(void)
+{
+	T t;
+	GsurfView *a, *b;
+	g_autofree gchar *strip = NULL;
+
+	if (!gsurf_webkit_test_init() || !t_init(&t))
+		return;
+	a = t_tab(&t, NULL, "a");
+	b = t_tab(&t, NULL, "b");
+	t_activate(&t);
+	gsurf_webkit_test_wait_finished(gsurf_webkit_test_native(b));
+	WAIT_FOR(g_strcmp0(row_title(&t, a), "a") == 0 && g_strcmp0(row_title(&t, b), "b") == 0);
+
+	/* 1. Muted, then playing (muted wins), then unmuted while playing. */
+	gsurf_view_set_muted(a, TRUE);
+	g_assert_cmpstr(row_title(&t, a), ==, GLYPH_MUTED "a");
+	gsurf_view_set_playing_audio(a, TRUE);
+	g_assert_cmpstr(row_title(&t, a), ==, GLYPH_MUTED "a");
+	gsurf_view_set_playing_audio(b, TRUE);
+	g_assert_cmpstr(row_title(&t, b), ==, GLYPH_PLAYING "b");
+	strip = strip_labels(&t);
+	g_assert_nonnull(strstr(strip, GLYPH_MUTED "a|"));
+	g_assert_nonnull(strstr(strip, GLYPH_PLAYING "b|"));
+	g_clear_pointer(&strip, g_free);
+	gsurf_view_set_muted(a, FALSE);
+	g_assert_cmpstr(row_title(&t, a), ==, GLYPH_PLAYING "a");
+
+	/* 2. Silence: no glyph. */
+	gsurf_view_set_playing_audio(a, FALSE);
+	gsurf_view_set_playing_audio(b, FALSE);
+	g_assert_cmpstr(row_title(&t, a), ==, "a");
+	g_assert_cmpstr(row_title(&t, b), ==, "b");
+	strip = strip_labels(&t);
+	g_assert_true(g_str_has_prefix(strip, "a|") || strstr(strip, "|a|") != NULL);
+	g_assert_null(strstr(strip, GLYPH_MUTED));
+	g_assert_null(strstr(strip, GLYPH_PLAYING));
+	t_free(&t);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -531,5 +640,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/tabs/webkit/sidebar-width", test_sidebar_width);
 	g_test_add_func("/gsurf/tabs/webkit/row-drag-drop", test_row_drag_drop);
 	g_test_add_func("/gsurf/tabs/webkit/context-menu-child", test_context_menu_child);
+	g_test_add_func("/gsurf/tabs/webkit/audio-glyph", test_audio_glyph);
 	return g_test_run();
 }

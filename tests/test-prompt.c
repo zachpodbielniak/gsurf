@@ -836,6 +836,81 @@ quit_loop(gpointer loop)
 }
 
 /* The echo area and messages; a message goes after a while; JSON. */
+/* candidates() pairs labels with details; make each detail the value
+ * too, so a candidate keeps its identity while its label changes. */
+static void
+values_from_details(GPtrArray *cands)
+{
+	guint i;
+
+	for (i = 0; i < cands->len; i++) {
+		GsurfPromptCandidate *c = g_ptr_array_index(cands, i);
+
+		g_free(c->value);
+		c->value = g_strdup(c->detail);
+	}
+}
+
+/* Counts GsurfPromptRequest::candidates-changed. */
+static void
+count_signal(GsurfPromptRequest *request, gpointer user_data)
+{
+	(void)request;
+	(*(guint *)user_data)++;
+}
+
+/*
+ * Live candidates (0.9.0): replacing an open request's candidates
+ * (gsurf_prompt_request_set_candidates(), as the download list does on
+ * progress) emits candidates-changed, and the open minibuffer matches the
+ * input against the new set at once, keeping the selected candidate
+ * selected by value even when its position or label changes; when it is
+ * gone, the selection falls back to the first match.
+ */
+static void
+test_minibuffer_live_candidates(void)
+{
+	g_autoptr(GsurfMinibuffer) mb = gsurf_minibuffer_new(NULL);
+	g_autoptr(GPtrArray) first = candidates("alpha 10%", "a", "beta 10%", "b",
+		"gamma 10%", "c", NULL);
+	g_autoptr(GPtrArray) later = NULL;
+	g_autoptr(GPtrArray) gone = NULL;
+	Answer a = { 0 };
+	g_autoptr(GsurfPromptRequest) req = request_with(&a, "Downloads", first);
+	guint emitted = 0;
+
+	values_from_details(first);
+	gsurf_prompt_request_set_candidates(req, first);
+	g_signal_connect(req, "candidates-changed", G_CALLBACK(count_signal), &emitted);
+	gsurf_prompt_request_set_list_mode(req, TRUE);
+	gsurf_minibuffer_read(mb, req);
+	key(mb, "j");
+	g_assert_cmpstr(selected_label(mb), ==, "beta 10%");
+
+	/* Progress: new labels, a new first entry; beta stays selected. */
+	later = candidates("delta 0%", "d", "alpha 50%", "a", "beta 60%", "b",
+		"gamma 70%", "c", NULL);
+	values_from_details(later);
+	gsurf_prompt_request_set_candidates(req, later);
+	g_assert_cmpuint(emitted, ==, 1);
+	g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 4);
+	g_assert_cmpstr(selected_label(mb), ==, "beta 60%");
+
+	/* The selected one is gone: the first match is selected. */
+	gone = candidates("delta 5%", "d", "alpha 90%", "a", NULL);
+	values_from_details(gone);
+	gsurf_prompt_request_set_candidates(req, gone);
+	g_assert_cmpuint(emitted, ==, 2);
+	g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 2);
+	g_assert_cmpstr(selected_label(mb), ==, "delta 5%");
+
+	/* Closed: a later replacement reaches nobody. */
+	key(mb, "C-g");
+	gsurf_prompt_request_set_candidates(req, first);
+	g_assert_cmpuint(emitted, ==, 3);
+	g_assert_cmpint(gsurf_minibuffer_get_state(mb), !=, GSURF_MINIBUFFER_PROMPT);
+}
+
 static void
 test_minibuffer_echo(void)
 {
@@ -866,7 +941,12 @@ test_minibuffer_echo(void)
 	g_assert_nonnull(strstr(json, "\"state\":\"echo\""));
 	g_assert_nonnull(strstr(json, "\"key\":\"C-s\""));
 	g_assert_nonnull(strstr(json, "\"key\":\"5\",\"description\":\"+prefix\",\"prefix\":true"));
-	g_assert_nonnull(strstr(json, "\"hints\":[{\"key\":\"C-s\",\"description\":\"save-page\""));
+	/* which-key's order (0.9.0): a bare key before a Ctrl key. */
+	g_assert_nonnull(strstr(json, "\"hints\":[{\"key\":\"5\",\"description\":\"+prefix\""));
+	g_assert_cmpstr(((GsurfKeymapEntry *)g_ptr_array_index(gsurf_minibuffer_get_hints(mb), 0))->key,
+		==, "5");
+	g_assert_cmpstr(((GsurfKeymapEntry *)g_ptr_array_index(gsurf_minibuffer_get_hints(mb), 1))->key,
+		==, "C-s");
 	gsurf_minibuffer_echo(mb, NULL, NULL);
 	g_assert_cmpint(gsurf_minibuffer_get_state(mb), ==, GSURF_MINIBUFFER_HIDDEN);
 	g_assert_cmpuint(gsurf_minibuffer_get_hints(mb)->len, ==, 0);
@@ -1043,6 +1123,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/prompt/minibuffer/completion", test_minibuffer_completion);
 	g_test_add_func("/gsurf/prompt/minibuffer/replace", test_minibuffer_replace);
 	g_test_add_func("/gsurf/prompt/minibuffer/list", test_minibuffer_list);
+	g_test_add_func("/gsurf/prompt/minibuffer/live-candidates", test_minibuffer_live_candidates);
 	g_test_add_func("/gsurf/prompt/minibuffer/echo", test_minibuffer_echo);
 	g_test_add_func("/gsurf/prompt/commands/complete-file", test_complete_file);
 	g_test_add_func("/gsurf/prompt/commands/is-path", test_is_path);

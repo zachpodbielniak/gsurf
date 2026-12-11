@@ -92,6 +92,14 @@ mousebinds:
 | =?=            | show-keybinds     |
 | =o= / =Ctrl+l= | open-prompt       |
 | =Ctrl+e= / =Ctrl+y= | scroll down/up |
+| =F1=           | describe-bindings (0.9.0) |
+| =Ctrl+h=       | history (0.9.0)   |
+| =Ctrl+Shift+y= | downloads (0.9.0) |
+| =Ctrl+Alt+m=   | tab-mute-toggle (0.9.0) |
+| =Ctrl+Alt+r=   | reader-toggle (0.9.0) |
+| =Ctrl+u=       | view-source (0.9.0) |
+
+*Browser keys (since 0.9.0).* The last six are command bindings (a =keybinds:= value that is no action runs as a command line), chosen to match the browsers they come from: =Ctrl+h= history, =Ctrl+Shift+y= downloads and =Ctrl+u= view source as Firefox and Chromium bind them, =Ctrl+Alt+m= mutes the tab (Firefox's =Ctrl+m= is the =playexternal= module's key here, and =Ctrl+Shift+m= toggles images), =Ctrl+Alt+r= is Firefox's reader view, and =F1= is help. Every keymap profile has them, but a profile's own chord wins: in =emacs=, =C-h= is the help prefix (=C-h b= is describe-bindings there), and in =doom=, =C-h= is wmux's pane-left and =C-u= half a page up. The commands need their modules (=history=, =downloads=, =reader=, =view_source=; =describe-bindings= and =tab-mute-toggle= are core). Each profile also has its own keys for them (Doom's =SPC h b b=, =SPC t r=; eww's =H=, =R=, =v= in =emacs=; =g ?=, =g r=, =g s= in =vim=): see [[file:keymap.org][keymap.org]].
 
 The 3D tab space (=gsurf --lrg=3d=, since 0.5.1) adds =Alt+Shift= bindings to the core table. Outside a 3D window the actions do nothing and report "not handled", so these keys reach the page there:
 

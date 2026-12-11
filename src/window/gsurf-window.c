@@ -1001,6 +1001,23 @@ gsurf_window_get_native_widget(GsurfWindow *self)
 	return klass->get_native_widget != NULL ? klass->get_native_widget(self) : NULL;
 }
 
+GBytes *
+gsurf_window_snapshot_png(GsurfWindow *self, GError **error)
+{
+	GsurfWindowClass *klass;
+
+	g_return_val_if_fail(GSURF_IS_WINDOW(self), NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+
+	klass = GSURF_WINDOW_GET_CLASS(self);
+	if (klass->snapshot_png == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+			"this window backend cannot render a screenshot of itself");
+		return NULL;
+	}
+	return klass->snapshot_png(self, error);
+}
+
 void
 gsurf_window_add_top_widget(GsurfWindow *self, gpointer widget)
 {

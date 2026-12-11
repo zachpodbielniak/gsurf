@@ -384,6 +384,7 @@ G_DEFINE_FINAL_TYPE(GsurfPromptRequest, gsurf_prompt_request, G_TYPE_OBJECT)
 enum {
 	SIG_FINISHED,
 	SIG_ACTION,
+	SIG_CANDIDATES_CHANGED,
 	N_SIGNALS
 };
 
@@ -437,6 +438,20 @@ gsurf_prompt_request_class_init(GsurfPromptRequestClass *klass)
 	 */
 	signals[SIG_ACTION] = g_signal_new("action", G_TYPE_FROM_CLASS(klass),
 		G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRV);
+
+	/**
+	 * GsurfPromptRequest::candidates-changed:
+	 * @self: the request
+	 *
+	 * The fixed candidates were replaced while the request may be open
+	 * (gsurf_prompt_request_set_candidates(): a download's progress, a
+	 * history entry deleted). Whoever shows the request matches the input
+	 * against them again and keeps the selected candidate selected.
+	 *
+	 * Since: 0.9.0
+	 */
+	signals[SIG_CANDIDATES_CHANGED] = g_signal_new("candidates-changed",
+		G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
 }
 
 static void
@@ -532,6 +547,7 @@ gsurf_prompt_request_set_candidates(GsurfPromptRequest *self, GPtrArray *candida
 	for (i = 0; candidates != NULL && i < candidates->len; i++)
 		g_ptr_array_add(self->candidates,
 			gsurf_prompt_candidate_copy(g_ptr_array_index(candidates, i)));
+	g_signal_emit(self, signals[SIG_CANDIDATES_CHANGED], 0);
 }
 
 void

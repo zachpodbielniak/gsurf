@@ -10,7 +10,10 @@
 
 /* One row per YAML key (`enabled` is implied). */
 static const GsurfConfigField fields[] = {
-	GSURF_CONFIG_FIELD_ROW(GsurfDownloadsConfig, STRING, "dir", dir),
+	GSURF_CONFIG_FIELD_ROW(GsurfDownloadsConfig, STRING, "dir",         dir),
+	GSURF_CONFIG_FIELD_ROW(GsurfDownloadsConfig, BOOL,   "persist",     persist),
+	GSURF_CONFIG_FIELD_ROW(GsurfDownloadsConfig, INT,    "max_entries", max_entries),
+	GSURF_CONFIG_FIELD_ROW(GsurfDownloadsConfig, BOOL,   "notify",      notify),
 	GSURF_CONFIG_FIELD_END
 };
 
@@ -22,6 +25,9 @@ downloads_config_init(gpointer data)
 
 	config->enabled = FALSE;
 	config->dir = g_strdup("~/Downloads");
+	config->persist = TRUE;
+	config->max_entries = 200;
+	config->notify = TRUE;
 }
 
 const GsurfModuleConfigClass gsurf_downloads_config_class = {

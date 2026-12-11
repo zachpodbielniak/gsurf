@@ -7,9 +7,9 @@ Source: `docs/keymap.org` (since 0.7.0). Profiles bind key *sequences* (`C-x C-f
 | Profile | Style |
 |---|---|
 | `default` | gsurf's own keys, nothing added (the profile when none is chosen) |
-| `vim` | modal on; adds `:` (M-x), `o`/`O` find-file, `b`/`B` buffers, `x`/`X`, `J`/`K`, `y y`, `Z Z` |
-| `doom` | modal on (evil motions); Emacs chords everywhere (`C-x C-f`, `C-x C-s`, `C-x b`, `C-x C-b`, `C-x k`, `C-x C-p` print-pdf, `C-x C-P` print, `M-x`, `C-g`); `SPC` leader and `SPC m` local leader in NORMAL, `M-SPC` / `M-SPC m` everywhere (Doom's own: `SPC b d`/`SPC b k` close the tab, `SPC h b b` keybind help, `SPC h r r` config-reload); wmux keeps `C-b` and `C-h/j/k/l` |
-| `emacs` | no vim keys (`modal.normal_keys: false`, hints on `M-j`); the same chords plus `C-x 2/3/0/1/o`, `C-x 5 2/0/o`, `C-x r m/b`; `C-n/C-p/C-v/M-v/M-</M->/C-s/C-r/l/r/g` when not typing; wmux prefix `C-z`, root `C-h/j/k/l` unbound |
+| `vim` | modal on; adds `:` (M-x), `o`/`O` find-file, `b`/`B` buffers, `x`/`X`, `J`/`K`, `y y`, `Z Z`; since 0.9.0 `g ?` describe-bindings, `g H` history, `g d` downloads, `g m` mute, `g r` reader, `g s` view-source |
+| `doom` | modal on (evil motions); Emacs chords everywhere (`C-x C-f`, `C-x C-s`, `C-x b`, `C-x C-b`, `C-x k`, `C-x C-p` print-pdf, `C-x C-P` print, `M-x`, `C-g`); `SPC` leader and `SPC m` local leader in NORMAL, `M-SPC` / `M-SPC m` everywhere (Doom's own: `SPC b d`/`SPC b k` close the tab, `SPC h b b` describe-bindings (searchable, 0.9.0; `SPC h k` the overlay), `SPC h r r` config-reload); 0.9.0: `SPC s h` history, `SPC o d` downloads, `SPC t m` mute, `SPC t s` spell, `SPC t r` reader, `SPC m v` source, plus every emacs `C-x` chord; wmux keeps `C-b` and `C-h/j/k/l` |
+| `emacs` | no vim keys (`modal.normal_keys: false`, hints on `M-j`); the same chords plus `C-x 2/3/0/1/o`, `C-x 5 2/0/o`, `C-x r m/b`; `C-n/C-p/C-v/M-v/M-</M->/C-s/C-r/l/r/g` when not typing; 0.9.0: `C-h b` describe-bindings, `C-x t ...` tabs, `C-x x h/m/$/r/v` history, mute, spell, reader, source, `C-x d` downloads, eww's `H`/`R`/`v`; wmux prefix `C-z`, root `C-h/j/k/l` unbound |
 
 `gsurfctl keymap` lists them and the active one's sequences; `gsurfctl keymap show doom` lists another's.
 
@@ -58,7 +58,7 @@ keymap:
 
 ## Commands a binding runs
 
-An action name (`find-file`, `switch-buffer`, `list-buffers`, `kill-buffer`, `save-page`, `print-pdf`, `print`, `execute-command`, `keyboard-quit`, `next-buffer`, `previous-buffer`, `keymap-profile-next`, or any older one), or a command with arguments: `open URL`, `tab-open URL`, `layout-command CMD` (wmux), `keymap-profile NAME`, `toggle-setting NAME`, `js CODE`, `inspector`, and module ones (`bookmark-add`, `bookmark-open`, `play-external`). Modules add more with `gsurf_module_manager_register_command()`.
+An action name (`find-file`, `switch-buffer`, `list-buffers`, `kill-buffer`, `save-page`, `print-pdf`, `print`, `execute-command`, `keyboard-quit`, `next-buffer`, `previous-buffer`, `keymap-profile-next`, or any older one), or a command with arguments: `open URL`, `tab-open URL`, `layout-command CMD` (wmux), `keymap-profile NAME`, `toggle-setting NAME`, `js CODE`, `inspector`, `tab-mute-toggle` and `spell-check-toggle` (0.9.0; unbound by default), and module ones (`bookmark-add`, `bookmark-open`, `play-external`). Modules add more with `gsurf_module_manager_register_command()`.
 
 ## The minibuffer
 
@@ -73,4 +73,4 @@ An action name (`find-file`, `switch-buffer`, `list-buffers`, `kill-buffer`, `sa
 
 ## Reloading the config
 
-`config-reload` (doom `SPC h r r`, `gsurfctl action config-reload`, M-x) re-reads the YAML and C config; when all load it applies the keymap (profile, profiles, keybinds), the `webkit:` settings to every open tab, homepage/new-tab/user agent/default zoom/languages and `modules:` options for modules that read lazily. Startup-only values (window, storage, network, TLS, control socket, module on/off) need a restart. A load error changes nothing and shows `Config not reloaded: …` in the echo area. Embedders: `gsurf_config_reload_from()` + `GsurfConfig::reloaded`.
+`config-reload` (doom `SPC h r r`, `gsurfctl action config-reload`, M-x) re-reads the YAML and C config; when all load it applies the keymap (profile, profiles, keybinds), the `webkit:` settings to every open tab, homepage/new-tab/user agent/default zoom/languages, spell checking (every web context) and `modules:` options for modules that read lazily. Startup-only values (window, storage, network, TLS, control socket, module on/off) need a restart. A load error changes nothing and shows `Config not reloaded: …` in the echo area. Embedders: `gsurf_config_reload_from()` + `GsurfConfig::reloaded`.

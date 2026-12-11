@@ -58,6 +58,12 @@ profiles:
         "Z Z": quit
         "[ b": previous-buffer
         "] b": next-buffer
+        "g ?": { command: describe-bindings, label: "Search the key bindings" }
+        "g H": { command: history, label: "Search the history" }
+        "g d": { command: downloads, label: "The downloads list" }
+        "g m": { command: tab-mute-toggle, label: "Mute or unmute this tab" }
+        "g r": { command: reader-toggle, label: "Reader mode" }
+        "g s": { command: view-source, label: "View the page source" }
 
   # ---------------------------------------------------------------------
   doom:
@@ -129,6 +135,15 @@ profiles:
         "C-x {": { command: "layout-command resize-pane -L 5", label: "Move a pane border left 5%" }
         "C-x +": { command: "layout-command select-layout -E", label: "Even out the pane sizes" }
         "C-x r l": { command: bookmark-open, label: "Open a bookmark" }
+        "C-x d": { command: downloads, label: "The downloads list (dired)" }
+        "C-x t h": { command: history-new-tab, label: "History, opened in a new tab" }
+        "C-x x h": { command: history, label: "Search the history" }
+        "C-x x H": { command: history-list, label: "The history list (delete pages)" }
+        "C-x x m": { command: tab-mute-toggle, label: "Mute or unmute this tab" }
+        "C-x x $": { command: spell-check-toggle, label: "Toggle spell checking" }
+        "C-x x r": { command: reader-toggle, label: "Reader mode (eww-readable)" }
+        "C-x x R": { command: reader-theme-next, label: "Next reader theme" }
+        "C-x x v": { command: view-source, label: "View the page source" }
         "M-x": execute-command
         "C-g": keyboard-quit
     normal:
@@ -151,6 +166,7 @@ profiles:
         "O": find-file-new-tab
         "Z Z": quit
         "z a": tab-tree-collapse
+        "g ?": { command: describe-bindings, label: "Search the key bindings" }
     leader:
       key: SPC
       alt_key: M-SPC
@@ -189,6 +205,7 @@ profiles:
         "b M": tab-move-up
         "f f": find-file
         "f F": find-file-new-tab
+        "f h": { command: history, label: "Search the history" }
         "f p": paste-url
         "f r": find-file
         "f o": find-file
@@ -196,6 +213,8 @@ profiles:
         "f s": save-page
         "f y": copy-url
         "s s": find
+        "s h": { command: history, label: "Search the history" }
+        "s H": { command: history-new-tab, label: "History, opened in a new tab" }
         "w s": { command: "layout-command split-window -v", label: "Split the pane: new one below" }
         "w v": { command: "layout-command split-window -h", label: "Split the pane: new one to the right" }
         "w w": { command: "layout-command display-panes", label: "Show pane numbers to pick one" }
@@ -237,12 +256,19 @@ profiles:
         "t D": dark-mode-toggle-site
         "t F": toggle-fullscreen
         "t k": keymap-profile-next
+        "t m": { command: tab-mute-toggle, label: "Mute or unmute this tab" }
+        "t s": { command: spell-check-toggle, label: "Toggle spell checking" }
+        "t r": { command: reader-toggle, label: "Reader mode" }
+        "t R": { command: reader-theme-next, label: "Next reader theme" }
         "o b": { command: bookmark-open, label: "Open a bookmark" }
         "o p": tab-sidebar-toggle
         "o P": tab-tree-collapse
+        "o h": { command: history-list, label: "The history list (delete pages)" }
+        "o d": { command: downloads, label: "The downloads list" }
+        "o D": { command: downloads-open-dir, label: "Open the download directory" }
         "i a": form-autofill
         "h k": show-keybinds
-        "h b b": show-keybinds
+        "h b b": { command: describe-bindings, label: "Search the key bindings" }
         "h r r": config-reload
         "h r R": reload-nocache
         "q q": quit
@@ -256,6 +282,8 @@ profiles:
         "R": reload-nocache
         "c": container-reopen-next
         "C": container-new-temp
+        "e": { command: reader-toggle, label: "Reader mode" }
+        "v": { command: view-source, label: "View the page source" }
         "i": { command: inspector, label: "Show the web inspector" }
         "p": { command: play-external, label: "Play in the external player" }
         "s": save-page
@@ -337,7 +365,17 @@ profiles:
         "C-x {": { command: "layout-command resize-pane -L 5", label: "Move a pane border left 5%" }
         "C-x +": { command: "layout-command select-layout -E", label: "Even out the pane sizes" }
         "C-x r l": { command: bookmark-open, label: "Open a bookmark" }
-        "C-h b": show-keybinds
+        "C-x d": { command: downloads, label: "The downloads list (dired)" }
+        "C-x t h": { command: history-new-tab, label: "History, opened in a new tab" }
+        "C-x x h": { command: history, label: "Search the history" }
+        "C-x x H": { command: history-list, label: "The history list (delete pages)" }
+        "C-x x m": { command: tab-mute-toggle, label: "Mute or unmute this tab" }
+        "C-x x $": { command: spell-check-toggle, label: "Toggle spell checking" }
+        "C-x x r": { command: reader-toggle, label: "Reader mode (eww-readable)" }
+        "C-x x R": { command: reader-theme-next, label: "Next reader theme" }
+        "C-x x v": { command: view-source, label: "View the page source" }
+        "C-h b": { command: describe-bindings, label: "Search the key bindings (describe-bindings)" }
+        "C-h k": show-keybinds
         "M-x": execute-command
         "C-g": keyboard-quit
     normal:
@@ -346,6 +384,9 @@ profiles:
       bindings:
         "C-y": paste-url
         "C-u g": reload-nocache
+        "H": { command: history, label: "Search the history (eww's H)" }
+        "R": { command: reader-toggle, label: "Reader mode (eww-readable)" }
+        "v": { command: view-source, label: "View the page source (eww-view-source)" }
         "C-n": scroll-down
         "C-p": scroll-up
         "C-f": scroll-right

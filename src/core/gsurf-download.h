@@ -8,6 +8,11 @@
  * completed download. It carries no GTK/WebKit state; the backend mirrors
  * the engine's download object onto this type so modules and embedders can
  * observe progress through GObject signals and properties.
+ *
+ * Since 0.9.0 every field is also a property (uri, destination,
+ * suggested-filename, progress, received-bytes, total-bytes, state) and a
+ * setter notifies it only when the value changed, so observers can use
+ * "notify::" handlers.
  */
 
 #ifndef GSURF_DOWNLOAD_H
@@ -32,6 +37,19 @@ typedef enum {
 	GSURF_DOWNLOAD_FAILED,
 	GSURF_DOWNLOAD_CANCELLED
 } GsurfDownloadState;
+
+/**
+ * gsurf_download_state_get_type:
+ *
+ * The #GType of #GsurfDownloadState (its nicks: active, finished, failed,
+ * cancelled), the type of the #GsurfDownload:state property.
+ *
+ * Returns: the #GType
+ *
+ * Since: 0.9.0
+ */
+GType gsurf_download_state_get_type(void) G_GNUC_CONST;
+#define GSURF_TYPE_DOWNLOAD_STATE (gsurf_download_state_get_type())
 
 #define GSURF_TYPE_DOWNLOAD (gsurf_download_get_type())
 
@@ -153,9 +171,9 @@ GsurfDownloadState gsurf_download_get_state(GsurfDownload *self);
  * @self: a #GsurfDownload
  * @state: the new #GsurfDownloadState
  *
- * Sets the state. Emits #GsurfDownload::finished when @state is
- * %GSURF_DOWNLOAD_FINISHED, and #GsurfDownload::failed when @state is
- * %GSURF_DOWNLOAD_FAILED.
+ * Sets the state. When it changed: notifies #GsurfDownload:state, then
+ * emits #GsurfDownload::finished when @state is %GSURF_DOWNLOAD_FINISHED,
+ * and #GsurfDownload::failed when @state is %GSURF_DOWNLOAD_FAILED.
  */
 void gsurf_download_set_state(GsurfDownload *self, GsurfDownloadState state);
 
@@ -163,9 +181,11 @@ void gsurf_download_set_state(GsurfDownload *self, GsurfDownloadState state);
  * gsurf_download_cancel:
  * @self: a #GsurfDownload
  *
- * Marks the download as cancelled by setting its state to
- * %GSURF_DOWNLOAD_CANCELLED. This performs no backend action; the backend
- * is expected to wire cancellation through elsewhere.
+ * Cancels a running download: its state becomes
+ * %GSURF_DOWNLOAD_CANCELLED (a notify::state). The WebKit backends that
+ * mirror an engine download onto @self follow that notification and
+ * cancel the engine's transfer. A download that is no longer active
+ * (finished, failed, cancelled) is left as it is.
  */
 void gsurf_download_cancel(GsurfDownload *self);
 

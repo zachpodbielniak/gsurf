@@ -35,7 +35,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 | =omnibar=     | omnibar             | implemented |
 | =bookmarks=   | bookmarking         | implemented |
 | =externalpipe=| externalpipe        | implemented |
-| =downloads=   | dlconsole/download  | implemented |
+| =downloads=   | dlconsole/download  | implemented (destinations; since 0.9.0 the =downloads= list, =downloads-open-dir=, a persist file and =downloads.list= / =download.cancel=; see [[file:downloads.org][downloads.org]]) |
 | =userscripts= | script.js           | implemented |
 | =site_styles= | styles[]            | implemented |
 | =uri_params=  | uriparams[]         | implemented |
@@ -44,17 +44,18 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 | =notifications= | notifications     | implemented |
 | =form_autofill= | (new; autofill)   | implemented (off by default; see [[file:form-autofill.org][form-autofill.org]]) |
 | =mcp=         | (new; AI control)   | implemented (=MCP=1=) |
+| =media=       | (new; autoplay policy) | implemented (=GsurfScriptInjector= + =GsurfNavigationHook=; off by default; allow / no-sound / deny before the user interacts, per-site rules and muting; see [[file:media.org][media.org]]) |
 | =wmux=        | tmux(1) panes and windows | implemented (=GsurfWindowLayout= + =GsurfInputHandler= + =GsurfActionHandler=; off by default; see [[file:wmux.org][wmux.org]]) |
 
 * Tier 3 — nice-to-have
 
 =spacesearch=, =inspector=, =dark_mode=, =status_bar=, =geolocation=,
 =containers= (=GsurfNavigationHook= + =GsurfInputHandler= + =GsurfActionHandler=; see [[file:containers.org][containers.org]]),
-=session=, and =proxy_switch= are implemented. =dark_mode= has native, filter and Dark Reader (vendored) modes with per-site rules and global/per-site toggles; see [[file:dark-mode.org][Dark mode]]. =webgl_toggle= and
+=session=, =proxy_switch=, =view_source= (since 0.9.0; the =view-source= command: the page's original response, highlighted, in a child tab; see [[file:view-source.org][view-source.org]]) and =reader= (since 0.9.0) are implemented. =dark_mode= has native, filter and Dark Reader (vendored) modes with per-site rules and global/per-site toggles; see [[file:dark-mode.org][Dark mode]]. =reader= is a themeable reader mode on Mozilla Readability (vendored) with Catppuccin, sepia, light and dark themes; see [[file:reader.org][Reader mode]]. =webgl_toggle= and
 =dlconsole= are intentionally folded into =toggles= and =downloads=
 respectively (they were redundant catalog entries).
 
-All 35 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
+All 38 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
 
 * AI modules (deferred)
 
@@ -207,6 +208,36 @@ g_ptr_array_add(config->modules.proxy_switch.presets, gsurf_proxy_switch_config_
 g_ptr_array_add(config->modules.proxy_switch.presets, gsurf_proxy_switch_config_preset_new("tor", "socks5://127.0.0.1:9050"));
 #+end_src
 
+* Reader mode (=reader=)
+
+#+begin_src yaml
+modules:
+  reader:
+    enabled: true
+    theme: catppuccin-mocha        # light | sepia | dark | catppuccin-{latte,frappe,macchiato,mocha} | a user theme
+    font_size: 20                  # px (10-48)
+    line_height: 1.6               # 1.0-3.0
+    max_width: 70                  # ch (30-200)
+    text_align: left               # left | justify
+    themes:                        # name -> colours; a built-in's name replaces it
+      paper: { background: "#fbfaf7", foreground: "#222222", link: "#0b62c4" }
+#+end_src
+
+The module registers two commands (no default key; bind them in a keymap profile or =keybinds:=): =reader-toggle= swaps the page for a clean article page in place (Mozilla Readability, vendored; the URL does not change), and again reloads the original; =reader-theme-next= cycles the themes for the session. A page with no article shows "No article found" and is left alone. Unknown themes fall back to =light= and out-of-range numbers are clamped, each with a warning. See [[file:reader.org][reader.org]] for the palettes, every option and custom CSS.
+
+*From C:* =config->modules.reader= (=GsurfReaderConfig=). =themes= is an ordered =GPtrArray= of =GsurfReaderConfigTheme= (=name= plus eleven colour strings, =NULL= = inherit) that frees its elements; =gsurfctl config get modules.reader= shows it as a =NAME: {colours}= object in order.
+
+#+begin_src c
+GsurfReaderConfigTheme *paper = gsurf_reader_config_theme_new("paper");
+
+config->modules.reader.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha");
+config->modules.reader.font_size = 21;
+paper->background = g_strdup("#fbfaf7");
+paper->link = g_strdup("#0b62c4");
+g_ptr_array_add(config->modules.reader.themes, paper);
+#+end_src
+
 * Reconfiguring settings modules
 
 Every =gsurf_module_configure()= call rebuilds these modules from the whole =config->modules.<name>= struct it is given: the rules, presets and defaults of an earlier call do not linger, and an empty list (=rules: []=) removes every rule. New user-agent rules take effect immediately instead of being masked by earlier first-match rules. Presets are resolved when the rules are configured. Unrecognized preset names remain literal user-agent strings. To change one option and keep the others, overlay a YAML document on the same =GsurfConfig= (documents merge key by key) or set the struct member, then configure again; a fresh =GsurfConfig= holding only the changed keys takes the defaults for the rest. (Before 0.8.0 an omitted =rules=, =presets= or =default= kept its earlier value.)
@@ -217,7 +248,9 @@ Module priorities are signed integers, ordered from lowest to highest when modul
 
 History defaults to =$XDG_DATA_HOME/gsurf/history= (normally =~/.local/share/gsurf/history=). The shipped configurations leave =file= unset to honor that default; a custom =file= still supports =~/=. A later config document that sets only =log_titles= keeps the =file= an earlier one chose (documents merge key by key); a =configure()= with a config whose =file= is unset uses the default again. An explicitly empty =file: ""= disables writes. Storage is created only on the first eligible visit, with mode =0700= for new directories and =0600= for new files, subject to the process umask; existing permissions are preserved.
 
-Each visit appends one line: URI, an optional tab and title, then a newline. ASCII control bytes in URIs are percent-encoded, while ASCII controls in titles become spaces. Existing percent escapes and UTF-8 text are preserved. This keeps page titles from injecting additional records or terminal control bytes. =about:= and =data:= visits are excluded regardless of scheme casing. Existing log contents are not rewritten or sanitized retroactively.
+Each visit appends one line of three tab-separated fields, =URI<TAB>TITLE<TAB>EPOCH= (since 0.9.0; the title may be empty but its field stays, so the visit time in Unix seconds is always field 3). Lines from older versions (=URI= and =URI<TAB>TITLE=) still read; corrupt or partial lines are skipped. ASCII control bytes in URIs are percent-encoded, while ASCII controls in titles become spaces. Existing percent escapes and UTF-8 text are preserved. This keeps page titles from injecting additional records or terminal control bytes. =about:= and =data:= visits are excluded regardless of scheme casing, and so is any URI matching an =exclude= regex. Existing log contents are not rewritten or sanitized retroactively, except by =history-list= deleting records.
+
+Since 0.9.0 the module registers =history= and =history-new-tab= (search the history in the minibuffer, newest first, one entry per URI, and open it here or in a new tab) and =history-list= (=d= marks, =x= deletes every record of the marked pages, rewriting the file atomically with mode =0600=); =max_entries= (default 10000) caps the records they read. [[file:history.org][history.org]] has the format, the commands, the options and the privacy notes.
 
 Directory creation, opening, writing and closing failures produce warnings containing the affected path and error. Later visits retry normally after a storage failure; failed records are not queued for replay. This remains an append-only text log, not a transactional database or a guarantee against disk loss. =tests/test-history.c= covers the real module with temporary XDG storage and a model-only view, without a display or network access.
 
@@ -233,18 +266,21 @@ Each module's options are a plain struct in =GsurfConfig::modules= (=src/config/
 | =bookmarks=      | =GsurfBookmarksConfig=     | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/bookmarks=, =""=: off), =dmenu_cmd=, =key_add=, =key_open= |
 | =playexternal=   | =GsurfPlayexternalConfig=  | =command=, =key=                                                                          |
 | =homepage=       | =GsurfHomepageConfig=      | =uri=, =key_home=                                                                         |
-| =history=        | =GsurfHistoryConfig=       | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/history=, =""=: off), =log_titles=                   |
+| =history=        | =GsurfHistoryConfig=       | =file= (=NULL=: =$XDG_DATA_HOME/gsurf/history=, =""=: off), =log_titles=, =max_entries=, =exclude= (=gchar **=) |
 | =spacesearch=    | =GsurfSpacesearchConfig=   | =url= (=NULL= or =""=: off)                                                               |
 | =inspector=      | =GsurfInspectorConfig=     | =key=                                                                                     |
 | =notifications=  | =GsurfNotificationsConfig= | =allow_web_notifications= (=allow=, =deny=, =ask=)                                        |
 | =geolocation=    | =GsurfGeolocationConfig=   | =default_policy= (the =default= key: =allow=, =deny=, =ask=)                              |
-| =downloads=      | =GsurfDownloadsConfig=     | =dir=                                                                                     |
+| =downloads=      | =GsurfDownloadsConfig=     | =dir=, =persist=, =max_entries=, =notify= (since 0.9.0; [[file:downloads.org][downloads.org]])                         |
+| =view_source=    | =GsurfViewSourceConfig=    | =new_tab=, =max_bytes= (=gint=, > 0), =wrap=, =line_numbers=, =theme= (=catppuccin-mocha=, =catppuccin-latte=); see [[file:view-source.org][view-source.org]] |
+| =media=          | =GsurfMediaConfig=         | =autoplay= (=allow=, =no-sound=, =deny=), =sites= (since 0.9.0)                           |
 
 The list and map members are never =NULL= and a YAML value replaces them whole:
 
 - =search_engines.engines= is a =GPtrArray= of =GsurfSearchEnginesConfigEngine= (=name=, =prefix=, =url=), in the YAML mapping's order; add one made by =gsurf_search_engines_config_engine_new()=. The library default has no engine and no =default=; =data/default-config.yaml= adds =ddg= and =google=.
 - =toggles.keys= is a =GHashTable= of setting name -> key; =g_hash_table_replace()= it with =g_strdup()=ed strings. The library default binds nothing; the shipped config binds the usual keys.
 - =externalpipe.commands= is a =GPtrArray= of =GsurfExternalpipeConfigCommand= (=key=, =command=, =input=) made by =gsurf_externalpipe_config_command_new()=.
+- =media.sites= is a =GPtrArray= of =GsurfMediaConfigSite= (=match=, =autoplay= (=NULL=: the default), =muted=) made by =gsurf_media_config_site_new()=; see [[file:media.org][media.org]].
 
 #+begin_src c
 config->modules.search_engines.enabled = TRUE;
@@ -260,10 +296,23 @@ g_ptr_array_add(config->modules.externalpipe.commands,
 	gsurf_externalpipe_config_command_new("Ctrl+Shift+l", "linkextract | dmenu -l 20", "html"));
 
 GSURF_CONFIG_SET_STRING(config->modules.history.file, "~/notes/history");
+config->modules.history.max_entries = 2000;
+GSURF_CONFIG_SET_STRV(config->modules.history.exclude, private_patterns);  /* NULL-terminated */
 GSURF_CONFIG_SET_STRING(config->modules.geolocation.default_policy, "ask");
+
+config->modules.downloads.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.downloads.dir, "~/Downloads/web");
+config->modules.downloads.max_entries = 500;
+config->modules.downloads.notify = FALSE;
+config->modules.view_source.new_tab = FALSE;            /* replace the page instead */
+GSURF_CONFIG_SET_STRING(config->modules.view_source.theme, "catppuccin-latte");
+config->modules.media.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_NO_SOUND);
+g_ptr_array_add(config->modules.media.sites,
+	gsurf_media_config_site_new("^https://(www\\.)?youtube\\.com/", GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE));
 #+end_src
 
-Since 0.8.0 these modules reject keys they never read: =history.max_entries= and =dmenu_cmd=, =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.
+Since 0.8.0 these modules reject keys they never read: =history.dmenu_cmd= (=history.max_entries= is a real option again since 0.9.0), =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.
 
 =tests/test-module-structs.c= sets every one of these modules from C, without YAML, and checks the module follows it; it also loads =engines= and =commands= from YAML and checks their JSON (=gsurfctl config modules.<name>=) and deep copies.
 

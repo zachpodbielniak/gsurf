@@ -38,6 +38,18 @@ void gsurf_webkit_session_prepare_default(void);
  * context a view uses gets it. */
 void gsurf_webkit_session_apply_languages(WebKitWebContext *ctx);
 
+/* Set @ctx's spell checking from the config (since 0.9.0):
+ * `browser.spell_check`, and the dictionaries of
+ * gsurf_spell_check_get_languages(). Every context a view uses gets it,
+ * next to the languages, and is remembered (until finalized) for
+ * gsurf_webkit_session_apply_spelling_all(). */
+void gsurf_webkit_session_apply_spelling(WebKitWebContext *ctx);
+
+/* Re-apply spell checking to every context
+ * gsurf_webkit_session_apply_spelling() has seen: the
+ * #GsurfSpellCheckApplyFunc this backend installs. */
+void gsurf_webkit_session_apply_spelling_all(void);
+
 /* The web context a view in @native's container must use (4.1: @native
  * itself, or the default context; 6.0: always the default context, as
  * isolation lives in the network session). Web-process extensions are

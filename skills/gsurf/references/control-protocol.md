@@ -61,7 +61,7 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `navigate` | `uri`, `view?`/`index?` | the view; kiosk refuses |
 | `back`, `forward`, `stop` | `view?`/`index?` | the view |
 | `reload` | `hard?`, `view?`/`index?` | the view |
-| `views.list` | | view objects in window order |
+| `views.list` | | view objects in window order (each with `secret_hold`, and `muted` / `playing_audio` since 0.9.0) |
 | `views.activate` | `view` or `index` | the view |
 | `views.close` | `view?`/`index?` | `{closed: id}`; never the last view |
 | `page.uri`, `page.title` | `view?`/`index?` | a string |
@@ -71,6 +71,7 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `page.screenshot` | `path`, `view?`/`index?` | `{path, bytes}`; relative to gsurf's launch directory |
 | `page.fill_secret` | `selector`, `text`, `submit?`, `host?`, `view?`/`index?` | `{done, secret_hold}`: types a secret into the field as key input (old contents replaced); sets the secret hold first; with `host`, refused (-32003) unless the page is still there; never echoes `text`; replies once the page has every key (0.5.14); kiosk refuses |
 | `page.secret_hold` | `hold?` (only `true`), `view?`/`index?` | `{view, secret_hold}`; only navigating away lifts a hold (`hold: false` is -32003) |
+| `page.mute` | `muted?`, `view?`/`index?` | `{view, muted, playing_audio}`: sets the tab's mute, or flips it without `muted` (0.9.0) |
 | `actions.list` | | `[{name, allowed}]` |
 | `action.run` | `name`, `view?`/`index?` | `{action, performed}` |
 | `keymap.get` / `keymap.set_profile` | `profile?` / `profile` | `{profile, active, which_key_delay, pending, profiles, bindings: [{keys, state, command, description}]}` (0.7.0; [keymap-profiles.md](keymap-profiles.md)) |
@@ -82,6 +83,8 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `tree.collapse` | `view?`, `collapsed?` (default true) | the view; needs `tabs` |
 | `containers.list` | | `[{id, name, color, temporary, default, n_views, rules, rules_active}]` |
 | `containers.reopen` | `container`, `view?` | the new view (new id); kiosk refuses |
+| `downloads.list` | | `[{id, uri, destination, filename, state, progress, received, total, started}]`, oldest first; `state` active/finished/failed/cancelled, `total` 0 = unknown, `started` epoch s (provider: `downloads` module, 0.9.0) |
+| `download.cancel` | `id` | the download, now `cancelled`; -32001 unknown id, -32000 not running, -32602 bad id; allowed in kiosk (provider: `downloads`) |
 | `layout.describe` | | `{loaded, enabled, active, kiosk, name, prefix, status, mouse, width, height}` |
 | `layout.groups` | | wmux windows with their panes |
 | `layout.panes` | `window?` | one window: `index, name, current, last, zoomed, panes` (`index, id, view, uri, title, active, focused, zoomed, visible, rect, fraction`) |
@@ -99,6 +102,7 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `lrg.pin` | `enabled?` (default true), `placement?: "x y z yaw w h"`, `view?`/`index?` | the state; bad placement -32602 |
 | `lrg.unpin_all` | | the state |
 | `lrg.camera` | `op`: `orbit` {`yaw`, `pitch`}, `zoom` {`factor` > 0}, `reset`, `overview`, `save`/`restore` {`name`} | the state; unknown bookmark -32001, bad params -32602 |
+| `window.screenshot` | `path?`, `inline?` | `{path?, bytes, png_base64?}`: the whole window, chrome and minibuffer included (since 0.9.0); refused if any of its views holds a secret |
 | `lrg.screenshot` | `path` | `{path, bytes}` once the next frame is written (relative to gsurf's launch directory) |
 
 `frame` (on `page.text`, `page.eval`, `page.click`, `page.type`) is a frame id from `page.frames` or the frame's site (`"js.stripe.com"`, `host:port`, `*.stripe.com`), matched on the host of the frame's URI, never on text in it; with a `selector` only frames that have it count, and when several remain the one visible frame is taken, else -32001 with their ids. A payment form in a provider's cross-origin iframe is reached this way, never by clicking screen coordinates. `page.type` with `frame` clicks the field first (a script cannot focus inside a cross-origin frame); `page.click` with `frame` needs `selector` and answers the view's point. No such frame: -32001. The `frames` module must be on at startup (a config file that lists `modules:` without it leaves it off).
@@ -150,4 +154,4 @@ Implement `GsurfControlProvider` (`register_methods`) and call `gsurf_control_se
 
 ## Security
 
-Anything that can connect can run JavaScript in the user's pages, read them and open URLs: the user's own shell trust. Never forward the socket over SSH without the user asking. Kiosk mode refuses opening, reopening and navigating views, `page.eval`, module toggles and the actions kiosk forbids. A secret hold (set by `page.fill_secret`) refuses `page.eval`, `page.screenshot`, `lrg.screenshot` and the mcp `execute_javascript`/`screenshot`/`save_screenshot` with -32003 until the view commits a navigation to a new document.
+Anything that can connect can run JavaScript in the user's pages, read them and open URLs: the user's own shell trust. Never forward the socket over SSH without the user asking. Kiosk mode refuses opening, reopening and navigating views, `page.eval`, module toggles and the actions kiosk forbids. A secret hold (set by `page.fill_secret`) refuses `page.eval`, `page.screenshot`, `window.screenshot`, `lrg.screenshot` and the mcp `execute_javascript`/`screenshot`/`save_screenshot` with -32003 until the view commits a navigation to a new document.

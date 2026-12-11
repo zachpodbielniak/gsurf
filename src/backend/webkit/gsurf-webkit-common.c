@@ -9,6 +9,7 @@
 #include "boxed/gsurf-hit-test.h"
 #include "boxed/gsurf-menu-item.h"
 #include "module/gsurf-module-manager.h"
+#include "config/gsurf-config.h"
 
 /* --- focus tracking --- */
 
@@ -92,6 +93,92 @@ gsurf_webkit_common_track_fullscreen(GsurfView *view, WebKitWebView *webview)
 		G_CALLBACK(on_enter_fullscreen), view);
 	g_signal_connect(webview, "leave-fullscreen",
 		G_CALLBACK(on_leave_fullscreen), view);
+}
+
+/* --- audio: mute and playing-audio (since 0.9.0) --- */
+
+/* "notify::is-muted" on the web view: the engine's mute flag changed
+ * (gsurf set it, or WebKit did). Mirror it into the view; the view's
+ * setter stops at an unchanged value, so gsurf's own change ends here. */
+static void
+on_webview_notify_muted(
+	WebKitWebView *webview,
+	GParamSpec    *pspec,
+	gpointer       user_data
+){
+	(void)pspec;
+	gsurf_view_set_muted(GSURF_VIEW(user_data), webkit_web_view_get_is_muted(webview));
+}
+
+/* "notify::is-playing-audio" on the web view: the page started or
+ * stopped making sound. */
+static void
+on_webview_notify_playing_audio(
+	WebKitWebView *webview,
+	GParamSpec    *pspec,
+	gpointer       user_data
+){
+	(void)pspec;
+	gsurf_view_set_playing_audio(GSURF_VIEW(user_data),
+		webkit_web_view_is_playing_audio(webview));
+}
+
+/* "notify::muted" on the GsurfView: someone (the tab-mute-toggle command,
+ * page.mute, the media module) set the flag. Push it into the engine
+ * unless it already agrees (the engine's own report lands here too). */
+static void
+on_view_notify_muted(
+	GsurfView  *view,
+	GParamSpec *pspec,
+	gpointer    user_data
+){
+	WebKitWebView *webview = WEBKIT_WEB_VIEW(user_data);
+	gboolean muted = gsurf_view_get_muted(view);
+
+	(void)pspec;
+	if (webkit_web_view_get_is_muted(webview) != muted)
+		webkit_web_view_set_is_muted(webview, muted);
+}
+
+WebKitWebsitePolicies *
+gsurf_webkit_common_new_website_policies(void)
+{
+	GsurfConfig *config = gsurf_config_get_default();
+
+	/* WebKit's own default (allow without sound on current WebKitGTK)
+	 * stays unless the media module is configured on: then the module's
+	 * page script decides, and the engine must not refuse sound first,
+	 * or `autoplay: allow` could not allow anything. The policy is fixed
+	 * for the web view's life (construct-only), which is why the module
+	 * enforces its per-site rules in the page instead. */
+	if (config == NULL || !config->modules.media.enabled)
+		return NULL;
+	return webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, NULL);
+}
+
+void
+gsurf_webkit_common_track_audio(GsurfView *view, WebKitWebView *webview)
+{
+	g_return_if_fail(GSURF_IS_VIEW(view));
+	g_return_if_fail(WEBKIT_IS_WEB_VIEW(webview));
+
+	/* 1. Start from the same state: a view muted before its web view
+	 *    existed (a C caller setting the property at construction) wins
+	 *    over the engine's default (unmuted). */
+	if (gsurf_view_get_muted(view))
+		webkit_web_view_set_is_muted(webview, TRUE);
+	gsurf_view_set_playing_audio(view, webkit_web_view_is_playing_audio(webview));
+
+	/* 2. Engine -> view. The view owns the web view, so @view outlives
+	 *    these handlers. */
+	g_signal_connect(webview, "notify::is-muted",
+		G_CALLBACK(on_webview_notify_muted), view);
+	g_signal_connect(webview, "notify::is-playing-audio",
+		G_CALLBACK(on_webview_notify_playing_audio), view);
+
+	/* 3. View -> engine, dropped automatically with the web view. */
+	g_signal_connect_object(view, "notify::muted",
+		G_CALLBACK(on_view_notify_muted), webview, 0);
 }
 
 #define EDITING_FRAME_KEY "gsurf-editing-frame"
@@ -291,39 +378,200 @@ gsurf_webkit_common_populate_menu(GsurfView *view, WebKitContextMenu *menu,
 
 /* --- downloads --- */
 
+/* The #GsurfDownload mirroring a WebKitDownload (owned by it), and the
+ * flags that remember what already happened to it. */
+#define MIRROR_KEY "gsurf-download"
+#define ADDED_KEY  "gsurf-download-added"
+#define DONE_KEY   "gsurf-download-done"
+
+static GsurfDownload *
+mirror_of(WebKitDownload *download)
+{
+	return g_object_get_data(G_OBJECT(download), MIRROR_KEY);
+}
+
+/* A destination as WebKit reports it, as a filesystem path: WebKitGTK
+ * 6.0 speaks paths, 4.1 file:// URIs. */
+static gchar *
+destination_path(const gchar *destination)
+{
+	if (destination == NULL)
+		return NULL;
+	if (g_str_has_prefix(destination, "file:")) {
+		gchar *path = g_filename_from_uri(destination, NULL, NULL);
+
+		if (path != NULL)
+			return path;
+	}
+	return g_strdup(destination);
+}
+
+/* Copy the engine's byte counts and progress onto the mirror. The
+ * progress goes last so a progress-changed observer sees current bytes. */
+static void
+sync_progress(WebKitDownload *download, GsurfDownload *mirror)
+{
+	WebKitURIResponse *response = webkit_download_get_response(download);
+
+	if (gsurf_download_get_state(mirror) != GSURF_DOWNLOAD_ACTIVE)
+		return;
+	if (response != NULL)
+		gsurf_download_set_total_bytes(mirror,
+			webkit_uri_response_get_content_length(response));
+	gsurf_download_set_received_bytes(mirror,
+		webkit_download_get_received_data_length(download));
+	gsurf_download_set_progress(mirror, webkit_download_get_estimated_progress(download));
+}
+
+static void
+on_download_received_data(WebKitDownload *download, guint64 length, gpointer user_data)
+{
+	GsurfDownload *mirror = mirror_of(download);
+
+	(void)length;
+	(void)user_data;
+	if (mirror != NULL)
+		sync_progress(download, mirror);
+}
+
+static void
+on_download_created_destination(WebKitDownload *download, const gchar *destination,
+                                gpointer user_data)
+{
+	GsurfDownload *mirror = mirror_of(download);
+	g_autofree gchar *path = destination_path(destination);
+
+	(void)user_data;
+	if (mirror != NULL && path != NULL)
+		gsurf_download_set_destination(mirror, path);
+}
+
+/* WebKit's failed: a cancellation we asked for (the mirror is already
+ * CANCELLED), the user's cancellation, or a real error. */
+static void
+on_download_failed(WebKitDownload *download, GError *error, gpointer user_data)
+{
+	GsurfDownload *mirror = mirror_of(download);
+
+	(void)user_data;
+	g_object_set_data(G_OBJECT(download), DONE_KEY, GINT_TO_POINTER(1));
+	if (mirror == NULL || gsurf_download_get_state(mirror) != GSURF_DOWNLOAD_ACTIVE)
+		return;
+	if (g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER)) {
+		gsurf_download_set_state(mirror, GSURF_DOWNLOAD_CANCELLED);
+		return;
+	}
+	g_warning("gsurf downloads: '%s' -> '%s' failed: %s",
+		gsurf_download_get_uri(mirror) != NULL ? gsurf_download_get_uri(mirror) : "(no uri)",
+		gsurf_download_get_destination(mirror) != NULL
+			? gsurf_download_get_destination(mirror) : "(no destination)",
+		error != NULL ? error->message : "unknown error");
+	gsurf_download_set_state(mirror, GSURF_DOWNLOAD_FAILED);
+}
+
+/* WebKit's finished follows failed too; only a still-active mirror
+ * completed. An unknown total becomes what arrived. */
+static void
+on_download_finished(WebKitDownload *download, gpointer user_data)
+{
+	GsurfDownload *mirror = mirror_of(download);
+
+	(void)user_data;
+	g_object_set_data(G_OBJECT(download), DONE_KEY, GINT_TO_POINTER(1));
+	if (mirror == NULL || gsurf_download_get_state(mirror) != GSURF_DOWNLOAD_ACTIVE)
+		return;
+	sync_progress(download, mirror);
+	if (gsurf_download_get_total_bytes(mirror) == 0)
+		gsurf_download_set_total_bytes(mirror, gsurf_download_get_received_bytes(mirror));
+	if (gsurf_download_get_destination(mirror) == NULL) {
+		g_autofree gchar *path = destination_path(webkit_download_get_destination(download));
+
+		gsurf_download_set_destination(mirror, path);
+	}
+	gsurf_download_set_progress(mirror, 1.0);
+	gsurf_download_set_state(mirror, GSURF_DOWNLOAD_FINISHED);
+}
+
+/* The mirror turned CANCELLED (gsurf_download_cancel(): the downloads
+ * list, download.cancel): stop the engine's transfer, unless it is over.
+ * Connected with g_signal_connect_object(), so it goes with @user_data. */
+static void
+on_mirror_state(GsurfDownload *mirror, GParamSpec *pspec, gpointer user_data)
+{
+	WebKitDownload *download = WEBKIT_DOWNLOAD(user_data);
+
+	(void)pspec;
+	if (gsurf_download_get_state(mirror) == GSURF_DOWNLOAD_CANCELLED &&
+	    g_object_get_data(G_OBJECT(download), DONE_KEY) == NULL)
+		webkit_download_cancel(download);
+}
+
 static gboolean
 on_download_decide_destination(WebKitDownload *download, const gchar *suggested,
                                gpointer user_data)
 {
 	WebKitURIRequest *req = webkit_download_get_request(download);
 	const gchar *uri = req ? webkit_uri_request_get_uri(req) : NULL;
-	g_autofree gchar *path = gsurf_module_manager_dispatch_decide_destination(
-		gsurf_module_manager_get_default(), uri, suggested);
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	GsurfDownload *mirror = mirror_of(download);
+	g_autofree gchar *path = gsurf_module_manager_dispatch_decide_destination(mgr, uri,
+		suggested);
+	gboolean decided = FALSE;
 
 	(void)user_data;
-	if (path == NULL)
-		return FALSE;
+
+	/* 1. Hand the chosen path to WebKit, in the form its version takes. */
+	if (path != NULL) {
 #ifdef GSURF_BACKEND_GTK4
-	/* WebKitGTK 6.0 takes a filesystem path. */
-	webkit_download_set_destination(download, path);
-	return TRUE;
+		/* WebKitGTK 6.0 takes a filesystem path. */
+		webkit_download_set_destination(download, path);
+		decided = TRUE;
 #else
-	{
 		/* WebKitGTK 4.1 takes a file:// URI. */
 		g_autofree gchar *file_uri = g_filename_to_uri(path, NULL, NULL);
 
 		if (file_uri != NULL)
 			webkit_download_set_destination(download, file_uri);
-		return file_uri != NULL;
-	}
+		else
+			g_warning("gsurf downloads: cannot make a file URI of '%s'", path);
+		decided = file_uri != NULL;
 #endif
+	}
+
+	/* 2. Announce the mirror once, now that it has a name (and a path,
+	 * unless WebKit picks it; created-destination fills that in). */
+	if (mirror != NULL && g_object_get_data(G_OBJECT(download), ADDED_KEY) == NULL) {
+		g_object_set_data(G_OBJECT(download), ADDED_KEY, GINT_TO_POINTER(1));
+		gsurf_download_set_uri(mirror, uri);
+		gsurf_download_set_suggested_filename(mirror, suggested);
+		if (decided)
+			gsurf_download_set_destination(mirror, path);
+		gsurf_module_manager_add_download(mgr, mirror);
+	}
+	return decided;
 }
 
 void
 gsurf_webkit_common_track_download(WebKitDownload *download)
 {
+	WebKitURIRequest *req = webkit_download_get_request(download);
+	GsurfDownload *mirror;
+
+	/* The mirror lives as long as the engine's download (and as long as
+	 * any listener, the downloads module, keeps its own reference). */
+	mirror = gsurf_download_new(req != NULL ? webkit_uri_request_get_uri(req) : NULL);
+	g_object_set_data_full(G_OBJECT(download), MIRROR_KEY, mirror, g_object_unref);
+	g_signal_connect_object(mirror, "notify::state", G_CALLBACK(on_mirror_state),
+		download, 0);
+
 	g_signal_connect(download, "decide-destination",
 		G_CALLBACK(on_download_decide_destination), NULL);
+	g_signal_connect(download, "created-destination",
+		G_CALLBACK(on_download_created_destination), NULL);
+	g_signal_connect(download, "received-data",
+		G_CALLBACK(on_download_received_data), NULL);
+	g_signal_connect(download, "failed", G_CALLBACK(on_download_failed), NULL);
+	g_signal_connect(download, "finished", G_CALLBACK(on_download_finished), NULL);
 }
 
 /* --- TLS, permissions, hover --- */
@@ -580,6 +828,60 @@ gsurf_webkit_common_export_page(GsurfView *view, WebKitWebView *webview, GsurfVi
 		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "printing cancelled");
 		g_object_unref(task);
 	}
+}
+
+/* ===================================================================
+ * View source (since 0.9.0)
+ * =================================================================== */
+
+/* The main resource's data arrived: hand it to the task as a #GBytes.
+ * WebKit reports an empty body as %NULL without an error, which is an
+ * empty #GBytes here, not a failure. */
+static void
+on_source_data(GObject *source, GAsyncResult *result, gpointer user_data)
+{
+	GTask *task = user_data;
+	g_autoptr(GError) error = NULL;
+	guchar *data;
+	gsize length = 0;
+
+	data = webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(source), result,
+		&length, &error);
+	if (error != NULL) {
+		g_task_return_error(task, g_steal_pointer(&error));
+	} else {
+		g_task_return_pointer(task,
+			data != NULL ? g_bytes_new_take(data, length) : g_bytes_new(NULL, 0),
+			(GDestroyNotify)g_bytes_unref);
+	}
+	g_object_unref(task);
+}
+
+void
+gsurf_webkit_common_get_source(WebKitWebView *webview, GTask *task)
+{
+	WebKitWebResource *resource;
+	WebKitURIResponse *response;
+	const gchar *mime = NULL;
+
+	/* 1. The main resource is the document of the main frame; a view that
+	 *    never loaded anything has none. */
+	resource = webview != NULL ? webkit_web_view_get_main_resource(webview) : NULL;
+	if (resource == NULL) {
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			"the view has no page to read the source of");
+		g_object_unref(task);
+		return;
+	}
+
+	/* 2. The MIME type of its response (text/html for load_html pages). */
+	response = webkit_web_resource_get_response(resource);
+	if (response != NULL)
+		mime = webkit_uri_response_get_mime_type(response);
+	g_task_set_task_data(task, g_strdup(mime), g_free);
+
+	/* 3. The bytes, from WebKit's resource cache (not the network again). */
+	webkit_web_resource_get_data(resource, g_task_get_cancellable(task), on_source_data, task);
 }
 
 void

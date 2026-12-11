@@ -19,6 +19,7 @@
 
 #include "backend/webkit/gsurf-webkit-protocol.h"
 #include "backend/webkit/gsurf-webkit-content.h"
+#include "core/gsurf-spell-check.h"
 #include "backend/webkit/gsurf-webkit-session.h"
 
 #include "backend/lrg/gsurf-lrg-engine.h"
@@ -418,6 +419,9 @@ gsurf_lrg_engine_new(GsurfView *owner, GError **error)
 	gsurf_webkit_content_attach_context(webkit_web_context_get_default());
 	/* Languages too: under the C locale WebKit would report "C". */
 	gsurf_webkit_session_apply_languages(webkit_web_context_get_default());
+	/* And spell checking (since 0.9.0), as for the GTK views. */
+	gsurf_webkit_session_apply_spelling(webkit_web_context_get_default());
+	gsurf_spell_check_set_apply_func(gsurf_webkit_session_apply_spelling_all);
 	self->webview = WEBKIT_WEB_VIEW(webkit_web_view_new());
 	gsurf_webkit_protocol_attach(self->webview);
 

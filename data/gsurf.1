@@ -1,4 +1,4 @@
-.TH GSURF 1 "2026" "gsurf 0.8.6" "User Commands"
+.TH GSURF 1 "2026" "gsurf 0.9.0" "User Commands"
 .SH NAME
 gsurf \- GObject Surf, a minimal modular web browser
 .SH SYNOPSIS
@@ -211,7 +211,13 @@ With the default configuration, common bindings include
 .BR Ctrl+Tab " (next tab),"
 .BR / " (find in page) with " n / N " (next/previous match),"
 .BR f " (vim-style link hints),"
-.BR ? " (live keybinding overlay), and"
+.BR ? " (live keybinding overlay),"
+.BR F1 " (search every key binding),"
+.BR Ctrl+h " (history),"
+.BR Ctrl+Shift+y " (downloads),"
+.BR Ctrl+Alt+m " (mute the tab),"
+.BR Ctrl+Alt+r " (reader mode),"
+.BR Ctrl+u " (page source), and"
 .BR Ctrl+ "+/" Ctrl\- " (zoom)."
 The
 .B modal
@@ -233,7 +239,11 @@ Choose one with
 .B keymap.profile
 in the config or switch at run time with
 .BR "gsurfctl keymap " \fIPROFILE\fR.
-While a sequence is half typed the echo area lists every key that may follow.
+While a sequence is half typed the minibuffer lists every key that may follow, in
+which-key columns as many as the window is wide;
+.B describe\-bindings
+.RB ( "SPC h b b" " in doom, " "C\-h b" " in emacs)"
+searches them all.
 .PP
 See
 .B \-\-generate\-yaml\-config

@@ -25,6 +25,8 @@ browser:
   smooth_scroll: true
   fullscreen_on_start: false
   languages: []                    # [en-US, de]; empty = the locale's
+  spell_check: true                # page fields, via enchant (hunspell-<lang>)
+  spell_languages: []              # [en-US, de]; empty = the languages above
 
 # Empty = engine default UA (the useragent module can override per-site).
 user_agent: ""
@@ -102,6 +104,15 @@ keybinds:
   "F11": toggle-fullscreen
   "Ctrl+q": quit
   "question": show-keybinds   # ? — live keybinding overlay
+  # Since 0.9.0: browser keys bound to commands (a keybinds: value that
+  # is no action runs as a command line). Every keymap profile has them,
+  # unless the profile binds the same chord first (emacs: C-h is help).
+  "F1": describe-bindings          # search every key binding and run one
+  "Ctrl+h": history                # search the history (history module)
+  "Ctrl+Shift+y": downloads        # the downloads list (downloads module)
+  "Ctrl+Alt+m": tab-mute-toggle    # mute or unmute this tab (Ctrl+m: playexternal)
+  "Ctrl+Alt+r": reader-toggle      # reader mode (reader module)
+  "Ctrl+u": view-source            # this page's source (view_source module)
   # --lrg=3d (docs/lrg-3d.org); elsewhere these keys pass through to the page.
   "Alt+Shift+a": lrg-cycle-arrangement       # next arrangement (carousel, grid, stack, free)
   "Alt+Shift+e": lrg-cycle-environment       # next environment (studio, sky, workshop, cockpit, void)
@@ -177,6 +188,9 @@ modules:
     enabled: true
     # Omit file to use $XDG_DATA_HOME/gsurf/history.
     log_titles: true
+    max_entries: 10000             # newest records M-x history reads (0: all)
+    # Never log these (URI regexes): one-time links and local admin pages.
+    exclude: ['[?&](token|code|state)=', '^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?/']
 
   # Go-home key.
   homepage:
@@ -228,10 +242,15 @@ modules:
     #   - { path: "~/.config/gsurf/adblock/ublock-filters.txt", trusted: true }
     #   - { path: "~/.config/gsurf/adblock/ublock-privacy.txt", trusted: true }
 
-  # Downloads land in the configured directory.
+  # Downloads land in the configured directory; the `downloads` command
+  # lists them (RET opens, d marks, x cancels or forgets), and ended ones
+  # are remembered across restarts.
   downloads:
     enabled: true
     dir: "~/Downloads"
+    persist: true
+    max_entries: 200
+    notify: true
 
   # Bookmarks: Ctrl+d to add, Ctrl+Shift+d to recall via dmenu.
   bookmarks:
@@ -251,6 +270,15 @@ modules:
   inspector:
     enabled: true
     key: "Ctrl+Shift+i"
+
+  # M-x view-source: the original response, highlighted, in a child tab.
+  view_source:
+    enabled: true
+    new_tab: true
+    max_bytes: 8388608
+    wrap: true
+    line_numbers: true
+    theme: catppuccin-mocha
 
   # Respect the system light/dark preference (legacy "auto"). For a forced
   # dark web use native | filter | dynamic and per-site rules (dark-mode.org);
@@ -274,9 +302,17 @@ modules:
     enabled: true
     allow_web_notifications: ask
 
+  # Autoplay policy (docs/media.org): left as WebKit does it. Set
+  # enabled: true and autoplay: no-sound (or deny) to keep pages quiet
+  # until you interact with them.
+  media:
+    enabled: false
+    autoplay: allow                # allow | no-sound | deny
+    sites: []
+
   # --- Opt-in extras (left disabled here) ---
   # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,
-  # cert_manager, containers, session, proxy_switch, spacesearch, form_autofill (profiles
+  # cert_manager, containers, session, proxy_switch, reader, spacesearch, form_autofill (profiles
   # in a chmod 600 ~/.config/gsurf/autofill.yaml), hardening (LibreWolf-style
   # privacy; see docs/hardening.org), and the MCP server
   # (mcp, requires building with MCP=1) — see data/default-config.yaml.

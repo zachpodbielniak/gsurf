@@ -104,6 +104,7 @@ static const gchar help_description[] =
 	"  title, uri, text           the page's title, URI, rendered text\n"
 	"  eval JS                    run JavaScript, print its value\n"
 	"  screenshot FILE            write a PNG of the page\n"
+	"  window-screenshot FILE     write a PNG of the whole window (chrome, minibuffer)\n"
 	"  actions, action NAME       list, run a key-binding action\n"
 	"  mode [normal|insert]       the vim-style input mode\n"
 	"  panes [--window N], windows, wmux 'COMMAND',\n"
@@ -130,7 +131,9 @@ static const gchar help_description[] =
 	"  gsurfctl text --view 7 | less\n"
 	"  gsurfctl eval 'document.querySelectorAll(\"a\").length'\n"
 	"  gsurfctl screenshot page.png\n"
+	"  gsurfctl window-screenshot window.png\n"
 	"  gsurfctl action zoom-in\n"
+	"  gsurfctl downloads && gsurfctl download-cancel 3\n"
 	"  gsurfctl mode insert\n"
 	"  gsurfctl wmux 'split-window -h https://github.com'\n"
 	"  gsurfctl select-window 1 && gsurfctl panes\n"
@@ -184,7 +187,7 @@ static const gchar bash_completion[] =
 	"\t\t3d-camera) mapfile -t COMPREPLY < <(compgen -W \"orbit zoom reset overview save restore\" -- \"${cur}\") ;;\n"
 	"\t\thelp) mapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl help --names 2>/dev/null) --names\" -- \"${cur}\") ;;\n"
 	"\t\tcall) mapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl methods --names 2>/dev/null)\" -- \"${cur}\") ;;\n"
-	"\t\tscreenshot|3d-shot|open) mapfile -t COMPREPLY < <(compgen -f -- \"${cur}\") ;;\n"
+	"\t\tscreenshot|window-screenshot|3d-shot|open) mapfile -t COMPREPLY < <(compgen -f -- \"${cur}\") ;;\n"
 	"\t\t*) COMPREPLY=() ;;\n"
 	"\tesac\n"
 	"}\n"
@@ -402,6 +405,29 @@ print_panes(JsonObject *group)
 	}
 }
 
+/* "ID\tSTATE\tPROGRESS\tSIZE\tFILENAME\tDESTINATION" for a download object
+ * (downloads.list, download.cancel): PROGRESS is a percentage over a
+ * known total, else "-"; SIZE is what arrived. */
+static void
+print_download(JsonObject *d)
+{
+	gint64 received = int_member(d, "received");
+	gint64 total = int_member(d, "total");
+	g_autofree gchar *formatted = g_format_size((guint64)MAX(received, 0));
+	/* g_format_size() puts a no-break space before the unit; a table for
+	 * cut/awk wants a plain one. */
+	g_auto(GStrv) parts = g_strsplit(formatted, "\u00a0", -1);
+	g_autofree gchar *size = g_strjoinv(" ", parts);
+	g_autofree gchar *percent = total > 0
+		? g_strdup_printf("%" G_GINT64_FORMAT "%%", MIN(received, total) * 100 / total)
+		: g_strdup("-");
+	const gchar *destination = str_member(d, "destination");
+
+	g_print("%" G_GINT64_FORMAT "\t%s\t%s\t%s\t%s\t%s\n", int_member(d, "id"),
+		str_member(d, "state"), percent, size, str_member(d, "filename"),
+		*destination != '\0' ? destination : "-");
+}
+
 /* The human form of @result for command @name. */
 static void
 print_for(const gchar *name, JsonNode *result)
@@ -434,6 +460,15 @@ print_for(const gchar *name, JsonNode *result)
 	if (g_strcmp0(name, "windows") == 0 && array != NULL) {
 		for (i = 0; i < json_array_get_length(array); i++)
 			print_panes(json_array_get_object_element(array, i));
+		return;
+	}
+	if (g_strcmp0(name, "downloads") == 0 && array != NULL) {
+		for (i = 0; i < json_array_get_length(array); i++)
+			print_download(json_array_get_object_element(array, i));
+		return;
+	}
+	if (g_strcmp0(name, "download-cancel") == 0 && object != NULL) {
+		print_download(object);
 		return;
 	}
 	if (g_strcmp0(name, "containers") == 0 && array != NULL) {
@@ -523,7 +558,8 @@ print_for(const gchar *name, JsonNode *result)
 			json_object_get_int_member(object, "panels"));
 		return;
 	}
-	if (g_strcmp0(name, "screenshot") == 0 && object != NULL) {
+	if ((g_strcmp0(name, "screenshot") == 0 || g_strcmp0(name, "window-screenshot") == 0) &&
+	    object != NULL) {
 		g_print("%s\n", str_member(object, "path"));
 		return;
 	}
@@ -705,6 +741,12 @@ b_view_arg(Words *w, JsonObject *params, GError **error)
 }
 
 static gboolean
+b_download_cancel(Words *w, JsonObject *params, GError **error)
+{
+	return set_id(params, "id", g_ptr_array_index(w->args, 0), error);
+}
+
+static gboolean
 b_move(Words *w, JsonObject *params, GError **error)
 {
 	static const gchar *const places[] = { "parent", "before", "after", "index", NULL };
@@ -797,6 +839,17 @@ b_screenshot(Words *w, JsonObject *params, GError **error)
 
 	json_object_set_string_member(params, "path", path);
 	return add_view_flag(w, params, error);
+}
+
+/* window-screenshot FILE: the whole window, so no --view. */
+static gboolean
+b_window_screenshot(Words *w, JsonObject *params, GError **error)
+{
+	g_autofree gchar *path = g_canonicalize_filename(g_ptr_array_index(w->args, 0), NULL);
+
+	(void)error;
+	json_object_set_string_member(params, "path", path);
+	return TRUE;
 }
 
 /* --- the --lrg=3d scene ------------------------------------------------ */
@@ -1060,6 +1113,10 @@ static const Command commands[] = {
 	{ "reopen", "containers.reopen", "reopen VIEW CONTAINER",
 	  "reopen VIEW in CONTAINER (an id, temporary or default); prints the new view",
 	  2, 2, FALSE, b_reopen },
+	{ "downloads", "downloads.list", "downloads", "the downloads: id, state, progress, size, "
+	  "file name, destination (needs the downloads module)", 0, 0, FALSE, NULL },
+	{ "download-cancel", "download.cancel", "download-cancel ID",
+	  "cancel the running download ID (an id from downloads)", 1, 1, FALSE, b_download_cancel },
 	{ "title", "page.title", "title [--view VIEW]", "the page title", 0, 0, FALSE, b_view },
 	{ "uri", "page.uri", "uri [--view VIEW]", "the page URI", 0, 0, FALSE, b_view },
 	{ "text", "page.text", "text [--view VIEW]", "the page's rendered text", 0, 0, FALSE,
@@ -1068,6 +1125,9 @@ static const Command commands[] = {
 	  1, -1, TRUE, b_eval },
 	{ "screenshot", "page.screenshot", "screenshot FILE [--view VIEW]",
 	  "write a PNG of the visible page to FILE", 1, 1, FALSE, b_screenshot },
+	{ "window-screenshot", "window.screenshot", "window-screenshot FILE",
+	  "write a PNG of the whole window (page, tabs, address bar, minibuffer) to FILE", 1, 1,
+	  FALSE, b_window_screenshot },
 	{ "3d", "lrg.state", "3d", "the --lrg=3d scene: arrangement, environment, reading, "
 	  "history, panels, pinned tabs, camera bookmarks", 0, 0, FALSE, NULL },
 	{ "3d-arrange", "lrg.arrange", "3d-arrange [ID]", "set the tab arrangement (carousel, "

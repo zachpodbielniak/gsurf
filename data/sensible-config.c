@@ -77,9 +77,23 @@ sensible_modules(GsurfModuleConfigs *m)
 	/* tmux-style panes (wmux) are opt-in: m->wmux.enabled = TRUE;
 	 * docs/wmux.org has a cookbook of setups. */
 
+	/* Reader mode is opt-in: m->reader.enabled = TRUE; then bind
+	 * reader-toggle / reader-theme-next (docs/reader.org). */
+
 	/* --- history, homepage --- */
 	m->history.enabled = TRUE;
 	m->history.log_titles = TRUE;
+	m->history.max_entries = 10000;
+	{
+		/* Never log one-time links or local admin pages (URI regexes). */
+		static const gchar *const history_exclude[] = {
+			"[?&](token|code|state)=",
+			"^https?://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?/",
+			NULL
+		};
+
+		GSURF_CONFIG_SET_STRV(m->history.exclude, history_exclude);
+	}
 	m->homepage.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->homepage.uri, "https://duckduckgo.com");
 	GSURF_CONFIG_SET_STRING(m->homepage.key_home, "Ctrl+Home");
@@ -110,6 +124,9 @@ sensible_modules(GsurfModuleConfigs *m)
 	/* --- downloads, bookmarks, playexternal, inspector --- */
 	m->downloads.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->downloads.dir, "~/Downloads");
+	m->downloads.persist = TRUE;
+	m->downloads.max_entries = 200;
+	m->downloads.notify = TRUE;
 	m->bookmarks.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->bookmarks.file, "~/.local/share/gsurf/bookmarks");
 	GSURF_CONFIG_SET_STRING(m->bookmarks.dmenu_cmd, "dmenu -l 20 -i");
@@ -121,6 +138,14 @@ sensible_modules(GsurfModuleConfigs *m)
 	m->inspector.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->inspector.key, "Ctrl+Shift+i");
 
+	/* --- view_source: M-x view-source, in a child tab --- */
+	m->view_source.enabled = TRUE;
+	m->view_source.new_tab = TRUE;
+	m->view_source.max_bytes = 8 * 1024 * 1024;
+	m->view_source.wrap = TRUE;
+	m->view_source.line_numbers = TRUE;
+	GSURF_CONFIG_SET_STRING(m->view_source.theme, "catppuccin-mocha");
+
 	/* --- dark_mode, status_bar, permissions --- */
 	m->dark_mode.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->dark_mode.mode, "auto");
@@ -130,6 +155,13 @@ sensible_modules(GsurfModuleConfigs *m)
 	GSURF_CONFIG_SET_STRING(m->geolocation.default_policy, "deny");
 	m->notifications.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->notifications.allow_web_notifications, "ask");
+
+	/* --- media: autoplay left as WebKit does it (docs/media.org); turn
+	 *     it on with no-sound or deny to keep pages quiet until used --- */
+	m->media.enabled = FALSE;
+	GSURF_CONFIG_SET_STRING(m->media.autoplay, GSURF_MEDIA_AUTOPLAY_ALLOW);
+	/* g_ptr_array_add(m->media.sites, gsurf_media_config_site_new(
+	 *     "^https://(www\\.)?youtube\\.com/", GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE)); */
 }
 
 G_MODULE_EXPORT gboolean
@@ -150,6 +182,9 @@ gsurf_config_init(void)
 	config->default_zoom = 1.0;
 	config->smooth_scroll = TRUE;
 	config->fullscreen_on_start = FALSE;
+	config->spell_check = TRUE;       /* page fields, via enchant (hunspell-<lang>) */
+	/* g_strfreev(config->spell_languages);
+	 * config->spell_languages = g_strsplit("en-US,de", ",", -1); */
 
 	/* Empty UA = engine default (the useragent module can override per-site). */
 	gsurf_settings_set_user_agent(s, "");
@@ -224,6 +259,14 @@ gsurf_config_init(void)
 	gsurf_config_set_keybind(config, "F11",          GSURF_ACTION_TOGGLE_FULLSCREEN);
 	gsurf_config_set_keybind(config, "Ctrl+q",       GSURF_ACTION_QUIT);
 	gsurf_config_set_keybind(config, "?",            GSURF_ACTION_SHOW_KEYBINDS);
+	/* Since 0.9.0: keys bound to commands, in every keymap profile unless
+	 * the profile binds the chord first (emacs: C-h is help). */
+	gsurf_config_set_keybind_command(config, "F1",           "describe-bindings");
+	gsurf_config_set_keybind_command(config, "Ctrl+h",       "history");
+	gsurf_config_set_keybind_command(config, "Ctrl+Shift+y", "downloads");
+	gsurf_config_set_keybind_command(config, "Ctrl+Alt+m",   "tab-mute-toggle");
+	gsurf_config_set_keybind_command(config, "Ctrl+Alt+r",   "reader-toggle");
+	gsurf_config_set_keybind_command(config, "Ctrl+u",       "view-source");
 
 	/* --lrg=3d (docs/lrg-3d.org); elsewhere these keys reach the page */
 	gsurf_config_set_keybind(config, "Alt+Shift+a",         GSURF_ACTION_LRG_CYCLE_ARRANGEMENT);

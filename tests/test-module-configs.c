@@ -13,7 +13,10 @@
  *     across documents, a C config assigning fields, reload, dup with
  *     overrides, and that the shipped configs (data/default-config.yaml,
  *     data/sensible-config.yaml) load without a warning and leave every
- *     ported module at its defaults where they agree.
+ *     ported module at its defaults where they agree;
+ *   - modules.reader: the `themes` map (order, inheritance-by-NULL,
+ *     replacement), shapes it refuses, the YAML -> struct -> JSON round
+ *     trip and C assignment with deep copies.
  */
 
 #include <gsurf.h>
@@ -372,6 +375,353 @@ test_dup_overrides(void)
 	gsurf_config_free_module_config("session", NULL);
 }
 
+/* modules.media (since 0.9.0): defaults, YAML -> struct, struct -> JSON,
+ * a C config's struct -> the same JSON, deep copies, and every bad value
+ * reported with a fallback. */
+static void
+test_media(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	g_autoptr(GsurfConfig) from_c = config_from(NULL);
+	g_autofree gchar *json = NULL;
+	g_autofree gchar *json_c = NULL;
+	GsurfMediaConfig *copy;
+	GsurfMediaConfigSite *site;
+
+	/* 1. Defaults: off, allow, no sites -- today's behaviour. */
+	g_assert_false(config->modules.media.enabled);
+	g_assert_cmpstr(config->modules.media.autoplay, ==, GSURF_MEDIA_AUTOPLAY_ALLOW);
+	g_assert_nonnull(config->modules.media.sites);
+	g_assert_cmpuint(config->modules.media.sites->len, ==, 0);
+	g_assert_true(gsurf_media_config_autoplay_is_valid("allow"));
+	g_assert_true(gsurf_media_config_autoplay_is_valid("no-sound"));
+	g_assert_true(gsurf_media_config_autoplay_is_valid("deny"));
+	g_assert_false(gsurf_media_config_autoplay_is_valid("block"));
+	g_assert_false(gsurf_media_config_autoplay_is_valid(NULL));
+
+	/* 2. YAML -> struct: the policy and the sites, in order. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  media:\n    enabled: true\n    autoplay: deny\n    sites:\n"
+		"      - match: '^https://video\\.example/'\n        autoplay: allow\n"
+		"      - {match: 'news', muted: true}\n", -1, NULL));
+	g_assert_true(config->modules.media.enabled);
+	g_assert_cmpstr(config->modules.media.autoplay, ==, "deny");
+	g_assert_cmpuint(config->modules.media.sites->len, ==, 2);
+	site = g_ptr_array_index(config->modules.media.sites, 0);
+	g_assert_cmpstr(site->match, ==, "^https://video\\.example/");
+	g_assert_cmpstr(site->autoplay, ==, "allow");
+	g_assert_false(site->muted);
+	site = g_ptr_array_index(config->modules.media.sites, 1);
+	g_assert_cmpstr(site->match, ==, "news");
+	g_assert_null(site->autoplay);
+	g_assert_true(site->muted);
+
+	/* 3. struct -> JSON, as YAML writes it. */
+	json = gsurf_config_dup_module_json(config, "media");
+	g_assert_cmpstr(json, ==, "{\"enabled\":true,\"autoplay\":\"deny\",\"sites\":["
+		"{\"match\":\"^https://video\\\\.example/\",\"autoplay\":\"allow\",\"muted\":false},"
+		"{\"match\":\"news\",\"autoplay\":null,\"muted\":true}]}");
+
+	/* 4. The same from C gives the same JSON. */
+	from_c->modules.media.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(from_c->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_DENY);
+	g_ptr_array_add(from_c->modules.media.sites,
+		gsurf_media_config_site_new("^https://video\\.example/", "allow", FALSE));
+	g_ptr_array_add(from_c->modules.media.sites,
+		gsurf_media_config_site_new("news", NULL, TRUE));
+	json_c = gsurf_config_dup_module_json(from_c, "media");
+	g_assert_cmpstr(json_c, ==, json);
+
+	/* 5. A deep copy shares nothing. */
+	copy = gsurf_config_dup_module_config(config, "media", NULL);
+	g_assert_nonnull(copy);
+	g_assert_true(copy->sites != config->modules.media.sites);
+	g_assert_cmpuint(copy->sites->len, ==, 2);
+	g_assert_true(g_ptr_array_index(copy->sites, 0) !=
+		g_ptr_array_index(config->modules.media.sites, 0));
+	g_assert_cmpstr(((GsurfMediaConfigSite *)g_ptr_array_index(copy->sites, 1))->match, ==,
+		"news");
+	gsurf_config_free_module_config("media", copy);
+
+	/* 6. Bad values: reported, with a fallback each. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[0]: expected a mapping with \"match\"; skipped*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[1].muted: expected true or false*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[1].colour: unknown option*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[2]: expected a mapping with \"match\"; skipped*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.autoplay: \"block\" is not allow, no-sound or deny; using allow*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.media.sites[0].autoplay: \"loud\" is not allow, no-sound or deny; "
+		"using the default*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  media:\n    autoplay: block\n    sites:\n"
+		"      - just-a-string\n"
+		"      - {match: 'x', autoplay: loud, muted: maybe, colour: red}\n"
+		"      - {autoplay: deny}\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpstr(config->modules.media.autoplay, ==, "allow");
+	g_assert_cmpuint(config->modules.media.sites->len, ==, 1);
+	site = g_ptr_array_index(config->modules.media.sites, 0);
+	g_assert_cmpstr(site->match, ==, "x");
+	g_assert_null(site->autoplay);
+	g_assert_false(site->muted);
+
+	/* 7. An empty policy is the default, quietly; sites: null empties. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  media:\n    autoplay: ''\n    sites: ~\n", -1, NULL));
+	g_assert_cmpstr(config->modules.media.autoplay, ==, "allow");
+	g_assert_cmpuint(config->modules.media.sites->len, ==, 0);
+}
+
+/* ===================================================================
+ * modules.reader: the themes map and the typography fields
+ * =================================================================== */
+
+/* The theme of @config->modules.reader named @name, or NULL. */
+static const GsurfReaderConfigTheme *
+reader_theme(GsurfConfig *config, const gchar *name)
+{
+	GPtrArray *themes = config->modules.reader.themes;
+	guint i;
+
+	for (i = 0; i < themes->len; i++) {
+		const GsurfReaderConfigTheme *theme = g_ptr_array_index(themes, i);
+
+		if (g_strcmp0(theme->name, name) == 0)
+			return theme;
+	}
+	return NULL;
+}
+
+/* Defaults: light, no user themes, 20px / 1.6 / 70ch, left, no CSS. */
+static void
+test_reader_defaults(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	const GsurfReaderConfig *reader = &config->modules.reader;
+
+	g_assert_false(reader->enabled);
+	g_assert_cmpstr(reader->theme, ==, "light");
+	g_assert_nonnull(reader->themes);
+	g_assert_cmpuint(reader->themes->len, ==, 0);
+	g_assert_cmpstr(reader->font_family, ==, GSURF_READER_DEFAULT_FONT_FAMILY);
+	g_assert_cmpstr(reader->heading_font, ==, GSURF_READER_DEFAULT_HEADING_FONT);
+	g_assert_cmpstr(reader->mono_font, ==, GSURF_READER_DEFAULT_MONO_FONT);
+	g_assert_cmpint(reader->font_size, ==, 20);
+	g_assert_cmpfloat_with_epsilon(reader->line_height, 1.6, 1e-9);
+	g_assert_cmpint(reader->max_width, ==, 70);
+	g_assert_cmpstr(reader->text_align, ==, "left");
+	g_assert_null(reader->css);
+	g_assert_null(reader->css_file);
+}
+
+/* The `themes` map loads in file order, colours it leaves out stay
+ * unset (they inherit in the module), and a later document replaces the
+ * whole map. */
+static void
+test_reader_themes_map(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n"
+		"  reader:\n"
+		"    enabled: true\n"
+		"    theme: catppuccin-mocha\n"
+		"    font_size: 22\n"
+		"    line_height: 1.75\n"
+		"    max_width: 64\n"
+		"    text_align: justify\n"
+		"    themes:\n"
+		"      paper:\n"
+		"        background: '#fbfaf7'\n"
+		"        foreground: '#222222'\n"
+		"        link: '#0b62c4'\n"
+		"        code_foreground: '#b5452f'\n"
+		"      catppuccin-mocha:\n"
+		"        link: '#74c7ec'\n"
+		"      night: {background: black, foreground: 'rgb(220 220 220)'}\n");
+	const GsurfReaderConfig *reader = &config->modules.reader;
+	const GsurfReaderConfigTheme *paper, *mocha, *night;
+
+	g_assert_true(reader->enabled);
+	g_assert_cmpstr(reader->theme, ==, "catppuccin-mocha");
+	g_assert_cmpint(reader->font_size, ==, 22);
+	g_assert_cmpfloat_with_epsilon(reader->line_height, 1.75, 1e-9);
+	g_assert_cmpint(reader->max_width, ==, 64);
+	g_assert_cmpstr(reader->text_align, ==, "justify");
+
+	/* 1. Three themes, in the file's order. */
+	g_assert_cmpuint(reader->themes->len, ==, 3);
+	g_assert_cmpstr(((GsurfReaderConfigTheme *)g_ptr_array_index(reader->themes, 0))->name,
+		==, "paper");
+	g_assert_cmpstr(((GsurfReaderConfigTheme *)g_ptr_array_index(reader->themes, 1))->name,
+		==, "catppuccin-mocha");
+	g_assert_cmpstr(((GsurfReaderConfigTheme *)g_ptr_array_index(reader->themes, 2))->name,
+		==, "night");
+
+	/* 2. Only the colours a theme sets are set. */
+	paper = reader_theme(config, "paper");
+	g_assert_cmpstr(paper->background, ==, "#fbfaf7");
+	g_assert_cmpstr(paper->foreground, ==, "#222222");
+	g_assert_cmpstr(paper->link, ==, "#0b62c4");
+	g_assert_cmpstr(paper->code_foreground, ==, "#b5452f");
+	g_assert_null(paper->muted);
+	g_assert_null(paper->selection);
+	mocha = reader_theme(config, "catppuccin-mocha");
+	g_assert_cmpstr(mocha->link, ==, "#74c7ec");
+	g_assert_null(mocha->background);
+	night = reader_theme(config, "night");
+	g_assert_cmpstr(night->background, ==, "black");
+	g_assert_cmpstr(night->foreground, ==, "rgb(220 220 220)");
+
+	/* 3. A later document replaces the map as a whole; null empties it. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    themes:\n      solo: {accent: red}\n", -1, NULL));
+	g_assert_cmpuint(reader->themes->len, ==, 1);
+	g_assert_cmpstr(reader_theme(config, "solo")->accent, ==, "red");
+	g_assert_cmpstr(reader->theme, ==, "catppuccin-mocha");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    themes: ~\n", -1, NULL));
+	g_assert_cmpuint(reader->themes->len, ==, 0);
+}
+
+/* Shapes the loader refuses: each is reported, the rest still loads. */
+static void
+test_reader_bad_shapes(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n  reader:\n    themes:\n      keep: {accent: teal}\n");
+	const GsurfReaderConfig *reader = &config->modules.reader;
+	const GsurfReaderConfigTheme *theme;
+
+	/* 1. `themes` that is not a mapping: reported, the old map kept. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.themes: expected a mapping of theme name -> colours*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    themes: [a, b]\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpuint(reader->themes->len, ==, 1);
+	g_assert_cmpstr(reader_theme(config, "keep")->accent, ==, "teal");
+
+	/* 2. A theme that is not a mapping is skipped; an unknown colour and a
+	 *    colour that is not a scalar are dropped, the theme is kept. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.themes.flat: expected a mapping of colours; skipped*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.themes.odd: unknown colour 'bogus'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.themes.odd.background*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    themes:\n"
+		"      flat: '#000'\n"
+		"      odd: {bogus: red, background: [1, 2], link: blue}\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpuint(reader->themes->len, ==, 1);
+	theme = reader_theme(config, "odd");
+	g_assert_nonnull(theme);
+	g_assert_null(theme->background);
+	g_assert_cmpstr(theme->link, ==, "blue");
+
+	/* 3. Numbers of the wrong type keep their value (the module clamps
+	 *    the right type, see tests/test-reader.c). */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.font_size: expected a whole number, not 'big'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.reader.line_height: expected a number, not 'tall'*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    font_size: big\n    line_height: tall\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpint(reader->font_size, ==, 20);
+	g_assert_cmpfloat_with_epsilon(reader->line_height, 1.6, 1e-9);
+
+	/* 4. A key the module does not have. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.reader.colour*unknown option*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  reader:\n    colour: red\n", -1, NULL));
+	g_test_assert_expected_messages();
+}
+
+/* YAML -> struct -> JSON -> (JSON is YAML) struct -> the same JSON. */
+static void
+test_reader_round_trip(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n"
+		"  reader:\n"
+		"    theme: paper\n"
+		"    font_family: \"'Noto Serif', serif\"\n"
+		"    font_size: 18\n"
+		"    line_height: 1.5\n"
+		"    css: 'h1 { color: red; }'\n"
+		"    css_file: ~/.config/gsurf/reader.css\n"
+		"    themes:\n"
+		"      paper: {background: '#fbfaf7', selection: '#ffe9a8'}\n"
+		"      zebra: {foreground: '#000', border: '#ccc'}\n");
+	g_autoptr(GsurfConfig) again = NULL;
+	g_autofree gchar *json = gsurf_config_dup_module_json(config, "reader");
+	g_autofree gchar *json_again = NULL;
+	g_autofree gchar *yaml = NULL;
+
+	/* The JSON carries every option and the map in order. */
+	g_assert_nonnull(strstr(json, "\"themes\":{\"paper\":{\"background\":\"#fbfaf7\","
+		"\"selection\":\"#ffe9a8\"},\"zebra\":{\"foreground\":\"#000\",\"border\":\"#ccc\"}}"));
+	g_assert_nonnull(strstr(json, "\"font_size\":18"));
+	g_assert_nonnull(strstr(json, "\"css_file\":\"~/.config/gsurf/reader.css\""));
+
+	/* Loading it back gives the same struct. */
+	yaml = g_strdup_printf("modules:\n  reader: %s\n", json);
+	again = config_from(yaml);
+	json_again = gsurf_config_dup_module_json(again, "reader");
+	g_assert_cmpstr(json_again, ==, json);
+}
+
+/* A C config: themes made with _new(), deep copies, the struct freed. */
+static void
+test_reader_c_assignment(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	GsurfReaderConfigTheme *theme;
+	GsurfReaderConfigTheme *copy;
+	GsurfReaderConfig *dup;
+
+	config->modules.reader.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha");
+	config->modules.reader.font_size = 21;
+	theme = gsurf_reader_config_theme_new("paper");
+	theme->background = g_strdup("#fbfaf7");
+	theme->link = g_strdup("#0b62c4");
+	g_ptr_array_add(config->modules.reader.themes, theme);
+
+	/* 1. A theme copy owns its strings. */
+	copy = gsurf_reader_config_theme_copy(theme);
+	g_assert_cmpstr(copy->name, ==, "paper");
+	g_assert_cmpstr(copy->link, ==, "#0b62c4");
+	g_assert_true(copy->link != theme->link);
+	g_assert_null(copy->muted);
+	gsurf_reader_config_theme_free(copy);
+	gsurf_reader_config_theme_free(NULL);
+
+	/* 2. The struct copies deep, overrides apply to the copy only. */
+	{
+		g_autoptr(YamlParser) parser = NULL;
+		YamlMapping *overrides = mapping_from("theme: sepia\n", &parser);
+
+		dup = gsurf_config_dup_module_config(config, "reader", overrides);
+	}
+	g_assert_nonnull(dup);
+	g_assert_cmpstr(dup->theme, ==, "sepia");
+	g_assert_cmpint(dup->font_size, ==, 21);
+	g_assert_cmpuint(dup->themes->len, ==, 1);
+	g_assert_true(g_ptr_array_index(dup->themes, 0) != theme);
+	g_assert_cmpstr(((GsurfReaderConfigTheme *)g_ptr_array_index(dup->themes, 0))->background,
+		==, "#fbfaf7");
+	g_assert_cmpstr(config->modules.reader.theme, ==, "catppuccin-mocha");
+	gsurf_config_free_module_config("reader", dup);
+}
+
 /* Options the shipped config may set to something other than the
  * compiled default, each with its reason. Keep this short: anything
  * else is drift between data/default-config.yaml and the structs. */
@@ -470,6 +820,133 @@ test_shipped_configs(void)
 	}
 }
 
+/* Collect every string anywhere in @node (module options are strings,
+ * lists and maps of strings), normalized as keys, into @out. */
+static void
+collect_key_strings(JsonNode *node, GHashTable *out)
+{
+	if (JSON_NODE_HOLDS_VALUE(node) && json_node_get_value_type(node) == G_TYPE_STRING) {
+		g_autofree gchar *key = gsurf_keys_normalize(json_node_get_string(node));
+
+		if (key != NULL)
+			g_hash_table_add(out, g_steal_pointer(&key));
+	} else if (JSON_NODE_HOLDS_ARRAY(node)) {
+		GList *items = json_array_get_elements(json_node_get_array(node));
+		GList *l;
+
+		for (l = items; l != NULL; l = l->next)
+			collect_key_strings(l->data, out);
+		g_list_free(items);
+	} else if (JSON_NODE_HOLDS_OBJECT(node)) {
+		GList *members = json_object_get_values(json_node_get_object(node));
+		GList *l;
+
+		for (l = members; l != NULL; l = l->next)
+			collect_key_strings(l->data, out);
+		g_list_free(members);
+	}
+}
+
+/*
+ * The shipped configs' core keys that run commands (0.9.0: F1, Ctrl+h,
+ * Ctrl+Shift+y, Ctrl+Alt+m, Ctrl+Alt+r, Ctrl+u) are not also a key of an
+ * enabled module's options: modules see a key before the core table, so
+ * such a module key would silently shadow the core one (0.9.0's first
+ * cut bound mute to Ctrl+m, which is playexternal's key).
+ */
+static void
+test_core_command_keys_unshadowed(void)
+{
+	static const gchar *const files[] = {
+		"data/default-config.yaml", "data/sensible-config.yaml", NULL
+	};
+	guint f;
+
+	for (f = 0; files[f] != NULL; f++) {
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
+		g_autoptr(GError) error = NULL;
+		g_autoptr(GHashTable) commands = NULL;
+		g_autoptr(GHashTable) module_keys = g_hash_table_new_full(g_str_hash, g_str_equal,
+			g_free, NULL);
+		g_auto(GStrv) names = gsurf_config_list_builtin_modules();
+		GHashTableIter iter;
+		gpointer key, value;
+		guint n;
+
+		g_assert_true(gsurf_config_load_from_file(config, files[f], &error));
+		g_assert_no_error(error);
+		commands = gsurf_config_list_keybind_commands(config);
+		g_assert_cmpuint(g_hash_table_size(commands), >=, 6);
+
+		/* Every string option of every enabled module, as a key. */
+		for (n = 0; names[n] != NULL; n++) {
+			g_autofree gchar *text = gsurf_config_dup_module_json(config, names[n]);
+			g_autoptr(JsonParser) parser = json_parser_new();
+			JsonObject *object;
+
+			g_assert_true(json_parser_load_from_data(parser, text, -1, NULL));
+			object = json_node_get_object(json_parser_get_root(parser));
+			if (!json_object_get_boolean_member_with_default(object, "enabled", FALSE))
+				continue;
+			collect_key_strings(json_parser_get_root(parser), module_keys);
+		}
+
+		g_hash_table_iter_init(&iter, commands);
+		while (g_hash_table_iter_next(&iter, &key, &value)) {
+			if (g_hash_table_contains(module_keys, key))
+				g_error("%s: core key %s (%s) is also an enabled module's key",
+					files[f], (const gchar *)key, (const gchar *)value);
+		}
+	}
+}
+
+/* modules.view_source (0.9.0): defaults, YAML, a wrong type kept out,
+ * and a C config's assignments; data/default-config.yaml turns it on
+ * with exactly these defaults (test_shipped_configs). */
+static void
+test_view_source(void)
+{
+	g_autoptr(GsurfConfig) defaults = config_from(NULL);
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n  view_source:\n    enabled: true\n    new_tab: false\n"
+		"    max_bytes: 65536\n    wrap: false\n    line_numbers: false\n"
+		"    theme: catppuccin-latte\n");
+	g_autoptr(GsurfConfig) shipped = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+
+	g_assert_false(defaults->modules.view_source.enabled);
+	g_assert_true(defaults->modules.view_source.new_tab);
+	g_assert_cmpint(defaults->modules.view_source.max_bytes, ==, 8388608);
+	g_assert_true(defaults->modules.view_source.wrap);
+	g_assert_true(defaults->modules.view_source.line_numbers);
+	g_assert_cmpstr(defaults->modules.view_source.theme, ==, "catppuccin-mocha");
+
+	g_assert_true(config->modules.view_source.enabled);
+	g_assert_false(config->modules.view_source.new_tab);
+	g_assert_cmpint(config->modules.view_source.max_bytes, ==, 65536);
+	g_assert_false(config->modules.view_source.wrap);
+	g_assert_false(config->modules.view_source.line_numbers);
+	g_assert_cmpstr(config->modules.view_source.theme, ==, "catppuccin-latte");
+
+	/* A boolean that is not one is reported; the value stays. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.view_source.wrap*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  view_source:\n    wrap: sometimes\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_false(config->modules.view_source.wrap);
+
+	/* What a C config does. */
+	config->modules.view_source.max_bytes = 1024;
+	GSURF_CONFIG_SET_STRING(config->modules.view_source.theme, "catppuccin-mocha");
+	g_assert_cmpint(config->modules.view_source.max_bytes, ==, 1024);
+	g_assert_cmpstr(config->modules.view_source.theme, ==, "catppuccin-mocha");
+
+	/* The shipped default config enables it. */
+	g_assert_true(gsurf_config_load_from_file(shipped, "data/default-config.yaml", &error));
+	g_assert_no_error(error);
+	g_assert_true(shipped->modules.view_source.enabled);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -481,6 +958,15 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/module-configs/c-assignment", test_c_assignment);
 	g_test_add_func("/gsurf/module-configs/reload", test_reload);
 	g_test_add_func("/gsurf/module-configs/dup-overrides", test_dup_overrides);
+	g_test_add_func("/gsurf/module-configs/media", test_media);
 	g_test_add_func("/gsurf/module-configs/shipped-configs", test_shipped_configs);
+	g_test_add_func("/gsurf/module-configs/core-command-keys-unshadowed",
+		test_core_command_keys_unshadowed);
+	g_test_add_func("/gsurf/module-configs/view-source", test_view_source);
+	g_test_add_func("/gsurf/module-configs/reader/defaults", test_reader_defaults);
+	g_test_add_func("/gsurf/module-configs/reader/themes-map", test_reader_themes_map);
+	g_test_add_func("/gsurf/module-configs/reader/bad-shapes", test_reader_bad_shapes);
+	g_test_add_func("/gsurf/module-configs/reader/round-trip", test_reader_round_trip);
+	g_test_add_func("/gsurf/module-configs/reader/c-assignment", test_reader_c_assignment);
 	return g_test_run();
 }

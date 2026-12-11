@@ -61,6 +61,43 @@ gchar **gsurf_languages_from_names(const gchar * const *names);
  */
 gchar **gsurf_languages_resolve(const gchar * const *configured);
 
+/**
+ * gsurf_languages_tag_to_dictionary:
+ * @tag: a language: a BCP 47 tag ("en-US") or a POSIX locale name
+ *   ("en_US.UTF-8")
+ *
+ * The spelling dictionary name of @tag, the way enchant and hunspell
+ * name them: the language in lower case, then "_" and the region in upper
+ * case when @tag has one ("en-US" -> "en_US", "sr-Latn-RS" -> "sr_RS",
+ * "de" -> "de"). Script and variant subtags are dropped.
+ *
+ * Returns: (transfer full) (nullable): the name, or %NULL when @tag is not
+ *   a language (gsurf_languages_normalize_tag())
+ *
+ * Since: 0.9.0
+ */
+gchar  *gsurf_languages_tag_to_dictionary(const gchar *tag);
+
+/**
+ * gsurf_languages_to_dictionaries:
+ * @spell_languages: (array zero-terminated=1) (nullable):
+ *   `browser.spell_languages`: tags or dictionary names
+ * @languages: (array zero-terminated=1) (nullable): `browser.languages`
+ *
+ * The spelling dictionaries to give the web engine: @spell_languages
+ * when it names at least one language, else the languages pages see
+ * (gsurf_languages_resolve() of @languages: the configured ones, else the
+ * locale's, en-US under the C locale), each mapped by
+ * gsurf_languages_tag_to_dictionary() without duplicates.
+ *
+ * Returns: (transfer full) (array zero-terminated=1): the dictionary
+ *   names, never empty
+ *
+ * Since: 0.9.0
+ */
+gchar **gsurf_languages_to_dictionaries(const gchar * const *spell_languages,
+                                        const gchar * const *languages);
+
 G_END_DECLS
 
 #endif /* GSURF_LANGUAGES_H */

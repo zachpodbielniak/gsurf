@@ -15,9 +15,11 @@
 #include "core/gsurf-application.h"
 #include "core/gsurf-container-registry.h"
 #include "core/gsurf-prompt.h"
+#include "core/gsurf-spell-check.h"
 #include "gsurf-enums.h"
 #include "window/gsurf-window.h"
 #include "window/gsurf-window-layout.h"
+#include "util/gsurf-keyseq.h"
 
 #include <gio/gio.h>
 #include <string.h>
@@ -194,6 +196,46 @@ cmd_toggle_setting(GsurfWindow *window, GsurfView *view, const gchar *args, gpoi
 }
 
 /* ================================================================== */
+/* Media and spelling (since 0.9.0; docs/media.org)                     */
+/* ================================================================== */
+
+/* tab-mute-toggle: mute or unmute this view's page (#GsurfView:muted),
+ * and say which in the echo area. */
+static gboolean
+cmd_tab_mute_toggle(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
+                    GError **error)
+{
+	gboolean muted;
+
+	(void)args;
+	(void)data;
+	if (!need_view(view, "tab-mute-toggle", error))
+		return FALSE;
+	muted = gsurf_view_toggle_muted(view);
+	gsurf_prompt_message(window, muted ? "Muted" : "Unmuted");
+	return TRUE;
+}
+
+/* spell-check-toggle: spell checking on or off for every web context at
+ * once (browser.spell_check), and say which. */
+static gboolean
+cmd_spell_check_toggle(GsurfWindow *window, GsurfView *view, const gchar *args,
+                       gpointer data, GError **error)
+{
+	(void)view;
+	(void)args;
+	(void)data;
+	if (gsurf_config_get_default() == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			"spell-check-toggle: there is no configuration");
+		return FALSE;
+	}
+	gsurf_prompt_message(window, gsurf_spell_check_toggle()
+		? "Spell checking on" : "Spell checking off");
+	return TRUE;
+}
+
+/* ================================================================== */
 /* The minibuffer actions (since 0.7.0; docs/minibuffer.org)           */
 /* ================================================================== */
 
@@ -360,6 +402,72 @@ gsurf_commands_complete_file(const gchar *input)
 
 /* --- History --- */
 
+gboolean
+gsurf_commands_parse_history_line(const gchar *line, gssize length, gchar **uri,
+                                  gchar **title, gint64 *epoch)
+{
+	const gchar *fields[3];
+	gsize lengths[3];
+	const gchar *p, *end;
+	guint64 seconds = 0;
+	guint n = 0;
+
+	if (uri != NULL)
+		*uri = NULL;
+	if (title != NULL)
+		*title = NULL;
+	if (epoch != NULL)
+		*epoch = 0;
+	if (line == NULL)
+		return FALSE;
+
+	/* 1. The bytes of the record: without a CRLF file's carriage return;
+	 *    a nul byte or invalid UTF-8 (a torn or foreign write) is corrupt. */
+	end = line + (length < 0 ? (gssize)strlen(line) : length);
+	if (end > line && end[-1] == '\r')
+		end--;
+	if (end == line || memchr(line, '\0', (gsize)(end - line)) != NULL ||
+	    !g_utf8_validate(line, end - line, NULL))
+		return FALSE;
+
+	/* 2. Split on tabs: the writer percent-encodes tabs in URIs and turns
+	 *    them into spaces in titles, so every tab is a separator; a fourth
+	 *    field means the line is not one of ours. */
+	p = line;
+	for (;;) {
+		const gchar *tab = memchr(p, '\t', (gsize)(end - p));
+
+		if (n == G_N_ELEMENTS(fields))
+			return FALSE;
+		fields[n] = p;
+		lengths[n] = (gsize)((tab != NULL ? tab : end) - p);
+		n++;
+		if (tab == NULL)
+			break;
+		p = tab + 1;
+	}
+	if (lengths[0] == 0)
+		return FALSE;
+
+	/* 3. The epoch: plain decimal seconds; anything else (an empty field
+	 *    of a partial write, a sign, garbage) makes the record corrupt. */
+	if (n == 3) {
+		g_autofree gchar *text = g_strndup(fields[2], lengths[2]);
+
+		if (!g_ascii_string_to_unsigned(text, 10, 0, G_MAXINT64, &seconds, NULL))
+			return FALSE;
+	}
+
+	/* 4. Hand out what the caller asked for. */
+	if (uri != NULL)
+		*uri = g_strndup(fields[0], lengths[0]);
+	if (title != NULL && n >= 2 && lengths[1] > 0)
+		*title = g_strndup(fields[1], lengths[1]);
+	if (epoch != NULL)
+		*epoch = (gint64)seconds;
+	return TRUE;
+}
+
 GPtrArray *
 gsurf_commands_read_history(const gchar *path, guint limit)
 {
@@ -367,30 +475,38 @@ gsurf_commands_read_history(const gchar *path, guint limit)
 	g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
 	g_autofree gchar *default_path = NULL;
 	g_autofree gchar *data = NULL;
-	g_auto(GStrv) lines = NULL;
-	gint i;
+	const gchar *end, *line_end;
+	gsize length = 0;
 
 	if (path == NULL)
 		path = default_path = g_build_filename(g_get_user_data_dir(), "gsurf", "history", NULL);
-	if (!g_file_get_contents(path, &data, NULL, NULL))
+	if (!g_file_get_contents(path, &data, &length, NULL))
 		return out;
 
-	/* The newest line last in the file comes first; one entry per URI. */
-	lines = g_strsplit(data, "\n", -1);
-	for (i = (gint)g_strv_length(lines) - 1; i >= 0 && out->len < limit; i--) {
-		g_auto(GStrv) fields = NULL;
-		const gchar *uri, *title;
+	/* The newest line last in the file comes first; one entry per URI.
+	 * Walk the lines backwards by hand: a nul byte in a corrupt record
+	 * must not hide the records after it. */
+	line_end = data + length;
+	while (line_end > data && out->len < limit) {
+		g_autofree gchar *uri = NULL;
+		g_autofree gchar *title = NULL;
 
-		if (*lines[i] == '\0')
+		end = line_end;
+		while (line_end > data && line_end[-1] != '\n')
+			line_end--;
+		/* [line_end, end) is one line; step over its newline next time. */
+		if (!gsurf_commands_parse_history_line(line_end, end - line_end, &uri, &title, NULL) ||
+		    g_hash_table_contains(seen, uri)) {
+			if (line_end > data)
+				line_end--;
 			continue;
-		fields = g_strsplit(lines[i], "\t", 2);
-		uri = fields[0];
-		title = fields[1] != NULL && *fields[1] != '\0' ? fields[1] : uri;
-		if (g_hash_table_contains(seen, uri))
-			continue;
-		g_ptr_array_add(out, gsurf_prompt_candidate_new(title, uri, uri, NULL));
+		}
+		g_ptr_array_add(out, gsurf_prompt_candidate_new(title != NULL ? title : uri,
+			uri, uri, NULL));
 		g_hash_table_add(seen, ((GsurfPromptCandidate *)g_ptr_array_index(out,
 			out->len - 1))->value);
+		if (line_end > data)
+			line_end--;
 	}
 	return out;
 }
@@ -939,6 +1055,88 @@ gsurf_commands_perform_action(GsurfWindow *window, GsurfView *view, gint action)
 	}
 }
 
+/* --- describe-bindings --- */
+
+/* RET on a binding: run what it is bound to, as pressing its keys would
+ * (an action name or a command line). A binding without a command (a
+ * module key reported only for help) says so instead. */
+static void
+on_describe_binding(GsurfPromptRequest *request, const gchar *value, gpointer user_data)
+{
+	Ctx *ctx = user_data;
+	g_autoptr(GError) error = NULL;
+
+	(void)request;
+	if (value == NULL)
+		return;
+	if (*value == '\0') {
+		say(ctx, "That key runs no command of its own (a module handles it)");
+		return;
+	}
+	if (!gsurf_module_manager_execute_command(gsurf_module_manager_get_default(),
+			ctx->window, ctx->view, value, &error)) {
+		g_autofree gchar *text = g_strdup_printf("%s: %s", value,
+			error != NULL ? error->message : "failed");
+
+		say(ctx, text);
+	}
+}
+
+/*
+ * describe-bindings: every key binding in effect, searchable, as Emacs's
+ * describe-bindings with embark: the active keymap profile's sequences
+ * (leader ones included: "SPC b b"), the config's keybinds: table and
+ * each active module's keys (gsurf_module_manager_collect_keybinds()).
+ * A candidate's name is the key, its detail what it does, the command
+ * and where the binding comes from, so the input matches any of them
+ * ("buffer", "C-x", "wmux"). RET runs the binding's command.
+ */
+static gboolean
+cmd_describe_bindings(GsurfWindow *window, GsurfView *view, const gchar *args,
+                      gpointer data, GError **error)
+{
+	g_autoptr(GPtrArray) rows = NULL;
+	g_autoptr(GsurfPromptRequest) req = NULL;
+	guint i;
+
+	(void)args;
+	(void)data;
+	(void)error;
+	rows = gsurf_module_manager_collect_keybinds(gsurf_module_manager_get_default());
+	req = gsurf_prompt_request_new("Describe bindings: ", GSURF_PROMPT_CATEGORY_COMMAND);
+	gsurf_prompt_request_set_require_match(req, TRUE);
+	for (i = 0; i < rows->len; i++) {
+		GsurfKeybindHelp *row = g_ptr_array_index(rows, i);
+		const gchar *description = gsurf_keybind_help_get_description(row);
+		const gchar *command = gsurf_keybind_help_get_action(row);
+		const gchar *source = gsurf_keybind_help_get_source(row);
+		g_autofree gchar *detail = NULL;
+		g_autofree gchar *key = NULL;
+
+		/* Every key in one notation, Emacs's ("C-r", not "Ctrl+r"), so
+		 * "C-r" finds the core key as it finds the profile's chords; a
+		 * key that does not parse (a module's own help text) stays. */
+		key = g_strstr_len(gsurf_keybind_help_get_key(row), -1, " ") == NULL
+			? gsurf_keyseq_normalize_key(gsurf_keybind_help_get_key(row), NULL) : NULL;
+		if (key == NULL)
+			key = g_strdup(gsurf_keybind_help_get_key(row));
+
+		/* "Switch buffer  switch-buffer  [keymap:doom]": the command
+		 * only when the description does not already say it. */
+		detail = g_strdup_printf("%s%s%s  [%s]",
+			description != NULL ? description : "",
+			command != NULL && g_strcmp0(command, description) != 0 ? "  " : "",
+			command != NULL && g_strcmp0(command, description) != 0 ? command : "",
+			source != NULL ? source : "core");
+		gsurf_prompt_request_add_candidate(req, gsurf_prompt_candidate_new(
+			key, detail, command != NULL ? command : "", NULL));
+	}
+	g_signal_connect_data(req, "finished", G_CALLBACK(on_describe_binding),
+		ctx_new(window, view, GSURF_ACTION_NONE), ctx_closure_free, 0);
+	gsurf_prompt_read(window, req);
+	return TRUE;
+}
+
 void
 gsurf_commands_register_core(GsurfModuleManager *manager)
 {
@@ -963,4 +1161,14 @@ gsurf_commands_register_core(GsurfModuleManager *manager)
 	gsurf_module_manager_register_command(manager, "js",
 		"Run JavaScript in the page",
 		GSURF_COMMAND_TAKES_ARGS, cmd_js, NULL, NULL);
+	gsurf_module_manager_register_command(manager, "describe-bindings",
+		"Search every key binding in effect (profile, core and modules) and run one",
+		GSURF_COMMAND_NONE, cmd_describe_bindings, NULL, NULL);
+	/* Media and spelling (since 0.9.0). */
+	gsurf_module_manager_register_command(manager, "tab-mute-toggle",
+		"Mute or unmute this tab's audio",
+		GSURF_COMMAND_NONE, cmd_tab_mute_toggle, NULL, NULL);
+	gsurf_module_manager_register_command(manager, "spell-check-toggle",
+		"Turn spell checking of page fields on or off (every tab)",
+		GSURF_COMMAND_NONE, cmd_spell_check_toggle, NULL, NULL);
 }

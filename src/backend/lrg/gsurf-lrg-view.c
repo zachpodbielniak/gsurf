@@ -15,6 +15,7 @@
 #include "util/gsurf-kiosk.h"
 #include "backend/webkit/gsurf-webkit-protocol.h"
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-session.h"
 #include "backend/webkit/gsurf-webkit-content.h"
 #include "backend/lrg/gsurf-lrg-view.h"
 #include "backend/lrg/gsurf-lrg-engine.h"
@@ -93,33 +94,6 @@ on_permission_request(WebKitWebView *wv, WebKitPermissionRequest *req,
 		return TRUE;
 	}
 	return FALSE;
-}
-
-static gboolean
-on_download_decide_destination(WebKitDownload *download, const gchar *suggested,
-                               gpointer user_data)
-{
-	WebKitURIRequest *req = webkit_download_get_request(download);
-	const gchar *uri = req ? webkit_uri_request_get_uri(req) : NULL;
-	g_autofree gchar *path = gsurf_module_manager_dispatch_decide_destination(
-		gsurf_module_manager_get_default(), uri, suggested);
-	g_autofree gchar *file_uri = NULL;
-
-	if (path == NULL)
-		return FALSE;
-
-	file_uri = g_filename_to_uri(path, NULL, NULL);
-	if (file_uri != NULL)
-		webkit_download_set_destination(download, file_uri);
-	return TRUE;
-}
-
-static void
-on_download_started(WebKitWebContext *context, WebKitDownload *download,
-                    gpointer user_data)
-{
-	g_signal_connect(download, "decide-destination",
-		G_CALLBACK(on_download_decide_destination), user_data);
 }
 
 static void
@@ -381,6 +355,9 @@ lrg_view_wire_signals(GsurfLrgView *self)
 
 	g_signal_connect(self->webview, "load-changed", G_CALLBACK(on_load_changed), self);
 	g_signal_connect(self->webview, "notify::title", G_CALLBACK(on_notify_title), self);
+	/* Mute and playing-audio (since 0.9.0): the offscreen web view plays
+	 * sound like any other. */
+	gsurf_webkit_common_track_audio(GSURF_VIEW(self), self->webview);
 	g_signal_connect(self->webview, "notify::uri", G_CALLBACK(on_notify_uri), self);
 	g_signal_connect(self->webview, "notify::estimated-load-progress",
 		G_CALLBACK(on_notify_progress), self);
@@ -391,8 +368,9 @@ lrg_view_wire_signals(GsurfLrgView *self)
 		G_CALLBACK(on_permission_request), self);
 	g_signal_connect(self->webview, "load-failed-with-tls-errors",
 		G_CALLBACK(on_load_failed_tls), self);
-	g_signal_connect(webkit_web_view_get_context(self->webview), "download-started",
-		G_CALLBACK(on_download_started), self);
+	/* Downloads: one tracker per context, shared with the GTK views
+	 * (destination modules, the GsurfDownload mirror, cancellation). */
+	gsurf_webkit_session_track_downloads(self->webview);
 	g_signal_connect(self->webview, "mouse-target-changed",
 		G_CALLBACK(on_mouse_target_changed), self);
 	g_signal_connect(self->webview, "notify::favicon",
@@ -1016,6 +994,13 @@ lrg_view_export_page(GsurfView *view, GsurfViewExport kind, const gchar *path, G
 	gsurf_webkit_common_export_page(view, GSURF_LRG_VIEW(view)->webview, kind, path, task);
 }
 
+/* The page's original bytes for view-source (since 0.9.0). */
+static void
+lrg_view_get_source(GsurfView *view, GTask *task)
+{
+	gsurf_webkit_common_get_source(GSURF_LRG_VIEW(view)->webview, task);
+}
+
 static void
 gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 {
@@ -1058,6 +1043,7 @@ gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 	view_class->add_cookie_async = lrg_view_add_cookie_async;
 	view_class->send_page_message = lrg_view_send_page_message;
 	view_class->export_page = lrg_view_export_page;
+	view_class->get_source = lrg_view_get_source;
 	view_class->set_proxy = lrg_view_set_proxy;
 }
 

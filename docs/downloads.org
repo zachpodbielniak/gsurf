@@ -1,0 +1,181 @@
+#+title: Downloads (downloads module)
+#+description: Where downloads go, the downloads list, the persist file, echo messages and the control methods
+
+* Overview
+
+The =downloads= module does two jobs:
+
+- *Destinations.* It is a =GsurfDownloadHandler=: every download is saved into one directory (=dir=, default =~/Downloads=) under the name the server suggested, reduced to a plain file name. This is what it always did.
+- *The downloads UI* (since 0.9.0). It keeps a registry of downloads, live and remembered, and shows it:
+  - the =downloads= command opens a list in the minibuffer, newest first, with progress for running downloads and the outcome for the others; =RET= opens a file, =d= marks, =x= cancels the marked running downloads and forgets the others;
+  - the =downloads-open-dir= command opens the download directory in the default file manager;
+  - the echo area says =Downloading NAME=, =Downloaded NAME → PATH=, =Download failed: NAME= and =Download cancelled: NAME= (=notify=);
+  - ended downloads are appended to =$XDG_DATA_HOME/gsurf/downloads= and reloaded at start-up, so the list survives restarts (=persist=, =max_entries=);
+  - the control socket gets =downloads.list= and =download.cancel=, and =gsurfctl= the =downloads= and =download-cancel ID= commands.
+
+It is on in the default configuration.
+
+#+begin_src yaml
+modules:
+  downloads:
+    enabled: true
+    dir: "~/Downloads"   # where files go (~/ expanded; relative: against the launch directory)
+    persist: true        # remember ended downloads in $XDG_DATA_HOME/gsurf/downloads
+    max_entries: 200     # downloads the list and the file keep (oldest dropped first)
+    notify: true         # echo-area messages
+#+end_src
+
+Keys (since 0.9.0): =Ctrl+Shift+y= opens the list in every profile (as in Firefox); =doom= adds =SPC o d= (and =SPC o D= for =downloads-open-dir=), =doom= and =emacs= have =C-x d= (as dired), and =vim= =g d=. =M-x downloads= works everywhere, and any profile or =keybinds:= entry can bind the command names.
+
+* How a download reaches the module
+
+1. WebKit starts a download. The WebKit backends (=src/backend/webkit/gsurf-webkit-common.c=, shared by GTK3, GTK4 and the LRG backend) create a =GsurfDownload= that mirrors it: the source URI at once; then, as WebKit reports them, the suggested file name, the destination, the received and expected bytes and the estimated progress (=received-data=), and finally the state (=finished=, =failed=, or =cancelled= when the error is WebKit's cancelled-by-user).
+2. When WebKit asks where to save it, the backend asks the =GsurfDownloadHandler= modules (=gsurf_module_manager_dispatch_decide_destination()=, which also emits =GsurfModuleManager::download-started=, the control socket's =download.started= event), then announces the mirror with =gsurf_module_manager_add_download()=: the manager emits =GsurfModuleManager::download-added= with the =GsurfDownload=.
+3. The module takes a reference, gives the download the next id, and follows its =notify= signals. Every field of =GsurfDownload= is a property (=uri=, =destination=, =suggested-filename=, =progress=, =received-bytes=, =total-bytes=, =state=) and every setter notifies only when the value changed.
+4. Cancelling goes the other way: =gsurf_download_cancel()= turns a running download's state to =cancelled=; the backend follows that =notify::state= and calls =webkit_download_cancel()=. A download that is over is left as it is.
+
+** Registry lifetime
+
+- The registry exists while the module is active. =activate()= reloads the persist file and connects to =download-added=; =deactivate()= (=gsurfctl module downloads off=) disconnects, closes an open list and empties the registry. Downloads already running keep running in WebKit; they are just no longer listed.
+- Ids come from one counter per module instance. They grow for the whole process and are never reused, so an id read from =gsurfctl downloads= names the same download until gsurf exits, even across a module toggle. Remembered downloads reloaded from the persist file get ids too.
+- The registry keeps at most =max_entries= downloads. When one ends and the list is over the limit, the oldest downloads that are over are dropped; a running download is never dropped.
+
+* Where files go
+
+Unchanged from before 0.9.0: the suggested name loses any directory part, an empty name, =.=, =..= or a root becomes =download=, and the file goes into =dir=, created with its parents when missing. A relative =dir= is resolved against the directory gsurf was started from. When the directory cannot be created the module warns and lets WebKit pick the destination. See also [[file:modules.org][modules.org]] (Hosts-file parsing and download destinations).
+
+* The persist file
+
+=$XDG_DATA_HOME/gsurf/downloads= (=~/.local/share/gsurf/downloads=). One line per ended download, appended when it ends:
+
+#+begin_example
+EPOCH<TAB>STATE<TAB>DEST<TAB>URI
+1765440000	finished	/home/me/Downloads/big.iso	https://example.org/big.iso
+1765440100	failed	/home/me/Downloads/report.pdf	https://example.org/report.pdf
+1765440200	cancelled		https://example.org/stream
+#+end_example
+
+- =EPOCH= is when the download started, in seconds since the epoch (=started= in =downloads.list=).
+- =STATE= is =finished=, =failed= or =cancelled=; running downloads are never written.
+- =DEST= is empty when no path was ever known. In =DEST= and =URI= a tab, a newline, a carriage return and a backslash are written as =\t=, =\n=, =\r= and =\\=; everything else, UTF-8 file names included, is written as is.
+- The file is mode 0600; its directory is created 0700 when missing (an existing =$XDG_DATA_HOME/gsurf=, shared with other modules, keeps its mode). Appends open it with =O_APPEND= and tighten an older file's mode; rewrites go through =gsurf_private_write()= (a temporary file renamed over it, so a crash never leaves half a file).
+- It is rewritten when downloads are forgotten (=x= in the list) and when trimming to =max_entries= drops a remembered one, including at start-up when the file holds more lines than =max_entries=.
+- At activation each valid line becomes a download that is over; a file still on disk gives its size. Malformed lines (not four fields, a bad epoch, an unknown state or =active=) are skipped with one warning naming the count and the file. A missing file is no error; any other read error is a warning with the path and the error.
+- =persist: false= neither reads nor writes the file; the list then only holds this run's downloads.
+
+* The downloads list
+
+=M-x downloads= (or a key bound to =downloads=) opens a list-mode minibuffer prompt titled =Downloads=, newest download first. Each line is the file name (the destination's base name, else the suggested name, else the last segment of the URI) and a detail:
+
+| State                       | Detail                                                      |
+|-----------------------------+-------------------------------------------------------------|
+| running, size known         | =42%  3.1/7.4 MB= (percent of the bytes; both in the size's unit) |
+| running, size unknown       | =3.1 MB= (what arrived)                                     |
+| finished                    | =done  7.4 MB  ~/Downloads/big.iso=                         |
+| failed                      | =failed  3.1 MB  ~/Downloads/big.iso= (what arrived, when anything did) |
+| cancelled                   | =cancelled  3.1 MB  ~/Downloads/big.iso=                    |
+
+Sizes use SI units (B, kB, MB, GB, TB; one decimal above bytes, always a =.=); the home directory is shown as =~=. With no downloads at all the command says =No downloads= instead of opening an empty list.
+
+** Keys
+
+| Key            | What it does |
+|----------------+--------------|
+| =RET= or =o=   | Open the file with its default application (=g_app_info_launch_default_for_uri()= on its =file://= URI). A running download says =NAME is still downloading=; a failed or cancelled one =Not downloaded (failed): NAME=; a finished one whose file is gone =File is gone: PATH=; a launch error is echoed and logged as a warning with the path |
+| =d= / =u= / =U= | Mark / unmark / unmark all |
+| =x=            | On the marked downloads: cancel the running ones, forget the others (they leave the list and the persist file, which is rewritten at once). Echoes =Cancelled N, forgot M= |
+| =j= =k=, =C-n= =C-p=, =g= =G= | Move |
+| =q=, =C-g=     | Close |
+
+These are the minibuffer's list keys (see [[file:minibuffer.org][minibuffer.org]]); the hint line calls =x= "kill marked".
+
+** Live progress
+
+While the list is open the module keeps the request and gives it fresh candidates (=gsurf_prompt_request_set_candidates()=):
+
+- at once when a download is added or ends, or after =x=;
+- at most once a second for progress (a timer catches the last change of a burst).
+
+The prompt shows new candidates when it re-filters: after a key in the list, and, with the prompt's =candidates-changed= signal, as soon as they are set. Closing the list (=RET=, =q=, =C-g=, a second =downloads=) drops the request and its timer.
+
+* Echo messages
+
+With =notify: true= (the default) the module calls =gsurf_prompt_message()= on the active window:
+
+| When                    | Message |
+|-------------------------+---------|
+| a download starts       | =Downloading NAME= |
+| it finishes             | =Downloaded NAME → PATH= (=~= for the home directory) |
+| it fails                | =Download failed: NAME= (the backend also logs a warning with the URI, the destination and WebKit's error) |
+| it is cancelled         | =Download cancelled: NAME= |
+
+=notify: false= silences these four; the list's own answers (=still downloading=, =File is gone=, =Cancelled N, forgot M=) are always shown because they answer a key.
+
+* gsurfctl and the control socket
+
+#+begin_example
+$ gsurfctl downloads
+1	finished	100%	11.0 MB	big.iso	/home/me/Downloads/big.iso
+4	active	42%	3.1 MB	video.mp4	/home/me/Downloads/video.mp4
+$ gsurfctl download-cancel 4
+4	cancelled	42%	3.1 MB	video.mp4	/home/me/Downloads/video.mp4
+$ gsurfctl -j downloads | yq -p json '.[] | select(.state == "active") | .id'
+#+end_example
+
+=gsurfctl downloads= prints =ID STATE PROGRESS SIZE FILENAME DESTINATION=, tab-separated, oldest first; =PROGRESS= is a percentage when the size is known, else =-=; =SIZE= is what arrived. =-j= prints the method's JSON. =download-cancel ID= exits 1 for an unknown id or a download that is no longer running, 2 when =ID= is not a number. Both need the module: without it the methods do not exist and =gsurfctl= exits 1.
+
+The methods come from the module (it is a =GsurfControlProvider=; =methods.list= names =downloads= as their provider):
+
+| Method            | Params    | Result |
+|-------------------+-----------+--------|
+| =downloads.list=  | —         | =[{id, uri, destination, filename, state, progress, received, total, started}]=, oldest first |
+| =download.cancel= | =id: int= | the download, now =cancelled=; -32001 unknown id, -32000 not running any more, -32602 a missing or non-integer id |
+
+#+begin_example
+-> {"jsonrpc":"2.0","id":1,"method":"downloads.list"}
+<- {"jsonrpc":"2.0","id":1,"result":[
+     {"id":1,"uri":"https://example.org/big.iso","destination":"/home/me/Downloads/big.iso",
+      "filename":"big.iso","state":"finished","progress":1.0,"received":11000000,
+      "total":11000000,"started":1765440000},
+     {"id":4,"uri":"https://example.org/video.mp4","destination":"/home/me/Downloads/video.mp4",
+      "filename":"video.mp4","state":"active","progress":0.42,"received":3108000,
+      "total":7400000,"started":1765440300}]}
+-> {"jsonrpc":"2.0","id":2,"method":"download.cancel","params":{"id":4}}
+<- {"jsonrpc":"2.0","id":2,"result":{"id":4,...,"state":"cancelled",...}}
+#+end_example
+
+=state= is the =GsurfDownloadState= nick (=active=, =finished=, =failed=, =cancelled=); =destination= is null until known; =total= is 0 when the server sent no size; =progress= is WebKit's estimate (0.0–1.0). Kiosk mode allows =download.cancel=: it only stops a transfer. The =download= event topic still carries only =download.started= (see [[file:control.org][control.org]]).
+
+* Options
+
+| Key           | Type   | Default         | Meaning |
+|---------------+--------+-----------------+---------|
+| =enabled=     | bool   | =false= (the shipped config: =true=) | Run the module |
+| =dir=         | string | =~/Downloads=   | Where files are saved; =""= is the default |
+| =persist=     | bool   | =true=          | Remember ended downloads in =$XDG_DATA_HOME/gsurf/downloads= and reload them |
+| =max_entries= | int    | =200=           | Downloads the list and the file keep; below 1 warns and uses 200 |
+| =notify=      | bool   | =true=          | Echo-area messages for start, finish, failure, cancellation |
+
+** From C
+
+The options are =GsurfDownloadsConfig= (=config->modules.downloads=, =src/config/modules/gsurf-downloads-config.h=):
+
+#+begin_src c
+config->modules.downloads.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.downloads.dir, "~/Downloads/web");
+config->modules.downloads.persist = TRUE;
+config->modules.downloads.max_entries = 500;
+config->modules.downloads.notify = FALSE;
+#+end_src
+
+=max_entries= is checked in =configure()=, so a value set from C is validated as one from YAML.
+
+** For module and embedder authors
+
+- =GsurfDownload= (=src/core/gsurf-download.h=): properties =uri=, =destination=, =suggested-filename=, =progress=, =received-bytes=, =total-bytes=, =state= (=GSURF_TYPE_DOWNLOAD_STATE=); the old =progress-changed=, =finished= and =failed= signals stay.
+- =GsurfModuleManager::download-added= (=GsurfDownload=) and =gsurf_module_manager_add_download()=: a module that wants every download listens to the signal; a backend other than WebKit announces its own mirror with the function and honours =notify::state= = =cancelled=.
+
+* Tests
+
+- =tests/test-downloads.c= (headless, =make test=) loads the real =downloads.so= into the default manager, announces fake =GsurfDownload= objects with =gsurf_module_manager_add_download()= and watches a test prompt provider: the =GsurfDownload= properties and notifications and =cancel= on an ended download; the options and a bad =max_entries=; ids, newest-first order, the detail text (percentages, B/kB/MB, unknown sizes, =~=, names from URIs); the four echo messages and =notify: false=; the persist file (line format, escaping, 0600/0700, reload with sizes, =max_entries= trimming and rewrite, malformed lines, =persist: false=); =x= (cancel and forget, file rewritten) and =RET= (still downloading, file gone); live refresh (at once on a state change, throttled on progress); the commands registered and unregistered; =downloads.list= and =download.cancel= (shape, errors, kiosk) on an in-process control server.
+- =tests/test-gsurfctl.c= runs the built =gsurfctl= against an in-process server with the module: =downloads= (table and =-j=), =download-cancel= and its exit statuses, =help download-cancel=, and =help --names=.

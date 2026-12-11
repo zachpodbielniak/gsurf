@@ -33,6 +33,10 @@ typedef struct {
 	gboolean   acquired;      /* whether release() is owed */
 	gboolean   secret_hold;   /* a secret was typed into this document */
 	gboolean   page_fullscreen; /* the page holds an element fullscreen */
+	/* Audio (since 0.9.0): the engine's mute flag and whether the page
+	 * makes sound, kept in step by the backend (docs/media.org). */
+	gboolean   muted;          /* the page's audio is muted */
+	gboolean   playing_audio;  /* the page is playing audio */
 } GsurfViewPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE(GsurfView, gsurf_view, G_TYPE_OBJECT)
@@ -48,6 +52,8 @@ enum {
 	PROP_EDITING,
 	PROP_SECRET_HOLD,
 	PROP_PAGE_FULLSCREEN,
+	PROP_MUTED,          /* since 0.9.0 */
+	PROP_PLAYING_AUDIO,  /* since 0.9.0 */
 	N_PROPS
 };
 
@@ -167,6 +173,9 @@ gsurf_view_set_property(GObject *object, guint prop_id,
 		g_free(priv->initial_uri);
 		priv->initial_uri = g_value_dup_string(value);
 		break;
+	case PROP_MUTED:
+		gsurf_view_set_muted(GSURF_VIEW(object), g_value_get_boolean(value));
+		break;
 	case PROP_OPENER_ID:
 		/* Only a fallback: a live #GsurfView:opener names its own id
 		 * (whichever of the two construct properties is set first). */
@@ -194,6 +203,8 @@ gsurf_view_get_property(GObject *object, guint prop_id,
 	case PROP_EDITING:      g_value_set_boolean(value, priv->editing); break;
 	case PROP_SECRET_HOLD:  g_value_set_boolean(value, priv->secret_hold); break;
 	case PROP_PAGE_FULLSCREEN: g_value_set_boolean(value, priv->page_fullscreen); break;
+	case PROP_MUTED:        g_value_set_boolean(value, priv->muted); break;
+	case PROP_PLAYING_AUDIO: g_value_set_boolean(value, priv->playing_audio); break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
 	}
@@ -303,6 +314,30 @@ gsurf_view_class_init(GsurfViewClass *klass)
 	 * Since: 0.8.5
 	 */
 	props[PROP_PAGE_FULLSCREEN] = g_param_spec_boolean("page-fullscreen", NULL, NULL,
+		FALSE, G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+	/**
+	 * GsurfView:muted:
+	 *
+	 * Whether the page's audio is muted (gsurf_view_get_muted(),
+	 * gsurf_view_set_muted()). Setting it mutes or unmutes the engine's
+	 * page; the backend also reports a change the engine makes itself.
+	 * Notified only when the value changes.
+	 *
+	 * Since: 0.9.0
+	 */
+	props[PROP_MUTED] = g_param_spec_boolean("muted", NULL, NULL,
+		FALSE, G_PARAM_READWRITE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+	/**
+	 * GsurfView:playing-audio:
+	 *
+	 * Whether the page is playing audio, as the engine reports it
+	 * (gsurf_view_get_playing_audio()): a playing media element or Web
+	 * Audio with sound. A muted page that plays still counts. Cleared
+	 * when the web process dies. Notified only when the value changes.
+	 *
+	 * Since: 0.9.0
+	 */
+	props[PROP_PLAYING_AUDIO] = g_param_spec_boolean("playing-audio", NULL, NULL,
 		FALSE, G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
 	g_object_class_install_properties(object_class, N_PROPS, props);
 
@@ -1453,6 +1488,73 @@ gsurf_view_exit_page_fullscreen(GsurfView *self)
 		NULL, NULL, NULL);
 }
 
+/* --- Audio: mute and playing-audio (since 0.9.0) --- */
+
+gboolean
+gsurf_view_get_muted(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	priv = gsurf_view_get_instance_private(self);
+	return priv->muted;
+}
+
+void
+gsurf_view_set_muted(GsurfView *self, gboolean muted)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	/* The flag lives here, backend-neutral; a WebKit backend follows
+	 * notify::muted into the engine (gsurf_webkit_common_track_audio())
+	 * and reports the engine's own changes back through this setter,
+	 * which stops at an unchanged value, so the two cannot loop. */
+	priv = gsurf_view_get_instance_private(self);
+	muted = muted != FALSE;
+	if (priv->muted == muted)
+		return;
+	priv->muted = muted;
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_MUTED]);
+}
+
+gboolean
+gsurf_view_toggle_muted(GsurfView *self)
+{
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	gsurf_view_set_muted(self, !gsurf_view_get_muted(self));
+	return gsurf_view_get_muted(self);
+}
+
+gboolean
+gsurf_view_get_playing_audio(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	priv = gsurf_view_get_instance_private(self);
+	return priv->playing_audio;
+}
+
+void
+gsurf_view_set_playing_audio(GsurfView *self, gboolean playing)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	priv = gsurf_view_get_instance_private(self);
+	playing = playing != FALSE;
+	if (priv->playing_audio == playing)
+		return;
+	priv->playing_audio = playing;
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_PLAYING_AUDIO]);
+}
+
 /* --- Keyboard focus --- */
 
 void
@@ -1628,6 +1730,55 @@ gsurf_view_export_finish(GsurfView *self, GAsyncResult *result, GError **error)
 	g_return_val_if_fail(g_task_is_valid(result, self), FALSE);
 
 	return g_task_propagate_boolean(G_TASK(result), error);
+}
+
+/* ===================================================================
+ * View source (since 0.9.0)
+ *
+ * The original bytes of the main resource, for the view_source module and
+ * embedders. The backend's get_source vfunc completes the task made here
+ * with a #GBytes and leaves the MIME type in the task data.
+ * =================================================================== */
+
+void
+gsurf_view_get_source_async(GsurfView *self, GCancellable *cancellable,
+                            GAsyncReadyCallback callback, gpointer user_data)
+{
+	GsurfViewClass *klass;
+	GTask *task;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	task = g_task_new(self, cancellable, callback, user_data);
+	g_task_set_source_tag(task, gsurf_view_get_source_async);
+
+	/* A backend without the vfunc (one that renders no web resources of
+	 * its own) cannot give the bytes. */
+	klass = GSURF_VIEW_GET_CLASS(self);
+	if (klass->get_source == NULL) {
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+			"reading the page source is not supported by this backend");
+		g_object_unref(task);
+		return;
+	}
+	klass->get_source(self, task);   /* takes the task */
+}
+
+GBytes *
+gsurf_view_get_source_finish(GsurfView *self, GAsyncResult *result, gchar **mime_type,
+                             GError **error)
+{
+	GBytes *bytes;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), NULL);
+	g_return_val_if_fail(g_task_is_valid(result, self), NULL);
+
+	/* The MIME type rides in the task data (set by the backend before it
+	 * returned the bytes); it is only meaningful on success. */
+	bytes = g_task_propagate_pointer(G_TASK(result), error);
+	if (mime_type != NULL)
+		*mime_type = bytes != NULL ? g_strdup(g_task_get_task_data(G_TASK(result))) : NULL;
+	return bytes;
 }
 
 gboolean
@@ -1850,9 +2001,12 @@ gsurf_view_emit_web_process_terminated(GsurfView *self)
 {
 	g_return_if_fail(GSURF_IS_VIEW(self));
 
-	/* The page is gone, and its focused field and fullscreen with it. */
+	/* The page is gone, and its focused field, fullscreen and sound
+	 * with it. The mute flag stays: it belongs to the tab, not the
+	 * document, and the engine keeps it for the next web process. */
 	gsurf_view_set_editing(self, FALSE);
 	gsurf_view_set_page_fullscreen(self, FALSE);
+	gsurf_view_set_playing_audio(self, FALSE);
 	g_signal_emit(self, signals[SIG_WEB_PROCESS_TERMINATED], 0);
 }
 

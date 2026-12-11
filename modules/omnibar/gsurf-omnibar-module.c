@@ -50,9 +50,13 @@ gsurf_omnibar_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 	if (!gsurf_keys_match(keyval, state, self->key))
 		return FALSE;
 
-	/* Most-recent first, de-duplicated, piped into dmenu. */
+	/* Most-recent first, de-duplicated by URI (field 1: since 0.9.0 every
+	 * record also carries its visit time, so whole lines never repeat),
+	 * shown as URI and title (the epoch dropped), piped into dmenu; the
+	 * choice's URI is field 1 again. */
 	quoted = g_shell_quote(self->history_file);
-	cmd = g_strdup_printf("tac %s | awk '!seen[$0]++' | dmenu -l 20 -i | awk '{print $1}'", quoted);
+	cmd = g_strdup_printf("tac %s | awk -F'\\t' -v OFS='\\t' '!seen[$1]++ {print $1, $2}'"
+		" | dmenu -l 20 -i | cut -f1", quoted);
 	argv[2] = cmd;
 	if (g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
 			&out, NULL, NULL, NULL) && out != NULL) {

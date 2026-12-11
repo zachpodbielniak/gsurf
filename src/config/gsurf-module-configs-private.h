@@ -34,12 +34,14 @@ extern const GsurfModuleConfigClass gsurf_history_config_class;
 extern const GsurfModuleConfigClass gsurf_homepage_config_class;
 extern const GsurfModuleConfigClass gsurf_inspector_config_class;
 extern const GsurfModuleConfigClass gsurf_mcp_config_class;
+extern const GsurfModuleConfigClass gsurf_media_config_class;
 extern const GsurfModuleConfigClass gsurf_minibuffer_config_class;
 extern const GsurfModuleConfigClass gsurf_modal_config_class;
 extern const GsurfModuleConfigClass gsurf_notifications_config_class;
 extern const GsurfModuleConfigClass gsurf_omnibar_config_class;
 extern const GsurfModuleConfigClass gsurf_playexternal_config_class;
 extern const GsurfModuleConfigClass gsurf_proxy_switch_config_class;
+extern const GsurfModuleConfigClass gsurf_reader_config_class;
 extern const GsurfModuleConfigClass gsurf_search_engines_config_class;
 extern const GsurfModuleConfigClass gsurf_session_config_class;
 extern const GsurfModuleConfigClass gsurf_site_styles_config_class;
@@ -50,6 +52,7 @@ extern const GsurfModuleConfigClass gsurf_toggles_config_class;
 extern const GsurfModuleConfigClass gsurf_uri_params_config_class;
 extern const GsurfModuleConfigClass gsurf_useragent_config_class;
 extern const GsurfModuleConfigClass gsurf_userscripts_config_class;
+extern const GsurfModuleConfigClass gsurf_view_source_config_class;
 extern const GsurfModuleConfigClass gsurf_wmux_config_class;
 
 /* Every module's defaults (@configs is zeroed first). */

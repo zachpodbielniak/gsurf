@@ -49,12 +49,14 @@
 #include "config/modules/gsurf-homepage-config.h"
 #include "config/modules/gsurf-inspector-config.h"
 #include "config/modules/gsurf-mcp-config.h"
+#include "config/modules/gsurf-media-config.h"
 #include "config/modules/gsurf-minibuffer-config.h"
 #include "config/modules/gsurf-modal-config.h"
 #include "config/modules/gsurf-notifications-config.h"
 #include "config/modules/gsurf-omnibar-config.h"
 #include "config/modules/gsurf-playexternal-config.h"
 #include "config/modules/gsurf-proxy-switch-config.h"
+#include "config/modules/gsurf-reader-config.h"
 #include "config/modules/gsurf-search-engines-config.h"
 #include "config/modules/gsurf-session-config.h"
 #include "config/modules/gsurf-site-styles-config.h"
@@ -65,6 +67,7 @@
 #include "config/modules/gsurf-uri-params-config.h"
 #include "config/modules/gsurf-useragent-config.h"
 #include "config/modules/gsurf-userscripts-config.h"
+#include "config/modules/gsurf-view-source-config.h"
 #include "config/modules/gsurf-wmux-config.h"
 
 G_BEGIN_DECLS
@@ -110,12 +113,14 @@ G_BEGIN_DECLS
  * @homepage: `modules.homepage:`
  * @inspector: `modules.inspector:`
  * @mcp: `modules.mcp:`
+ * @media: `modules.media:` (since 0.9.0)
  * @minibuffer: `modules.minibuffer:`
  * @modal: `modules.modal:`
  * @notifications: `modules.notifications:`
  * @omnibar: `modules.omnibar:`
  * @playexternal: `modules.playexternal:`
  * @proxy_switch: `modules.proxy_switch:`
+ * @reader: `modules.reader:` (since 0.9.0)
  * @search_engines: `modules.search_engines:`
  * @session: `modules.session:`
  * @site_styles: `modules.site_styles:`
@@ -126,6 +131,7 @@ G_BEGIN_DECLS
  * @uri_params: `modules.uri_params:`
  * @useragent: `modules.useragent:`
  * @userscripts: `modules.userscripts:`
+ * @view_source: `modules.view_source:` (since 0.9.0)
  * @wmux: `modules.wmux:`
  *
  * The options of every built-in module, one struct each.
@@ -152,12 +158,14 @@ typedef struct _GsurfModuleConfigs
 	GsurfHomepageConfig         homepage;
 	GsurfInspectorConfig        inspector;
 	GsurfMcpConfig              mcp;
+	GsurfMediaConfig            media;
 	GsurfMinibufferConfig       minibuffer;
 	GsurfModalConfig            modal;
 	GsurfNotificationsConfig    notifications;
 	GsurfOmnibarConfig          omnibar;
 	GsurfPlayexternalConfig     playexternal;
 	GsurfProxySwitchConfig      proxy_switch;
+	GsurfReaderConfig           reader;
 	GsurfSearchEnginesConfig    search_engines;
 	GsurfSessionConfig          session;
 	GsurfSiteStylesConfig       site_styles;
@@ -168,6 +176,7 @@ typedef struct _GsurfModuleConfigs
 	GsurfUriParamsConfig        uri_params;
 	GsurfUseragentConfig        useragent;
 	GsurfUserscriptsConfig      userscripts;
+	GsurfViewSourceConfig       view_source;
 	GsurfWmuxConfig             wmux;
 } GsurfModuleConfigs;
 

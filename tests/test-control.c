@@ -661,6 +661,13 @@ test_core_headless(void)
 	line = call(server, "page.secret_hold", NULL);
 	g_assert_cmpint(error_code(line), ==, -32001);
 	g_free(line);
+	/* page.mute (since 0.9.0) checks 'muted' before it looks for a view. */
+	line = call(server, "page.mute", "{\"muted\":\"maybe\"}");
+	g_assert_cmpint(error_code(line), ==, -32602);
+	g_free(line);
+	line = call(server, "page.mute", NULL);
+	g_assert_cmpint(error_code(line), ==, -32001);  /* no window */
+	g_free(line);
 
 	/* 5. The config section itself. */
 	g_assert_false(config->control_enabled);
