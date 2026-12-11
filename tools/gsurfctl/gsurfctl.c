@@ -133,6 +133,7 @@ static const gchar help_description[] =
 	"  gsurfctl screenshot page.png\n"
 	"  gsurfctl window-screenshot window.png\n"
 	"  gsurfctl action zoom-in\n"
+	"  gsurfctl downloads && gsurfctl download-cancel 3\n"
 	"  gsurfctl mode insert\n"
 	"  gsurfctl wmux 'split-window -h https://github.com'\n"
 	"  gsurfctl select-window 1 && gsurfctl panes\n"
@@ -404,6 +405,29 @@ print_panes(JsonObject *group)
 	}
 }
 
+/* "ID\tSTATE\tPROGRESS\tSIZE\tFILENAME\tDESTINATION" for a download object
+ * (downloads.list, download.cancel): PROGRESS is a percentage over a
+ * known total, else "-"; SIZE is what arrived. */
+static void
+print_download(JsonObject *d)
+{
+	gint64 received = int_member(d, "received");
+	gint64 total = int_member(d, "total");
+	g_autofree gchar *formatted = g_format_size((guint64)MAX(received, 0));
+	/* g_format_size() puts a no-break space before the unit; a table for
+	 * cut/awk wants a plain one. */
+	g_auto(GStrv) parts = g_strsplit(formatted, "\u00a0", -1);
+	g_autofree gchar *size = g_strjoinv(" ", parts);
+	g_autofree gchar *percent = total > 0
+		? g_strdup_printf("%" G_GINT64_FORMAT "%%", MIN(received, total) * 100 / total)
+		: g_strdup("-");
+	const gchar *destination = str_member(d, "destination");
+
+	g_print("%" G_GINT64_FORMAT "\t%s\t%s\t%s\t%s\t%s\n", int_member(d, "id"),
+		str_member(d, "state"), percent, size, str_member(d, "filename"),
+		*destination != '\0' ? destination : "-");
+}
+
 /* The human form of @result for command @name. */
 static void
 print_for(const gchar *name, JsonNode *result)
@@ -436,6 +460,15 @@ print_for(const gchar *name, JsonNode *result)
 	if (g_strcmp0(name, "windows") == 0 && array != NULL) {
 		for (i = 0; i < json_array_get_length(array); i++)
 			print_panes(json_array_get_object_element(array, i));
+		return;
+	}
+	if (g_strcmp0(name, "downloads") == 0 && array != NULL) {
+		for (i = 0; i < json_array_get_length(array); i++)
+			print_download(json_array_get_object_element(array, i));
+		return;
+	}
+	if (g_strcmp0(name, "download-cancel") == 0 && object != NULL) {
+		print_download(object);
 		return;
 	}
 	if (g_strcmp0(name, "containers") == 0 && array != NULL) {
@@ -705,6 +738,12 @@ b_view_arg(Words *w, JsonObject *params, GError **error)
 	if (w->args->len > 0)
 		return set_id(params, "view", g_ptr_array_index(w->args, 0), error);
 	return add_view_flag(w, params, error);
+}
+
+static gboolean
+b_download_cancel(Words *w, JsonObject *params, GError **error)
+{
+	return set_id(params, "id", g_ptr_array_index(w->args, 0), error);
 }
 
 static gboolean
@@ -1074,6 +1113,10 @@ static const Command commands[] = {
 	{ "reopen", "containers.reopen", "reopen VIEW CONTAINER",
 	  "reopen VIEW in CONTAINER (an id, temporary or default); prints the new view",
 	  2, 2, FALSE, b_reopen },
+	{ "downloads", "downloads.list", "downloads", "the downloads: id, state, progress, size, "
+	  "file name, destination (needs the downloads module)", 0, 0, FALSE, NULL },
+	{ "download-cancel", "download.cancel", "download-cancel ID",
+	  "cancel the running download ID (an id from downloads)", 1, 1, FALSE, b_download_cancel },
 	{ "title", "page.title", "title [--view VIEW]", "the page title", 0, 0, FALSE, b_view },
 	{ "uri", "page.uri", "uri [--view VIEW]", "the page URI", 0, 0, FALSE, b_view },
 	{ "text", "page.text", "text [--view VIEW]", "the page's rendered text", 0, 0, FALSE,

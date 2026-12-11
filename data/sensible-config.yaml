@@ -231,10 +231,15 @@ modules:
     #   - { path: "~/.config/gsurf/adblock/ublock-filters.txt", trusted: true }
     #   - { path: "~/.config/gsurf/adblock/ublock-privacy.txt", trusted: true }
 
-  # Downloads land in the configured directory.
+  # Downloads land in the configured directory; the `downloads` command
+  # lists them (RET opens, d marks, x cancels or forgets), and ended ones
+  # are remembered across restarts.
   downloads:
     enabled: true
     dir: "~/Downloads"
+    persist: true
+    max_entries: 200
+    notify: true
 
   # Bookmarks: Ctrl+d to add, Ctrl+Shift+d to recall via dmenu.
   bookmarks:

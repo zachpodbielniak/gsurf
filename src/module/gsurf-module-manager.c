@@ -87,6 +87,7 @@ static GParamSpec *props[N_PROPS];
 enum {
 	SIG_MODE_CHANGED,
 	SIG_DOWNLOAD_STARTED,
+	SIG_DOWNLOAD_ADDED,
 	N_SIGNALS
 };
 
@@ -1102,6 +1103,15 @@ gsurf_module_manager_dispatch_decide_destination(GsurfModuleManager *self,
 	return NULL;
 }
 
+void
+gsurf_module_manager_add_download(GsurfModuleManager *self, GsurfDownload *download)
+{
+	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
+	g_return_if_fail(GSURF_IS_DOWNLOAD(download));
+
+	g_signal_emit(self, signals[SIG_DOWNLOAD_ADDED], 0, download);
+}
+
 GsurfTlsDecision
 gsurf_module_manager_dispatch_verify_cert(GsurfModuleManager *self,
                                           const gchar *host, guint tls_errors)
@@ -1411,6 +1421,23 @@ gsurf_module_manager_class_init(GsurfModuleManagerClass *klass)
 	signals[SIG_DOWNLOAD_STARTED] = g_signal_new("download-started",
 		G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
 		G_TYPE_NONE, 3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
+
+	/**
+	 * GsurfModuleManager::download-added:
+	 * @manager: the module manager
+	 * @download: the #GsurfDownload; listeners that keep it take a reference
+	 *
+	 * Emitted by gsurf_module_manager_add_download(), which the WebKit
+	 * backends call right after #GsurfModuleManager::download-started with
+	 * the live #GsurfDownload that mirrors the engine's download. Follow
+	 * its notify:: signals for progress and state. The downloads module
+	 * keeps its registry from this signal.
+	 *
+	 * Since: 0.9.0
+	 */
+	signals[SIG_DOWNLOAD_ADDED] = g_signal_new("download-added",
+		G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+		G_TYPE_NONE, 1, GSURF_TYPE_DOWNLOAD);
 }
 
 static void

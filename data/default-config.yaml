@@ -368,6 +368,9 @@ modules:
   downloads:
     enabled: true
     dir: "~/Downloads"
+    persist: true                  # remember ended downloads in $XDG_DATA_HOME/gsurf/downloads
+    max_entries: 200               # downloads the list (and that file) keeps
+    notify: true                   # echo "Downloading x", "Downloaded x → path", ...
 
   userscripts:
     enabled: false

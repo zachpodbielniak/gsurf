@@ -14,6 +14,8 @@
  *     $GSURF_INSTANCE, the most recently focused of two, -S, -a), -j
  *     output, call with JSON and K=V, a failed call (exit 1), kiosk
  *     refusals (exit 4), -q, watch;
+ *   - an in-process server with the real downloads module and fake
+ *     downloads: downloads (table and -j), download-cancel and its errors;
  *   - with GSURF_TEST_GUI=1, a real gsurf started under the display:
  *     open, tabs, tree, action, wmux, panes, mode, watch, -a, a window
  *     screenshot, leaving a page's fullscreen (Escape, toggle-fullscreen),
@@ -163,8 +165,10 @@ test_offline(void)
 {
 	static const gchar *const names[] = {
 		"list", "info", "open", "nav", "back", "forward", "reload", "stop", "tabs", "tab",
-		"close", "tree", "move", "collapse", "containers", "reopen", "title", "uri", "text",
-		"eval", "screenshot", "window-screenshot", "3d", "3d-arrange", "3d-env", "3d-reading", "3d-history",
+		"close", "tree", "move", "collapse", "containers", "reopen", "downloads",
+		"download-cancel", "title", "uri", "text",
+		"eval", "screenshot", "window-screenshot", "3d", "3d-arrange", "3d-env", "3d-reading",
+		"3d-history",
 		"3d-focus", "3d-pin", "3d-unpin-all", "3d-camera", "3d-shot",
 		"actions", "action", "mode", "keymap", "panes", "windows", "wmux",
 		"select-window", "rename-window", "config", "modules", "module", "methods", "watch",
@@ -415,6 +419,122 @@ test_servers(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* downloads / download-cancel (the downloads module's methods)        */
+/* ------------------------------------------------------------------ */
+
+static void
+test_downloads(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfControlServer) server = NULL;
+	g_autoptr(GsurfDownload) running = NULL;
+	g_autoptr(GsurfDownload) done = NULL;
+	g_autoptr(JsonNode) node = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+	g_autofree gchar *exe_dir = g_path_get_dirname(exe);
+	g_autofree gchar *so = g_build_filename(exe_dir, "modules", "downloads.so", NULL);
+	g_autofree gchar *id_running = NULL;
+	g_autofree gchar *id_done = NULL;
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	GsurfModule *module;
+	JsonArray *array;
+	gchar *out = NULL;
+
+	if (!g_file_test(so, G_FILE_TEST_EXISTS)) {
+		g_test_skip("downloads.so not built");
+		return;
+	}
+
+	/* 1. The real module (quiet), loaded and active before the server
+	 * starts, so the server registers its methods. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"control:\n  name: dltest\nmodules:\n  downloads:\n    enabled: true\n"
+		"    notify: false\n", -1, &error));
+	g_assert_no_error(error);
+	gsurf_config_set_default(config);
+	gsurf_module_manager_set_config(mgr, config);
+	module = gsurf_module_manager_load_module(mgr, so, &error);
+	g_assert_no_error(error);
+	gsurf_module_configure(module, config);
+	g_assert_true(gsurf_module_activate(module));
+	server = gsurf_control_server_new(NULL);
+	g_assert_true(gsurf_control_server_set_name(server, "dltest"));
+	g_assert_true(gsurf_control_server_start(server, NULL, NULL));
+
+	/* 2. Two fake downloads, announced as the backends do. */
+	running = gsurf_download_new("https://example.org/big.iso");
+	gsurf_download_set_destination(running, "/tmp/dl/big.iso");
+	gsurf_download_set_total_bytes(running, 4000000);
+	gsurf_download_set_received_bytes(running, 1000000);
+	gsurf_download_set_progress(running, 0.25);
+	gsurf_module_manager_add_download(mgr, running);
+	done = gsurf_download_new("https://example.org/notes.txt");
+	gsurf_download_set_destination(done, "/tmp/dl/notes.txt");
+	gsurf_module_manager_add_download(mgr, done);
+	gsurf_download_set_received_bytes(done, 12);
+	gsurf_download_set_total_bytes(done, 12);
+	gsurf_download_set_state(done, GSURF_DOWNLOAD_FINISHED);
+
+	/* 3. -j downloads: the method's array as is. */
+	ctl(0, &out, "-j", "downloads", NULL);
+	node = parse(out);
+	array = json_node_get_array(node);
+	g_assert_cmpuint(json_array_get_length(array), ==, 2);
+	{
+		JsonObject *a = json_array_get_object_element(array, 0);
+		JsonObject *b = json_array_get_object_element(array, 1);
+
+		g_assert_cmpstr(json_object_get_string_member(a, "filename"), ==, "big.iso");
+		g_assert_cmpstr(json_object_get_string_member(a, "state"), ==, "active");
+		g_assert_cmpint(json_object_get_int_member(a, "received"), ==, 1000000);
+		g_assert_cmpint(json_object_get_int_member(a, "total"), ==, 4000000);
+		g_assert_cmpstr(json_object_get_string_member(a, "uri"), ==,
+			"https://example.org/big.iso");
+		g_assert_true(json_object_has_member(a, "progress"));
+		g_assert_true(json_object_has_member(a, "started"));
+		g_assert_cmpstr(json_object_get_string_member(b, "state"), ==, "finished");
+		id_running = g_strdup_printf("%" G_GINT64_FORMAT, json_object_get_int_member(a, "id"));
+		id_done = g_strdup_printf("%" G_GINT64_FORMAT, json_object_get_int_member(b, "id"));
+	}
+	g_clear_pointer(&node, json_node_unref);
+	g_free(out);
+
+	/* 4. The table: ID, STATE, PROGRESS, SIZE, FILENAME, DESTINATION. */
+	ctl(0, &out, "downloads", NULL);
+	{
+		g_autofree gchar *row_running = g_strdup_printf(
+			"%s\tactive\t25%%\t1.0 MB\tbig.iso\t/tmp/dl/big.iso\n", id_running);
+		g_autofree gchar *row_done = g_strdup_printf(
+			"%s\tfinished\t100%%\t12 bytes\tnotes.txt\t/tmp/dl/notes.txt\n", id_done);
+
+		ASSERT_HAS(out, row_running);
+		ASSERT_HAS(out, row_done);
+	}
+	g_free(out);
+
+	/* 5. download-cancel: the running one; then errors: not active any
+	 * more (1), unknown (1), not a number (2), no id (2). */
+	ctl(0, &out, "-j", "download-cancel", id_running, NULL);
+	ASSERT_HAS(out, "\"state\":\"cancelled\"");
+	g_free(out);
+	g_assert_cmpint(gsurf_download_get_state(running), ==, GSURF_DOWNLOAD_CANCELLED);
+	ctl(1, NULL, "download-cancel", id_running, NULL);
+	ctl(1, NULL, "download-cancel", id_done, NULL);
+	ctl(1, NULL, "download-cancel", "99999", NULL);
+	ctl(2, NULL, "download-cancel", "x", NULL);
+	ctl(2, NULL, "download-cancel", NULL);
+	ctl(0, &out, "help", "download-cancel", NULL);
+	ASSERT_HAS(out, "usage: gsurfctl download-cancel ID");
+	ASSERT_HAS(out, "download.cancel");
+	g_free(out);
+
+	gsurf_control_server_stop(server);
+	gsurf_module_deactivate(module);
+	gsurf_config_set_default(NULL);
+}
+
+/* ------------------------------------------------------------------ */
 /* A real gsurf                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -639,6 +759,7 @@ main(int argc, char *argv[])
 
 	g_test_add_func("/gsurf/gsurfctl/offline", test_offline);
 	g_test_add_func("/gsurf/gsurfctl/servers", test_servers);
+	g_test_add_func("/gsurf/gsurfctl/downloads", test_downloads);
 	g_test_add_func("/gsurf/gsurfctl/real-gsurf", test_real_gsurf);
 
 	ret = g_test_run();

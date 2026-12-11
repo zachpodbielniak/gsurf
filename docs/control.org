@@ -183,6 +183,24 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(MyModule, my_module, GSURF_TYPE_MODULE,
 
 The server asks every active provider at start, after =modules.toggle=, and on =gsurf_control_server_refresh_providers()=; each refresh first removes every provider's methods, so a deactivated module's methods disappear. =methods.list= names the providing module. Name methods =<module>.<verb>=. A handler answers through its =GsurfControlInvocation= exactly once — =gsurf_control_invocation_return_value()= or =..._return_error()= — now or later (the server keeps the invocation alive until then; a second answer is refused with a critical).
 
+** The downloads module: =downloads.list=, =download.cancel= (since 0.9.0)
+
+The downloads module is a provider: while it is active the socket has
+
+| Method              | Params     | Result |
+|---------------------+------------+--------|
+| =downloads.list=    | —          | =[{id, uri, destination, filename, state, progress, received, total, started}]=, oldest first (ascending =id=) |
+| =download.cancel=   | =id: int=  | the download, now =cancelled=; -32001 for an unknown id, -32000 for one that is no longer active, -32602 for a missing or non-integer id |
+
+=id= is a counter that never repeats in one gsurf process (remembered downloads reloaded from the persist file get ids too); =state= is =active=, =finished=, =failed= or =cancelled=; =destination= is null until a path is known; =total= is 0 when the server sent no size; =started= is in epoch seconds. Cancelling is allowed in kiosk mode: it only stops a transfer. With the module off both methods are absent (-32601). See [[file:downloads.org][downloads.org]].
+
+#+begin_example
+-> {"jsonrpc":"2.0","id":1,"method":"downloads.list"}
+<- {"jsonrpc":"2.0","id":1,"result":[{"id":3,"uri":"https://example.org/big.iso","destination":"/home/me/Downloads/big.iso","filename":"big.iso","state":"active","progress":0.42,"received":3108000,"total":7400000,"started":1765440000}]}
+-> {"jsonrpc":"2.0","id":2,"method":"download.cancel","params":{"id":3}}
+<- {"jsonrpc":"2.0","id":2,"result":{"id":3,...,"state":"cancelled",...}}
+#+end_example
+
 * Client API
 
 #+begin_src c

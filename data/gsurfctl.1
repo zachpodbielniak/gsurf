@@ -93,6 +93,10 @@ The tab tree.
 .BR containers ", " reopen " \fIVIEW CONTAINER\fR"
 Containers; reopen a view in another one.
 .TP
+.BR downloads ", " download\-cancel " \fIID\fR"
+The downloads (id, state, progress, size, file name, destination; needs the
+downloads module); cancel a running one.
+.TP
 .BR title ", " uri ", " text ", " eval " \fIJS\fR, " screenshot " \fIFILE\fR, " window-screenshot " \fIFILE\fR"
 The page; window-screenshot captures the whole window, chrome and minibuffer included.
 .TP
@@ -162,6 +166,7 @@ Where instances are found.
 gsurfctl open https://example.org \-\-bg
 gsurfctl \-j tabs
 gsurfctl wmux 'split\-window \-h https://github.com'
+gsurfctl downloads && gsurfctl download\-cancel 3
 gsurfctl mode insert
 gsurfctl keymap doom
 gsurfctl keymap press 'C\-x b'

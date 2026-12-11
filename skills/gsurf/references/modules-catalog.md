@@ -72,7 +72,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 
 ## External programs
 
-- **downloads** (on). `dir` (`~/Downloads`; relative paths resolve against the launch directory). Strips directory parts from suggested names.
+- **downloads** (on). `dir` (`~/Downloads`; relative paths resolve against the launch directory). Strips directory parts from suggested names. Since 0.9.0: commands `downloads` (minibuffer list, newest first: `RET` opens the file, `d` marks, `x` cancels running / forgets ended ones; progress refreshes live) and `downloads-open-dir`; echo messages (`notify`, true); ended downloads appended to `$XDG_DATA_HOME/gsurf/downloads` as `EPOCH\tSTATE\tDEST\tURI` (0600) and reloaded (`persist`, true; `max_entries`, 200); control `downloads.list` / `download.cancel`, `gsurfctl downloads` / `download-cancel ID`. No default keys: bind the commands.
 - **externalpipe** (off). `commands: [{ key: "Ctrl+Shift+l", command: "sh pipeline", input: html|text|uri|selection }]` (default input `html`; an unknown input is reported and pipes HTML; an entry without `key` or `command` is reported and skipped); runs `sh -c`. `commands` replaces the list on each configure. From C: `g_ptr_array_add(config->modules.externalpipe.commands, gsurf_externalpipe_config_command_new("Ctrl+Shift+l", "linkextract | dmenu", "html"))`.
 - **playexternal** (off). `command` (`mpv --`, the URI is appended), `key` (`Ctrl+m`, `""` unbinds). Links and media always get a "Play externally" context-menu entry.
 

@@ -33,7 +33,10 @@ G_BEGIN_DECLS
 void gsurf_webkit_common_populate_menu(GsurfView *view, WebKitContextMenu *menu,
                                        WebKitHitTestResult *hit);
 
-/* Let download-handler modules choose the destination of @download. */
+/* Follow @download: let download-handler modules choose its destination,
+ * mirror it onto a #GsurfDownload (progress, bytes, destination, state)
+ * announced with gsurf_module_manager_add_download(), and cancel the
+ * transfer when that #GsurfDownload is cancelled. */
 void gsurf_webkit_common_track_download(WebKitDownload *download);
 
 /* Ask cert-handler modules whether to proceed past @errors for the host
