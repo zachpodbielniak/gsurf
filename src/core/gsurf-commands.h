@@ -12,6 +12,7 @@
  *   layout-command CMD  run CMD in the window layout (wmux: "split-window -h")
  *   keymap-profile NAME switch keymap profiles
  *   js CODE             run CODE in the page
+ *   describe-bindings   search every key binding in effect and run one (0.9.0)
  *
  * Input that is not a URI goes through the URI handler modules (search
  * engines) exactly as the address bar does.

@@ -99,6 +99,7 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `lrg.pin` | `enabled?` (default true), `placement?: "x y z yaw w h"`, `view?`/`index?` | the state; bad placement -32602 |
 | `lrg.unpin_all` | | the state |
 | `lrg.camera` | `op`: `orbit` {`yaw`, `pitch`}, `zoom` {`factor` > 0}, `reset`, `overview`, `save`/`restore` {`name`} | the state; unknown bookmark -32001, bad params -32602 |
+| `window.screenshot` | `path?`, `inline?` | `{path?, bytes, png_base64?}`: the whole window, chrome and minibuffer included (since 0.9.0); refused if any of its views holds a secret |
 | `lrg.screenshot` | `path` | `{path, bytes}` once the next frame is written (relative to gsurf's launch directory) |
 
 `frame` (on `page.text`, `page.eval`, `page.click`, `page.type`) is a frame id from `page.frames` or the frame's site (`"js.stripe.com"`, `host:port`, `*.stripe.com`), matched on the host of the frame's URI, never on text in it; with a `selector` only frames that have it count, and when several remain the one visible frame is taken, else -32001 with their ids. A payment form in a provider's cross-origin iframe is reached this way, never by clicking screen coordinates. `page.type` with `frame` clicks the field first (a script cannot focus inside a cross-origin frame); `page.click` with `frame` needs `selector` and answers the view's point. No such frame: -32001. The `frames` module must be on at startup (a config file that lists `modules:` without it leaves it off).
@@ -150,4 +151,4 @@ Implement `GsurfControlProvider` (`register_methods`) and call `gsurf_control_se
 
 ## Security
 
-Anything that can connect can run JavaScript in the user's pages, read them and open URLs: the user's own shell trust. Never forward the socket over SSH without the user asking. Kiosk mode refuses opening, reopening and navigating views, `page.eval`, module toggles and the actions kiosk forbids. A secret hold (set by `page.fill_secret`) refuses `page.eval`, `page.screenshot`, `lrg.screenshot` and the mcp `execute_javascript`/`screenshot`/`save_screenshot` with -32003 until the view commits a navigation to a new document.
+Anything that can connect can run JavaScript in the user's pages, read them and open URLs: the user's own shell trust. Never forward the socket over SSH without the user asking. Kiosk mode refuses opening, reopening and navigating views, `page.eval`, module toggles and the actions kiosk forbids. A secret hold (set by `page.fill_secret`) refuses `page.eval`, `page.screenshot`, `window.screenshot`, `lrg.screenshot` and the mcp `execute_javascript`/`screenshot`/`save_screenshot` with -32003 until the view commits a navigation to a new document.

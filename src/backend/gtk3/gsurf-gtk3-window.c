@@ -623,6 +623,61 @@ gsurf_gtk3_window_dispose(GObject *object)
 	G_OBJECT_CLASS(gsurf_gtk3_window_parent_class)->dispose(object);
 }
 
+/* cairo's PNG writer feeds this: collect the bytes in a GByteArray. */
+static cairo_status_t
+png_append(void *closure, const unsigned char *data, unsigned int length)
+{
+	g_byte_array_append((GByteArray *)closure, data, length);
+	return CAIRO_STATUS_SUCCESS;
+}
+
+/* GsurfWindowClass.snapshot_png: draw the toplevel, every child included,
+ * into an image surface of its allocated size, then encode it. GTK3
+ * draws children through gtk_widget_draw(); WebKit paints its page into
+ * the same cairo context. */
+static GBytes *
+gsurf_gtk3_window_snapshot_png(GsurfWindow *window, GError **error)
+{
+	GsurfGtk3Window *self = GSURF_GTK3_WINDOW(window);
+	cairo_surface_t *surface;
+	cairo_t *cr;
+	GByteArray *png;
+	cairo_status_t status;
+	gint width, height;
+
+	if (self->window == NULL || !gtk_widget_get_realized(self->window)) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED,
+			"the window is not on screen yet");
+		return NULL;
+	}
+	width = gtk_widget_get_allocated_width(self->window);
+	height = gtk_widget_get_allocated_height(self->window);
+	if (width <= 0 || height <= 0) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+			"the window has no size (%d x %d)", width, height);
+		return NULL;
+	}
+
+	/* Draw the whole widget tree into an offscreen image. */
+	surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+	cr = cairo_create(surface);
+	gtk_widget_draw(self->window, cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(surface);
+
+	/* Encode it as PNG in memory. */
+	png = g_byte_array_new();
+	status = cairo_surface_write_to_png_stream(surface, png_append, png);
+	cairo_surface_destroy(surface);
+	if (status != CAIRO_STATUS_SUCCESS) {
+		g_byte_array_unref(png);
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+			"cannot encode the screenshot: %s", cairo_status_to_string(status));
+		return NULL;
+	}
+	return g_byte_array_free_to_bytes(png);
+}
+
 static void
 gsurf_gtk3_window_class_init(GsurfGtk3WindowClass *klass)
 {
@@ -645,6 +700,7 @@ gsurf_gtk3_window_class_init(GsurfGtk3WindowClass *klass)
 	window_class->add_side_widget = gsurf_gtk3_window_add_side_widget;
 	window_class->set_content = gsurf_gtk3_window_set_content;
 	window_class->connect_view = gsurf_gtk3_window_connect_view;
+	window_class->snapshot_png = gsurf_gtk3_window_snapshot_png;
 }
 
 static void

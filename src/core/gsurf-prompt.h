@@ -225,7 +225,10 @@ void gsurf_prompt_request_add_candidate(GsurfPromptRequest *self, GsurfPromptCan
  * @candidates: (transfer none) (element-type GsurfPromptCandidate): the
  *   candidates; copied
  *
- * Replaces the fixed candidates (a buffer list after a kill).
+ * Replaces the fixed candidates (a buffer list after a kill, a download
+ * list as the downloads progress) and emits
+ * #GsurfPromptRequest::candidates-changed, so an open minibuffer shows
+ * them at once (since 0.9.0).
  */
 void gsurf_prompt_request_set_candidates(GsurfPromptRequest *self, GPtrArray *candidates);
 

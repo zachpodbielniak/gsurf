@@ -1494,6 +1494,109 @@ gsurf_chrome_disconnect_dnd(GtkWidget *widget, gpointer user_data)
 #endif
 }
 
+/**
+ * GsurfChromeWidthFunc:
+ * @widget: the widget gsurf_chrome_watch_width() was given
+ * @width: its new width in pixels
+ * @user_data: the data passed to gsurf_chrome_watch_width()
+ *
+ * Called when a watched widget's width changes.
+ */
+typedef void (*GsurfChromeWidthFunc)(GtkWidget *widget, gint width, gpointer user_data);
+
+#define GSURF_CHROME_WIDTH_FUNC_DATA "gsurf-chrome-width-func"
+#define GSURF_CHROME_WIDTH_USER_DATA "gsurf-chrome-width-data"
+#define GSURF_CHROME_WIDTH_LAST_DATA "gsurf-chrome-width-last"
+
+/* Report @width to the watcher stored on @box, once per change. */
+static inline void
+gsurf_chrome_width_report(GtkWidget *box, gint width)
+{
+	GsurfChromeWidthFunc func = (GsurfChromeWidthFunc)g_object_get_data(G_OBJECT(box),
+		GSURF_CHROME_WIDTH_FUNC_DATA);
+	gint last = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), GSURF_CHROME_WIDTH_LAST_DATA));
+
+	if (func == NULL || width <= 0 || width == last)
+		return;
+	g_object_set_data(G_OBJECT(box), GSURF_CHROME_WIDTH_LAST_DATA, GINT_TO_POINTER(width));
+	func(box, width, g_object_get_data(G_OBJECT(box), GSURF_CHROME_WIDTH_USER_DATA));
+}
+
+#ifdef GSURF_BACKEND_GTK4
+/* GTK4: the sensor's "resize" carries the box's width (it spans it). */
+static inline void
+gsurf_chrome_on_sensor_resize(GtkDrawingArea *sensor, gint width, gint height, gpointer box)
+{
+	(void)sensor;
+	(void)height;
+	gsurf_chrome_width_report(GTK_WIDGET(box), width);
+}
+#else
+/* GTK3: every allocation of the box. */
+static inline void
+gsurf_chrome_on_size_allocate(GtkWidget *box, GdkRectangle *allocation, gpointer user_data)
+{
+	(void)user_data;
+	gsurf_chrome_width_report(box, allocation->width);
+}
+#endif
+
+/**
+ * gsurf_chrome_watch_width:
+ * @box: a vertical #GtkBox
+ * @func: called with the new width whenever @box's width changes
+ * @user_data: passed to @func
+ *
+ * Follows the width @box is given, so a renderer can lay text out for
+ * the space it has (the minibuffer's which-key columns). GTK3 follows
+ * #GtkWidget::size-allocate; GTK4, which has no such signal, packs a
+ * zero-height #GtkDrawingArea that spans @box and follows its
+ * #GtkDrawingArea::resize. @func runs once per distinct width, never
+ * for an unallocated (zero) width. Call it once per box.
+ */
+static inline void
+gsurf_chrome_watch_width(GtkWidget *box, GsurfChromeWidthFunc func, gpointer user_data)
+{
+	g_object_set_data(G_OBJECT(box), GSURF_CHROME_WIDTH_FUNC_DATA, (gpointer)func);
+	g_object_set_data(G_OBJECT(box), GSURF_CHROME_WIDTH_USER_DATA, user_data);
+#ifdef GSURF_BACKEND_GTK4
+	{
+		GtkWidget *sensor = gtk_drawing_area_new();
+
+		gtk_widget_set_name(sensor, "gsurf-chrome-width-sensor");
+		gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sensor), 0);
+		gtk_widget_set_hexpand(sensor, TRUE);
+		gtk_widget_set_can_target(sensor, FALSE);
+		g_signal_connect(sensor, "resize", G_CALLBACK(gsurf_chrome_on_sensor_resize), box);
+		gtk_box_append(GTK_BOX(box), sensor);
+	}
+#else
+	g_signal_connect(box, "size-allocate", G_CALLBACK(gsurf_chrome_on_size_allocate), NULL);
+#endif
+}
+
+/**
+ * gsurf_chrome_cell_width:
+ * @widget: a widget whose font is monospace
+ *
+ * The width in pixels of one character cell of @widget's font (Pango's
+ * approximate digit width, which a monospace font gives every glyph),
+ * at least 1.
+ *
+ * Returns: the cell width in pixels
+ */
+static inline gdouble
+gsurf_chrome_cell_width(GtkWidget *widget)
+{
+	PangoContext *context = gtk_widget_get_pango_context(widget);
+	PangoFontMetrics *metrics = pango_context_get_metrics(context, NULL, NULL);
+	gdouble width = (gdouble)pango_font_metrics_get_approximate_digit_width(metrics) /
+		(gdouble)PANGO_SCALE;
+
+	pango_font_metrics_unref(metrics);
+	return width >= 1.0 ? width : 1.0;
+}
+
 G_END_DECLS
 
 #endif /* GSURF_CHROME_COMPAT_H */

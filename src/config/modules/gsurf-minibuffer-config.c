@@ -14,6 +14,8 @@ static const GsurfConfigField fields[] = {
 	GSURF_CONFIG_FIELD_ROW(GsurfMinibufferConfig, INT, "max_rows",    max_rows),
 	GSURF_CONFIG_FIELD_ROW(GsurfMinibufferConfig, INT, "label_width", label_width),
 	GSURF_CONFIG_FIELD_ROW(GsurfMinibufferConfig, INT, "columns",     columns),
+	GSURF_CONFIG_FIELD_ROW(GsurfMinibufferConfig, INT, "which_key_max_desc", which_key_max_desc),
+	GSURF_CONFIG_FIELD_ROW(GsurfMinibufferConfig, INT, "column_gap",  column_gap),
 	GSURF_CONFIG_FIELD_END
 };
 
@@ -27,6 +29,8 @@ minibuffer_config_init(gpointer data)
 	config->enabled = FALSE;
 	config->max_rows = GSURF_MINIBUFFER_ROWS;
 	config->label_width = GSURF_MINIBUFFER_LABEL_CHARS;
+	config->which_key_max_desc = GSURF_MINIBUFFER_WHICH_KEY_DESC_CHARS;
+	config->column_gap = GSURF_MINIBUFFER_COLUMN_GAP;
 	config->columns = 0;
 }
 

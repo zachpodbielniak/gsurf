@@ -64,6 +64,7 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =title=, =uri=, =text=                               | =page.*=              | The page's title, URI, rendered text |
 | =eval JS=                                            | =page.eval=           | Run JavaScript; strings print as they are, other values as JSON |
 | =screenshot FILE=                                    | =page.screenshot=     | A PNG of the visible page (relative to your shell's directory) |
+| =window-screenshot FILE=                             | =window.screenshot=   | A PNG of the whole window: the page and gsurf's chrome (tabs, address bar, minibuffer, panes); prints the path (since 0.9.0) |
 | =3d=                                                 | =lrg.state=           | The =--lrg=3d= scene: =3d  ARRANGEMENT  ENVIRONMENT  [reading]  [moving]  (N panels)=; =-j= adds pinned tabs with placements and camera bookmarks |
 | =3d-arrange [ID]=                                    | =lrg.arrange=         | Set the tab arrangement (=carousel=, =grid=, =free=, =single-panel=, =stack=); no ID: the next one |
 | =3d-env [ID]=                                        | =lrg.environment=     | Set the environment (=studio=, =sky=, =workshop=, =cockpit=, =void=); no ID: the next one |
@@ -121,6 +122,7 @@ gsurfctl reopen 7 temporary
 gsurfctl text --view 7 | less
 gsurfctl eval 'document.querySelectorAll("a").length'
 gsurfctl screenshot page.png
+gsurfctl window-screenshot window.png   # the whole window, minibuffer included
 gsurfctl action zoom-in
 gsurfctl mode insert
 gsurfctl keymap doom

@@ -18,6 +18,7 @@
 #include "gsurf-enums.h"
 #include "window/gsurf-window.h"
 #include "window/gsurf-window-layout.h"
+#include "util/gsurf-keyseq.h"
 
 #include <gio/gio.h>
 #include <string.h>
@@ -939,6 +940,88 @@ gsurf_commands_perform_action(GsurfWindow *window, GsurfView *view, gint action)
 	}
 }
 
+/* --- describe-bindings --- */
+
+/* RET on a binding: run what it is bound to, as pressing its keys would
+ * (an action name or a command line). A binding without a command (a
+ * module key reported only for help) says so instead. */
+static void
+on_describe_binding(GsurfPromptRequest *request, const gchar *value, gpointer user_data)
+{
+	Ctx *ctx = user_data;
+	g_autoptr(GError) error = NULL;
+
+	(void)request;
+	if (value == NULL)
+		return;
+	if (*value == '\0') {
+		say(ctx, "That key runs no command of its own (a module handles it)");
+		return;
+	}
+	if (!gsurf_module_manager_execute_command(gsurf_module_manager_get_default(),
+			ctx->window, ctx->view, value, &error)) {
+		g_autofree gchar *text = g_strdup_printf("%s: %s", value,
+			error != NULL ? error->message : "failed");
+
+		say(ctx, text);
+	}
+}
+
+/*
+ * describe-bindings: every key binding in effect, searchable, as Emacs's
+ * describe-bindings with embark: the active keymap profile's sequences
+ * (leader ones included: "SPC b b"), the config's keybinds: table and
+ * each active module's keys (gsurf_module_manager_collect_keybinds()).
+ * A candidate's name is the key, its detail what it does, the command
+ * and where the binding comes from, so the input matches any of them
+ * ("buffer", "C-x", "wmux"). RET runs the binding's command.
+ */
+static gboolean
+cmd_describe_bindings(GsurfWindow *window, GsurfView *view, const gchar *args,
+                      gpointer data, GError **error)
+{
+	g_autoptr(GPtrArray) rows = NULL;
+	g_autoptr(GsurfPromptRequest) req = NULL;
+	guint i;
+
+	(void)args;
+	(void)data;
+	(void)error;
+	rows = gsurf_module_manager_collect_keybinds(gsurf_module_manager_get_default());
+	req = gsurf_prompt_request_new("Describe bindings: ", GSURF_PROMPT_CATEGORY_COMMAND);
+	gsurf_prompt_request_set_require_match(req, TRUE);
+	for (i = 0; i < rows->len; i++) {
+		GsurfKeybindHelp *row = g_ptr_array_index(rows, i);
+		const gchar *description = gsurf_keybind_help_get_description(row);
+		const gchar *command = gsurf_keybind_help_get_action(row);
+		const gchar *source = gsurf_keybind_help_get_source(row);
+		g_autofree gchar *detail = NULL;
+		g_autofree gchar *key = NULL;
+
+		/* Every key in one notation, Emacs's ("C-r", not "Ctrl+r"), so
+		 * "C-r" finds the core key as it finds the profile's chords; a
+		 * key that does not parse (a module's own help text) stays. */
+		key = g_strstr_len(gsurf_keybind_help_get_key(row), -1, " ") == NULL
+			? gsurf_keyseq_normalize_key(gsurf_keybind_help_get_key(row), NULL) : NULL;
+		if (key == NULL)
+			key = g_strdup(gsurf_keybind_help_get_key(row));
+
+		/* "Switch buffer  switch-buffer  [keymap:doom]": the command
+		 * only when the description does not already say it. */
+		detail = g_strdup_printf("%s%s%s  [%s]",
+			description != NULL ? description : "",
+			command != NULL && g_strcmp0(command, description) != 0 ? "  " : "",
+			command != NULL && g_strcmp0(command, description) != 0 ? command : "",
+			source != NULL ? source : "core");
+		gsurf_prompt_request_add_candidate(req, gsurf_prompt_candidate_new(
+			key, detail, command != NULL ? command : "", NULL));
+	}
+	g_signal_connect_data(req, "finished", G_CALLBACK(on_describe_binding),
+		ctx_new(window, view, GSURF_ACTION_NONE), ctx_closure_free, 0);
+	gsurf_prompt_read(window, req);
+	return TRUE;
+}
+
 void
 gsurf_commands_register_core(GsurfModuleManager *manager)
 {
@@ -963,4 +1046,7 @@ gsurf_commands_register_core(GsurfModuleManager *manager)
 	gsurf_module_manager_register_command(manager, "js",
 		"Run JavaScript in the page",
 		GSURF_COMMAND_TAKES_ARGS, cmd_js, NULL, NULL);
+	gsurf_module_manager_register_command(manager, "describe-bindings",
+		"Search every key binding in effect (profile, core and modules) and run one",
+		GSURF_COMMAND_NONE, cmd_describe_bindings, NULL, NULL);
 }

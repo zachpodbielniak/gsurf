@@ -48,6 +48,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `title`, `uri`, `text` | `page.*` | the page's title, URI, rendered text |
 | `eval JS` | `page.eval` | run JavaScript; strings print as they are, other values as JSON (refused in kiosk) |
 | `screenshot FILE` | `page.screenshot` | PNG of the visible page (0600), relative to your shell |
+| `window-screenshot FILE` | `window.screenshot` | PNG of the whole window: page plus tabs, address bar, minibuffer and panes (since 0.9.0) |
 | `3d` | `lrg.state` | the `--lrg=3d` scene: `3d  ARRANGEMENT  ENVIRONMENT  [reading]  [moving]  (N panels)`; `-j` adds `pinned` (`{view, placement}`) and camera `bookmarks` |
 | `3d-arrange [ID]` | `lrg.arrange` | `carousel`, `grid`, `free`, `single-panel`, `stack`; no ID: the next one |
 | `3d-env [ID]` | `lrg.environment` | `studio`, `sky`, `workshop`, `cockpit`, `void`; no ID: the next one |

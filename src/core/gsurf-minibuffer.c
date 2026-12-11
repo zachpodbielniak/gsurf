@@ -18,6 +18,7 @@
 #include "gsurf-enums.h"
 #include "config/gsurf-keymap.h"
 #include "core/gsurf-view.h"
+#include "util/gsurf-columns.h"
 #include "util/gsurf-keyseq.h"
 #include "window/gsurf-window.h"
 
@@ -44,6 +45,7 @@ struct _GsurfMinibuffer
 	/* PROMPT */
 	GsurfPromptRequest *request;
 	gulong              finished_handler;
+	gulong              candidates_handler; /* "candidates-changed" (0.9.0) */
 	GString            *input;
 	guint               cursor;      /* characters */
 	GPtrArray          *matches;     /* GsurfPromptCandidate*, owned */
@@ -108,6 +110,14 @@ hint_new(const gchar *key, const gchar *label)
 	return e;
 }
 
+/* which-key's order of two hints (gsurf_columns_key_compare()). */
+static gint
+compare_hints(gconstpointer a, gconstpointer b)
+{
+	return gsurf_columns_key_compare(((const GsurfKeymapEntry *)a)->key,
+		((const GsurfKeymapEntry *)b)->key);
+}
+
 /* Rebuild the hint line for the state: the prompt's or the list's keys,
  * the continuations of a half-typed sequence, or nothing. */
 static void
@@ -138,6 +148,8 @@ update_hints(GsurfMinibuffer *self)
 			}
 			g_ptr_array_add(self->hints, e);
 		}
+		/* In which-key's order, so every renderer lists them alike. */
+		g_ptr_array_sort_values(self->hints, (GCompareFunc)compare_hints);
 	}
 }
 
@@ -506,6 +518,7 @@ close_request(GsurfMinibuffer *self)
 	if (self->request == NULL)
 		return;
 	g_clear_signal_handler(&self->finished_handler, self->request);
+	g_clear_signal_handler(&self->candidates_handler, self->request);
 	g_clear_object(&self->request);
 	g_string_truncate(self->input, 0);
 	self->cursor = 0;
@@ -514,6 +527,18 @@ close_request(GsurfMinibuffer *self)
 	self->selected = -1;
 	if (self->window != NULL)
 		gsurf_window_set_key_grab(self->window, FALSE);
+}
+
+/* The request's candidates were replaced while it is open: match the
+ * input against them again, the selected candidate kept selected. */
+static void
+on_candidates_changed(GsurfPromptRequest *request, gpointer user_data)
+{
+	GsurfMinibuffer *self = GSURF_MINIBUFFER(user_data);
+
+	(void)request;
+	update_matches(self, TRUE);
+	changed(self);
 }
 
 /* The request was answered elsewhere (an embedder, a test): close. */
@@ -548,6 +573,8 @@ gsurf_minibuffer_read(GsurfMinibuffer *self, GsurfPromptRequest *request)
 	self->request = g_object_ref(request);
 	self->finished_handler = g_signal_connect(request, "finished",
 		G_CALLBACK(on_request_finished), self);
+	self->candidates_handler = g_signal_connect(request, "candidates-changed",
+		G_CALLBACK(on_candidates_changed), self);
 	set_input(self, gsurf_prompt_request_get_initial(request));
 	if (self->matches->len > 0)
 		self->selected = (gint)MIN(gsurf_prompt_request_get_selected(request),
@@ -986,16 +1013,21 @@ gsurf_minibuffer_render_json(GsurfMinibuffer *self)
 
 /* The overlay: a host element with a closed shadow root at the bottom of
  * the page, redrawn from the JSON state; removed when hidden. It is laid
- * out as szzl's bottom rows (and the minibuffer module's widgets):
+ * out as the minibuffer module's widgets (Emacs with vertico, marginalia
+ * and which-key), with the same arithmetic as src/util/gsurf-columns.c:
  *   - the matches in a box above the status line, at most
  *     GSURF_MINIBUFFER_ROWS of them around the selection: the label in
- *     the accent colour in a 32 character column, the detail dimmed after
- *     it, the selected row on a lighter background in bold;
- *   - the status line: "Prompt: input" with a thin caret at the cursor,
- *     the keys of a half-typed sequence ("C-x-"), or a message;
- *   - the hint line: "key what-it-does" pairs, the key in the accent
- *     colour, wrapping onto more lines when they do not fit.
- * Catppuccin Mocha colours, as szzl's default theme and gsurf's chrome. */
+ *     the accent colour in one column as wide as the longest label shown
+ *     (at most GSURF_MINIBUFFER_LABEL_CHARS and half the width), the
+ *     detail dimmed after it, the selected row lighter and bold;
+ *   - the status line: vertico's "2/97" counter, "Prompt: input" with a
+ *     thin caret at the cursor, the keys of a half-typed sequence
+ *     ("C-x-"), or a message;
+ *   - the which-key grid: "key : description" cells, keys right-aligned,
+ *     filled column by column in as few rows as the page's width allows
+ *     (descriptions cut at GSURF_MINIBUFFER_WHICH_KEY_DESC_CHARS), laid
+ *     out again when the page is resized.
+ * Catppuccin Mocha colours, as gsurf's chrome. */
 static const gchar overlay_js[] =
 	"(function(s){"
 	"var id='__gsurf_minibuffer__';"
@@ -1005,7 +1037,12 @@ static const gchar overlay_js[] =
 	"host.style.cssText='all:initial;position:fixed;left:0;right:0;bottom:0;"
 	"z-index:2147483647;';"
 	"host.__root=host.attachShadow({mode:'closed'});"
-	"(document.documentElement||document.body).appendChild(host);}"
+	"(document.documentElement||document.body).appendChild(host);"
+	/* A resize lays the last state out again for the new width. */
+	"window.addEventListener('resize',function(){if(host.isConnected&&host.__draw)"
+	"host.__draw(host.__s);});}"
+	"host.__s=s;"
+	"host.__draw=function(s){"
 	"var r=host.__root;"
 	"function e(t,c,x){var n=document.createElement(t);if(c)n.className=c;"
 	"if(x!==undefined)n.textContent=x;return n;}"
@@ -1017,40 +1054,59 @@ static const gchar overlay_js[] =
 	"if(i===c.length||h!==f){if(run)n.appendChild(f?e('span','fz',run):"
 	"document.createTextNode(run));run='';f=h;}if(i<c.length)run+=c[i];}"
 	"return n;}"
+	/* w(): cells of a string; fit(): pad or cut to n cells */
+	"function w(t){return Array.from(t).length;}"
+	"function fit(t,n,right){var c=Array.from(t);if(n<=0)return '';"
+	"if(c.length>n)return c.slice(0,n-1).join('')+'\\u2026';"
+	"var pad=' '.repeat(n-c.length);return right?pad+t:t+pad;}"
 	"r.textContent='';"
 	"var st=e('style');st.textContent="
 	"'.mb{font:13px/1.45 monospace;color:#cdd6f4}"
 	".list{background:#313244;padding:2px 0;overflow:hidden}"
 	".row{display:flex;white-space:pre;padding:0 16px;overflow:hidden}"
 	".sel{background:#45475a;font-weight:bold}"
-	".name{color:#cba6f7;flex:none;width:" G_STRINGIFY(GSURF_MINIBUFFER_LABEL_CHARS) "ch;"
-	"overflow:hidden;text-overflow:ellipsis}"
-	".solo{width:auto;flex:1 1 auto}"
+	".name{color:#cba6f7;flex:none;overflow:hidden;text-overflow:ellipsis}"
+	".solo{flex:1 1 auto}"
 	".det{color:#a6adc8;margin-left:2ch;flex:1 1 auto;min-width:0;overflow:hidden;"
 	"text-overflow:ellipsis}"
 	".mark{color:#f38ba8}.sw{margin-right:1ch}.fz{color:#f38ba8;font-weight:bold}"
 	".status{background:#181825;padding:0 8px;white-space:pre;overflow:hidden;"
 	"text-overflow:ellipsis}"
-	".lbl{color:#cba6f7;font-weight:bold}.caret{color:#cba6f7}"
+	".cnt{color:#7f849c}.lbl{color:#cba6f7;font-weight:bold}.caret{color:#cba6f7}"
 	".warn{color:#f9e2af}.msg{color:#bac2de}"
-	".hints{background:#11111b;padding:0 8px}"
-	".pair{display:inline-block;white-space:pre;margin-right:2ch}"
-	".hk{color:#cba6f7;font-weight:bold}.hl{color:#7f849c}.hp{color:#89b4fa}';"
+	".hints{background:#11111b;padding:2px 8px;white-space:pre;overflow:hidden}"
+	".hk{color:#cba6f7;font-weight:bold}.hs{color:#7f849c}.hl{color:#a6adc8}"
+	".hp{color:#89b4fa}';"
 	"r.appendChild(st);"
 	"var mb=e('div','mb');r.appendChild(mb);"
+	/* The cell width of the monospace font, and the cells a row has. */
+	"var probe=e('span',null,'0000000000');mb.appendChild(probe);"
+	"var cw=(probe.getBoundingClientRect().width/10)||8;probe.remove();"
+	"var cells=Math.max(1,Math.floor((window.innerWidth-16)/cw));"
 	"var i,n=" G_STRINGIFY(GSURF_MINIBUFFER_ROWS) ";"
 	"if(s.state==='prompt'&&s.matches.length){var list=e('div','list');"
 	"var first=Math.max(0,Math.min(s.selected-(n>>1),s.matches.length-n));"
-	"for(i=first;i<s.matches.length&&i<first+n;i++){var m=s.matches[i];"
+	"var last=Math.min(s.matches.length,first+n),lw=0,mk=false,sw=false;"
+	"for(i=first;i<last;i++){lw=Math.max(lw,w(s.matches[i].label));"
+	"mk=mk||!!s.matches[i].marked;sw=sw||!!s.matches[i].color;}"
+	"var room=Math.max(1,Math.floor((window.innerWidth-32)/cw)-(mk?2:0)-(sw?2:0));"
+	"lw=Math.max(1,Math.min(lw," G_STRINGIFY(GSURF_MINIBUFFER_LABEL_CHARS) ","
+	"Math.max(1,room>>1)));"
+	"for(i=first;i<last;i++){var m=s.matches[i];"
 	"var row=e('div','row'+(i===s.selected?' sel':''));"
-	"if(m.marked)row.appendChild(e('span','mark','D '));"
-	"if(m.color){var sw=e('span','sw','\\u258c');sw.style.color=m.color;row.appendChild(sw);}"
-	"row.appendChild(hl(e('span',m.detail?'name':'name solo'),m.label,m.label_hl));"
+	"if(mk)row.appendChild(e('span','mark',m.marked?'D ':'  '));"
+	"if(sw){var sp=e('span','sw',m.color?'\\u258c':' ');if(m.color)sp.style.color=m.color;"
+	"row.appendChild(sp);}"
+	"var nm=hl(e('span',m.detail?'name':'name solo'),m.label,m.label_hl);"
+	"if(m.detail)nm.style.width=lw+'ch';"
+	"row.appendChild(nm);"
 	"if(m.detail)row.appendChild(hl(e('span','det'),m.detail,m.detail_hl));"
 	"list.appendChild(row);}"
 	"mb.appendChild(list);}"
 	"var line=e('div','status');"
-	"if(s.state==='prompt'){line.appendChild(e('span','lbl',s.prompt));"
+	"if(s.state==='prompt'){"
+	"line.appendChild(e('span','cnt',(s.matches.length?s.selected+1:0)+'/'+s.matches.length+' '));"
+	"line.appendChild(e('span','lbl',s.prompt));"
 	"if(!s.list){var ch=Array.from(s.input);"
 	"line.appendChild(e('span','in',ch.slice(0,s.cursor).join('')));"
 	"line.appendChild(e('span','caret','\\u258f'));"
@@ -1059,10 +1115,31 @@ static const gchar overlay_js[] =
 	"else if(s.state==='echo')line.appendChild(e('span','lbl',s.sequence+'-'));"
 	"else line.appendChild(e('span','msg',s.message));"
 	"mb.appendChild(line);"
-	"if(s.hints&&s.hints.length){var h=e('div','hints');"
-	"s.hints.forEach(function(x){var p=e('span','pair');p.appendChild(e('span','hk',x.key));"
-	"p.appendChild(e('span',x.prefix?'hp':'hl',' '+x.description));h.appendChild(p);});"
+	/* which-key: the fewest rows whose columns fit, column-major. */
+	"var hs=s.hints||[];"
+	"if(hs.length){var gap=" G_STRINGIFY(GSURF_MINIBUFFER_COLUMN_GAP) ","
+	"cap=" G_STRINGIFY(GSURF_MINIBUFFER_WHICH_KEY_DESC_CHARS) ",sep=3,rows,cols,kw,dw;"
+	"function measure(rw){var c,j,t=0;cols=Math.ceil(hs.length/rw);kw=[];dw=[];"
+	"for(c=0;c<cols;c++){var k=0,d=0;"
+	"for(j=c*rw;j<(c+1)*rw&&j<hs.length;j++){k=Math.max(k,w(hs[j].key));"
+	"d=Math.max(d,Math.min(w(hs[j].description),cap));}"
+	"kw.push(k);dw.push(d);t+=k+sep+d;}"
+	"return t+gap*(cols-1);}"
+	"for(rows=1;rows<hs.length;rows++)if(measure(rows)<=cells)break;"
+	"if(rows>=hs.length){measure(hs.length);"
+	"dw[0]=Math.max(1,Math.min(dw[0],cells-kw[0]-sep));}"
+	"var h=e('div','hints'),rw2,c2;"
+	"for(rw2=0;rw2<rows;rw2++){var ln=e('div');"
+	"for(c2=0;c2<cols;c2++){var k2=c2*rows+rw2;if(k2>=hs.length)break;var x=hs[k2];"
+	"if(c2>0)ln.appendChild(document.createTextNode(' '.repeat(gap)));"
+	"ln.appendChild(e('span','hk',fit(x.key,kw[c2],true)));"
+	"ln.appendChild(e('span','hs',' : '));"
+	"ln.appendChild(e('span',x.prefix?'hp':'hl',fit(x.description,"
+	"c2+1<cols?dw[c2]:Math.min(dw[c2],w(x.description)),false)));}"
+	"h.appendChild(ln);}"
 	"mb.appendChild(h);}"
+	"};"
+	"host.__draw(s);"
 	"})(%s);";
 
 static void

@@ -104,6 +104,7 @@ static const gchar help_description[] =
 	"  title, uri, text           the page's title, URI, rendered text\n"
 	"  eval JS                    run JavaScript, print its value\n"
 	"  screenshot FILE            write a PNG of the page\n"
+	"  window-screenshot FILE     write a PNG of the whole window (chrome, minibuffer)\n"
 	"  actions, action NAME       list, run a key-binding action\n"
 	"  mode [normal|insert]       the vim-style input mode\n"
 	"  panes [--window N], windows, wmux 'COMMAND',\n"
@@ -130,6 +131,7 @@ static const gchar help_description[] =
 	"  gsurfctl text --view 7 | less\n"
 	"  gsurfctl eval 'document.querySelectorAll(\"a\").length'\n"
 	"  gsurfctl screenshot page.png\n"
+	"  gsurfctl window-screenshot window.png\n"
 	"  gsurfctl action zoom-in\n"
 	"  gsurfctl mode insert\n"
 	"  gsurfctl wmux 'split-window -h https://github.com'\n"
@@ -184,7 +186,7 @@ static const gchar bash_completion[] =
 	"\t\t3d-camera) mapfile -t COMPREPLY < <(compgen -W \"orbit zoom reset overview save restore\" -- \"${cur}\") ;;\n"
 	"\t\thelp) mapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl help --names 2>/dev/null) --names\" -- \"${cur}\") ;;\n"
 	"\t\tcall) mapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl methods --names 2>/dev/null)\" -- \"${cur}\") ;;\n"
-	"\t\tscreenshot|3d-shot|open) mapfile -t COMPREPLY < <(compgen -f -- \"${cur}\") ;;\n"
+	"\t\tscreenshot|window-screenshot|3d-shot|open) mapfile -t COMPREPLY < <(compgen -f -- \"${cur}\") ;;\n"
 	"\t\t*) COMPREPLY=() ;;\n"
 	"\tesac\n"
 	"}\n"
@@ -523,7 +525,8 @@ print_for(const gchar *name, JsonNode *result)
 			json_object_get_int_member(object, "panels"));
 		return;
 	}
-	if (g_strcmp0(name, "screenshot") == 0 && object != NULL) {
+	if ((g_strcmp0(name, "screenshot") == 0 || g_strcmp0(name, "window-screenshot") == 0) &&
+	    object != NULL) {
 		g_print("%s\n", str_member(object, "path"));
 		return;
 	}
@@ -799,6 +802,17 @@ b_screenshot(Words *w, JsonObject *params, GError **error)
 	return add_view_flag(w, params, error);
 }
 
+/* window-screenshot FILE: the whole window, so no --view. */
+static gboolean
+b_window_screenshot(Words *w, JsonObject *params, GError **error)
+{
+	g_autofree gchar *path = g_canonicalize_filename(g_ptr_array_index(w->args, 0), NULL);
+
+	(void)error;
+	json_object_set_string_member(params, "path", path);
+	return TRUE;
+}
+
 /* --- the --lrg=3d scene ------------------------------------------------ */
 
 /* 3d-arrange [ID] / 3d-env [ID]: no ID steps to the next one. */
@@ -1068,6 +1082,9 @@ static const Command commands[] = {
 	  1, -1, TRUE, b_eval },
 	{ "screenshot", "page.screenshot", "screenshot FILE [--view VIEW]",
 	  "write a PNG of the visible page to FILE", 1, 1, FALSE, b_screenshot },
+	{ "window-screenshot", "window.screenshot", "window-screenshot FILE",
+	  "write a PNG of the whole window (page, tabs, address bar, minibuffer) to FILE", 1, 1,
+	  FALSE, b_window_screenshot },
 	{ "3d", "lrg.state", "3d", "the --lrg=3d scene: arrangement, environment, reading, "
 	  "history, panels, pinned tabs, camera bookmarks", 0, 0, FALSE, NULL },
 	{ "3d-arrange", "lrg.arrange", "3d-arrange [ID]", "set the tab arrangement (carousel, "

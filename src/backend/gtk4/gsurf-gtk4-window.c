@@ -20,6 +20,7 @@ struct _GsurfGtk4Window
 	GsurfWindow parent_instance;
 
 	GtkWidget *window;  /* GtkWindow toplevel */
+	GdkPaintable *shot_paintable; /* window.screenshot's view of the toplevel */
 	GtkWidget *vbox;    /* content box */
 	GtkWidget *hbox;    /* side panels + the view stack */
 	GtkWidget *stack;   /* GtkStack of view widgets */
@@ -642,6 +643,7 @@ gsurf_gtk4_window_dispose(GObject *object)
 
 	/* A layout leaves first, while its root and the stack still exist. */
 	gsurf_window_set_layout(GSURF_WINDOW(self), NULL);
+	g_clear_object(&self->shot_paintable);
 	if (self->window != NULL) {
 		/* Teardown moves the focus: no typing reports from a dying window. */
 		g_signal_handlers_disconnect_by_func(self->window, on_focus_widget, self);
@@ -650,6 +652,61 @@ gsurf_gtk4_window_dispose(GObject *object)
 		self->content = NULL;
 	}
 	G_OBJECT_CLASS(gsurf_gtk4_window_parent_class)->dispose(object);
+}
+
+/* GsurfWindowClass.snapshot_png: snapshot the toplevel through a widget
+ * paintable into a render node, render that with the window's own GSK
+ * renderer into a texture, and encode the texture as PNG. */
+static GBytes *
+gsurf_gtk4_window_snapshot_png(GsurfWindow *window, GError **error)
+{
+	GsurfGtk4Window *self = GSURF_GTK4_WINDOW(window);
+	g_autoptr(GdkPaintable) paintable = NULL;
+	g_autoptr(GtkSnapshot) snapshot = NULL;
+	g_autoptr(GskRenderNode) node = NULL;
+	g_autoptr(GdkTexture) texture = NULL;
+	GskRenderer *renderer;
+	graphene_rect_t bounds;
+	gint width, height;
+
+	if (self->window == NULL || !gtk_widget_get_realized(self->window)) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED,
+			"the window is not on screen yet");
+		return NULL;
+	}
+	width = gtk_widget_get_width(self->window);
+	height = gtk_widget_get_height(self->window);
+	if (width <= 0 || height <= 0) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+			"the window has no size (%d x %d)", width, height);
+		return NULL;
+	}
+
+	/* Record the window's current frame as a render node. One paintable
+	 * for the window's life: a widget paintable keeps the last image it
+	 * was given, while a new one has none until the next frame. */
+	if (self->shot_paintable == NULL)
+		self->shot_paintable = gtk_widget_paintable_new(self->window);
+	paintable = g_object_ref(self->shot_paintable);
+	snapshot = gtk_snapshot_new();
+	gdk_paintable_snapshot(paintable, GDK_SNAPSHOT(snapshot), (gdouble)width, (gdouble)height);
+	node = gtk_snapshot_free_to_node(g_steal_pointer(&snapshot));
+	if (node == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+			"the window drew nothing");
+		return NULL;
+	}
+
+	/* Render it with the renderer the window already uses. */
+	renderer = gtk_native_get_renderer(GTK_NATIVE(self->window));
+	if (renderer == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+			"the window has no renderer");
+		return NULL;
+	}
+	graphene_rect_init(&bounds, 0.0f, 0.0f, (gfloat)width, (gfloat)height);
+	texture = gsk_renderer_render_texture(renderer, node, &bounds);
+	return gdk_texture_save_to_png_bytes(texture);
 }
 
 static void
@@ -674,6 +731,7 @@ gsurf_gtk4_window_class_init(GsurfGtk4WindowClass *klass)
 	window_class->add_side_widget = gsurf_gtk4_window_add_side_widget;
 	window_class->set_content = gsurf_gtk4_window_set_content;
 	window_class->connect_view = gsurf_gtk4_window_connect_view;
+	window_class->snapshot_png = gsurf_gtk4_window_snapshot_png;
 }
 
 static void
