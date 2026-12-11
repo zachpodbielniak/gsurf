@@ -179,6 +179,8 @@ session_create(const gchar *id, const gchar *data_dir, const gchar *cache_dir)
 	WebKitNetworkSession *ns;
 	g_autofree gchar *cookies = NULL;
 
+	/* A container's session may be gsurf's first touch of WebKit. */
+	gsurf_webkit_content_attach_context(webkit_web_context_get_default());
 	if (data_dir == NULL) {
 		ns = webkit_network_session_new_ephemeral();
 	} else {
@@ -192,7 +194,12 @@ session_create(const gchar *id, const gchar *data_dir, const gchar *cache_dir)
 static void
 session_apply_policy(gpointer native, gboolean itp, gint cookie_policy)
 {
-	WebKitNetworkSession *ns = native != NULL ? native : webkit_network_session_get_default();
+	WebKitNetworkSession *ns;
+
+	/* The first touch of WebKit may start a subprocess: give the sandbox
+	 * its paths before (gsurf_webkit_content_attach_context()). */
+	gsurf_webkit_content_attach_context(webkit_web_context_get_default());
+	ns = native != NULL ? native : webkit_network_session_get_default();
 
 	webkit_network_session_set_itp_enabled(ns, itp);
 	if (cookie_policy >= 0)
@@ -207,6 +214,8 @@ gsurf_webkit_session_prepare_default(void)
 	GsurfConfig *cfg = gsurf_config_get_default();
 	WebKitWebContext *ctx = webkit_web_context_get_default();
 
+	/* Before anything here can start a subprocess (see above). */
+	gsurf_webkit_content_attach_context(ctx);
 	if (cfg == NULL)
 		return;
 	webkit_web_context_set_cache_model(ctx,

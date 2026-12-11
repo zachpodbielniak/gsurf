@@ -7,6 +7,8 @@
 
 #include "gsurf-web-process.h"
 #include <glib/gstdio.h>
+#include <gio/gio.h>
+#include <errno.h>
 #include <unistd.h>
 
 /* One registered web-process extension. */
@@ -104,12 +106,20 @@ prune_stale_link_dirs(const gchar *parent)
 
 /* Rebuild the per-process link directory so it holds exactly one link per
  * registered extension. Callers hold registry_lock. */
+/* This process's directory of extension links (not created). */
+static gchar *
+link_directory_path(void)
+{
+	g_autofree gchar *pid = g_strdup_printf("webext-%ld", (long)getpid());
+
+	return g_build_filename(g_get_user_runtime_dir(), "gsurf", pid, NULL);
+}
+
 static gchar *
 build_link_directory(void)
 {
 	g_autofree gchar *parent = g_build_filename(g_get_user_runtime_dir(), "gsurf", NULL);
-	g_autofree gchar *pid = g_strdup_printf("webext-%ld", (long)getpid());
-	g_autofree gchar *dir_path = g_build_filename(parent, pid, NULL);
+	g_autofree gchar *dir_path = link_directory_path();
 	g_autoptr(GDir) dir = NULL;
 	GHashTableIter it;
 	gpointer key, value;
@@ -161,6 +171,72 @@ gsurf_web_process_extension_get_directory(void)
 	}
 	g_mutex_unlock(&registry_lock);
 	return dir;
+}
+
+gchar *
+gsurf_web_process_extension_get_link_directory(void)
+{
+	gchar *path = link_directory_path();
+
+	/* It must exist before a sandbox can be told about it. */
+	if (g_mkdir_with_parents(path, 0700) != 0) {
+		g_warning("gsurf: cannot create web-process extension directory %s: %s",
+			path, g_strerror(errno));
+		g_free(path);
+		return NULL;
+	}
+	return path;
+}
+
+gchar *
+gsurf_web_process_extension_build_copy_directory(void)
+{
+	g_autofree gchar *dir_path = NULL;
+	g_autoptr(GDir) dir = NULL;
+	GHashTableIter it;
+	gpointer key, value;
+	const gchar *entry;
+	gboolean ok = TRUE;
+
+	g_mutex_lock(&registry_lock);
+	if (registry == NULL || g_hash_table_size(registry) == 0) {
+		g_mutex_unlock(&registry_lock);
+		return NULL;
+	}
+	dir_path = gsurf_web_process_extension_get_link_directory();
+	if (dir_path == NULL) {
+		g_mutex_unlock(&registry_lock);
+		return NULL;
+	}
+
+	/* Drop whatever an earlier call (or a link directory) left here. */
+	dir = g_dir_open(dir_path, 0, NULL);
+	while (dir != NULL && (entry = g_dir_read_name(dir)) != NULL) {
+		g_autofree gchar *old = g_build_filename(dir_path, entry, NULL);
+		g_unlink(old);
+	}
+
+	/* A copy of each registered extension, as "NAME-FILE.so". */
+	g_hash_table_iter_init(&it, registry);
+	while (g_hash_table_iter_next(&it, &key, &value)) {
+		WebProcessExtension *ext = value;
+		g_autofree gchar *base = g_path_get_basename(ext->path);
+		g_autofree gchar *name = g_strdup_printf("%s-%s", (const gchar *)key, base);
+		g_autofree gchar *target = g_build_filename(dir_path, name, NULL);
+		g_autoptr(GFile) from = g_file_new_for_path(ext->path);
+		g_autoptr(GFile) to = g_file_new_for_path(target);
+		g_autoptr(GError) error = NULL;
+
+		if (!g_file_copy(from, to, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, &error)) {
+			g_warning("gsurf: cannot copy web-process extension %s to %s: %s",
+				ext->path, target, error->message);
+			ok = FALSE;
+		}
+	}
+	g_mutex_unlock(&registry_lock);
+	/* A directory with some of the extensions still loads those. */
+	(void)ok;
+	return g_steal_pointer(&dir_path);
 }
 
 GVariant *
