@@ -264,7 +264,7 @@ gsurf_config_init(void)
 	gsurf_config_set_keybind_command(config, "F1",           "describe-bindings");
 	gsurf_config_set_keybind_command(config, "Ctrl+h",       "history");
 	gsurf_config_set_keybind_command(config, "Ctrl+Shift+y", "downloads");
-	gsurf_config_set_keybind_command(config, "Ctrl+m",       "tab-mute-toggle");
+	gsurf_config_set_keybind_command(config, "Ctrl+Alt+m",   "tab-mute-toggle");
 	gsurf_config_set_keybind_command(config, "Ctrl+Alt+r",   "reader-toggle");
 	gsurf_config_set_keybind_command(config, "Ctrl+u",       "view-source");
 

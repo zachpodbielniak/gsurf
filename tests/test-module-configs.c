@@ -820,6 +820,86 @@ test_shipped_configs(void)
 	}
 }
 
+/* Collect every string anywhere in @node (module options are strings,
+ * lists and maps of strings), normalized as keys, into @out. */
+static void
+collect_key_strings(JsonNode *node, GHashTable *out)
+{
+	if (JSON_NODE_HOLDS_VALUE(node) && json_node_get_value_type(node) == G_TYPE_STRING) {
+		g_autofree gchar *key = gsurf_keys_normalize(json_node_get_string(node));
+
+		if (key != NULL)
+			g_hash_table_add(out, g_steal_pointer(&key));
+	} else if (JSON_NODE_HOLDS_ARRAY(node)) {
+		GList *items = json_array_get_elements(json_node_get_array(node));
+		GList *l;
+
+		for (l = items; l != NULL; l = l->next)
+			collect_key_strings(l->data, out);
+		g_list_free(items);
+	} else if (JSON_NODE_HOLDS_OBJECT(node)) {
+		GList *members = json_object_get_values(json_node_get_object(node));
+		GList *l;
+
+		for (l = members; l != NULL; l = l->next)
+			collect_key_strings(l->data, out);
+		g_list_free(members);
+	}
+}
+
+/*
+ * The shipped configs' core keys that run commands (0.9.0: F1, Ctrl+h,
+ * Ctrl+Shift+y, Ctrl+Alt+m, Ctrl+Alt+r, Ctrl+u) are not also a key of an
+ * enabled module's options: modules see a key before the core table, so
+ * such a module key would silently shadow the core one (0.9.0's first
+ * cut bound mute to Ctrl+m, which is playexternal's key).
+ */
+static void
+test_core_command_keys_unshadowed(void)
+{
+	static const gchar *const files[] = {
+		"data/default-config.yaml", "data/sensible-config.yaml", NULL
+	};
+	guint f;
+
+	for (f = 0; files[f] != NULL; f++) {
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
+		g_autoptr(GError) error = NULL;
+		g_autoptr(GHashTable) commands = NULL;
+		g_autoptr(GHashTable) module_keys = g_hash_table_new_full(g_str_hash, g_str_equal,
+			g_free, NULL);
+		g_auto(GStrv) names = gsurf_config_list_builtin_modules();
+		GHashTableIter iter;
+		gpointer key, value;
+		guint n;
+
+		g_assert_true(gsurf_config_load_from_file(config, files[f], &error));
+		g_assert_no_error(error);
+		commands = gsurf_config_list_keybind_commands(config);
+		g_assert_cmpuint(g_hash_table_size(commands), >=, 6);
+
+		/* Every string option of every enabled module, as a key. */
+		for (n = 0; names[n] != NULL; n++) {
+			g_autofree gchar *text = gsurf_config_dup_module_json(config, names[n]);
+			g_autoptr(JsonParser) parser = json_parser_new();
+			JsonObject *object;
+
+			g_assert_true(json_parser_load_from_data(parser, text, -1, NULL));
+			object = json_node_get_object(json_parser_get_root(parser));
+			if (!json_object_get_boolean_member_with_default(object, "enabled", FALSE))
+				continue;
+			collect_key_strings(json_parser_get_root(parser), module_keys);
+		}
+
+		g_hash_table_iter_init(&iter, commands);
+		while (g_hash_table_iter_next(&iter, &key, &value)) {
+			if (g_hash_table_contains(module_keys, key))
+				g_error("%s: core key %s (%s) is also an enabled module's key",
+					files[f], (const gchar *)key, (const gchar *)value);
+		}
+	}
+}
+
 /* modules.view_source (0.9.0): defaults, YAML, a wrong type kept out,
  * and a C config's assignments; data/default-config.yaml turns it on
  * with exactly these defaults (test_shipped_configs). */
@@ -880,6 +960,8 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/module-configs/dup-overrides", test_dup_overrides);
 	g_test_add_func("/gsurf/module-configs/media", test_media);
 	g_test_add_func("/gsurf/module-configs/shipped-configs", test_shipped_configs);
+	g_test_add_func("/gsurf/module-configs/core-command-keys-unshadowed",
+		test_core_command_keys_unshadowed);
 	g_test_add_func("/gsurf/module-configs/view-source", test_view_source);
 	g_test_add_func("/gsurf/module-configs/reader/defaults", test_reader_defaults);
 	g_test_add_func("/gsurf/module-configs/reader/themes-map", test_reader_themes_map);

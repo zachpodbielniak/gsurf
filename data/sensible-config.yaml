@@ -110,7 +110,7 @@ keybinds:
   "F1": describe-bindings          # search every key binding and run one
   "Ctrl+h": history                # search the history (history module)
   "Ctrl+Shift+y": downloads        # the downloads list (downloads module)
-  "Ctrl+m": tab-mute-toggle        # mute or unmute this tab
+  "Ctrl+Alt+m": tab-mute-toggle    # mute or unmute this tab (Ctrl+m: playexternal)
   "Ctrl+Alt+r": reader-toggle      # reader mode (reader module)
   "Ctrl+u": view-source            # this page's source (view_source module)
   # --lrg=3d (docs/lrg-3d.org); elsewhere these keys pass through to the page.
