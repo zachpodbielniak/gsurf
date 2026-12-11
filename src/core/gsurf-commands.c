@@ -15,6 +15,7 @@
 #include "core/gsurf-application.h"
 #include "core/gsurf-container-registry.h"
 #include "core/gsurf-prompt.h"
+#include "core/gsurf-spell-check.h"
 #include "gsurf-enums.h"
 #include "window/gsurf-window.h"
 #include "window/gsurf-window-layout.h"
@@ -194,7 +195,7 @@ cmd_toggle_setting(GsurfWindow *window, GsurfView *view, const gchar *args, gpoi
 }
 
 /* ================================================================== */
-/* Media (since 0.9.0; docs/media.org)                                 */
+/* Media and spelling (since 0.9.0; docs/media.org)                     */
 /* ================================================================== */
 
 /* tab-mute-toggle: mute or unmute this view's page (#GsurfView:muted),
@@ -211,6 +212,25 @@ cmd_tab_mute_toggle(GsurfWindow *window, GsurfView *view, const gchar *args, gpo
 		return FALSE;
 	muted = gsurf_view_toggle_muted(view);
 	gsurf_prompt_message(window, muted ? "Muted" : "Unmuted");
+	return TRUE;
+}
+
+/* spell-check-toggle: spell checking on or off for every web context at
+ * once (browser.spell_check), and say which. */
+static gboolean
+cmd_spell_check_toggle(GsurfWindow *window, GsurfView *view, const gchar *args,
+                       gpointer data, GError **error)
+{
+	(void)view;
+	(void)args;
+	(void)data;
+	if (gsurf_config_get_default() == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			"spell-check-toggle: there is no configuration");
+		return FALSE;
+	}
+	gsurf_prompt_message(window, gsurf_spell_check_toggle()
+		? "Spell checking on" : "Spell checking off");
 	return TRUE;
 }
 
@@ -984,8 +1004,11 @@ gsurf_commands_register_core(GsurfModuleManager *manager)
 	gsurf_module_manager_register_command(manager, "js",
 		"Run JavaScript in the page",
 		GSURF_COMMAND_TAKES_ARGS, cmd_js, NULL, NULL);
-	/* Media (since 0.9.0). */
+	/* Media and spelling (since 0.9.0). */
 	gsurf_module_manager_register_command(manager, "tab-mute-toggle",
 		"Mute or unmute this tab's audio",
 		GSURF_COMMAND_NONE, cmd_tab_mute_toggle, NULL, NULL);
+	gsurf_module_manager_register_command(manager, "spell-check-toggle",
+		"Turn spell checking of page fields on or off (every tab)",
+		GSURF_COMMAND_NONE, cmd_spell_check_toggle, NULL, NULL);
 }

@@ -452,6 +452,9 @@ reload_config(GsurfApplication *app, GsurfWindow *window)
 		for (v = 0; views != NULL && v < views->len; v++)
 			gsurf_view_apply_settings(g_ptr_array_index(views, v), live->settings);
 	}
+	/* Spell checking and its dictionaries live on the web contexts
+	 * (browser.spell_check / spell_languages, since 0.9.0). */
+	gsurf_spell_check_apply();
 
 	text = loaded->len > 0
 		? g_strdup_printf("Config reloaded: %s", loaded->str)

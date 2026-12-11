@@ -70,6 +70,13 @@ G_DECLARE_FINAL_TYPE(GsurfConfig, gsurf_config, GSURF, CONFIG, GObject)
  * @keybinds: (element-type utf8 gint): normalized "Mods+Key" -> #GsurfAction
  * @modules: the options of every built-in module (`modules:`), one
  *   typed struct each (#GsurfModuleConfigs; since 0.8.0)
+ * @spell_check: check the spelling of what is typed into page fields
+ *   (`browser.spell_check`, default %TRUE; since 0.9.0; see
+ *   gsurf_spell_check_set_enabled())
+ * @spell_languages: (array zero-terminated=1) (nullable): the spelling
+ *   dictionaries, as language tags ("en-US") or dictionary names
+ *   ("en_US") (`browser.spell_languages`; %NULL or empty: derived from
+ *   @languages, else the locale's; since 0.9.0)
  *
  * Public configuration struct. Fields are read directly by the rest of
  * the library and by C configs (gsurf_config_init()).
@@ -150,6 +157,13 @@ struct _GsurfConfig
 	/*< public >*/
 	/* Every built-in module's options (`modules:`, since 0.8.0). */
 	GsurfModuleConfigs modules;
+
+	/* Spell checking (`browser.spell_check`, `browser.spell_languages`,
+	 * since 0.9.0; docs/configuration.org): on/off for every web
+	 * context, and the dictionaries (NULL or empty: from `languages`,
+	 * else the locale's; see gsurf_languages_to_dictionaries()). */
+	gboolean    spell_check;
+	gchar     **spell_languages;
 };
 
 /**

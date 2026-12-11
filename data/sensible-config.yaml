@@ -25,6 +25,8 @@ browser:
   smooth_scroll: true
   fullscreen_on_start: false
   languages: []                    # [en-US, de]; empty = the locale's
+  spell_check: true                # page fields, via enchant (hunspell-<lang>)
+  spell_languages: []              # [en-US, de]; empty = the languages above
 
 # Empty = engine default UA (the useragent module can override per-site).
 user_agent: ""

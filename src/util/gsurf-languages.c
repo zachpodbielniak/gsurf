@@ -128,3 +128,87 @@ gsurf_languages_resolve(const gchar * const *configured)
 	}
 	return gsurf_languages_from_names(g_get_language_names());
 }
+
+/* --- Spelling dictionaries (since 0.9.0) --- */
+
+gchar *
+gsurf_languages_tag_to_dictionary(const gchar *tag)
+{
+	g_autofree gchar *normalized = gsurf_languages_normalize_tag(tag);
+	g_auto(GStrv) subtags = NULL;
+	g_autofree gchar *language = NULL;
+	guint i;
+
+	if (normalized == NULL)
+		return NULL;
+
+	/* 1. The language subtag, lower case ("EN" -> "en"). Private-use and
+	 *    grandfathered tags ("x-...", "i-...") name no dictionary. */
+	subtags = g_strsplit(normalized, "-", -1);
+	if (strlen(subtags[0]) < 2)
+		return NULL;
+	language = g_ascii_strdown(subtags[0], -1);
+
+	/* 2. The region, wherever it follows a script subtag: two letters
+	 *    ("US") or three digits ("419"). en-US -> en_US, sr-Latn-RS ->
+	 *    sr_RS, de -> de: the way hunspell and enchant name their
+	 *    dictionaries. */
+	for (i = 1; subtags[i] != NULL; i++) {
+		gsize len = strlen(subtags[i]);
+		gboolean region = (len == 2 && g_ascii_isalpha(subtags[i][0]) &&
+		                   g_ascii_isalpha(subtags[i][1])) ||
+		                  (len == 3 && g_ascii_isdigit(subtags[i][0]) &&
+		                   g_ascii_isdigit(subtags[i][1]) && g_ascii_isdigit(subtags[i][2]));
+
+		if (region) {
+			g_autofree gchar *upper = g_ascii_strup(subtags[i], -1);
+
+			return g_strconcat(language, "_", upper, NULL);
+		}
+	}
+	return g_steal_pointer(&language);
+}
+
+gchar **
+gsurf_languages_to_dictionaries(const gchar * const *spell_languages,
+                                const gchar * const *languages)
+{
+	g_auto(GStrv) tags = NULL;
+	GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
+	guint i;
+	guint j;
+
+	/* 1. The explicit list wins when it names at least one language;
+	 *    otherwise the page languages decide (browser.languages, else the
+	 *    locale's, en-US under the C locale). */
+	if (spell_languages != NULL && spell_languages[0] != NULL) {
+		GPtrArray *list = collect(spell_languages);
+
+		if (list->len > 0)
+			tags = to_strv(list);
+		else {
+			g_ptr_array_unref(list);
+			g_warning("gsurf: browser.spell_languages names no language; "
+				"using browser.languages");
+		}
+	}
+	if (tags == NULL)
+		tags = gsurf_languages_resolve(languages);
+
+	/* 2. Each tag as a dictionary name, without duplicates (en-US and
+	 *    en-us both are en_US). */
+	for (i = 0; tags[i] != NULL; i++) {
+		g_autofree gchar *name = gsurf_languages_tag_to_dictionary(tags[i]);
+		gboolean seen = FALSE;
+
+		if (name == NULL)
+			continue;
+		for (j = 0; j < out->len && !seen; j++)
+			seen = g_strcmp0(g_ptr_array_index(out, j), name) == 0;
+		if (!seen)
+			g_ptr_array_add(out, g_steal_pointer(&name));
+	}
+	if (out->len == 0)
+		g_ptr_array_add(out, gsurf_languages_tag_to_dictionary(GSURF_LANGUAGES_FALLBACK));
+	return to_strv(out);
+}

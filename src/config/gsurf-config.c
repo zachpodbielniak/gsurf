@@ -176,20 +176,22 @@ parse_mousebinds(GsurfConfig *self, YamlMapping *mb)
 	g_list_free(keys);
 }
 
-/* browser.languages: a list ("[en-US, de]") or one string ("en-US, de");
- * an empty list goes back to the locale's. The tags are checked when
- * they are applied (gsurf_languages_resolve()). */
+/* browser.languages (and, since 0.9.0, browser.spell_languages, @key):
+ * a list ("[en-US, de]") or one string ("en-US, de") into *@out; an empty
+ * list goes back to the default (NULL). The tags are checked when they
+ * are applied (gsurf_languages_resolve(),
+ * gsurf_languages_to_dictionaries()). */
 static void
-parse_languages(GsurfConfig *self, YamlMapping *browser)
+parse_language_list(YamlMapping *browser, const gchar *key, gchar ***out)
 {
-	YamlNode *node = yaml_mapping_get_member(browser, "languages");
+	YamlNode *node = yaml_mapping_get_member(browser, key);
 	g_autoptr(GPtrArray) list = g_ptr_array_new_with_free_func(g_free);
 	guint i;
 
 	if (node == NULL)
 		return;
 	if (yaml_node_get_node_type(node) == YAML_NODE_SEQUENCE) {
-		YamlSequence *seq = yaml_mapping_get_sequence_member(browser, "languages");
+		YamlSequence *seq = yaml_mapping_get_sequence_member(browser, key);
 
 		for (i = 0; seq != NULL && i < yaml_sequence_get_length(seq); i++) {
 			YamlNode *item = yaml_sequence_get_element(seq, i);
@@ -208,14 +210,14 @@ parse_languages(GsurfConfig *self, YamlMapping *browser)
 				g_ptr_array_add(list, g_strdup(parts[i]));
 		}
 	} else {
-		g_warning("gsurf: browser.languages must be a list of language tags");
+		g_warning("gsurf: browser.%s must be a list of language tags", key);
 		return;
 	}
-	g_clear_pointer(&self->languages, g_strfreev);
+	g_clear_pointer(out, g_strfreev);
 	if (list->len == 0)
 		return;
 	g_ptr_array_add(list, NULL);
-	self->languages = (gchar **)g_ptr_array_free(g_steal_pointer(&list), FALSE);
+	*out = (gchar **)g_ptr_array_free(g_steal_pointer(&list), FALSE);
 }
 
 static void
@@ -250,7 +252,12 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 		if (yaml_mapping_has_member(m, "fullscreen_on_start"))
 			self->fullscreen_on_start = yaml_mapping_get_boolean_member(m, "fullscreen_on_start");
 		if (yaml_mapping_has_member(m, "languages"))
-			parse_languages(self, m);
+			parse_language_list(m, "languages", &self->languages);
+		/* Spell checking (since 0.9.0). */
+		if (yaml_mapping_has_member(m, "spell_check"))
+			self->spell_check = yaml_mapping_get_boolean_member(m, "spell_check");
+		if (yaml_mapping_has_member(m, "spell_languages"))
+			parse_language_list(m, "spell_languages", &self->spell_languages);
 	}
 
 	/* user_agent: (top level) */
@@ -742,6 +749,7 @@ gsurf_config_finalize(GObject *object)
 	g_clear_pointer(&self->lrg_arrangement, g_free);
 	g_clear_pointer(&self->lrg_environment, g_free);
 	g_clear_pointer(&self->languages, g_strfreev);
+	g_clear_pointer(&self->spell_languages, g_strfreev);
 	g_clear_pointer(&self->modules_mapping, yaml_mapping_unref);
 	gsurf_module_configs_clear(&self->modules);
 	g_clear_pointer(&self->keymap_profile, g_free);
@@ -796,6 +804,9 @@ gsurf_config_reload_from(GsurfConfig *self, GsurfConfig *source)
 	g_set_object(&self->settings, source->settings);
 	g_strfreev(self->languages);
 	self->languages = g_strdupv(source->languages);
+	self->spell_check = source->spell_check;
+	g_strfreev(self->spell_languages);
+	self->spell_languages = g_strdupv(source->spell_languages);
 
 	/* 2. Keys: the flat keybinds and mousebinds, and the keymap. */
 	g_clear_pointer(&self->keybinds, g_hash_table_unref);
@@ -835,6 +846,8 @@ gsurf_config_init(GsurfConfig *self)
 	self->window_height = GSURF_DEFAULT_HEIGHT;
 	self->default_zoom = GSURF_DEFAULT_ZOOM;
 	self->remember_zoom = TRUE;
+	self->spell_check = TRUE;      /* since 0.9.0 */
+	self->spell_languages = NULL;  /* from browser.languages */
 	self->keymap_profile = NULL;
 	self->which_key_delay = 0;
 	self->keymap_profile_nodes = g_ptr_array_new_with_free_func((GDestroyNotify)yaml_node_unref);
