@@ -11,6 +11,7 @@
  *   config->modules.session.enabled = TRUE;
  *   config->modules.session.auto_restore = TRUE;
  *   config->modules.session.autosave_interval = 30;
+ *   config->modules.session.restore_scroll = TRUE;
  *   GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s");
  *
  * See docs/configuration.org, "Session".
@@ -37,6 +38,9 @@ G_BEGIN_DECLS
  *   (`autosave_interval`, default 30, at most 86400)
  * @key_save: (nullable): the key that saves now (`key_save`, default
  *   "Ctrl+Shift+s"; %NULL or "" unbinds it)
+ * @restore_scroll: save each tab's scroll position with the session and
+ *   restore it after the restored tab loads (`restore_scroll`, default
+ *   %TRUE; since 0.10.0, docs/tab-memory.org)
  *
  * The options of the session module (`modules.session:`).
  *
@@ -50,6 +54,7 @@ typedef struct _GsurfSessionConfig
 	gboolean  slots;
 	gint      autosave_interval;
 	gchar    *key_save;
+	gboolean  restore_scroll;   /* since 0.10.0 */
 } GsurfSessionConfig;
 
 G_END_DECLS

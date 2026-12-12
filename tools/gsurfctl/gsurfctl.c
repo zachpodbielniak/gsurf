@@ -359,14 +359,16 @@ bool_member(JsonObject *object, const gchar *name)
 		json_node_get_boolean(node);
 }
 
-/* "ID\tTITLE\tURI" for a view object (marked * active, + on screen). */
+/* "ID\tTITLE\tURI" for a view object (marked * active, + on screen,
+ * ~ discarded: its page unloaded, since 0.10.0). */
 static void
 print_view(JsonObject *view, const gchar *indent)
 {
 	const gchar *title = str_member(view, "title");
 
 	g_print("%s%s%" G_GINT64_FORMAT "\t%s\t%s\n", indent,
-		bool_member(view, "active") ? "*" : bool_member(view, "visible") ? "+" : " ",
+		bool_member(view, "active") ? "*" : bool_member(view, "visible") ? "+"
+		: bool_member(view, "discarded") ? "~" : " ",
 		int_member(view, "id"), *title != '\0' ? title : "-", str_member(view, "uri"));
 }
 

@@ -580,6 +580,7 @@ typedef struct {
 	gchar      **leader_alt;
 	gchar      **localleader;
 	gchar      **localleader_alt;
+	gchar      **passthrough;      /* global prefix keys that also reach the page (0.10.0) */
 	gchar       *description;
 	gchar       *inherit;          /* NULL: inherits nothing */
 	gboolean     inherit_set;
@@ -604,6 +605,7 @@ layer_clear(Layer *layer)
 	g_clear_pointer(&layer->leader_alt, g_strfreev);
 	g_clear_pointer(&layer->localleader, g_strfreev);
 	g_clear_pointer(&layer->localleader_alt, g_strfreev);
+	g_clear_pointer(&layer->passthrough, g_strfreev);
 	g_clear_pointer(&layer->description, g_free);
 	g_clear_pointer(&layer->inherit, g_free);
 	layer->inherit_set = FALSE;
@@ -686,6 +688,43 @@ read_key_setting(YamlNode *node, const gchar *where)
 	return keys;
 }
 
+/* A passthrough list: single keys, as a YAML list ["C-c"] or one scalar
+ * ("C-c"); null or [] is an explicit empty list (none). Each key is
+ * normalised; a sequence of several keys or a bad key is reported and
+ * left out. */
+static gchar **
+read_key_list(YamlNode *node, const gchar *where)
+{
+	g_autoptr(GPtrArray) out = g_ptr_array_new_with_free_func(g_free);
+	guint i, n = 1;
+
+	if (node == NULL || yaml_node_is_null(node))
+		return g_new0(gchar *, 1);
+	if (yaml_node_get_node_type(node) == YAML_NODE_SEQUENCE)
+		n = yaml_sequence_get_length(yaml_node_get_sequence(node));
+	for (i = 0; i < n; i++) {
+		YamlNode *item = yaml_node_get_node_type(node) == YAML_NODE_SEQUENCE
+			? yaml_sequence_get_element(yaml_node_get_sequence(node), i) : node;
+		const gchar *text = node_text(item);
+		g_autoptr(GError) error = NULL;
+		g_auto(GStrv) keys = NULL;
+
+		if (text == NULL || *text == '\0') {
+			g_warning("gsurf: keymap: %s[%u]: expected a key; ignored", where, i);
+			continue;
+		}
+		keys = gsurf_keyseq_parse(text, &error);
+		if (keys == NULL || g_strv_length(keys) != 1) {
+			g_warning("gsurf: keymap: %s: '%s' is not a single key%s%s; ignored", where,
+				text, error != NULL ? ": " : "", error != NULL ? error->message : "");
+			continue;
+		}
+		g_ptr_array_add(out, g_strdup(keys[0]));
+	}
+	g_ptr_array_add(out, NULL);
+	return (gchar **)g_ptr_array_free(g_steal_pointer(&out), FALSE);
+}
+
 /* Bind one `sequence: value` of a bindings mapping. The value is a
  * command string, "" / null (unbind), or {command:, label:}. */
 static void
@@ -765,7 +804,7 @@ static gboolean
 is_section_member(const gchar *name)
 {
 	static const gchar *const members[] = {
-		"bindings", "labels", "key", "alt_key", "sites", NULL
+		"bindings", "labels", "key", "alt_key", "sites", "passthrough", NULL
 	};
 
 	return g_strv_contains(members, name);
@@ -831,6 +870,19 @@ read_section(Layer *layer, GsurfKeymapState state, YamlNode *node, const gchar *
 				g_strfreev(*dst);
 				*dst = keys;
 			}
+		}
+	}
+	/* passthrough (global only, since 0.10.0): prefix keys whose first
+	 * press also reaches the page, so a prefix such as C-c keeps doing
+	 * what the page does with it (copy) while it waits for the rest. */
+	if (yaml_mapping_has_member(m, "passthrough")) {
+		g_autofree gchar *pw = g_strdup_printf("%s.passthrough", where);
+
+		if (state != GSURF_KEYMAP_STATE_GLOBAL) {
+			g_warning("gsurf: keymap: %s belongs to global; ignored", pw);
+		} else {
+			g_strfreev(layer->passthrough);
+			layer->passthrough = read_key_list(yaml_mapping_get_member(m, "passthrough"), pw);
 		}
 	}
 	if (yaml_mapping_has_member(m, "labels"))
@@ -981,6 +1033,7 @@ struct _GsurfKeymapManager
 	GsurfWindow *pending_window;  /* weak */
 	GPtrArray   *pending_keys;    /* gchar*, NULL when nothing is pending */
 	GsurfKeymap *pending_map;     /* the keymap the sequence started in */
+	gboolean     pending_pass;    /* started by a passthrough prefix (0.10.0) */
 	guint        which_key_id;
 	gulong       button_handler;
 	gulong       view_handler;
@@ -1780,6 +1833,15 @@ announce_pending(GsurfKeymapManager *self)
 		g_source_remove(self->which_key_id);
 		self->which_key_id = 0;
 	}
+	/* A passthrough prefix is usually just a copy: its keys show only
+	 * after a pause of at least GSURF_KEYMAP_PASSTHROUGH_DELAY_MS. */
+	if (self->pending_pass) {
+		emit_pending(self, FALSE);
+		if (self->which_key_delay >= 0)
+			self->which_key_id = g_timeout_add(MAX(self->which_key_delay,
+				GSURF_KEYMAP_PASSTHROUGH_DELAY_MS), on_which_key_timeout, self);
+		return;
+	}
 	if (self->which_key_delay == 0) {
 		emit_pending(self, TRUE);
 		return;
@@ -1818,6 +1880,7 @@ release_pending(GsurfKeymapManager *self)
 	}
 	g_clear_pointer(&self->pending_keys, g_ptr_array_unref);
 	g_clear_object(&self->pending_map);
+	self->pending_pass = FALSE;
 }
 
 /* End the sequence: drop the state and tell the echo area. */
@@ -1927,6 +1990,19 @@ run_command(GsurfKeymapManager *self, GsurfWindow *window, GsurfView *view,
 	}
 }
 
+/* Whether @key is a passthrough prefix of the active profile. */
+static gboolean
+is_passthrough(GsurfKeymapManager *self, const gchar *key)
+{
+	g_autoptr(GPtrArray) chain = profile_chain(self, self->active, NULL);
+	gchar **keys;
+
+	if (chain == NULL)
+		return FALSE;
+	keys = resolve_keys(chain, G_STRUCT_OFFSET(Layer, passthrough));
+	return keys != NULL && g_strv_contains((const gchar *const *)keys, key);
+}
+
 GsurfKeymapFeed
 gsurf_keymap_manager_feed_key(GsurfKeymapManager *self, GsurfWindow *window, GsurfView *view,
                               guint keyval, guint state, gboolean typing)
@@ -1965,6 +2041,15 @@ gsurf_keymap_manager_feed_key(GsurfKeymapManager *self, GsurfWindow *window, Gsu
 			return GSURF_KEYMAP_FEED_DONE;
 		}
 		begin_pending(self, window, map, key);
+		/* A passthrough prefix (C-c in doom and emacs) also reaches the
+		 * page -- Ctrl+C still copies -- and stays quiet: which-key only
+		 * after a pause, and a key that does not continue it goes on to
+		 * the page instead of "C-c x is undefined". */
+		if (is_passthrough(self, key)) {
+			self->pending_pass = TRUE;
+			announce_pending(self);
+			return GSURF_KEYMAP_FEED_PENDING_PASS;
+		}
 		announce_pending(self);
 		return GSURF_KEYMAP_FEED_PENDING;
 	}
@@ -1979,7 +2064,14 @@ gsurf_keymap_manager_feed_key(GsurfKeymapManager *self, GsurfWindow *window, Gsu
 		(const gchar *const *)self->pending_keys->pdata, self->pending_keys->len, &found);
 	if (match == GSURF_KEYMAP_MATCH_NONE &&
 	    (g_strcmp0(key, "C-g") == 0 || g_strcmp0(key, "ESC") == 0)) {
+		gboolean pass = self->pending_pass && self->pending_keys->len == 2;
+
 		gsurf_keymap_manager_cancel(self);
+		/* After a passthrough prefix nobody asked for a sequence: ESC
+		 * is the page's (leaving a dialog), C-g just ends it. */
+		if (pass)
+			return g_strcmp0(key, "ESC") == 0 ? GSURF_KEYMAP_FEED_NONE
+				: GSURF_KEYMAP_FEED_DONE;
 		emit_message(self, window, "Quit");
 		return GSURF_KEYMAP_FEED_DONE;
 	}
@@ -1995,9 +2087,17 @@ gsurf_keymap_manager_feed_key(GsurfKeymapManager *self, GsurfWindow *window, Gsu
 		return GSURF_KEYMAP_FEED_DONE;
 	case GSURF_KEYMAP_MATCH_NONE:
 	default: {
-		g_autofree gchar *sequence = gsurf_keymap_manager_get_pending_sequence(self);
-		g_autofree gchar *text = g_strdup_printf("%s is undefined", sequence);
+		g_autofree gchar *sequence = NULL;
+		g_autofree gchar *text = NULL;
 
+		/* After a passthrough prefix the page already had the first key;
+		 * this one is the page's too (typing on after a copy). */
+		if (self->pending_pass && self->pending_keys->len == 2) {
+			gsurf_keymap_manager_cancel(self);
+			return GSURF_KEYMAP_FEED_NONE;
+		}
+		sequence = gsurf_keymap_manager_get_pending_sequence(self);
+		text = g_strdup_printf("%s is undefined", sequence);
 		gsurf_keymap_manager_cancel(self);
 		emit_message(self, window, text);
 		return GSURF_KEYMAP_FEED_DONE;

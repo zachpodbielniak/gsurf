@@ -913,6 +913,7 @@ test_pane_ops(void)
 {
 	H h;
 	GsurfView *a, *b, *c;
+	guint64 id_a, id_b;
 	GdkRectangle ra, rb, rc;
 	gpointer weak;
 	gint before;
@@ -923,6 +924,10 @@ test_pane_ops(void)
 	a = h.first;
 	cmd(&h, GDK_KEY_percent, SHIFT);
 	b = active_view(&h);
+	/* Ids, not pointers, tell views apart once a and b are freed (a new
+	 * view may get a freed one's address). */
+	id_a = gsurf_view_get_id(a);
+	id_b = gsurf_view_get_id(b);
 	cmd(&h, GDK_KEY_quotedbl, SHIFT);
 	c = active_view(&h);
 	check_invariants(&h);
@@ -1065,7 +1070,8 @@ test_pane_ops(void)
 	prompt_key(&h, GDK_KEY_y);
 	g_assert_cmpuint(n_panes(&h), ==, 1);
 	g_assert_cmpuint(gsurf_window_get_n_views(h.window), ==, 1);
-	g_assert_true(active_view(&h) != a && active_view(&h) != b);
+	g_assert_true(gsurf_view_get_id(active_view(&h)) != id_a &&
+		gsurf_view_get_id(active_view(&h)) != id_b);
 	check_invariants(&h);
 
 	/* 9. A split refused for space reports it in the status line. */

@@ -36,6 +36,10 @@ profiles:
     description: "Vim/Vimium: modal NORMAL keys plus : (M-x), o/O, b/B, x/X, J/K, yy, ZZ"
     modules:
       modal: { enabled: true }
+    global:
+      bindings:
+        # As lattice's vim profile: Ctrl+G edits the focused field in $EDITOR.
+        "C-g": { command: edit-in-editor, label: "Edit the focused field in $EDITOR" }
     normal:
       labels:
         "y": "+yank"
@@ -74,8 +78,12 @@ profiles:
       containers:
         bindings: { "C-x C-w": container-reopen-next }
     global:
+      # C-c is a prefix here (C-c ' edits a field in $EDITOR) that still
+      # copies: its first press also reaches the page (since 0.10.0).
+      passthrough: ["C-c"]
       labels:
         "C-x": "+C-x"
+        "C-c": "+C-c"
         "C-x 5": "+wmux window"
         "C-x r": "+bookmark"
         "C-x t": "+tab"
@@ -144,8 +152,10 @@ profiles:
         "C-x x r": { command: reader-toggle, label: "Reader mode (eww-readable)" }
         "C-x x R": { command: reader-theme-next, label: "Next reader theme" }
         "C-x x v": { command: view-source, label: "View the page source" }
+        "C-x x z": { command: tab-discard-others, label: "Unload background tabs (free memory)" }
         "M-x": execute-command
         "C-g": keyboard-quit
+        "C-c '": { command: edit-in-editor, label: "Edit the focused field in $EDITOR (org-edit-special)" }
     normal:
       labels:
         "[": "+previous"
@@ -201,6 +211,7 @@ profiles:
         "b r": reload
         "b s": save-page
         "b u": tab-reopen
+        "b z": { command: tab-discard-others, label: "Unload background tabs (free memory)" }
         "b m": tab-move-down
         "b M": tab-move-up
         "f f": find-file
@@ -303,8 +314,12 @@ profiles:
         prefix: C-z
         root_bindings: { "C-h": "", "C-j": "", "C-k": "", "C-l": "" }
     global:
+      # C-c is a prefix here (C-c ' edits a field in $EDITOR) that still
+      # copies: its first press also reaches the page (since 0.10.0).
+      passthrough: ["C-c"]
       labels:
         "C-x": "+C-x"
+        "C-c": "+C-c"
         "C-x 5": "+wmux window"
         "C-x r": "+bookmark"
         "C-x t": "+tab"
@@ -374,10 +389,12 @@ profiles:
         "C-x x r": { command: reader-toggle, label: "Reader mode (eww-readable)" }
         "C-x x R": { command: reader-theme-next, label: "Next reader theme" }
         "C-x x v": { command: view-source, label: "View the page source" }
+        "C-x x z": { command: tab-discard-others, label: "Unload background tabs (free memory)" }
         "C-h b": { command: describe-bindings, label: "Search the key bindings (describe-bindings)" }
         "C-h k": show-keybinds
         "M-x": execute-command
         "C-g": keyboard-quit
+        "C-c '": { command: edit-in-editor, label: "Edit the focused field in $EDITOR (org-edit-special)" }
     normal:
       labels:
         "C-u": "+prefix"

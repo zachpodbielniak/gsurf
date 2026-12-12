@@ -310,6 +310,22 @@ test_chrome_view_finalize(GObject *object)
 	G_OBJECT_CLASS(test_chrome_view_parent_class)->finalize(object);
 }
 
+/* Tab memory (since 0.10.0): a model view "discards" by agreeing. */
+static gboolean
+test_discard(GsurfView *view, GError **error)
+{
+	(void)view;
+	(void)error;
+	return TRUE;
+}
+
+static gboolean
+test_undiscard(GsurfView *view, gboolean load)
+{
+	(void)view;
+	return load;
+}
+
 static void
 test_chrome_view_class_init(TestChromeViewClass *klass)
 {
@@ -325,6 +341,8 @@ test_chrome_view_class_init(TestChromeViewClass *klass)
 	view_class->focus = test_focus;
 	view_class->get_title = test_title;
 	view_class->get_favicon = test_favicon;
+	view_class->discard = test_discard;
+	view_class->undiscard = test_undiscard;
 }
 
 static void
@@ -1738,6 +1756,42 @@ strip_tab_of(GsurfWindow *window, GsurfView *view)
 	return NULL;
 }
 
+/* A discarded tab (since 0.10.0) is dimmed in the sidebar and the
+ * strip, following notify::discarded both ways; its title stays. */
+static void
+test_tabs_discarded(void)
+{
+	g_autofree gchar *css = NULL;
+	Chrome c;
+	GsurfModule *module;
+
+	if (!chrome_setup(&c, "tabs", &module))
+		return;
+	configure_tabs(module, "modules:\n  tabs:\n    enabled: true\n");
+	g_assert_true(gsurf_module_activate(module));
+	gsurf_window_set_active_view(c.window, c.first);
+	css = tabs_css(module);
+	g_assert_nonnull(strstr(css, "gsurf-tab-row-discarded"));
+	g_assert_nonnull(strstr(css, "gsurf-tab-discarded"));
+
+	/* 1. Loaded: not dimmed. */
+	g_assert_false(has_class(row_of(c.window, c.second), "gsurf-tab-row-discarded"));
+	g_assert_false(has_class(strip_tab_of(c.window, c.second), "gsurf-tab-discarded"));
+
+	/* 2. Discarded: dimmed in both, the title unchanged. */
+	g_assert_true(gsurf_view_discard(c.second, 0, 0, NULL));
+	g_assert_true(has_class(row_of(c.window, c.second), "gsurf-tab-row-discarded"));
+	g_assert_true(has_class(strip_tab_of(c.window, c.second), "gsurf-tab-discarded"));
+	g_assert_false(has_class(row_of(c.window, c.first), "gsurf-tab-row-discarded"));
+
+	/* 3. Switching to it brings it back, and the dimming goes. */
+	gsurf_window_set_active_view(c.window, c.second);
+	g_assert_false(gsurf_view_get_discarded(c.second));
+	g_assert_false(has_class(row_of(c.window, c.second), "gsurf-tab-row-discarded"));
+	g_assert_false(has_class(strip_tab_of(c.window, c.second), "gsurf-tab-discarded"));
+	chrome_teardown(&c);
+}
+
 /* Tabs shown in another pane get the "visible" style in the sidebar and
  * the strip, following visible-views-changed; the active tab keeps the
  * active style only; without a layout nothing is marked. A row is only
@@ -2030,6 +2084,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/chrome/tabs-close-children", test_tabs_close_children);
 	g_test_add_func("/gsurf/chrome/tabs-menu", test_tabs_menu);
 	g_test_add_func("/gsurf/chrome/tabs-visible", test_tabs_visible);
+	g_test_add_func("/gsurf/chrome/tabs-discarded", test_tabs_discarded);
 	g_test_add_func("/gsurf/chrome/tabs-menu-split", test_tabs_menu_split);
 	g_test_add_func("/gsurf/chrome/tabs-containers", test_tabs_containers);
 	g_test_add_func("/gsurf/chrome/tabs-kiosk", test_tabs_kiosk);

@@ -8,6 +8,7 @@
 #include "util/gsurf-keys.h"
 
 #include <gdk/gdk.h>
+#include <string.h>
 
 /* Canonical spelling of a key token, folding the case of a single ASCII
  * letter into an explicit Shift: "N" -> ("n", shift). This is what lets
@@ -89,6 +90,40 @@ canonical_key(const gchar *key, gboolean *shift, gchar buf[2])
 	return key;
 }
 
+/* The XF86 keysyms (XF86AudioPlay, XF86MonBrightnessUp, ...). */
+#define XF86_KEYSYM_FIRST (0x1008FF00)
+#define XF86_KEYSYM_LAST  (0x1008FFFF)
+
+gchar *
+gsurf_keys_keyval_name(guint keyval)
+{
+	const gchar *name = gdk_keyval_name(keyval);
+
+	if (name == NULL)
+		return NULL;
+	/* GDK drops the prefix of the XF86 keys ("AudioPlay"); spell them
+	 * the way the rest of the desktop does. */
+	if (keyval >= XF86_KEYSYM_FIRST && keyval <= XF86_KEYSYM_LAST &&
+	    !g_str_has_prefix(name, "XF86"))
+		return g_strconcat("XF86", name, NULL);
+	return g_strdup(name);
+}
+
+/* A key token that names an XF86 key in either spelling
+ * ("XF86AudioPlay", "AudioPlay"): its canonical name, else NULL. */
+static gchar *
+xf86_name(const gchar *key)
+{
+	guint keyval;
+
+	if (key == NULL || strlen(key) < 2)
+		return NULL;
+	keyval = gdk_keyval_from_name(key);
+	if (keyval < XF86_KEYSYM_FIRST || keyval > XF86_KEYSYM_LAST)
+		return NULL;
+	return gsurf_keys_keyval_name(keyval);
+}
+
 /* Assemble "Ctrl+Alt+Shift+Super+key" in the one canonical order. */
 static gchar *
 assemble(gboolean ctrl, gboolean alt, gboolean shift, gboolean super, const gchar *key)
@@ -107,7 +142,8 @@ assemble(gboolean ctrl, gboolean alt, gboolean shift, gboolean super, const gcha
 gchar *
 gsurf_keys_to_string(guint keyval, guint mods)
 {
-	const gchar *name = gdk_keyval_name(keyval);
+	g_autofree gchar *owned = gsurf_keys_keyval_name(keyval);
+	const gchar *name = owned;
 	gboolean shift = (mods & GSURF_MOD_SHIFT) != 0;
 	gchar buf[2];
 
@@ -122,7 +158,8 @@ gsurf_keys_to_string(guint keyval, guint mods)
 gchar *
 gsurf_keys_to_name(guint keyval, guint mods)
 {
-	const gchar *name = gdk_keyval_name(keyval);
+	g_autofree gchar *owned = gsurf_keys_keyval_name(keyval);
+	const gchar *name = owned;
 
 	if (name == NULL)
 		return NULL;
@@ -136,7 +173,7 @@ gsurf_keys_to_name(guint keyval, guint mods)
 	}
 	if (g_strcmp0(name, "ISO_Left_Tab") == 0)
 		return g_strdup("Tab");
-	return g_strdup(name);
+	return g_steal_pointer(&owned);
 }
 
 gchar *
@@ -146,6 +183,7 @@ gsurf_keys_normalize(const gchar *keystring)
 	gboolean ctrl = FALSE, alt = FALSE, shift = FALSE, super = FALSE;
 	const gchar *key = NULL;
 	gchar buf[2];
+	g_autofree gchar *xf86 = NULL;
 	gchar *out;
 	guint i;
 
@@ -174,7 +212,11 @@ gsurf_keys_normalize(const gchar *keystring)
 			key = tok;
 	}
 
-	if (key != NULL)
+	/* An XF86 key in either spelling is spelled as events are. */
+	xf86 = xf86_name(key);
+	if (xf86 != NULL)
+		key = xf86;
+	else if (key != NULL)
 		key = canonical_key(key, &shift, buf);
 	out = assemble(ctrl, alt, shift, super, key);
 

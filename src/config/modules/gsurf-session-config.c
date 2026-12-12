@@ -11,6 +11,7 @@
 /* One row per YAML key (`enabled` is implied). */
 static const GsurfConfigField fields[] = {
 	GSURF_CONFIG_FIELD_ROW(GsurfSessionConfig, BOOL,   "auto_restore",      auto_restore),
+	GSURF_CONFIG_FIELD_ROW(GsurfSessionConfig, BOOL,   "restore_scroll",    restore_scroll),
 	GSURF_CONFIG_FIELD_ROW(GsurfSessionConfig, STRING, "file",              file),
 	GSURF_CONFIG_FIELD_ROW(GsurfSessionConfig, BOOL,   "slots",             slots),
 	GSURF_CONFIG_FIELD_ROW(GsurfSessionConfig, INT,    "autosave_interval", autosave_interval),
@@ -27,6 +28,7 @@ session_config_init(gpointer data)
 	config->enabled = FALSE;
 	config->auto_restore = FALSE;
 	config->file = NULL;
+	config->restore_scroll = TRUE;
 	config->slots = TRUE;
 	config->autosave_interval = 30;
 	config->key_save = g_strdup("Ctrl+Shift+s");

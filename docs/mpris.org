@@ -1,0 +1,270 @@
+#+TITLE: MPRIS and media keys
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+Since 0.10.0 the =mpris= module makes gsurf an MPRIS media player on the D-Bus session bus. Desktop media keys, =playerctl=, the gowl bar, GNOME's media controls and every other MPRIS client see the tab that plays music or video, show its title, artist and cover, and play, pause, skip and seek it. While a gsurf window has the focus, the keyboard's media keys (=XF86AudioPlay= and friends) do the same through the core key table.
+
+| Piece                                 | Where                                   | What it does                                                                                           |
+|---------------------------------------+-----------------------------------------+--------------------------------------------------------------------------------------------------------|
+| =mpris= module                        | =modules/mpris/= (on in the shipped configs) | owns =org.mpris.MediaPlayer2.gsurf.instance<PID>=, exports the two MPRIS interfaces for one tab     |
+| page script                           | =modules/mpris/gsurf-mpris-page.c=      | reports each frame's media elements and =navigator.mediaSession= to the module; runs its commands      |
+| =media-play-pause=, =media-next=, =media-previous=, =media-stop= | commands registered by the module (M-x, keys, =gsurfctl action=) | act on the same tab MPRIS controls |
+| =XF86Audio*= keys                     | core key table (=data/default-config.yaml=, =data/sensible-config.{yaml,c}=) | run those commands while gsurf has the focus                                          |
+
+The library default (=GsurfMprisConfig=) is off, so an embedder that loads modules but has no config of its own gets no player; the shipped configs turn it on. Without a session bus the module stays inert (see [[*No session bus][No session bus]]).
+
+* The bus side
+
+** Bus name and object
+
+| What        | Value                                                                    |
+|-------------+--------------------------------------------------------------------------|
+| bus         | the session bus (=G_BUS_TYPE_SESSION=, i.e. =$DBUS_SESSION_BUS_ADDRESS=)  |
+| name        | =org.mpris.MediaPlayer2.gsurf.instance<PID>= (one per gsurf process)     |
+| object path | =/org/mpris/MediaPlayer2=                                                |
+| interfaces  | =org.mpris.MediaPlayer2=, =org.mpris.MediaPlayer2.Player=                |
+
+The =instance<PID>= suffix is the MPRIS convention for several instances of one player: =playerctl -p gsurf= matches every gsurf (it compares the name up to the first dot after =gsurf=), =playerctl -l= lists them, and =playerctl -p gsurf.instance12345= picks one. The module connects asynchronously at activation, exports the object first and then asks for the name with =G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE=, so a client that sees the name finds a complete player. If the name is taken (another process with the same PID on a shared bus, which cannot happen on one machine) or the bus connection drops, the module says so once with =g_message()= and stays quiet.
+
+** org.mpris.MediaPlayer2
+
+| Member                  | Kind      | Value or effect                                                                                   |
+|-------------------------+-----------+---------------------------------------------------------------------------------------------------|
+| =Identity=              | property  | =modules.mpris.identity= (default =gsurf=)                                                        |
+| =DesktopEntry=          | property  | =gsurf= (=gsurf.desktop=, so clients find the icon)                                               |
+| =CanQuit=               | property  | =false=: a media client cannot close the browser                                                   |
+| =CanRaise=              | property  | =true=                                                                                            |
+| =HasTrackList=          | property  | =false=                                                                                           |
+| =SupportedUriSchemes=   | property  | =[]=                                                                                              |
+| =SupportedMimeTypes=    | property  | =[]=                                                                                              |
+| =Raise()=               | method    | makes the target tab the active tab of its window, presents the window and focuses the page      |
+| =Quit()=                | method    | fails with =org.freedesktop.DBus.Error.NotSupported=                                              |
+
+** org.mpris.MediaPlayer2.Player
+
+Every property describes the *target tab* (see [[*The target tab: =follow=][The target tab]]) and, within it, the frame that speaks for it (see [[*Frames][Frames]]).
+
+| Property          | Type    | Value                                                                                                                   |
+|-------------------+---------+-------------------------------------------------------------------------------------------------------------------------|
+| =PlaybackStatus=  | =s=     | =Playing= when the frame's main media element plays (or, without an element, =mediaSession.playbackState= is =playing=); =Paused= when it has media that does not play; =Stopped= when the target has no media at all |
+| =Metadata=        | =a{sv}= | see [[*Metadata][Metadata]]                                                                                                        |
+| =Volume=          | =d=     | =0.0= when the tab is muted (=GsurfView:muted=), else =1.0=                                                             |
+| =Position=        | =x=     | microseconds; read on demand, extrapolated from the page's last report (see [[*Position and Seeked][Position]])                         |
+| =Rate=            | =d=     | the element's =playbackRate= (or =setPositionState()='s), =1.0= by default                                              |
+| =MinimumRate=     | =d=     | =min(Rate, 1.0)=                                                                                                        |
+| =MaximumRate=     | =d=     | =max(Rate, 1.0)=                                                                                                        |
+| =CanPlay=         | =b=     | the target has media                                                                                                    |
+| =CanPause=        | =b=     | the target has media                                                                                                    |
+| =CanGoNext=       | =b=     | the page registered a =nexttrack= action handler                                                                        |
+| =CanGoPrevious=   | =b=     | the page registered a =previoustrack= action handler                                                                    |
+| =CanSeek=         | =b=     | the page registered =seekto=, or the frame has a media element of known length                                         |
+| =CanControl=      | =b=     | always =true=                                                                                                           |
+
+| Method                        | Effect in the page                                                                                                        |
+|-------------------------------+---------------------------------------------------------------------------------------------------------------------------|
+| =Play()=                      | the page's =play= action handler, else =play()= on the main element                                                       |
+| =Pause()=                     | the page's =pause= handler, else =pause()=                                                                                |
+| =PlayPause()=                 | =Pause()= when the main element plays (or =playbackState= is =playing=), else =Play()=; decided in the page, so it is never stale |
+| =Stop()=                      | the page's =stop= handler, else its =pause= handler, else =pause()= and =currentTime = 0=                                  |
+| =Next()=                      | the page's =nexttrack= handler; nothing without one (an element has no next track)                                        |
+| =Previous()=                  | the page's =previoustrack= handler; nothing without one                                                                   |
+| =Seek(x Offset)=              | relative, in microseconds: the page's =seekto= handler with =seekTime= = now + offset, else =seekforward= / =seekbackward= with =seekOffset=, else =currentTime= |
+| =SetPosition(o TrackId, x Position)= | absolute: only when =TrackId= is the current =mpris:trackid= and =0 <= Position <= mpris:length=; =seekto=, else =currentTime= |
+| =OpenUri(s Uri)=              | fails with =org.freedesktop.DBus.Error.NotSupported=                                                                      |
+
+Setting =Volume= mutes the target tab at =0= (or below) and unmutes it above; any level in between is "on" (WebKit has a per-tab mute, not a per-tab volume). Setting =Rate= is accepted and ignored, as the specification allows (=MinimumRate= and =MaximumRate= tell clients the rate is fixed).
+
+Methods with nothing to act on (=Play= on a tab without media, =Next= without a =nexttrack= handler) succeed and do nothing, as MPRIS asks.
+
+** Metadata
+
+| Key              | Type  | From                                                                                       |
+|------------------+-------+--------------------------------------------------------------------------------------------|
+| =mpris:trackid=  | =o=   | =/org/gsurf/view/<id>= (the tab's =gsurf_view_get_id()=); =/org/mpris/MediaPlayer2/TrackList/NoTrack= without media (then it is the only key) |
+| =xesam:title=    | =s=   | =mediaSession.metadata.title=, else the page title, else the page URI                      |
+| =xesam:artist=   | =as=  | =mediaSession.metadata.artist= (one element), when set                                     |
+| =xesam:album=    | =s=   | =mediaSession.metadata.album=, when set                                                    |
+| =mpris:artUrl=   | =s=   | the largest =mediaSession.metadata.artwork= entry (by =sizes=), as an absolute =http(s)= URL |
+| =mpris:length=   | =x=   | the duration in microseconds, when the page knows it (=setPositionState()= or the element)  |
+| =xesam:url=      | =s=   | the page URI                                                                               |
+
+The track id names the tab, not the song: a page that moves on to the next song keeps its id and changes its title, which is what clients show anyway.
+
+** PropertiesChanged
+
+Every change a client can see is announced with =org.freedesktop.DBus.Properties.PropertiesChanged= on =org.mpris.MediaPlayer2.Player=: a page report, a tab closing or crashing, the tab's mute, its title or URI, the active tab (under =follow: active=), a new target. Changes are gathered and announced once, at the next idle moment, with only the properties whose value differs from the last announcement; =Position= is never announced (clients extrapolate it). A seek the page reports (its =seeked= event) emits =Seeked(x Position)= after the =PropertiesChanged=.
+
+** Position and Seeked
+
+=Position= is computed when a client reads it: the position the page last reported plus, while playing, the time since that report times the rate, clamped to the length. Pages report on every play, pause, seek, rate or duration change, so the extrapolation restarts from the real value at each of them. This is what MPRIS clients do themselves between =Seeked= signals.
+
+* The target tab: =follow=
+
+The module exports one player for the whole process, so it picks one tab:
+
+| =follow=                  | The target                                                                                                              |
+|---------------------------+-------------------------------------------------------------------------------------------------------------------------|
+| =last-playing= (default)  | the tab that most recently *started* playing and still has media; with no such tab, the active tab of the active window |
+| =active=                  | always the active tab of the active window, whatever it plays                                                           |
+
+With =last-playing= you can leave the music tab, browse elsewhere and still pause it from the keyboard; pausing does not hand the player to another tab, a tab starting to play takes it, and a tab whose media goes away (navigation, close, crash) hands it back to the one that played before. With =active= the player is whatever you are looking at, which suits one media tab per window or a tiling setup where each window is one tab.
+
+The =media-*= commands and the media keys use the same target as MPRIS, so the keyboard and =playerctl= always agree.
+
+* The page side
+
+** The script
+
+The module adds one document-start user script to every frame of every view (=gsurf_view_add_user_script()=) and registers the =gsurf_mpris= script message handler. The script runs in the page's *main world*: =navigator.mediaSession= action handlers and metadata are JavaScript state of the page, which an isolated world cannot see. To keep that safe:
+
+- everything it uses from the page's globals (=postMessage=, =setTimeout=, =addEventListener=, =Object.defineProperty=, =Date.now=) is captured before any page script runs;
+- its one entry point, =window.__gsurf_mpris_command=, is non-writable, non-enumerable and non-configurable;
+- the module treats every report as untrusted: keys of at most 64 characters, known states and actions only, strings of at most 1 KiB, finite numbers, =http(s)= artwork only, at most 32 frames per tab. A page can only misreport its own media.
+- commands reach the page as one JSON array literal, never as text spliced into a script.
+
+** Media elements
+
+Capture-phase listeners on =window= see the media events of every element in the document (=play=, =playing=, =pause=, =ended=, =emptied=, =loadedmetadata=, =durationchange=, =seeked=, =ratechange=; media events do not bubble, but capture passes the window). =HTMLMediaElement.prototype.play= is wrapped so an element that was never inserted (=new Audio()=) is watched too. The *main element* of a frame is the one playing, else the one that played last, else the first =<audio>= / =<video>= in the document.
+
+** mediaSession
+
+=navigator.mediaSession.setActionHandler()=, =setPositionState()= and the =metadata= and =playbackState= setters are wrapped to record what the page sets; the page's calls still reach the engine. An engine without =navigator.mediaSession= gets a small stand-in (and =MediaMetadata=) so pages that feature-test for it — YouTube, Bandcamp, SoundCloud — still register their handlers and metadata with gsurf. The actions gsurf uses are =play=, =pause=, =stop=, =nexttrack=, =previoustrack=, =seekto=, =seekforward= and =seekbackward=; a handler is called with a details object carrying =action= (and =seekTime= or =seekOffset=), as the engine would.
+
+** Reports
+
+A report is ={key, top, state, element, title, artist, album, art, duration, position, rate, actions, seeked}=; =state= is =playing=, =paused=, =none= or =gone= (the document's =pagehide=). Media events within 100 ms (=GSURF_MPRIS_DEBOUNCE_MS=) are gathered into one report, so a burst of =timeupdate=-free events (play, playing, durationchange, ...) posts once. A page coming back from the back/forward cache reports again.
+
+** Frames
+
+Every frame reports with its own random =key=. In a tab, the frame that speaks is the one that most recently started playing, else the one that reported last. A command names that frame's key and is run in the top frame, which hands it down: directly to a same-origin child frame, by =postMessage= (carrying a per-process token the frames know) to a cross-origin one. So an embedded player (a YouTube iframe on a blog) works like a top-level one.
+
+* Commands and media keys
+
+| Command             | Does                                                                 | Echo area when it cannot                                      |
+|---------------------+----------------------------------------------------------------------+---------------------------------------------------------------|
+| =media-play-pause=  | =PlayPause= on the target                                            | =Nothing is playing=                                          |
+| =media-next=        | =Next= on the target                                                 | =Nothing is playing= / =No next track on this page=           |
+| =media-previous=    | =Previous= on the target                                             | =Nothing is playing= / =No previous track on this page=       |
+| =media-stop=        | =Stop= on the target                                                 | =Nothing is playing=                                          |
+
+The module registers them in =activate()= (M-x lists them with their descriptions; =gsurfctl action media-next= runs one) and removes them in =deactivate()=. They take no arguments and never fail: a key press has nowhere to show an error, so they say what happened in the echo area instead.
+
+The shipped core key table binds the keyboard's media keys to them (since 0.10.0):
+
+| Key              | Command             |
+|------------------+---------------------|
+| =XF86AudioPlay=  | =media-play-pause=  |
+| =XF86AudioPause= | =media-play-pause=  |
+| =XF86AudioNext=  | =media-next=        |
+| =XF86AudioPrev=  | =media-previous=    |
+| =XF86AudioStop=  | =media-stop=        |
+
+These keys only reach gsurf while one of its windows has the keyboard focus. Desktop-wide media keys are the desktop's job: the compositor or a daemon catches them and talks MPRIS, which reaches gsurf whatever has the focus.
+
+Key names: GDK calls these keys =AudioPlay=, =AudioNext=, ...; xkb, =xev=, gowl and most window managers call them =XF86AudioPlay=. gsurf accepts both spellings in config strings and keymap profiles and spells them the X way everywhere (=gsurf_keys_keyval_name()=, describe-bindings, the which-key echo area), so =XF86AudioPlay= and =AudioPlay= are one key.
+
+* Examples
+
+** playerctl
+
+#+begin_src sh
+# What the media keys do, from a shell or a script
+playerctl -p gsurf play-pause
+playerctl -p gsurf next
+playerctl -p gsurf position 30            # seconds; SetPosition
+playerctl -p gsurf position 10+           # Seek forward 10 s
+playerctl -p gsurf volume 0               # mute the tab; any level above 0 unmutes
+
+# What is playing
+playerctl -p gsurf metadata --format '{{ artist }} - {{ title }}'
+playerctl -l                              # every player, gsurf.instance<PID> among them
+#+end_src
+
+** gowl and cmacs
+
+Desktop-wide media keys belong to the compositor. Bind gowl's (or any window manager's) =XF86AudioPlay=, =XF86AudioNext= and =XF86AudioPrev= to =playerctl -p gsurf play-pause=, =next= and =previous= (or to any MPRIS client): they then reach gsurf whichever window has the focus, while gsurf's own key table covers the case where gsurf has it.
+
+From cmacs, the same thing without a subprocess is an =org.mpris.MediaPlayer2.Player= call over =dbus-call-method= on =:session=.
+
+** Bind a profile key
+
+#+begin_src yaml
+keymap:
+  profiles:
+    doom:
+      leader:
+        bindings:
+          "m p": media-play-pause
+          "m n": media-next
+#+end_src
+
+* Options
+
+=modules.mpris= (=GsurfMprisConfig=, =src/config/modules/gsurf-mpris-config.h=):
+
+| Key        | Type   | Default         | Meaning                                                                                 |
+|------------+--------+-----------------+-----------------------------------------------------------------------------------------|
+| =enabled=  | bool   | =false= (library); =true= in the shipped configs | run the module                                              |
+| =identity= | string | =gsurf=         | the player's name in MPRIS clients (=Identity=); empty: the default                     |
+| =follow=   | string | =last-playing=  | =last-playing= or =active= (see above); empty: the default; another value is reported and the default used |
+
+** From YAML
+
+#+begin_src yaml
+modules:
+  mpris:
+    enabled: true
+    identity: "gsurf"              # the player's name in MPRIS clients
+    follow: last-playing           # last-playing | active
+
+keybinds:
+  "XF86AudioPlay": media-play-pause
+  "XF86AudioPause": media-play-pause
+  "XF86AudioNext": media-next
+  "XF86AudioPrev": media-previous
+  "XF86AudioStop": media-stop
+#+end_src
+
+** From C
+
+#+begin_src c
+config->modules.mpris.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.mpris.identity, "gsurf (work)");
+GSURF_CONFIG_SET_STRING(config->modules.mpris.follow, GSURF_MPRIS_FOLLOW_ACTIVE);
+
+gsurf_config_set_keybind_command(config, "XF86AudioPlay",  "media-play-pause");
+gsurf_config_set_keybind_command(config, "XF86AudioPause", "media-play-pause");
+gsurf_config_set_keybind_command(config, "XF86AudioNext",  "media-next");
+gsurf_config_set_keybind_command(config, "XF86AudioPrev",  "media-previous");
+gsurf_config_set_keybind_command(config, "XF86AudioStop",  "media-stop");
+#+end_src
+
+=GSURF_MPRIS_FOLLOW_ACTIVE=, =GSURF_MPRIS_FOLLOW_LAST_PLAYING= and =GSURF_MPRIS_DEFAULT_IDENTITY= name the values; =gsurf_mpris_config_follow_is_valid()= checks one. The module checks a value set from C the way the loader checks YAML.
+
+* No session bus
+
+Without a session bus (a headless run without one, a minimal container) =g_bus_get()= fails and the module logs once:
+
+#+begin_example
+gsurf: mpris: no session bus (<reason>); MPRIS is off
+#+end_example
+
+and stays inert: nothing is exported, nothing retried, nothing crashes. The page script and the =media-*= commands (and so the media keys) still work, since they need no bus. GIO's usual lookup applies: =$DBUS_SESSION_BUS_ADDRESS=, then =$XDG_RUNTIME_DIR/bus=, then (only with an X =$DISPLAY=) =dbus-launch= autolaunch.
+
+* Limits
+
+- *Cross-origin frames* are reached by =postMessage=, which a hostile frame could observe (it sees the command and the token, and can then only play or pause its own media). A frame the page sandboxes without scripts runs no script and is invisible.
+- *Sites without media elements*: players that make sound with Web Audio only, or in a closed shadow root, have no element gsurf can see; unless they use =navigator.mediaSession= (most music sites do), they are not a player. Media events inside a shadow root are not composed and do not reach the window listeners; =play()= calls still do.
+- *DRM*: Encrypted Media Extensions are WebKit's business; a page that plays through EME still has a media element, so play/pause and metadata work wherever the page plays at all.
+- *Next and previous* exist only when the page provides them (=mediaSession= =nexttrack= / =previoustrack=): a bare =<audio>= has no playlist.
+- *Volume* is mute only (WebKit has no per-tab volume).
+- *One player per process*: several tabs playing at once share it; =follow= decides which one answers. Several gsurf processes are several players.
+- *WebKit's own MPRIS*: some WebKitGTK builds export an MPRIS player of their own for =mediaSession= pages, from the web process, when its sandbox lets it reach the bus. Clients then list two players for such a page; =playerctl -p gsurf= picks gsurf's.
+- Pages loaded before the module was activated, or with JavaScript off, have no script: the module sees them as having no media.
+
+* Tests
+
+- =tests/test-mpris.c= (headless, =make test=): a private session bus inside the test (=GTestDBus=; the user's bus is never touched) and a client connection; the real =mpris.so= on model views in a model window. The name and every =org.mpris.MediaPlayer2= property, =Quit= / =OpenUri= refused, =Raise= showing and presenting the target; the page script added once per view with its handler in the main world; =Metadata= and =PlaybackStatus= from a report, the title falling back to the page, =data:= artwork refused, =Stopped= and =NoTrack= without media; =PropertiesChanged= once per real change, none for a repeated report, =Volume= on a mute, =Stopped= when the document goes; =Seeked= and an extrapolated =Position=; =Play=, =Pause=, =PlayPause=, =Stop=, =Next=, =Previous=, =Seek=, =SetPosition= sent to the right frame with the right argument, and nothing sent without media, without a handler, for another track or out of range; =follow: last-playing= vs =active=; =Volume= <-> mute; the =media-*= commands, their echo-area messages and their removal with the module; the shipped media keys parsing in both notations (=XF86AudioPlay= and GDK's =AudioPlay=); hostile reports bounded; a crash and a closed tab stopping the player; and, in a subprocess without any bus, the one message and working commands.
+- =tests/test-mpris-webkit.c= (=make test-gui=, both toolkits; GTK4 runs each case in its own process): a real WebKit view, the real module, a =GTestDBus= bus. An =<audio>= page (a WAV made by the test): =PlaybackStatus= follows the element, =Play= and =PlayPause= over D-Bus play and pause it; a =mediaSession= page: =Metadata= has its title, artist, album and largest artwork, =Next= and =PlayPause= run the page's own handlers; a cross-origin frame's audio is the player and commands reach it.
+- =tests/test-module-configs.c=: =modules.mpris= defaults, YAML -> struct -> JSON and the same from C, a deep copy, a bad =follow= reported, empty values back at the defaults; the shipped configs load without a warning and match the struct defaults.

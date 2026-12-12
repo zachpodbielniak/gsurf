@@ -14,6 +14,7 @@
 #include "backend/webkit/gsurf-webkit-content.h"
 #include "backend/webkit/gsurf-webkit-session.h"
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-discard.h"
 
 #include "util/gsurf-kiosk.h"
 #include "backend/gtk4/gsurf-webkit6-view.h"
@@ -435,6 +436,19 @@ gsurf_webkit6_view_copy_uri(GsurfView *v)
 		gdk_clipboard_set_text(gtk_widget_get_clipboard(widget), uri);
 }
 
+/* Any text on the clipboard (edit-in-editor's fallback). The display's
+ * clipboard, not the widget's: it works for a view whose web view is
+ * gone or not yet realized too. */
+static void
+gsurf_webkit6_view_copy_text(GsurfView *v, const gchar *text)
+{
+	GdkDisplay *display = gdk_display_get_default();
+
+	(void)v;
+	if (display != NULL)
+		gdk_clipboard_set_text(gdk_display_get_clipboard(display), text);
+}
+
 typedef struct {
 	GMainLoop *loop;
 	gchar     *text;
@@ -548,7 +562,11 @@ gsurf_webkit6_view_run_js_in_world_async(GsurfView *v, const gchar *script,
 static gpointer
 gsurf_webkit6_view_get_favicon(GsurfView *v)
 {
-	return webkit_web_view_get_favicon(GSURF_WEBKIT6_VIEW(v)->webview);
+	WebKitWebView *webview = GSURF_WEBKIT6_VIEW(v)->webview;
+	gpointer kept = gsurf_webkit_discard_get_favicon(webview);
+
+	/* Discarded: the icon of the page it showed, not the blank one's. */
+	return kept != NULL ? kept : webkit_web_view_get_favicon(webview);
 }
 
 /* Build the native web view in the view's container: its network
@@ -726,6 +744,22 @@ gsurf_webkit6_view_get_source(GsurfView *v, GTask *task)
 	gsurf_webkit_common_get_source(GSURF_WEBKIT6_VIEW(v)->webview, task);
 }
 
+/* --- Tab memory (since 0.10.0; docs/tab-memory.org) --- */
+
+/* Free the page, keeping its history and favicon (about:blank). */
+static gboolean
+gsurf_webkit6_view_discard(GsurfView *v, GError **error)
+{
+	return gsurf_webkit_discard_page(GSURF_WEBKIT6_VIEW(v)->webview, error);
+}
+
+/* Bring the history back and, with @load, its current page. */
+static gboolean
+gsurf_webkit6_view_undiscard(GsurfView *v, gboolean load)
+{
+	return gsurf_webkit_discard_restore(GSURF_WEBKIT6_VIEW(v)->webview, load);
+}
+
 static void
 gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 {
@@ -773,11 +807,14 @@ gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 	vc->send_page_message = gsurf_webkit6_view_send_page_message;
 	vc->export_page = gsurf_webkit6_view_export_page;
 	vc->get_source = gsurf_webkit6_view_get_source;
+	vc->discard = gsurf_webkit6_view_discard;
+	vc->undiscard = gsurf_webkit6_view_undiscard;
 	vc->set_proxy = gsurf_webkit6_view_set_proxy;
 	vc->get_snapshot_async = gsurf_webkit6_view_get_snapshot_async;
 	vc->get_snapshot_finish = gsurf_webkit6_view_get_snapshot_finish;
 	vc->copy_uri = gsurf_webkit6_view_copy_uri;
 	vc->read_clipboard_text = gsurf_webkit6_view_read_clipboard_text;
+	vc->copy_text = gsurf_webkit6_view_copy_text;
 	vc->register_script_message = gsurf_webkit6_view_register_script_message;
 	vc->add_user_script_in_world = gsurf_webkit6_view_add_user_script_in_world;
 	vc->run_javascript_in_world_async = gsurf_webkit6_view_run_js_in_world_async;

@@ -42,6 +42,18 @@ There is no timeout: a prefix waits until the next key, a click, or another tab 
 
 Bare modifier presses never break a sequence: =C-x= then Ctrl+Shift+p is =C-x C-P= even though Shift goes down first.
 
+** Passthrough prefixes (since 0.10.0)
+
+A profile can name prefix keys whose first press /also reaches the page/: =global: { passthrough: ["C-c"] }=. doom and emacs do this for =C-c=, so that =C-c '= (edit the focused field in =$EDITOR=, as =org-edit-special=) can exist while Ctrl+C keeps copying everywhere -- in a text field, in a selection, in a web app with its own Ctrl+C. Pressing a passthrough key:
+
+- sends the key on to the page as usual (=Ctrl+C= copies) and starts the sequence (=gsurf_keymap_manager_feed_key()= returns =GSURF_KEYMAP_FEED_PENDING_PASS=; the host lets the key through);
+- shows its continuations only after a pause of =GSURF_KEYMAP_PASSTHROUGH_DELAY_MS= (600 ms) or =keymap.which_key_delay= if longer, so an ordinary copy does not flash the which-key grid;
+- a key that completes the sequence runs it (=C-c '=);
+- a key that does /not/ continue it ends the sequence silently and goes to the page too -- typing on after a copy just types, there is no "C-c a is undefined";
+- =ESC= after it is the page's (closing a dialog), and =C-g= ends it without saying =Quit=.
+
+A passthrough list belongs to =global= only (elsewhere it is reported and ignored); it holds single keys, as a list or one key; the most specific layer that sets it wins, so a user profile that inherits doom can turn it off with =passthrough: []= (then =C-c= is an ordinary, consuming prefix). The control socket's =keymap.press= and MCP =press_keys= report such a key as =pending-pass=.
+
 ** States
 
 Each profile has four keymaps:
@@ -83,9 +95,12 @@ A binding's command is either an action name (the same names =keybinds:= uses, =
 | ~inspector~              | the web inspector                                                                |
 | ~tab-mute-toggle~        | mute or unmute this tab's audio; the echo area says =Muted= / =Unmuted= (since 0.9.0, [[file:media.org][media]]) |
 | ~spell-check-toggle~     | spell checking of page fields on or off, for every tab (since 0.9.0, =browser.spell_check=) |
+| ~edit-in-editor~         | edit the focused text field in =$EDITOR= and write the text back (since 0.10.0, [[file:edit-in-editor.org][edit-in-editor]]) |
 | ~bookmark-add~           | bookmark this page (the =bookmarks= module)                                      |
 | ~bookmark-open~          | pick a bookmark (the =bookmarks= module)                                         |
 | ~play-external~          | play the page in the external player (the =playexternal= module)                 |
+| ~tab-discard [ID]~       | unload a background tab's page to save memory, or every background tab that may go (the =tab_discard= module, since 0.10.0, [[file:tab-memory.org][tab memory]]) |
+| ~tab-discard-others~     | unload every background tab that may go (=tab_discard=, since 0.10.0)             |
 
 Modules can register more commands (=gsurf_module_manager_register_command()=); M-x (=execute-command=) lists every action and command. A command that fails says why in the echo area (=layout-command: no window layout (wmux) is active=).
 
@@ -371,6 +386,7 @@ The modal module (on in this profile) provides the Vim motions: =h= =j= =k= =l=,
 
 | Keys | State | Command | What it does |
 |------+-------+---------+--------------|
+| ~C-g~ | global | ~edit-in-editor~ | Edit the focused field in $EDITOR |
 | ~:~ | normal | ~execute-command~ | Run a command by name (M-x) |
 | ~o~ | normal | ~find-file~ | Find file: open a file or URL from the minibuffer |
 | ~O~ | normal | ~find-file-new-tab~ | Find file in a new tab |
@@ -462,8 +478,10 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~C-x x r~ | global | ~reader-toggle~ | Reader mode (eww-readable) |
 | ~C-x x R~ | global | ~reader-theme-next~ | Next reader theme |
 | ~C-x x v~ | global | ~view-source~ | View the page source |
+| ~C-x x z~ | global | ~tab-discard-others~ | Unload background tabs (free memory) |
 | ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |
 | ~C-g~ | global | ~keyboard-quit~ | Quit: cancel keys, stop loading, leave the field |
+| ~C-c '~ | global | ~edit-in-editor~ | Edit the focused field in $EDITOR (org-edit-special) |
 | ~] b~ | normal | ~next-buffer~ | Next tab (buffer) |
 | ~[ b~ | normal | ~previous-buffer~ | Previous tab (buffer) |
 | ~C-o~ | normal | ~back~ | Go back |
@@ -492,6 +510,7 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC b r~ | leader | ~reload~ | Reload the page |
 | ~SPC b s~ | leader | ~save-page~ | Save the page to a file (MHTML) |
 | ~SPC b u~ | leader | ~tab-reopen~ | Reopen the last closed tab |
+| ~SPC b z~ | leader | ~tab-discard-others~ | Unload background tabs (free memory) |
 | ~SPC b m~ | leader | ~tab-move-down~ | Move the current tab down |
 | ~SPC b M~ | leader | ~tab-move-up~ | Move the current tab up |
 | ~SPC f f~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
@@ -646,10 +665,12 @@ No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its 
 | ~C-x x r~ | global | ~reader-toggle~ | Reader mode (eww-readable) |
 | ~C-x x R~ | global | ~reader-theme-next~ | Next reader theme |
 | ~C-x x v~ | global | ~view-source~ | View the page source |
+| ~C-x x z~ | global | ~tab-discard-others~ | Unload background tabs (free memory) |
 | ~C-h b~ | global | ~describe-bindings~ | Search the key bindings (describe-bindings) |
 | ~C-h k~ | global | ~show-keybinds~ | Show all keybindings |
 | ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |
 | ~C-g~ | global | ~keyboard-quit~ | Quit: cancel keys, stop loading, leave the field |
+| ~C-c '~ | global | ~edit-in-editor~ | Edit the focused field in $EDITOR (org-edit-special) |
 | ~C-y~ | normal | ~paste-url~ | Paste a URI and load it |
 | ~C-u g~ | normal | ~reload-nocache~ | Reload, bypassing the cache |
 | ~H~ | normal | ~history~ | Search the history (eww's H) |

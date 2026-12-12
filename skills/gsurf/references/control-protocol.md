@@ -61,7 +61,7 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `navigate` | `uri`, `view?`/`index?` | the view; kiosk refuses |
 | `back`, `forward`, `stop` | `view?`/`index?` | the view |
 | `reload` | `hard?`, `view?`/`index?` | the view |
-| `views.list` | | view objects in window order (each with `secret_hold`, and `muted` / `playing_audio` since 0.9.0) |
+| `views.list` | | view objects in window order (each with `secret_hold`, `muted` / `playing_audio` since 0.9.0, and `discarded` since 0.10.0: the page is unloaded; page commands on such a view load it again first and run once it has loaded) |
 | `views.activate` | `view` or `index` | the view |
 | `views.close` | `view?`/`index?` | `{closed: id}`; never the last view |
 | `page.uri`, `page.title` | `view?`/`index?` | a string |
@@ -109,7 +109,7 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 
 `layout.*` go through the `GsurfWindowLayout` vfuncs: without a layout they fail -32002, in kiosk mode -32003.
 
-`lrg.*` (since 0.5.1) act on a `gsurf --lrg=3d` window; anywhere else, or in a build without the scene, they fail -32002. Every change also emits an `lrg.<what>` event. `config.get` knows `lrg.arrangement`, `lrg.environment`, `lrg.background-fps`, `lrg.history-depth`, `lrg.reading-single-tab`.
+`lrg.*` (since 0.5.1) act on a `gsurf --lrg=3d` window; anywhere else, or in a build without the scene, they fail -32002. Every change also emits an `lrg.<what>` event. `config.get` knows `lrg.arrangement`, `lrg.environment`, `lrg.background-fps`, `lrg.history-depth`, `lrg.reading-single-tab`, and (0.10.0) `editor.command`, `editor.terminal`.
 
 ## Events
 

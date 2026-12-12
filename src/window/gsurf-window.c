@@ -50,6 +50,9 @@ enum {
 
 static guint signals[N_SIGNALS];
 
+/* Tab memory: wakes discarded views a layout shows (defined below). */
+static void wake_visible_views(GsurfWindow *self);
+
 enum {
 	PROP_0,
 	PROP_ENTRY_FOCUS,
@@ -646,6 +649,10 @@ gsurf_window_set_active_view(GsurfWindow *self, GsurfView *view)
 
 	priv->active = view;
 
+	/* Tab memory (since 0.10.0): a discarded tab the user switches to
+	 * gets its page back (docs/tab-memory.org). */
+	gsurf_view_undiscard(view);
+
 	if (priv->layout != NULL)
 		gsurf_window_layout_activate_view(priv->layout, self, view);
 	else if (klass->set_active_view != NULL)
@@ -817,6 +824,7 @@ gsurf_window_set_layout(GsurfWindow *self, GsurfWindowLayout *layout)
 		gsurf_window_attach_layout(self, layout);
 	}
 
+	wake_visible_views(self);
 	g_signal_emit(self, signals[SIG_VISIBLE_VIEWS_CHANGED], 0);
 	g_signal_emit(self, signals[SIG_LAYOUT_GROUPS_CHANGED], 0);
 	return TRUE;
@@ -833,11 +841,29 @@ gsurf_window_get_layout(GsurfWindow *self)
 	return priv->layout;
 }
 
+/* Tab memory (since 0.10.0): a discarded tab a layout puts on screen
+ * (a wmux pane now shows it) gets its page back before anyone hears
+ * that the visible views changed (docs/tab-memory.org). */
+static void
+wake_visible_views(GsurfWindow *self)
+{
+	GsurfWindowPrivate *priv = gsurf_window_get_instance_private(self);
+	guint i;
+
+	for (i = 0; i < priv->views->len; i++) {
+		GsurfView *view = g_ptr_array_index(priv->views, i);
+
+		if (gsurf_view_get_discarded(view) && gsurf_window_get_view_visible(self, view))
+			gsurf_view_undiscard(view);
+	}
+}
+
 void
 gsurf_window_layout_notify_visible(GsurfWindow *window)
 {
 	g_return_if_fail(GSURF_IS_WINDOW(window));
 
+	wake_visible_views(window);
 	g_signal_emit(window, signals[SIG_VISIBLE_VIEWS_CHANGED], 0);
 }
 

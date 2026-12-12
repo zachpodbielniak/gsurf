@@ -114,9 +114,12 @@ other and no `BUILDDIR=` is needed: `make GTK_BACKEND=gtk4` (same for `test`,
 (`build/release-name`); the vendored deps always build into their own `build/`. `test-gui` needs `xvfb-run` on `PATH` (any wrapper that runs the
 command on a private display works). With `GTK_BACKEND=gtk4` the suites that open a window per
 case run each case in its own process (`tests/run-gui-cases.sh`): a headless mutter gives a WebKitGTK 6
-view in a second toplevel window an infinite devicePixelRatio. GTK4 web-process
-extensions must be readable inside WebKit's sandbox: see "Web-process extensions and
-the WebKitGTK 6 sandbox" in docs/architecture.org.
+view in a second toplevel window an infinite devicePixelRatio. Web processes run in
+WebKit's bubblewrap sandbox on both toolkits (GTK3 since 0.10.0, `browser.sandbox`), so
+web-process extensions must be readable inside it and every `test-*-webkit` suite runs
+sandboxed: see "Web-process extensions and the sandbox" in docs/architecture.org. Never
+compare against an unsandboxed run with WebKit's env overrides; use `browser.sandbox:
+false` on GTK3.
 `libnotify`/`gcr` are absent; notification/cert features use Gio `GNotification`
 and `GTlsCertificate` instead.
 

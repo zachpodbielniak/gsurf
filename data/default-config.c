@@ -59,6 +59,14 @@ gsurf_config_init(void)
 	/* config->spell_check = FALSE; */
 	/* g_strfreev(config->spell_languages); config->spell_languages = g_strsplit("en-US,de", ",", -1); */
 
+	/* --- Web-process sandbox (bubblewrap; GTK3 only, GTK4 always
+	 *     sandboxes; since 0.10.0) --- */
+	/* config->sandbox = FALSE; */
+	/* --- External editor of edit-in-editor (docs/edit-in-editor.org;
+	 *     NULL = $VISUAL / $EDITOR, and $TERMINAL -e / a known terminal) --- */
+	/* g_free(config->editor_command); config->editor_command = g_strdup("emacsclient -c"); */
+	/* g_free(config->editor_terminal); config->editor_terminal = g_strdup("gst -e"); */
+
 	/* --- 3D (--lrg=3d, docs/lrg-3d.org) --- */
 	/* g_free(config->lrg_arrangement); config->lrg_arrangement = g_strdup("grid"); */
 	/* g_free(config->lrg_environment); config->lrg_environment = g_strdup("sky"); */
@@ -86,10 +94,20 @@ gsurf_config_init(void)
 	/* config->modules.session.enabled = TRUE; */
 	/* config->modules.session.auto_restore = TRUE; */
 	/* GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s"); */
+	/* config->modules.session.restore_scroll = FALSE;  (no scroll positions) */
+	/* Tab memory (docs/tab-memory.org): unload background tabs sooner,
+	 * keep at most 12 loaded, never unload mail: */
+	/* config->modules.tab_discard.after_minutes = 10; */
+	/* config->modules.tab_discard.max_loaded = 12; */
+	/* GSURF_CONFIG_SET_STRV(config->modules.tab_discard.exclude,
+	 *     ((const gchar *[]){ "^https://mail\\.example\\.org/", NULL })); */
 	/* config->modules.media.enabled = TRUE;  (autoplay policy, docs/media.org) */
 	/* GSURF_CONFIG_SET_STRING(config->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_NO_SOUND); */
 	/* g_ptr_array_add(config->modules.media.sites,
 	 *     gsurf_media_config_site_new("://([^/]*\\.)?news\\.example/", NULL, TRUE)); */
+	/* MPRIS (docs/mpris.org): on in the YAML defaults; follow the active tab: */
+	/* GSURF_CONFIG_SET_STRING(config->modules.mpris.follow, GSURF_MPRIS_FOLLOW_ACTIVE); */
+	/* gsurf_config_set_keybind_command(config, "XF86AudioPlay", "media-play-pause"); */
 	/* Reader mode (docs/reader.org), themed Catppuccin Mocha: */
 	/* config->modules.reader.enabled = TRUE; */
 	/* GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha"); */

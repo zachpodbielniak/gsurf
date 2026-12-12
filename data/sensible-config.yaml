@@ -27,6 +27,7 @@ browser:
   languages: []                    # [en-US, de]; empty = the locale's
   spell_check: true                # page fields, via enchant (hunspell-<lang>)
   spell_languages: []              # [en-US, de]; empty = the languages above
+  sandbox: true                    # web processes in bubblewrap (GTK4: always)
 
 # Empty = engine default UA (the useragent module can override per-site).
 user_agent: ""
@@ -75,6 +76,11 @@ control:
   enabled: true
   # name: main                 # pick this instance with gsurfctl -i main
 
+# ===== External editor (edit-in-editor, docs/edit-in-editor.org) =====
+editor:
+  command: ""                      # "" = $VISUAL, then $EDITOR
+  terminal: ""                     # "" = $TERMINAL -e, else gst -e, foot, kitty, ...
+
 # ===== 3D (--lrg=3d, docs/lrg-3d.org) =====
 # Every tab becomes a panel in a 3D scene.  --lrg=3d:ARRANGEMENT:ENVIRONMENT
 # on the command line overrides the two ids here.
@@ -113,6 +119,12 @@ keybinds:
   "Ctrl+Alt+m": tab-mute-toggle    # mute or unmute this tab (Ctrl+m: playexternal)
   "Ctrl+Alt+r": reader-toggle      # reader mode (reader module)
   "Ctrl+u": view-source            # this page's source (view_source module)
+  # Since 0.10.0: media keys while gsurf has the focus (mpris module).
+  "XF86AudioPlay": media-play-pause
+  "XF86AudioPause": media-play-pause
+  "XF86AudioNext": media-next
+  "XF86AudioPrev": media-previous
+  "XF86AudioStop": media-stop
   # --lrg=3d (docs/lrg-3d.org); elsewhere these keys pass through to the page.
   "Alt+Shift+a": lrg-cycle-arrangement       # next arrangement (carousel, grid, stack, free)
   "Alt+Shift+e": lrg-cycle-environment       # next environment (studio, sky, workshop, cockpit, void)
@@ -309,6 +321,23 @@ modules:
     enabled: false
     autoplay: allow                # allow | no-sound | deny
     sites: []
+
+  # MPRIS (docs/mpris.org): playerctl and desktop media keys control the
+  # tab that played last.
+  mpris:
+    enabled: true
+    identity: "gsurf"
+    follow: last-playing           # last-playing | active
+
+  # Tab memory (docs/tab-memory.org): background tabs unused for 30
+  # minutes are unloaded; switching to one loads it again (history and
+  # scroll position kept). Never: tabs on screen, playing audio, being
+  # typed in or with unsaved input.
+  tab_discard:
+    enabled: true
+    after_minutes: 30
+    max_loaded: 0                  # 0 = no cap on loaded tabs
+    keep_playing: true
 
   # --- Opt-in extras (left disabled here) ---
   # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,

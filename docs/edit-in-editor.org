@@ -1,0 +1,246 @@
+#+TITLE: Edit in editor
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+Since 0.10.0 the core command =edit-in-editor= takes the text of the page field that has the focus, opens it in your editor, and when the editor exits writes the edited text back into the same field. It is gsurf's version of Emacs's =edit-server= / Firefox's "It's All Text!": a long comment, an issue body or a wiki page is written in cmacs (or vim, or anything else) instead of a browser text box.
+
+- *The command.* =edit-in-editor= (M-x, a keymap profile binding, =keybinds:= as a command, or =gsurfctl action edit-in-editor=). Its description is /Edit the focused text field in $EDITOR/.
+- *Non-blocking.* The editor runs as a child process that gsurf waits for asynchronously: the browser, the page and every other tab stay usable while the editor is open. You can switch tabs, keep reading, even keep typing in another field.
+- *The echo area* says what happens: =Editing the field in emacsclient_tty= when the editor starts, =Edited text written back= when it is done, and why not when it cannot (below).
+- *Port of lattice.* The editor handling (resolution of the command, the terminal fallback, the private draft and its wiping) is a port of lattice's composer editor (=lattice-editor.c=), so the two behave alike and share their options' semantics.
+
+The pieces:
+
+| Piece | Where | What it does |
+|-------+-------+--------------|
+| =edit-in-editor= | =src/core/gsurf-commands.c= | the command; needs a view, then hands over |
+| =gsurf_edit_field_in_editor_async()= | =src/core/gsurf-edit-field.{c,h}= | the page's side: find the field, remember it, write the text back, the clipboard fallback, the echo area |
+| =gsurf_editor_edit_async()= | =src/util/gsurf-editor.{c,h}= | the editor's side: command resolution, the private draft, spawning, the terminal retry, reading back, wiping |
+| =editor.command=, =editor.terminal= | =src/config/gsurf-config.{c,h}= | the options (=config->editor_command=, =config->editor_terminal=) |
+| =gsurf_view_copy_text()= | =src/core/gsurf-view.{c,h}= + backends | the clipboard, for a field that is gone |
+
+* Which fields
+
+The field is the page's *focused element*, found the way gsurf's focus tracker finds it: =document.activeElement=, then through every *open shadow root* (=shadowRoot.activeElement=), then into *same-origin frames* (=<iframe>= / =<frame>= whose =contentDocument= is reachable), repeated until the deepest focused element.
+
+| Element | Edited? | Text read from |
+|---------+---------+----------------|
+| =<textarea>= | yes | =value= |
+| =<input>= of type =text= (or no type), =search=, =url=, =email=, =tel= | yes | =value= |
+| any =contenteditable= element (rich-text editors, =<div contenteditable>=) | yes, the *outermost* editing host as a whole | =innerText= |
+| =<input type=password>= | no: a password is never written to a file | |
+| =<input>= of type =number=, =date=, =color=, ..., =<select>=, buttons | no: not free text | |
+| a =readonly= or =disabled= =<input>= / =<textarea>= | no | |
+| an element in a *cross-origin* frame | no (see Limits) | |
+
+What the echo area says when there is nothing to edit:
+
+| Situation | Message | Error (API) |
+|-----------+---------+-------------|
+| nothing editable has the focus | =No text field focused= | =GSURF_EDIT_FIELD_ERROR_NO_FIELD= |
+| the field is open in an editor already | =Already editing this field= | =GSURF_EDIT_FIELD_ERROR_BUSY= |
+| the focus is inside a frame of another site | =The focused field is in a frame of another site; it cannot be edited= | =GSURF_EDIT_FIELD_ERROR_CROSS_ORIGIN= |
+| read-only or disabled | =The focused field is read-only= | =GSURF_EDIT_FIELD_ERROR_READ_ONLY= |
+| no editor configured anywhere | =edit-in-editor: no editor: set editor.command, $VISUAL or $EDITOR= | =GSURF_EDITOR_ERROR_NOT_FOUND= |
+
+Several fields can be open in editors at once (one editor each); only the same field twice is refused.
+
+* How the text gets back
+
+** Remembering the field
+
+When the command starts, a script in gsurf's own *isolated script world* (=gsurf-edit-in-editor=, =GSURF_EDIT_FIELD_WORLD=) finds the field and stores the element in a map in that world under a fresh token (=e1=, =e2=, ...). The page cannot see or change that map: isolated worlds share the DOM with the page but not its JavaScript globals. A named world only lives while something of the view holds it, so gsurf registers a script message handler (=gsurfEditInEditor=) in it once per view; nothing ever posts to it.
+
+The element is held strongly, not through a =WeakRef=: a =WeakRef= in an isolated world names that world's wrapper of the node, which the engine may collect while the node itself is still in the page. Every token is dropped again when the text is written back or the edit fails, and all of them with the world when the page navigates.
+
+Because the element is remembered, *the text goes back into the field that was focused when you started*, even when the focus has moved meanwhile (you clicked elsewhere, typed into another field, switched tabs): the field that has the focus now is not touched.
+
+** Writing it back
+
+| Field | How the text goes in | Events the page sees |
+|-------+----------------------+----------------------|
+| =<textarea>=, =<input>= | the prototype's own =value= setter (=HTMLTextAreaElement.prototype= / =HTMLInputElement.prototype=), called on the element | =input= (an =InputEvent=, =inputType= =insertReplacementText=, bubbling, composed), then =change= (bubbling) |
+| contenteditable | focus the editing host, select all of its contents, =document.execCommand('insertText')= (or ='delete'= for empty text) | =beforeinput= and =input=, exactly as typing; the page's (and the editor component's) undo stack has the change |
+| contenteditable where =insertText= is refused | =innerText= replaced | =input= (=insertReplacementText=) |
+
+*Frameworks.* React (and others that copy it) install a per-element value tracker: an own =value= property on the element that records every write through =el.value=, so that their =onChange= fires only for changes the tracker did *not* see. A plain =el.value = text= from a script is therefore invisible to them. Calling the prototype's setter bypasses the tracker, and the =input= event that follows makes React compare the tracker's value with the real one, see the difference and run =onChange=. Vue's =v-model=, Svelte's =bind:value= and Angular's forms listen to =input= directly. The GUI test has a React-like field that proves it.
+
+** When the field is gone
+
+If the element is no longer in a document when the editor exits (the page removed it, re-rendered the form, navigated away, or the tab was closed), the edited text is put on the *clipboard* and the echo area says =The field is gone; the edited text is on the clipboard=. Paste it where it belongs; nothing you wrote is lost. If the tab itself is gone, the window's active tab provides the clipboard; with no window left either, the edit fails with =GSURF_EDIT_FIELD_ERROR_LOST=.
+
+** When the editor fails
+
+An editor that exits with a failure status (=:cq= in vim, =C-u 1 C-x #= style aborts, a crash) leaves the field exactly as it was; the echo area says =edit-in-editor: the editor failed; the text is unchanged=. The field's token is released, so you can edit it again at once.
+
+** The final newline
+
+Most editors end the file with a newline the field never had. Exactly *one* final newline (=\n= or =\r\n=) is dropped when the text is read back (=gsurf_editor_strip_final_newline()=). lattice strips every trailing newline, since a chat message never ends with blank lines; a text field may end with them on purpose, so gsurf keeps any beyond the first.
+
+* The editor
+
+** Which editor
+
+The command is the first of these that is set and not blank:
+
+1. =editor.command= in the config (=config->editor_command=),
+2. =$VISUAL=,
+3. =$EDITOR=.
+
+None of them set: =no editor: set editor.command, $VISUAL or $EDITOR=, and the page is not touched.
+
+The value is split into arguments with =g_shell_parse_argv()= (quotes and backslashes as a shell reads them: ='my editor' --wait= is two arguments, the first with a space) and run *directly*, never through a shell: =;=, =|=, =$(...)=, =&&= and redirections are plain text, so a config value can run nothing but the program it names. The draft's path is appended as the last argument. An unparsable value (an unterminated quote) is =GSURF_EDITOR_ERROR_CONFIG=.
+
+The program is looked up on =PATH=. Shell aliases (=alias vim=emacsclient_tty=) are not programs and are not seen; point =editor.command= at the real program or script.
+
+** Graphical editors and terminal editors
+
+The editor's stdin is =/dev/null=: it never takes over the terminal gsurf was started from.
+
+- A *graphical* editor (=emacsclient -c=, =gvim -f=, =gedit -s=, =code --wait=) opens its window and gsurf waits for it to exit. It must *wait* until you are done: =gvim= needs =-f=, VS Code =--wait=, plain =emacsclient= without a frame option waits by default.
+- A *terminal* editor (=vi=, =vim=, =nano=, =emacsclient -t= / =-nw=, =micro=, =helix=) has no terminal to draw in and fails at once. *An editor that fails within 2 seconds of starting* (=GSURF_EDITOR_TERMINAL_RETRY_US=) is therefore run again *inside a terminal*. Only a quick failure is retried: an editor you worked in and then quit with an error has had its turn.
+
+The terminal is the first of:
+
+1. =editor.terminal= (=config->editor_terminal=), taken whole: the program and the flag that comes before the command (=gst -e=, =foot=, =kitty --class editor=, =alacritty -e=),
+2. =$TERMINAL= followed by =-e=,
+3. the first of these on =PATH=, with what it needs to run a command and wait for it:
+
+| Terminal | Arguments before the editor |
+|----------+-----------------------------|
+| =gst= | =-e= |
+| =foot= | (none) |
+| =kitty= | (none) |
+| =alacritty= | =-e= |
+| =wezterm= | =start --= |
+| =gnome-terminal= | =--wait --= (it returns at once otherwise) |
+| =xterm= | =-e= |
+| =xdg-terminal-exec= | (none; last, since whether it waits depends on the terminal it picks) |
+
+No terminal anywhere: =edit-in-editor: the editor failed, and running it in a terminal did not work: no terminal to run the editor in: set editor.terminal or $TERMINAL=.
+
+The terminal must not return before the editor exits (gsurf reads the draft back when the terminal process ends). Terminals that hand the command to a server and return (=foot --server= clients, =kitty @ launch=, some =xdg-terminal-exec= setups) need their "wait" option.
+
+An editor that neither fails nor draws anywhere without a terminal (=nvim= with stdin on =/dev/null= keeps running headless) is never retried: put the terminal in the command yourself, =editor.command: "foot nvim"=.
+
+** cmacs and emacsclient
+
+The recommended setup on a desktop with a running Emacs (or cmacs) server needs no option at all when =$VISUAL= / =$EDITOR= is =emacsclient_tty= (the dotfiles wrapper):
+
+- *Inside Emacs* (=INSIDE_EMACS= is set in gsurf's environment: gsurf was started from vterm, eat, eshell, bacon or =M-x compile=), it opens the draft as a buffer in *that* Emacs. Finish with =C-x #= (=server-edit=); the text goes back into the field.
+- *On a local graphical session* (Wayland or X, not SSH) it opens a *PGTK frame* (=emacsclient -c=) on the draft; =C-x #= closes the frame and gsurf writes the text back. This works with gsurf's asynchronous path: the wrapper waits for the server like plain =emacsclient= does.
+- *Without a display* (=ETUI=1=, SSH) it asks for a terminal frame, which has no terminal under gsurf and fails at once; gsurf then runs it again inside the terminal (=editor.terminal=, =$TERMINAL=, =gst=, ...), where the TTY frame works.
+- In the =gowl= session, where Emacs is the window manager, the PGTK frame (or the buffer, with =INSIDE_EMACS=) appears like any other cmacs frame.
+
+The draft's name is the page's host with =.txt= (=github.com.txt=, =xn--bcher-kva.example.txt= for an IDN, =draft.txt= for =about:= and =file:= pages), so the buffer list says where the text came from; nothing else of the URI (paths, queries, tokens) is used. To have Markdown sites open in =markdown-mode=, add an entry to =auto-mode-alist= for their hosts' drafts, e.g. =("/gsurf-edit-[^/]+/github\\.com\\.txt\\'" . gfm-mode)=.
+
+Plain Emacs without the wrapper: =editor.command: "emacsclient -c"= (a new frame) or ="emacsclient"= (a buffer in the existing frame; it waits). Do not use =-n= / =--no-wait=: emacsclient would return at once and gsurf would read the unedited draft back.
+
+* Draft privacy
+
+The draft holds whatever was in the field (messages, mail, tokens someone pasted). It is handled exactly like lattice's:
+
+- *A private directory per edit.* =gsurf-edit-XXXXXX= made with =mkdtemp()= under =$XDG_RUNTIME_DIR= (a per-user tmpfs on most systems: never written to disk) when it is set and a directory, else the temporary directory (=$TMPDIR=, =/tmp=). Its mode is set to exactly =0700=.
+- *The file.* Created with =O_CREAT|O_EXCL|O_NOFOLLOW= and mode =0600=: it cannot exist beforehand, cannot be a symbolic link planted by someone else, and is readable only by you. The text is written in full and =fsync()=ed before the editor starts.
+- *Reading back.* The draft is opened again by name with =O_NOFOLLOW= (editors often save by writing a new file and renaming it over the old one); it must be a regular file. A symbolic link put in its place is refused (=the editor left no draft=) and never followed.
+- *Wiping, on every path.* After the editor exits, whether it succeeded or failed, and before the result is reported, every entry in the directory is wiped: regular files (the draft and whatever the editor left: vim's =.swp=, Emacs's =#autosave#= and =~= backups) are overwritten with zeros over their whole length, =fsync()=ed and unlinked; symbolic links are only unlinked (their target is never opened); a subdirectory (a backup directory) is wiped the same way and removed. Then the directory is removed. This runs on a worker thread so the browser does not wait for it.
+- *Cancelled or failed starts.* An editor that cannot be started, an unwritable draft or a failed terminal retry wipe the directory too; with no editor configured, nothing is ever written.
+- *Crash.* If gsurf itself dies while an editor is open, the directory stays until the editor exits and nothing removes it; on a tmpfs runtime directory it is gone at logout or reboot.
+
+Wiping a file on a tmpfs or an SSD does not guarantee that no copy of the bytes remains somewhere (swap, the device's remapping); it removes the obvious copies, which is what an editor's draft needs.
+
+* Limits
+
+- *1 MiB.* A draft larger than =GSURF_EDITOR_MAX_TEXT= (1 MiB) when the editor exits is refused (=the draft is larger than 1024 KiB=); the field keeps its text.
+- *UTF-8 text only.* A draft that is not valid UTF-8 or contains a NUL byte is refused (=the draft is not UTF-8 text=); the field keeps its text. Save the draft as UTF-8.
+- *Cross-origin frames.* A field inside a frame of another origin (an embedded comment widget, a payment form) cannot be reached by gsurf's scripts from the top page, so it is refused. Open the frame's page on its own (its URL from =gsurfctl call page.frames=, see [[file:frames.org][frames.org]]) and edit it there.
+- *Closed shadow roots.* A field inside a =mode: 'closed'= shadow root is invisible from outside; the focused element is then its host, which is not a text field.
+- *Rich text.* A contenteditable editor gets plain text (=innerText=) and gets plain text back, inserted as typing would: formatting inside the field (bold, links, lists) is not kept. Editors with their own model (CodeMirror, Monaco, ProseMirror) usually accept the inserted text through their =beforeinput= handling; one that ignores it gets its DOM replaced (=innerText=), which it may undo on its next render.
+- *Input fields are one line.* =<input>= strips newlines from its value (the browser does this), so a multi-line edit of a search box becomes one line.
+- *Navigation.* If the page navigates while the editor is open, the field (and gsurf's isolated world with it) is gone: the text goes to the clipboard.
+- *The --lrg backend* has no script worlds; the same scripts run in the page's own world there (the page could see gsurf's bookkeeping, but only its own fields are involved).
+
+* Options
+
+#+begin_src yaml
+editor:
+  command: ""     # "" = $VISUAL, then $EDITOR. e.g. "emacsclient -c", "gvim -f", "foot nvim"
+  terminal: ""    # "" = $TERMINAL -e, else gst -e, foot, kitty, alacritty -e, ...; e.g. "gst -e"
+#+end_src
+
+| YAML | C field | Type | Default | Meaning |
+|------+---------+------+---------+---------|
+| =editor.command= | =config->editor_command= | string (=gchar *=) | =""= / =NULL= | the editor; empty: =$VISUAL=, then =$EDITOR= |
+| =editor.terminal= | =config->editor_terminal= | string (=gchar *=) | =""= / =NULL= | the terminal for a terminal editor, with the flag before the command; empty: =$TERMINAL -e=, else a known terminal on =PATH= |
+
+Like the other core sections, =editor:= merges key by key across config files; an empty string goes back to the environment. Both are read at every edit, and =config-reload= takes new values. =gsurfctl config editor.command= reads them back (=config.get=).
+
+In a C config (=gsurf_config_init()=, see [[file:c-config.org][c-config.org]]):
+
+#+begin_src c
+/* edit-in-editor: cmacs frames, and gst for terminal editors */
+g_free(config->editor_command);
+config->editor_command = g_strdup("emacsclient -c");
+g_free(config->editor_terminal);
+config->editor_terminal = g_strdup("gst -e");
+#+end_src
+
+* Keys
+
+| Profile        | Key     | Notes |
+|----------------+---------+-------|
+| =doom=, =emacs= | =C-c '= | as Emacs's =org-edit-special= and lattice; works while typing (a global chord) |
+| =vim=          | =C-g=   | as lattice's vim profile; a global chord, so it works in INSERT and in a focused field |
+| =default=      | none    | bind one under =keybinds:= |
+
+=C-c= stays Ctrl+C in doom and emacs: it is a /passthrough/ prefix there (since 0.10.0), so its first press also reaches the page and copies the selection, and =C-c '= right after it edits the field. A key that does not continue it goes to the page as usual. See "Passthrough prefixes" in [[file:keymap.org][keymap.org]].
+
+Any profile or the core table can bind it too:
+
+#+begin_src yaml
+keymap:
+  profiles:
+    mine:
+      inherit: default
+      global:
+        bindings:
+          "C-c '": edit-in-editor
+keybinds:
+  "Ctrl+Alt+e": edit-in-editor
+#+end_src
+
+The key must reach gsurf while the field has the focus: a chord with a modifier (=C-c '=, =C-g=, =Ctrl+Alt+e=) does; in the modal (vim) profiles a key bound only in normal mode is typed into the field instead.
+
+* API (embedders)
+
+#+begin_src c
+#include <gsurf.h>
+
+/* the whole command: the field, the editor, the write-back, the echo area */
+void     gsurf_edit_field_in_editor_async  (GsurfView *view, GsurfWindow *window,
+                                            GCancellable *cancellable,
+                                            GAsyncReadyCallback callback, gpointer user_data);
+gboolean gsurf_edit_field_in_editor_finish (GAsyncResult *result, gboolean *copied,
+                                            GError **error);
+
+/* just the editor on some text */
+void     gsurf_editor_edit_async   (GsurfConfig *config, const gchar *text,
+                                    const gchar *draft_name, GCancellable *cancellable,
+                                    GAsyncReadyCallback callback, gpointer user_data);
+gchar   *gsurf_editor_edit_finish  (GAsyncResult *result, GError **error);
+gchar  **gsurf_editor_get_argv          (GsurfConfig *config, GError **error);
+gchar  **gsurf_editor_get_terminal_argv (GsurfConfig *config, GError **error);
+gchar   *gsurf_editor_draft_name        (const gchar *uri);
+
+/* the clipboard (since 0.10.0; backends implement GsurfViewClass.copy_text) */
+void     gsurf_view_copy_text      (GsurfView *self, const gchar *text);
+gboolean gsurf_view_can_copy_text  (GsurfView *self);
+#+end_src
+
+=gsurf_edit_field_in_editor_finish()= returns =TRUE= when the text was written back, or put on the clipboard (=copied= set); =FALSE= with a =GSURF_EDIT_FIELD_ERROR= (the page's refusals above) or a =GSURF_EDITOR_ERROR= (=NOT_FOUND=, =CONFIG=, =IO=, =INVALID=, =TOO_LARGE=, =FAILED=). Either way the echo area has already said it.
+
+* Tests
+
+- =tests/test-editor.c= (=make test=, headless; ported from lattice's =test-editor=): a fake editor shell script written by the test records the draft's and its directory's modes (=0600=, =0700=), the draft's name and text, leaves a swap file and does what its mode says. The text comes back without the editor's newline (only one: deliberate blank lines and =\r\n= are checked), the private directory under =$XDG_RUNTIME_DIR= (or the temporary directory without it) is gone afterwards along with the swap file and a backup subdirectory, and the editor's stdin is =/dev/null=. A failing editor, one that leaves binary, a NUL byte, more than 1 MiB, no file or a symbolic link in its place are errors with nothing left on disk, and the link's target is neither read nor zeroed; a program that does not exist cannot start; with no editor anywhere no draft is written. =$VISUAL= / =$EDITOR= / =editor.command= precedence, blank values, quoting (=;=, =$(...)=, =|= stay text) and unparsable values; the terminal's argument vector (=editor.terminal=, =$TERMINAL -e=, the known terminals in order with their wait flags, none); the fallback (an editor that fails without a terminal works inside a fake one, one that fails there too is an error, no terminal is an error that says so); draft names; =editor:= from YAML, empty values and a reload.
+- =tests/test-edit-in-editor-webkit.c= (=make test-gui=, GTK3 and GTK4; one window for every case): with the fake editor as =editor.command= on a loopback page, the command on a =<textarea>= (=input= and =change= fired, the echo area's messages), a text =<input>=, a contenteditable element (=beforeinput= and =input=: it went in as typing), a textarea in an open shadow root and one in a same-origin frame; a React-like field whose value tracker hides =el.value= writes sees the new value in its =input= listener; with an editor that waits, the focus moved to another field still edits the original one and leaves the new one alone, and the same field again says =Already editing this field=; a field removed meanwhile puts the text on the clipboard (read back) with its message; no focused field, a button, a read-only field and a password field are refused; a failing editor leaves the field and its events untouched and the field edits fine afterwards. No draft directory is left after any case.

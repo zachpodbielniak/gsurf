@@ -101,14 +101,16 @@ modules:
     slots: true                 # default: one session file per running gsurf
     autosave_interval: 30       # default; seconds, 0 = off
     key_save: "Ctrl+Alt+s"      # default Ctrl+Shift+s collides with toggles' javascript key
+    restore_scroll: true        # default (0.10.0): save and restore each tab's scroll position
 ```
 
 - Saves after every committed navigation, on `key_save`, when tabs close or move, when the active tab changes, when the wmux layout changes, and every `autosave_interval` seconds (catches in-page URL changes). An unchanged session is not rewritten. The file is YAML, written atomically, mode 0600.
 - **Slots** (`slots: true`, default): each gsurf process takes the lowest free slot (an `flock` on `session-N.lock`) and saves to and restores from `session-N.yaml`. First gsurf = slot 0, a second one running alongside = slot 1. A crashed process frees its slot automatically. Slot 0 migrates the old single `session.yaml`. `slots: false` restores the single shared file.
 - **Kiosk / PWA** (`--kiosk`, `--pwa` launchers): no slot, no restore, no save.
-- Per tab: `uri`, `container` (absent = default, an id, or `temporary:<n>` shared by tabs of one temporary container), `parent` (index of the opener). Per window: `active`, and `layout` (wmux state) when `modules.wmux.remember_layout` is on.
+- Per tab: `uri`, `container` (absent = default, an id, or `temporary:<n>` shared by tabs of one temporary container), `parent` (index of the opener), `scroll_x`/`scroll_y` (CSS px, when not 0; `version: 2` since 0.10.0, version 1 files still load). Per window: `active`, and `layout` (wmux state) when `modules.wmux.remember_layout` is on.
 - A URI on the command line joins the restored session as the last and active tab (before 0.7.5 it replaced the session). Blank tabs are not saved. A container no longer defined falls back to default with a warning. Closing the last tab does not overwrite the saved session.
 - wmux activates before session (priority -10), so the layout is restored onto the restored tabs; a layout naming missing tabs is dropped.
+- **Discarded tabs** (0.10.0, `tab_discard` module, on in the shipped config): background tabs unused for `after_minutes` (30) or beyond `max_loaded` are unloaded but stay in the tree with title, history and scroll; switching to one (or a pane showing it, or a gsurfctl page command) loads it again. `gsurfctl tabs` marks them `~`; see modules-catalog.md.
 
 ## From the command line
 

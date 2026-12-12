@@ -162,6 +162,20 @@ sensible_modules(GsurfModuleConfigs *m)
 	GSURF_CONFIG_SET_STRING(m->media.autoplay, GSURF_MEDIA_AUTOPLAY_ALLOW);
 	/* g_ptr_array_add(m->media.sites, gsurf_media_config_site_new(
 	 *     "^https://(www\\.)?youtube\\.com/", GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE)); */
+
+	/* --- mpris: the tab that played last answers playerctl and the
+	 *     desktop's media keys (docs/mpris.org) --- */
+	m->mpris.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->mpris.identity, GSURF_MPRIS_DEFAULT_IDENTITY);
+	GSURF_CONFIG_SET_STRING(m->mpris.follow, GSURF_MPRIS_FOLLOW_LAST_PLAYING);
+
+	/* --- tab memory (docs/tab-memory.org): unload background tabs
+	 *     unused for 30 minutes; never one on screen, playing or being
+	 *     typed in --- */
+	m->tab_discard.enabled = TRUE;
+	m->tab_discard.after_minutes = 30;
+	m->tab_discard.max_loaded = 0;
+	m->tab_discard.keep_playing = TRUE;
 }
 
 G_MODULE_EXPORT gboolean
@@ -185,6 +199,7 @@ gsurf_config_init(void)
 	config->spell_check = TRUE;       /* page fields, via enchant (hunspell-<lang>) */
 	/* g_strfreev(config->spell_languages);
 	 * config->spell_languages = g_strsplit("en-US,de", ",", -1); */
+	config->sandbox = TRUE;           /* web processes in bubblewrap (GTK4: always) */
 
 	/* Empty UA = engine default (the useragent module can override per-site). */
 	gsurf_settings_set_user_agent(s, "");
@@ -232,6 +247,12 @@ gsurf_config_init(void)
 	g_free(config->control_name);
 	config->control_name = NULL;                   /* e.g. g_strdup("main"): gsurfctl -i main */
 
+	/* ===== External editor (edit-in-editor, docs/edit-in-editor.org) ===== */
+	g_free(config->editor_command);
+	config->editor_command = NULL;                 /* $VISUAL, then $EDITOR; e.g. g_strdup("emacsclient -c") */
+	g_free(config->editor_terminal);
+	config->editor_terminal = NULL;                /* $TERMINAL -e, else gst -e, foot, ...; e.g. g_strdup("gst -e") */
+
 	/* ===== 3D (--lrg=3d, docs/lrg-3d.org) ===== */
 	g_free(config->lrg_arrangement);
 	config->lrg_arrangement = g_strdup("carousel"); /* grid, free, single-panel, stack */
@@ -267,6 +288,12 @@ gsurf_config_init(void)
 	gsurf_config_set_keybind_command(config, "Ctrl+Alt+m",   "tab-mute-toggle");
 	gsurf_config_set_keybind_command(config, "Ctrl+Alt+r",   "reader-toggle");
 	gsurf_config_set_keybind_command(config, "Ctrl+u",       "view-source");
+	/* Since 0.10.0: media keys while gsurf has the focus (mpris module) */
+	gsurf_config_set_keybind_command(config, "XF86AudioPlay",  "media-play-pause");
+	gsurf_config_set_keybind_command(config, "XF86AudioPause", "media-play-pause");
+	gsurf_config_set_keybind_command(config, "XF86AudioNext",  "media-next");
+	gsurf_config_set_keybind_command(config, "XF86AudioPrev",  "media-previous");
+	gsurf_config_set_keybind_command(config, "XF86AudioStop",  "media-stop");
 
 	/* --lrg=3d (docs/lrg-3d.org); elsewhere these keys reach the page */
 	gsurf_config_set_keybind(config, "Alt+Shift+a",         GSURF_ACTION_LRG_CYCLE_ARRANGEMENT);

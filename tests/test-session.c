@@ -466,7 +466,7 @@ test_save_format(void)
 	g_assert_cmpuint(file_mode(host.file), ==, 0600);
 
 	saved_load(&saved, host.file);
-	g_assert_cmpint(yaml_mapping_get_int_member(saved.root, "version"), ==, 1);
+	g_assert_cmpint(yaml_mapping_get_int_member(saved.root, "version"), ==, 2);
 	g_assert_cmpint(yaml_mapping_get_int_member(saved_window(&saved, 0), "active"), ==, 1);
 	g_assert_cmpuint(saved_n_tabs(&saved, 0), ==, 6);
 
@@ -498,6 +498,108 @@ test_save_format(void)
 }
 
 /* ===== headless: save triggers ===== */
+
+/* A scroll report as the page's tracking script posts it (since 0.10.0). */
+static void
+report_scroll(GsurfView *view, const gchar *json)
+{
+	gsurf_view_emit_script_message(view, "gsurfSessionScroll", json);
+}
+
+/* Scroll positions (version 2, since 0.10.0): the pages' reports are
+ * saved per tab; a report for a page the tab has left, or a malformed
+ * one, is not; with restore_scroll: false nothing is. */
+static void
+test_save_scroll(void)
+{
+	g_autofree gchar *yaml = NULL;
+	g_autoptr(GsurfConfig) config = NULL;
+	Host host;
+	Saved saved = { 0 };
+	GsurfView *a, *b, *c;
+
+	host_init(&host, g_object_new(test_window_get_type(), NULL));
+	yaml = section(&host, FALSE, NULL);
+	if (!host_load(&host, yaml)) {
+		host_free(&host);
+		return;
+	}
+	a = add_view(host.window, NULL, NULL, "https://example.org/a");
+	b = add_view(host.window, NULL, NULL, "https://example.org/b");
+	c = add_view(host.window, NULL, NULL, "https://example.org/c");
+	gsurf_window_set_active_view(host.window, a);
+
+	/* 1. Reports: a scrolled down (rounded), b sideways, c's report is
+	 *    for a page it has left; malformed reports are dropped. */
+	report_scroll(a, "{\"x\":0,\"y\":1840.4,\"uri\":\"https://example.org/a\"}");
+	report_scroll(b, "{\"x\":15,\"y\":0,\"uri\":\"https://example.org/b\"}");
+	report_scroll(c, "{\"x\":0,\"y\":99,\"uri\":\"https://example.org/old\"}");
+	report_scroll(b, "not json");
+	report_scroll(b, "{\"x\":\"far\",\"y\":5,\"uri\":\"https://example.org/b\"}");
+	report_scroll(b, "{\"x\":1,\"y\":5}");
+	g_assert_true(press_save(&host));
+	saved_load(&saved, host.file);
+	g_assert_cmpint(yaml_mapping_get_int_member(saved.root, "version"), ==, 2);
+	g_assert_cmpint(yaml_mapping_get_int_member(saved_tab(&saved, 0, 0), "scroll_y"), ==, 1840);
+	g_assert_false(yaml_mapping_has_member(saved_tab(&saved, 0, 0), "scroll_x"));
+	g_assert_cmpint(yaml_mapping_get_int_member(saved_tab(&saved, 0, 1), "scroll_x"), ==, 15);
+	g_assert_false(yaml_mapping_has_member(saved_tab(&saved, 0, 1), "scroll_y"));
+	g_assert_false(yaml_mapping_has_member(saved_tab(&saved, 0, 2), "scroll_x"));
+	g_assert_false(yaml_mapping_has_member(saved_tab(&saved, 0, 2), "scroll_y"));
+	saved_clear(&saved);
+
+	/* 2. A tab that navigates starts at the top again. */
+	gsurf_view_load_uri(a, "https://example.org/a2");
+	g_assert_true(press_save(&host));
+	saved_load(&saved, host.file);
+	g_assert_false(yaml_mapping_has_member(saved_tab(&saved, 0, 0), "scroll_y"));
+	saved_clear(&saved);
+
+	/* 3. restore_scroll: false: positions are neither kept nor saved. */
+	g_clear_pointer(&yaml, g_free);
+	yaml = section(&host, FALSE, "    restore_scroll: false\n");
+	config = config_from(yaml);
+	gsurf_module_configure(host.module, config);
+	g_assert_false(config->modules.session.restore_scroll);
+	report_scroll(a, "{\"x\":0,\"y\":700,\"uri\":\"https://example.org/a2\"}");
+	g_assert_true(press_save(&host));
+	saved_load(&saved, host.file);
+	g_assert_false(yaml_mapping_has_member(saved_tab(&saved, 0, 0), "scroll_y"));
+	g_assert_false(yaml_mapping_has_member(saved_tab(&saved, 0, 1), "scroll_x"));
+	saved_clear(&saved);
+	host_free(&host);
+}
+
+/* A version 2 file with bad scroll offsets loads (the tab without its
+ * offset), with one warning each; a version 1 file has none to check. */
+static void
+test_scroll_field_errors(void)
+{
+	g_autofree gchar *yaml = NULL;
+	Host host;
+
+	host_init(&host, g_object_new(test_window_get_type(), NULL));
+	g_assert_true(g_file_set_contents(host.file,
+		"version: 2\n"
+		"windows:\n"
+		"  - tabs:\n"
+		"      - uri: https://example.org/a\n"
+		"        scroll_y: -5\n"
+		"      - uri: https://example.org/b\n"
+		"        scroll_x: lots\n"
+		"        scroll_y: 12\n", -1, NULL));
+	yaml = section(&host, FALSE, NULL);
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*window 0 tab 0: `scroll_y` is not a scroll offset*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*window 0 tab 1: `scroll_x` is not a scroll offset*");
+	if (!host_load(&host, yaml)) {
+		host_free(&host);
+		return;
+	}
+	g_test_assert_expected_messages();
+	host_free(&host);
+}
 
 static void
 test_save_triggers(void)
@@ -587,7 +689,7 @@ test_save_layout(void)
 	g_assert_cmpuint(saved_n_tabs(&saved, 0), ==, 3);
 	g_assert_cmpstr(tab_string(saved_window(&saved, 0), "layout"), ==, "g1:0,-1,1,2");
 	g_assert_cmpint(tab_parent(saved_tab(&saved, 0, 2)), ==, 0);
-	g_assert_cmpint(yaml_mapping_get_int_member(saved.root, "version"), ==, 1);
+	g_assert_cmpint(yaml_mapping_get_int_member(saved.root, "version"), ==, 2);
 	saved_clear(&saved);
 
 	/* 2. visible-views-changed saves, coalesced: two emissions, one
@@ -1554,6 +1656,8 @@ main(int argc, char **argv)
 
 	g_test_add_func("/gsurf/session/save-format", test_save_format);
 	g_test_add_func("/gsurf/session/save-triggers", test_save_triggers);
+	g_test_add_func("/gsurf/session/save-scroll", test_save_scroll);
+	g_test_add_func("/gsurf/session/scroll-field-errors", test_scroll_field_errors);
 	g_test_add_func("/gsurf/session/migration", test_migration);
 	g_test_add_func("/gsurf/session/bad-files", test_bad_files);
 	g_test_add_func("/gsurf/session/slots", test_slots);

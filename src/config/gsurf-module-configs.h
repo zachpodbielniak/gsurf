@@ -52,6 +52,7 @@
 #include "config/modules/gsurf-media-config.h"
 #include "config/modules/gsurf-minibuffer-config.h"
 #include "config/modules/gsurf-modal-config.h"
+#include "config/modules/gsurf-mpris-config.h"
 #include "config/modules/gsurf-notifications-config.h"
 #include "config/modules/gsurf-omnibar-config.h"
 #include "config/modules/gsurf-playexternal-config.h"
@@ -62,6 +63,7 @@
 #include "config/modules/gsurf-site-styles-config.h"
 #include "config/modules/gsurf-spacesearch-config.h"
 #include "config/modules/gsurf-status-bar-config.h"
+#include "config/modules/gsurf-tab-discard-config.h"
 #include "config/modules/gsurf-tabs-config.h"
 #include "config/modules/gsurf-toggles-config.h"
 #include "config/modules/gsurf-uri-params-config.h"
@@ -116,6 +118,7 @@ G_BEGIN_DECLS
  * @media: `modules.media:` (since 0.9.0)
  * @minibuffer: `modules.minibuffer:`
  * @modal: `modules.modal:`
+ * @mpris: `modules.mpris:` (since 0.10.0)
  * @notifications: `modules.notifications:`
  * @omnibar: `modules.omnibar:`
  * @playexternal: `modules.playexternal:`
@@ -126,6 +129,7 @@ G_BEGIN_DECLS
  * @site_styles: `modules.site_styles:`
  * @spacesearch: `modules.spacesearch:`
  * @status_bar: `modules.status_bar:`
+ * @tab_discard: `modules.tab_discard:` (since 0.10.0)
  * @tabs: `modules.tabs:`
  * @toggles: `modules.toggles:`
  * @uri_params: `modules.uri_params:`
@@ -161,6 +165,7 @@ typedef struct _GsurfModuleConfigs
 	GsurfMediaConfig            media;
 	GsurfMinibufferConfig       minibuffer;
 	GsurfModalConfig            modal;
+	GsurfMprisConfig            mpris;
 	GsurfNotificationsConfig    notifications;
 	GsurfOmnibarConfig          omnibar;
 	GsurfPlayexternalConfig     playexternal;
@@ -171,6 +176,7 @@ typedef struct _GsurfModuleConfigs
 	GsurfSiteStylesConfig       site_styles;
 	GsurfSpacesearchConfig      spacesearch;
 	GsurfStatusBarConfig        status_bar;
+	GsurfTabDiscardConfig       tab_discard;
 	GsurfTabsConfig             tabs;
 	GsurfTogglesConfig          toggles;
 	GsurfUriParamsConfig        uri_params;

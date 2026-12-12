@@ -265,6 +265,97 @@ target_view(GsurfControlServer *server, JsonObject *params, GsurfWindow **window
 	return resolve_view(window, params, "view", TRUE, TRUE, error);
 }
 
+/* --- Tab memory: a page command wakes a discarded view (since 0.10.0) ---
+ *
+ * A discarded view (gsurf_view_discard(), the tab_discard module) shows
+ * a blank page; a page command (page.text, page.eval, page.click, ...)
+ * on it would read or act on nothing. Such a command restores the view
+ * first and runs once the page has loaded again (or after
+ * WAKE_TIMEOUT_SEC, whatever the page did), as if it had been sent then.
+ * page.uri, page.title and views.list answer from the saved values and
+ * do not wake anything. */
+
+#define WAKE_TIMEOUT_SEC (30)
+
+typedef void (*WakeMethod) (GsurfControlServer *server, GsurfControlInvocation *inv,
+                            gpointer data);
+
+typedef struct {
+	GsurfControlServer     *server;   /* strong */
+	GsurfControlInvocation *inv;      /* strong */
+	gpointer                data;
+	WakeMethod              method;
+	GsurfView              *view;     /* strong */
+	gulong                  load_id;
+	guint                   timeout_id;
+} Wake;
+
+/* Run the waiting command now, once, and forget the wait. */
+static void
+wake_run(Wake *wake)
+{
+	if (wake->load_id != 0)
+		g_signal_handler_disconnect(wake->view, wake->load_id);
+	if (wake->timeout_id != 0)
+		g_source_remove(wake->timeout_id);
+	wake->method(wake->server, wake->inv, wake->data);
+	g_object_unref(wake->view);
+	g_object_unref(wake->inv);
+	g_object_unref(wake->server);
+	g_free(wake);
+}
+
+static void
+on_wake_load_changed(GsurfView *view, GsurfLoadEvent event, gpointer user_data)
+{
+	(void)view;
+	if (event == GSURF_LOAD_FINISHED)
+		wake_run(user_data);
+}
+
+static gboolean
+on_wake_timeout(gpointer user_data)
+{
+	Wake *wake = user_data;
+
+	wake->timeout_id = 0;
+	wake_run(wake);
+	return G_SOURCE_REMOVE;
+}
+
+/*
+ * wake_then:
+ * @server: the server
+ * @inv: the page command
+ * @data: its handler data
+ * @method: its handler, run again once the page is back
+ *
+ * Returns: %TRUE when the addressed view was discarded: it is loading
+ *   again and @method runs later; %FALSE to go on now (not discarded,
+ *   or no such view: the handler reports that itself)
+ */
+static gboolean
+wake_then(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data,
+          WakeMethod method)
+{
+	GsurfView *view = target_view(server, gsurf_control_invocation_get_params(inv), NULL, NULL);
+	Wake *wake;
+
+	if (view == NULL || !gsurf_view_get_discarded(view))
+		return FALSE;
+	wake = g_new0(Wake, 1);
+	wake->server = g_object_ref(server);
+	wake->inv = g_object_ref(inv);
+	wake->data = data;
+	wake->method = method;
+	wake->view = g_object_ref(view);
+	wake->load_id = g_signal_connect(view, "load-changed",
+		G_CALLBACK(on_wake_load_changed), wake);
+	wake->timeout_id = g_timeout_add_seconds(WAKE_TIMEOUT_SEC, on_wake_timeout, wake);
+	gsurf_view_undiscard(view);
+	return TRUE;
+}
+
 /* Kiosk mode refuses @what. */
 static gboolean
 kiosk_refuses(const gchar *what, GError **error)
@@ -406,7 +497,7 @@ add_string_or_null(JsonBuilder *b, const gchar *name, const gchar *value)
 }
 
 /* The members describing @view (at @index in @window): index, id, uri,
- * title, active, visible, secret_hold, muted, playing_audio, opener_id,
+ * title, active, visible, secret_hold, muted, playing_audio, discarded, opener_id,
  * parent_id, container (+ name, color, temporary), pane. */
 static void
 add_view_members(JsonBuilder *b, GsurfWindow *window, GsurfView *view, guint index)
@@ -441,6 +532,9 @@ add_view_members(JsonBuilder *b, GsurfWindow *window, GsurfView *view, guint ind
 	json_builder_add_boolean_value(b, gsurf_view_get_muted(view));
 	json_builder_set_member_name(b, "playing_audio");
 	json_builder_add_boolean_value(b, gsurf_view_get_playing_audio(view));
+	/* Tab memory (since 0.10.0): the page is unloaded (tab_discard). */
+	json_builder_set_member_name(b, "discarded");
+	json_builder_add_boolean_value(b, gsurf_view_get_discarded(view));
 
 	/* 3. Tree: the opener (fixed) and the tree parent. */
 	json_builder_set_member_name(b, "opener_id");
@@ -954,6 +1048,10 @@ m_page_text(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	GsurfView *view;
 	JsRun *run;
 
+	/* A discarded tab first gets its page back (since 0.10.0). */
+	if (wake_then(server, inv, data, m_page_text))
+		return;
+
 	(void)data;
 	if (!arg_frame(params, &frame, &error) ||
 	    (view = target_view(server, params, NULL, &error)) == NULL) {
@@ -979,6 +1077,10 @@ m_page_eval(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	g_autofree gchar *wrapped = NULL;
 	g_autofree gchar *frame = NULL;
 	JsRun *run;
+
+	/* A discarded tab first gets its page back (since 0.10.0). */
+	if (wake_then(server, inv, data, m_page_eval))
+		return;
 
 	(void)data;
 	if (!arg_string(params, "script", &script, &error) ||
@@ -1046,6 +1148,10 @@ m_page_frames(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer 
 	GError *error = NULL;
 	GsurfView *view = target_view(server, gsurf_control_invocation_get_params(inv), NULL,
 		&error);
+
+	/* A discarded tab first gets its page back (since 0.10.0). */
+	if (wake_then(server, inv, data, m_page_frames))
+		return;
 
 	(void)data;
 	if (view == NULL) {
@@ -1124,6 +1230,10 @@ m_page_screenshot(GsurfControlServer *server, GsurfControlInvocation *inv, gpoin
 	const gchar *path = NULL;
 	gboolean inline_png = FALSE;
 	Shot *shot;
+
+	/* A discarded tab first gets its page back (since 0.10.0). */
+	if (wake_then(server, inv, data, m_page_screenshot))
+		return;
 
 	(void)data;
 	if (!arg_string(params, "path", &path, &error) ||
@@ -1570,7 +1680,9 @@ m_keymap_unbind(GsurfControlServer *server, GsurfControlInvocation *inv, gpointe
 	keymap_bind(inv, FALSE);
 }
 
-static const gchar *const feed_names[] = { "none", "pending", "done" };
+/* Indexed by GsurfKeymapFeed; "pending-pass": a passthrough prefix (C-c)
+ * that also reached the page (since 0.10.0). */
+static const gchar *const feed_names[] = { "none", "pending", "done", "pending-pass" };
 
 /* keymap.press: type a key sequence into the active profile, as if from
  * the keyboard of the active window ("C-x b", "SPC b b"). */
@@ -2804,6 +2916,7 @@ core_config(GsurfConfig *c)
 		gsurf_keymap_manager_get_which_key_delay(gsurf_keymap_manager_get_default()));
 	ADD_BOOL("browser.smooth_scroll", c->smooth_scroll);
 	ADD_BOOL("browser.fullscreen_on_start", c->fullscreen_on_start);
+	ADD_BOOL("browser.sandbox", c->sandbox);
 	ADD_STR("user_agent", c->user_agent);
 	ADD_STR("window.title", c->window_title);
 	ADD_INT("window.width", c->window_width);
@@ -2825,6 +2938,8 @@ core_config(GsurfConfig *c)
 	ADD_DBL("lrg.background-fps", c->lrg_background_fps);
 	ADD_INT("lrg.history-depth", c->lrg_history_depth);
 	ADD_BOOL("lrg.reading-single-tab", c->lrg_reading_single_tab);
+	ADD_STR("editor.command", c->editor_command);
+	ADD_STR("editor.terminal", c->editor_terminal);
 #undef ADD_STR
 #undef ADD_INT
 #undef ADD_DBL
@@ -3764,6 +3879,10 @@ m_page_click(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 	guint mods = 0;
 	g_autofree gchar *frame = NULL;
 
+	/* A discarded tab first gets its page back (since 0.10.0). */
+	if (wake_then(server, inv, data, m_page_click))
+		return;
+
 	(void)data;
 	if (!arg_string(params, "selector", &selector, &error) ||
 	    !arg_frame(params, &frame, &error) ||
@@ -3872,6 +3991,10 @@ m_page_type(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	g_autofree gchar *frame = NULL;
 	TypeRun *run;
 
+	/* A discarded tab first gets its page back (since 0.10.0). */
+	if (wake_then(server, inv, data, m_page_type))
+		return;
+
 	(void)data;
 	if (!arg_string(params, "selector", &selector, &error) ||
 	    !arg_string(params, "text", &text, &error) ||
@@ -3911,6 +4034,10 @@ m_page_key(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer dat
 	const gchar *key = NULL;
 	guint mods = 0;
 	guint keyval;
+
+	/* A discarded tab first gets its page back (since 0.10.0). */
+	if (wake_then(server, inv, data, m_page_key))
+		return;
 
 	(void)data;
 	if (!arg_string(params, "key", &key, &error) || !arg_modifiers(params, &mods, &error) ||
@@ -4108,6 +4235,10 @@ m_page_fill_secret(GsurfControlServer *server, GsurfControlInvocation *inv, gpoi
 	gboolean submit = FALSE;
 	g_autofree gchar *script = NULL;
 	SecretRun *run;
+
+	/* A discarded tab first gets its page back (since 0.10.0). */
+	if (wake_then(server, inv, data, m_page_fill_secret))
+		return;
 
 	(void)data;
 	/* 1. Arguments; no message below ever quotes 'text'. */

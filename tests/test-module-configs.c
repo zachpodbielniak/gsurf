@@ -477,6 +477,70 @@ test_media(void)
 	g_assert_cmpuint(config->modules.media.sites->len, ==, 0);
 }
 
+/* modules.mpris (since 0.10.0): defaults, YAML -> struct -> JSON, the
+ * same from C, a deep copy, a bad follow reported with its fallback and
+ * empty values back at the defaults. */
+static void
+test_mpris(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	g_autoptr(GsurfConfig) from_c = config_from(NULL);
+	g_autofree gchar *json = NULL;
+	g_autofree gchar *json_c = NULL;
+	GsurfMprisConfig *copy;
+
+	/* 1. Defaults: off in the library, "gsurf", following the last
+	 *    tab that played. */
+	g_assert_false(config->modules.mpris.enabled);
+	g_assert_cmpstr(config->modules.mpris.identity, ==, GSURF_MPRIS_DEFAULT_IDENTITY);
+	g_assert_cmpstr(config->modules.mpris.follow, ==, GSURF_MPRIS_FOLLOW_LAST_PLAYING);
+	g_assert_true(gsurf_mpris_config_follow_is_valid("active"));
+	g_assert_true(gsurf_mpris_config_follow_is_valid("last-playing"));
+	g_assert_false(gsurf_mpris_config_follow_is_valid("newest"));
+	g_assert_false(gsurf_mpris_config_follow_is_valid(NULL));
+
+	/* 2. YAML -> struct -> JSON. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  mpris:\n    enabled: true\n    identity: 'gsurf (work)'\n"
+		"    follow: active\n", -1, NULL));
+	g_assert_true(config->modules.mpris.enabled);
+	g_assert_cmpstr(config->modules.mpris.identity, ==, "gsurf (work)");
+	g_assert_cmpstr(config->modules.mpris.follow, ==, "active");
+	json = gsurf_config_dup_module_json(config, "mpris");
+	g_assert_cmpstr(json, ==,
+		"{\"enabled\":true,\"identity\":\"gsurf (work)\",\"follow\":\"active\"}");
+
+	/* 3. The same from C. */
+	from_c->modules.mpris.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(from_c->modules.mpris.identity, "gsurf (work)");
+	GSURF_CONFIG_SET_STRING(from_c->modules.mpris.follow, GSURF_MPRIS_FOLLOW_ACTIVE);
+	json_c = gsurf_config_dup_module_json(from_c, "mpris");
+	g_assert_cmpstr(json_c, ==, json);
+
+	/* 4. A deep copy. */
+	copy = gsurf_config_dup_module_config(config, "mpris", NULL);
+	g_assert_nonnull(copy);
+	g_assert_true(copy->identity != config->modules.mpris.identity);
+	g_assert_cmpstr(copy->follow, ==, "active");
+	gsurf_config_free_module_config("mpris", copy);
+
+	/* 5. A follow the module does not know: reported, the default. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.mpris.colour: unknown option*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.mpris.follow: \"newest\" is not active or last-playing; "
+		"using last-playing*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  mpris:\n    follow: newest\n    colour: red\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpstr(config->modules.mpris.follow, ==, "last-playing");
+
+	/* 6. Empty values are the defaults, quietly. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  mpris:\n    identity: ''\n    follow: ''\n", -1, NULL));
+	g_assert_cmpstr(config->modules.mpris.identity, ==, "gsurf");
+	g_assert_cmpstr(config->modules.mpris.follow, ==, "last-playing");
+}
+
 /* ===================================================================
  * modules.reader: the themes map and the typography fields
  * =================================================================== */
@@ -947,6 +1011,68 @@ test_view_source(void)
 	g_assert_true(shipped->modules.view_source.enabled);
 }
 
+/* modules.tab_discard and session.restore_scroll (0.10.0): defaults,
+ * YAML, a wrong type kept out, the JSON form, a C config's assignments;
+ * the shipped configs turn the module on with exactly these defaults. */
+static void
+test_tab_memory(void)
+{
+	g_autoptr(GsurfConfig) defaults = config_from(NULL);
+	g_autoptr(GsurfConfig) config = config_from(
+		"modules:\n  tab_discard:\n    enabled: true\n    after_minutes: 5\n"
+		"    max_loaded: 8\n    keep_playing: false\n"
+		"    exclude: ['^https://mail\\.example/', 'chat']\n"
+		"  session:\n    restore_scroll: false\n");
+	g_autoptr(GsurfConfig) shipped = gsurf_config_new();
+	g_autoptr(GsurfConfig) sensible = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *json = NULL;
+
+	/* 1. The library defaults. */
+	g_assert_false(defaults->modules.tab_discard.enabled);
+	g_assert_cmpint(defaults->modules.tab_discard.after_minutes, ==, 30);
+	g_assert_cmpint(defaults->modules.tab_discard.max_loaded, ==, 0);
+	g_assert_null(defaults->modules.tab_discard.exclude);
+	g_assert_true(defaults->modules.tab_discard.keep_playing);
+	g_assert_true(defaults->modules.session.restore_scroll);
+
+	/* 2. Every key from YAML, and the JSON form. */
+	g_assert_true(config->modules.tab_discard.enabled);
+	g_assert_cmpint(config->modules.tab_discard.after_minutes, ==, 5);
+	g_assert_cmpint(config->modules.tab_discard.max_loaded, ==, 8);
+	g_assert_false(config->modules.tab_discard.keep_playing);
+	g_assert_cmpuint(g_strv_length(config->modules.tab_discard.exclude), ==, 2);
+	g_assert_cmpstr(config->modules.tab_discard.exclude[0], ==, "^https://mail\\.example/");
+	g_assert_false(config->modules.session.restore_scroll);
+	json = gsurf_config_dup_module_json(config, "tab_discard");
+	g_assert_nonnull(strstr(json, "\"after_minutes\":5"));
+	g_assert_nonnull(strstr(json, "\"keep_playing\":false"));
+
+	/* 3. A number that is not one is reported; the value stays. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.tab_discard.after_minutes*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  tab_discard:\n    after_minutes: soon\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpint(config->modules.tab_discard.after_minutes, ==, 5);
+
+	/* 4. What a C config does. */
+	config->modules.tab_discard.max_loaded = 12;
+	GSURF_CONFIG_SET_STRV(config->modules.tab_discard.exclude,
+		((const gchar *[]){ "^about:", NULL }));
+	config->modules.session.restore_scroll = TRUE;
+	g_assert_cmpint(config->modules.tab_discard.max_loaded, ==, 12);
+	g_assert_cmpuint(g_strv_length(config->modules.tab_discard.exclude), ==, 1);
+
+	/* 5. The shipped configs turn it on. */
+	g_assert_true(gsurf_config_load_from_file(shipped, "data/default-config.yaml", &error));
+	g_assert_no_error(error);
+	g_assert_true(shipped->modules.tab_discard.enabled);
+	g_assert_true(shipped->modules.session.restore_scroll);
+	g_assert_true(gsurf_config_load_from_file(sensible, "data/sensible-config.yaml", &error));
+	g_assert_no_error(error);
+	g_assert_true(sensible->modules.tab_discard.enabled);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -959,10 +1085,12 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/module-configs/reload", test_reload);
 	g_test_add_func("/gsurf/module-configs/dup-overrides", test_dup_overrides);
 	g_test_add_func("/gsurf/module-configs/media", test_media);
+	g_test_add_func("/gsurf/module-configs/mpris", test_mpris);
 	g_test_add_func("/gsurf/module-configs/shipped-configs", test_shipped_configs);
 	g_test_add_func("/gsurf/module-configs/core-command-keys-unshadowed",
 		test_core_command_keys_unshadowed);
 	g_test_add_func("/gsurf/module-configs/view-source", test_view_source);
+	g_test_add_func("/gsurf/module-configs/tab-memory", test_tab_memory);
 	g_test_add_func("/gsurf/module-configs/reader/defaults", test_reader_defaults);
 	g_test_add_func("/gsurf/module-configs/reader/themes-map", test_reader_themes_map);
 	g_test_add_func("/gsurf/module-configs/reader/bad-shapes", test_reader_bad_shapes);

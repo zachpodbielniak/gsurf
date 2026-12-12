@@ -61,9 +61,12 @@ gchar *gsurf_web_process_extension_get_directory(void);
  *
  * Fills this process's extension directory (see
  * gsurf_web_process_extension_get_link_directory()) with a copy of every
- * registered extension, named "NAME-FILE.so", replacing what an earlier
- * call left there, for an engine whose web processes run in a sandbox
- * (WebKitGTK 6). A sandbox shows the web process only system paths and
+ * registered extension, named "NAME-FILE.so", and removes anything else
+ * there, for an engine whose web processes run in a sandbox (WebKitGTK 6,
+ * and WebKitGTK 4.1 with `browser.sandbox`, since 0.10.0). A copy that is
+ * still current is kept; a changed one is replaced atomically (written
+ * beside it, then renamed), since every new web process asks for the
+ * directory again. A sandbox shows the web process only system paths and
  * the paths its context was given before it started; this directory's
  * path is fixed for the process's life, so it can be given to the
  * sandbox before any extension is registered, and copies -- unlike the

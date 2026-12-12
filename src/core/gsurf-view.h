@@ -132,6 +132,17 @@ typedef struct {
  *   type (a g_strdup()ed string, or %NULL, freed with g_free());
  *   gsurf_view_get_source_finish() propagates both. %NULL fails with
  *   %G_IO_ERROR_NOT_SUPPORTED (since 0.9.0)
+ * @copy_text: put @text on the clipboard (see gsurf_view_copy_text();
+ *   since 0.10.0). %NULL: nothing is copied
+ * @discard: free the page (its document, scripts and memory) but keep
+ *   what restoring it needs: the back/forward history and the favicon;
+ *   the native view may show a blank page meanwhile. Return %FALSE with
+ *   @error set when it cannot. gsurf_view_discard() keeps the URI and
+ *   title and silences the view's signals while discarded (since 0.10.0)
+ * @undiscard: undo @discard: restore the history and, when @load is
+ *   %TRUE, load its current entry; return whether that load started
+ *   (%FALSE makes gsurf_view_undiscard() load the saved URI instead)
+ *   (since 0.10.0)
  *
  * Virtual table for #GsurfView. Backend subclasses fill this in.
  */
@@ -231,10 +242,21 @@ struct _GsurfViewClass
 	 * view_source module (see gsurf_view_get_source_async()). */
 	void         (*get_source)                  (GsurfView *self, GTask *task);
 
+	/* --- Clipboard text (since 0.10.0): edit-in-editor's fallback when
+	 * the edited field is gone. */
+	void         (*copy_text)                   (GsurfView *self, const gchar *text);
+	/* --- Tab memory (since 0.10.0; docs/tab-memory.org) ---
+	 * Free the page but keep its back/forward history (see
+	 * gsurf_view_discard()), and bring it back (undiscard: restore the
+	 * history and, with @load, load its current entry; returns whether
+	 * it started that load). %NULL: the backend cannot discard. */
+	gboolean     (*discard)                     (GsurfView *self, GError **error);
+	gboolean     (*undiscard)                   (GsurfView *self, gboolean load);
+
 	/* Room to grow: a new vfunc takes a slot (and the padding shrinks by
 	 * one) so the class size stays the same.  send_page_message had no
 	 * slot left and grew the class; this restores the original 8. */
-	gpointer padding[5];
+	gpointer padding[2];
 };
 
 /* --- Navigation --- */
@@ -615,6 +637,109 @@ gboolean gsurf_view_get_playing_audio(GsurfView *self);
  */
 void gsurf_view_set_playing_audio(GsurfView *self, gboolean playing);
 
+/* --- Tab memory: discard and scroll restore (since 0.10.0; docs/tab-memory.org) --- */
+
+/**
+ * gsurf_view_discard:
+ * @self: a #GsurfView
+ * @scroll_x: the page's horizontal scroll offset, in CSS pixels, to
+ *   bring back when the view is restored
+ * @scroll_y: the page's vertical scroll offset, in CSS pixels
+ * @error: (out) (optional): return location for a #GError
+ *
+ * Unloads the page of a tab the user is not looking at, to free its
+ * memory, while the #GsurfView itself stays: its id, opener, container
+ * and place in the window and the tab tree do not change. The URI, the
+ * title, the favicon, the back/forward history and the scroll position
+ * are kept; what lived only in the page (form contents, script state)
+ * is lost. While discarded, gsurf_view_get_uri() and
+ * gsurf_view_get_title() answer the saved values, the view emits no
+ * load, URI, title, progress, favicon or web-process signals, and
+ * #GsurfView:discarded is %TRUE.
+ *
+ * gsurf_view_undiscard() brings the page back; so do the navigation
+ * calls (gsurf_view_load_uri(), gsurf_view_load_html(),
+ * gsurf_view_reload(), gsurf_view_go_back(), gsurf_view_go_forward()).
+ * Deciding which views to discard (never the active or a visible one,
+ * one playing audio, one being edited, ...) is the caller's business:
+ * see the tab_discard module.
+ *
+ * Discarding a view that is already discarded succeeds and changes
+ * nothing.
+ *
+ * Returns: %TRUE when the view is discarded; %FALSE with @error set when
+ *   the backend cannot discard (%G_IO_ERROR_NOT_SUPPORTED) or the view
+ *   shows nothing worth keeping (no URI or about:blank,
+ *   %G_IO_ERROR_INVALID_ARGUMENT)
+ *
+ * Since: 0.10.0
+ */
+gboolean gsurf_view_discard(GsurfView *self, gdouble scroll_x, gdouble scroll_y,
+                            GError **error);
+
+/**
+ * gsurf_view_undiscard:
+ * @self: a #GsurfView
+ *
+ * Brings a discarded view's page back: its back/forward history is
+ * restored, its current entry loads again, and once that load finishes
+ * the scroll position given to gsurf_view_discard() is restored (see
+ * gsurf_view_restore_scroll()). Until the page commits,
+ * gsurf_view_get_uri() and gsurf_view_get_title() still answer the
+ * saved values. Does nothing for a view that is not discarded.
+ *
+ * Returns: %TRUE when the view was discarded and now loads again
+ *
+ * Since: 0.10.0
+ */
+gboolean gsurf_view_undiscard(GsurfView *self);
+
+/**
+ * gsurf_view_get_discarded:
+ * @self: a #GsurfView
+ *
+ * Returns: whether the view's page is discarded (#GsurfView:discarded)
+ *
+ * Since: 0.10.0
+ */
+gboolean gsurf_view_get_discarded(GsurfView *self);
+
+/**
+ * gsurf_view_get_discarded_scroll:
+ * @self: a #GsurfView
+ * @scroll_x: (out) (optional): the saved horizontal offset
+ * @scroll_y: (out) (optional): the saved vertical offset
+ *
+ * The scroll position a discarded view restores, as given to
+ * gsurf_view_discard(). Both are 0 for a view that is not discarded.
+ *
+ * Returns: whether the view is discarded
+ *
+ * Since: 0.10.0
+ */
+gboolean gsurf_view_get_discarded_scroll(GsurfView *self, gdouble *scroll_x,
+                                         gdouble *scroll_y);
+
+/**
+ * gsurf_view_restore_scroll:
+ * @self: a #GsurfView
+ * @scroll_x: the horizontal offset to scroll to, in CSS pixels
+ * @scroll_y: the vertical offset to scroll to, in CSS pixels
+ *
+ * Arms a scroll restore for the load about to start (call it just
+ * before gsurf_view_load_uri(), as session restore does): when that
+ * load finishes the page is scrolled to (@scroll_x, @scroll_y), and once
+ * more after the page's `load` event and a short delay, for content that
+ * lays out late. A page the user scrolls, clicks or types into first
+ * is left where the user put it. A second navigation before the first
+ * finishes cancels the restore; so does (0, 0), which is where a page
+ * starts anyway. The scroll runs in an isolated script world, so page
+ * scripts cannot see or intercept it.
+ *
+ * Since: 0.10.0
+ */
+void gsurf_view_restore_scroll(GsurfView *self, gdouble scroll_x, gdouble scroll_y);
+
 /* --- Keyboard focus --- */
 
 /**
@@ -883,6 +1008,29 @@ void gsurf_view_copy_uri(GsurfView *self);
  * Returns: (transfer full) (nullable): the clipboard text
  */
 gchar *gsurf_view_read_clipboard_text(GsurfView *self);
+
+/**
+ * gsurf_view_copy_text:
+ * @self: a #GsurfView
+ * @text: the text
+ *
+ * Puts @text on the clipboard (the CLIPBOARD selection of the view's
+ * display). A backend without a clipboard copies nothing; see
+ * gsurf_view_can_copy_text().
+ *
+ * Since: 0.10.0
+ */
+void gsurf_view_copy_text(GsurfView *self, const gchar *text);
+
+/**
+ * gsurf_view_can_copy_text:
+ * @self: a #GsurfView
+ *
+ * Returns: whether gsurf_view_copy_text() reaches a clipboard
+ *
+ * Since: 0.10.0
+ */
+gboolean gsurf_view_can_copy_text(GsurfView *self);
 
 /**
  * gsurf_view_add_user_script_for:

@@ -225,6 +225,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "media",          "Autoplay policy (allow, no-sound, deny) and per-site muting" },
 	{ "minibuffer",     "Emacs-style minibuffer (find-file, buffers, M-x) and which-key echo area" },
 	{ "modal",          "Vim-like modal input and link hinting (vimium-style 'f')" },
+	{ "mpris",          "MPRIS player on the session bus and media keys for the playing tab" },
 	{ "notifications",  "Desktop notifications (downloads, Web Notifications)" },
 	{ "omnibar",        "Frequency/recency-ranked history completion popup" },
 	{ "playexternal",   "Send media/page/link URI to an external player (mpv)" },
@@ -235,6 +236,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "site_styles",    "Per-URI user CSS stylesheets (surf styles[])" },
 	{ "spacesearch",    "Leading space in the bar forces a search" },
 	{ "status_bar",     "Bottom status bar: URI, load progress, TLS, mode" },
+	{ "tab_discard",    "Unload background tabs to save memory (history and scroll kept)" },
 	{ "tabs",           "Tab strip and tree-style tab sidebar with new/close/switch/move keys" },
 	{ "toggles",        "Runtime toggle keybinds for JS, images, TLS, dark mode, etc." },
 	{ "uri_params",     "Per-domain web engine setting overrides (surf uriparams[])" },
@@ -674,8 +676,15 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state,
 		if (gsurf_keymap_manager_is_pending(keymaps) ||
 		    (!gsurf_window_get_key_grab(window) &&
 		     mode != GSURF_MODE_FOLLOW && mode != GSURF_MODE_FIND)) {
-			if (gsurf_keymap_manager_feed_key(keymaps, window, view, keyval, state,
-					gsurf_module_manager_is_typing(mgr, view)) != GSURF_KEYMAP_FEED_NONE)
+			GsurfKeymapFeed fed = gsurf_keymap_manager_feed_key(keymaps, window, view,
+				keyval, state, gsurf_module_manager_is_typing(mgr, view));
+
+			/* A passthrough prefix (C-c in doom and emacs) waits for the
+			 * rest of its sequence AND goes to the page as itself (Ctrl+C
+			 * copies); nothing else in gsurf handles it. */
+			if (fed == GSURF_KEYMAP_FEED_PENDING_PASS)
+				return FALSE;
+			if (fed != GSURF_KEYMAP_FEED_NONE)
 				return TRUE;
 		}
 	}

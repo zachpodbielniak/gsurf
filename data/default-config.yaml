@@ -44,6 +44,11 @@ browser:
   # languages above, else the locale's. M-x spell-check-toggle flips it.
   spell_check: true
   spell_languages: []
+  # Run web processes in WebKit's bubblewrap sandbox (bwrap +
+  # xdg-dbus-proxy): a page exploit sees only system paths, its own
+  # extensions and WebKit's data. GTK3 only; WebKitGTK 6 (GTK4) is always
+  # sandboxed. Read at start (since 0.10.0).
+  sandbox: true
 
 # Default user agent. Empty string = engine default UA.
 user_agent: ""
@@ -98,6 +103,14 @@ control:
   enabled: true                    # false: no socket (gsurfctl cannot see this instance)
   # name: work                     # gsurfctl -i work; a <name>.sock link next to the dirs
 
+# ===== External editor (edit-in-editor, docs/edit-in-editor.org) =====
+# M-x edit-in-editor opens the focused text field in your editor and
+# writes the text back when it exits. The draft is a 0600 file in a 0700
+# directory under $XDG_RUNTIME_DIR, wiped afterwards.
+editor:
+  command: ""                      # "" = $VISUAL, then $EDITOR; e.g. "emacsclient -c", "gvim -f"
+  terminal: ""                     # for terminal editors; "" = $TERMINAL -e, else gst -e, foot, ...
+
 # ===== 3D (--lrg=3d, docs/lrg-3d.org) =====
 # Every tab becomes a panel in a 3D scene.  --lrg=3d:ARRANGEMENT:ENVIRONMENT
 # on the command line overrides the two ids here.
@@ -147,6 +160,14 @@ keybinds:
   "Ctrl+Alt+m": tab-mute-toggle    # mute or unmute this tab (Ctrl+m: playexternal)
   "Ctrl+Alt+r": reader-toggle      # reader mode (reader module)
   "Ctrl+u": view-source            # this page's source (view_source module)
+  # Since 0.10.0: the keyboard's media keys, while a gsurf window has the
+  # focus (mpris module, docs/mpris.org). Desktop-wide media keys reach
+  # gsurf through MPRIS instead (playerctl, gowl).
+  "XF86AudioPlay": media-play-pause  # play or pause the media tab
+  "XF86AudioPause": media-play-pause
+  "XF86AudioNext": media-next        # the page's next track
+  "XF86AudioPrev": media-previous    # the page's previous track
+  "XF86AudioStop": media-stop
   # Open the address bar.  Under --lrg this drives the libregnum window's
   # built-in URL editor; on GTK the chromebar module handles it (Escape
   # there returns to the page).
@@ -403,6 +424,15 @@ modules:
     #     autoplay: deny
     #     muted: true              # mute the tab while it shows such a page
 
+  # MPRIS player on the session bus (docs/mpris.org): playerctl, gowl and
+  # desktop media keys see the tab that plays and control it. `follow`
+  # picks that tab: last-playing (the one that most recently started
+  # playing; switching tabs keeps it) or active (the active tab).
+  mpris:
+    enabled: true
+    identity: "gsurf"              # the player's name in MPRIS clients
+    follow: last-playing           # last-playing | active
+
   userscripts:
     enabled: false
     global: "~/.config/gsurf/script.js"
@@ -652,6 +682,24 @@ modules:
     slots: true                    # each running gsurf gets session-N.yaml of its own
     autosave_interval: 30          # seconds; 0 = off (unchanged sessions are not rewritten)
     key_save: "Ctrl+Shift+s"
+    restore_scroll: true           # save each tab's scroll position, restore it (docs/tab-memory.org)
+
+  # Tab memory (docs/tab-memory.org): unload the pages of background tabs
+  # you have not looked at for a while. The tab stays where it is, with
+  # its title, favicon, back/forward history and scroll position; its page
+  # loads again when you switch to it. Never unloaded: the active tab, a
+  # tab on screen (wmux panes), one playing audio, one you are typing in,
+  # one with unsaved form input or a "leave page?" handler, page
+  # fullscreen, and addresses matching `exclude`. Commands: tab-discard
+  # [ID], tab-discard-others (bind them in a keymap profile).
+  tab_discard:
+    enabled: true
+    after_minutes: 30              # unused this long: unloaded; 0 = never by time (max 10080)
+    max_loaded: 0                  # keep at most N tabs loaded (least recently used go); 0 = no cap
+    keep_playing: true             # never unload a tab playing audio
+    # exclude:                     # URI regular expressions never unloaded
+    #   - '^https://mail\.example\.org/'
+    #   - '://chat\.'
 
   # wmux: tmux-style panes, windows and a status line in one browser
   # window (docs/wmux.org). Opt in with enabled: true; C-h/j/k/l then move

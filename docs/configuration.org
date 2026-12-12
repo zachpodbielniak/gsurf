@@ -31,8 +31,13 @@ browser:
   languages: []                # [en-US, de]; empty = the locale's
   spell_check: true            # spell-check page fields (below)
   spell_languages: []          # dictionaries; empty = from languages
+  sandbox: true                # web processes in bubblewrap (below)
 
 user_agent: ""                 # "" = engine default
+
+editor:                        # edit-in-editor (below)
+  command: ""                  # "" = $VISUAL, then $EDITOR
+  terminal: ""                 # "" = $TERMINAL -e, else a known terminal
 
 webkit:                        # web engine defaults (surf defconfig analogue)
   javascript: true
@@ -127,6 +132,40 @@ Since 0.9.0 gsurf checks the spelling of what is typed into page fields (=<texta
 
 Tests: =tests/test-languages.c= (the mapping, the YAML keys, a reload, the runtime switch with a counting backend), =tests/test-spell-webkit.c= (=make test-gui=: the default and a container context get the setting and the configured dictionary, the command flips both and back, =spell_check: false= reaches new contexts, the context menu keeps the spelling entries).
 
+* Web-process sandbox (=browser.sandbox=)
+
+#+begin_src yaml
+browser:
+  sandbox: true              # default; false: GTK3 web processes run unconfined
+#+end_src
+
+Since 0.10.0 gsurf runs every web process -- the process that parses pages and runs their scripts -- in WebKit's bubblewrap sandbox on both toolkits. Inside it a page exploit sees the system's read-only paths (=/usr=, fonts, themes), the files WebKit itself hands the process (its website data, the file a page asked to upload through the UI's file chooser), and gsurf's web-process extensions, and nothing else: not =$HOME=, not the cookie store, not the rest of the runtime directory. The network, storage and UI work stays in WebKit's other processes, so downloads, uploads, =file://= pages, the =gopher:= and =gemini:= schemes, MHTML and PDF export, the inspector and media keep working.
+
+- *GTK3 (WebKitGTK 4.1).* WebKit sandboxes nothing unless asked, per web context; gsurf asks for the default context and for each container's (persistent and temporary) when it is made, before any of its processes starts. =sandbox: false= leaves them unconfined, as before 0.10.0; use it to compare behaviour, not as a fix.
+- *GTK4 (WebKitGTK 6).* Always sandboxed; WebKit has no switch. =sandbox: false= is ignored and says so once on stderr (=browser.sandbox: false is ignored=).
+- *Read at start.* A context's sandbox is fixed before its first process, so a change (a =config-reload= included) applies from the next start.
+- *What gsurf exposes.* Only its per-process extension directory, =$XDG_RUNTIME_DIR/gsurf/webext-PID=, read-only, holding copies of the registered extensions (=hardening=, =adblock=, =frames=); see "Web-process extensions and the sandbox" in [[file:architecture.org][architecture.org]].
+- *Runtime packages.* =bubblewrap= (=bwrap=) and =xdg-dbus-proxy=, which WebKitGTK already requires on Fedora; no build dependency changes.
+- *C config.* =config->sandbox = FALSE;=.
+
+Tests: =tests/test-sandbox-webkit.c= (=make test-gui=: the default, a persistent and a temporary container context are sandboxed by default and none with =sandbox: false= (GTK3), the GTK4 notice; a local page with a local image and iframe, an upload through =<input type=file>=, a download, MHTML and PDF export and the inspector with the sandbox on), and every other =test-*-webkit= suite, which runs with the default config and therefore sandboxed: =test-hardening-webkit= and =test-adblock-webkit= prove the extensions load inside it.
+* External editor (=editor=)
+
+#+begin_src yaml
+editor:
+  command: ""        # default: $VISUAL, then $EDITOR; e.g. "emacsclient -c", "gvim -f", "foot nvim"
+  terminal: ""       # default: $TERMINAL -e, else gst -e, foot, kitty, alacritty -e, wezterm start --,
+                     #          gnome-terminal --wait --, xterm -e, xdg-terminal-exec (first on PATH)
+#+end_src
+
+Since 0.10.0 the core command =edit-in-editor= opens the focused page field (=<textarea>=, a text =<input>=, contenteditable; through open shadow roots and same-origin frames) in an external editor and writes the edited text back into the same field, with the =input= / =change= events pages and frameworks listen for; the browser keeps running while the editor is open. The full reference is [[file:edit-in-editor.org][edit-in-editor.org]].
+
+- *=editor.command=* (C: =config->editor_command=, a string; =NULL= / =""= by default): the editor, else =$VISUAL=, else =$EDITOR=. Split like a shell quotes (=g_shell_parse_argv()=) and run directly, never through a shell; the draft's path is the last argument. A graphical editor must wait until you are done (=gvim -f=, =code --wait=, =emacsclient= without =-n=).
+- *=editor.terminal=* (C: =config->editor_terminal=; =NULL= / =""= by default): an editor that fails within 2 seconds (a terminal editor without a terminal: =vi=, =nano=, =emacsclient -t=) runs again inside this terminal, given as the program plus the flag before the command (=gst -e=). Empty: =$TERMINAL -e=, else the first known terminal on =PATH=.
+- The draft is a =0600= file (named after the page's host, =github.com.txt=) in a fresh =0700= directory under =$XDG_RUNTIME_DIR=, wiped (zeroed, synced, removed, with the editor's swap and backup files) on every path; at most 1 MiB of UTF-8 comes back, without the editor's final newline.
+- Merges key by key across config files; read at every edit, so =config-reload= applies at once. =config.get= reports =editor.command= and =editor.terminal=.
+- C config: =g_free(config->editor_command); config->editor_command = g_strdup("emacsclient -c");= (the same for =editor_terminal=).
+
 * Keymap profiles (=keymap=)
 
 #+begin_src yaml
@@ -171,7 +210,7 @@ Read only by =gsurf --lrg=3d= (since 0.5.1), when the window opens. The tokens o
 
 * Session
 
-The =session= module saves the open tabs and restores them at the next start: their order, their tree parents, their containers (persistent and temporary) and, with =wmux=, every tmux window and its panes. Each running gsurf has a session of its own (slots), and kiosk windows (=--kiosk=, the =--pwa= launchers) have none.
+The =session= module saves the open tabs and restores them at the next start: their order, their tree parents, their containers (persistent and temporary), their scroll positions (since 0.10.0) and, with =wmux=, every tmux window and its panes. Each running gsurf has a session of its own (slots), and kiosk windows (=--kiosk=, the =--pwa= launchers) have none.
 
 #+begin_src yaml
 modules:
@@ -182,6 +221,7 @@ modules:
     slots: true                                 # one session file per running gsurf
     autosave_interval: 30                       # seconds; 0 = no timer
     key_save: "Ctrl+Shift+s"                    # save now ("" unbinds)
+    restore_scroll: true                        # save and restore scroll positions (0.10.0)
 #+end_src
 
 | Key            | Default                                  | Meaning |
@@ -192,6 +232,7 @@ modules:
 | =slots=        | =true=                                   | Give every running gsurf its own session file, =<stem>-N.yaml= next to =file= (see "Slots"). =false= keeps the single =file= that every process writes, the last save winning. |
 | =autosave_interval= | =30=                                | Seconds between autosaves, a backstop for what no signal announces (a page changing its URL in place). An unchanged session is not written again, so the timer costs no disk writes while nothing changes. =0= turns the timer off; a value outside 0–86400 is reported and the default is used. |
 | =key_save=     | =Ctrl+Shift+s=                           | Saves the session immediately (always writes). =""= or =null= unbinds it. The default is also =toggles.keys.javascript=; with both modules on, rebind one (e.g. =Ctrl+Alt+s=). |
+| =restore_scroll= | =true=                                 | Save each tab's scroll position (=scroll_x= / =scroll_y=) and scroll the restored tab back there once it has loaded (since 0.10.0; see [[file:tab-memory.org][tab-memory.org]], "Scroll restore"). =false= neither tracks, saves nor restores positions. |
 
 Every =configure()= starts from these defaults.
 
@@ -220,11 +261,12 @@ A process started with =--kiosk= (every =--pwa= launcher is one) does not use th
 ** Format
 
 #+begin_src yaml
-version: 1
+version: 2
 windows:
   - active: 1                      # index of the active tab (optional)
     tabs:
       - uri: https://example.org/
+        scroll_y: 1840             # scroll position in CSS px (optional, since 0.10.0)
       - uri: https://www.youtube.com/watch?v=1
         container: media           # a persistent container id; absent = default
         parent: 0                  # index of the tab that opened it (optional)
@@ -237,9 +279,10 @@ windows:
 #+end_src
 
 - Each window of the host is a list of its tabs, in tab order. Tabs showing nothing or =about:blank= are not saved.
+- =version= is 2 since 0.10.0, which added =scroll_x= / =scroll_y=: the top document's scroll position in whole CSS pixels, written only when not 0 (a discarded tab writes the position it will restore). The version is not checked: a =version: 1= file loads as before (its tabs come back at the top), and gsurf 0.9 and older ignore the two keys. A value that is not a whole number of pixels, 0 or more, is reported and ignored. See [[file:tab-memory.org][tab-memory.org]].
 - =container= is absent for the default container, the id for a persistent container, and =temporary:<n>= for a temporary one: tabs that shared a temporary container share a group number, which is all that survives (temporary data is never saved).
 - =parent= is the index of the tab's opener in the same window — its parent in the tab tree. When the opener itself is not saved (a blank tab), the nearest saved ancestor is used; an opener that was closed leaves the tab without a parent.
-- =layout= is present only when the window has a window layout (=gsurf_window_get_layout()=, the =wmux= module) that can describe its arrangement. It is a single YAML string, opaque to the session module, produced by =gsurf_window_layout_serialize()=: the module hands the layout a function that maps each view to its saved tab index — the same numbering =parent= and =active= use (the position in this window's =tabs= list) — and -1 for a tab that is not saved (blank), which the layout leaves out of its state. A layout that cannot serialize (=NULL=) or returns an empty string writes no field. The format of the string belongs to the layout (=wmux.org= documents wmux's). The file stays =version: 1=: readers that do not know =layout= (gsurf 0.3 and older) ignore it like any unknown key.
+- =layout= is present only when the window has a window layout (=gsurf_window_get_layout()=, the =wmux= module) that can describe its arrangement. It is a single YAML string, opaque to the session module, produced by =gsurf_window_layout_serialize()=: the module hands the layout a function that maps each view to its saved tab index — the same numbering =parent= and =active= use (the position in this window's =tabs= list) — and -1 for a tab that is not saved (blank), which the layout leaves out of its state. A layout that cannot serialize (=NULL=) or returns an empty string writes no field. The format of the string belongs to the layout (=wmux.org= documents wmux's). It needed no new version: readers that do not know =layout= (gsurf 0.3 and older) ignore it like any unknown key.
 
 ** Restore
 
@@ -252,6 +295,7 @@ windows:
 - *Ordering.* The layout must be installed before the session is restored: the =wmux= module activates before =session= (priority -10), so it has installed its layout by the time the tabs are recreated. When the file has a =layout= but the window has none at restore time (wmux disabled, kiosk mode, a backend that cannot host layouts), the module warns once and drops the string rather than keeping it for a layout that may come later: a state only makes sense for the views it was restored with, and the next save writes the arrangement actually on screen, so the warning does not repeat.
 - A =layout= that is not a non-empty string (a mapping, a list, =null=, =''=) is reported and ignored; the window's tabs are restored.
 - A file that is not YAML, not a mapping or has no =windows= list is reported and nothing is restored. Inside, a window without =tabs=, a tab without =uri=, a =parent= that does not name another tab (or a chain of parents that loops) and an =active= index out of range are reported and dropped; everything else is restored.
+- *Scroll.* With =restore_scroll=, a tab saved with =scroll_x= / =scroll_y= is scrolled there when its first load finishes, and once more after the page's =load= event and a short delay; a user who scrolls, clicks or types first keeps the page where it is (=gsurf_view_restore_scroll()=).
 - A restored tab keeps its first load in its saved container even if a =containers= host rule would assign the host elsewhere (see [[file:containers.org][containers.org]], "Limits"); the startup view, when it takes the first tab, is the exception, as it was not created for that URL.
 
 ** Migration

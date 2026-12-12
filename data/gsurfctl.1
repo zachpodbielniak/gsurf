@@ -1,4 +1,4 @@
-.TH GSURFCTL 1 "2026" "gsurf 0.9.1" "User Commands"
+.TH GSURFCTL 1 "2026" "gsurf 0.10.0" "User Commands"
 .SH NAME
 gsurfctl \- drive a running gsurf from the shell
 .SH SYNOPSIS
@@ -85,7 +85,8 @@ Open a tab (an existing file path opens as file://).
 Load, history, reload.
 .TP
 .BR tabs ", " tab " \fIVIEW\fR, " close " [\fIVIEW\fR]"
-List, switch to, close views (ids).
+List, switch to, close views (ids). In the list, \fB*\fR marks the active view,
+\fB+\fR one on screen and \fB~\fR a discarded one (its page unloaded, since 0.10.0).
 .TP
 .BR tree ", " move " \fIVIEW\fR \fB\-\-parent\fR|\fB\-\-before\fR|\fB\-\-after\fR|\fB\-\-index\fR \fIN\fR, " collapse " \fIVIEW\fR [on|off]"
 The tab tree.

@@ -191,8 +191,13 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state, gpoi
 	if (gsurf_keymap_manager_is_pending(km()) ||
 	    (!gsurf_window_get_key_grab(window) && mode != GSURF_MODE_FOLLOW &&
 	     mode != GSURF_MODE_FIND)) {
-		if (gsurf_keymap_manager_feed_key(km(), window, view, keyval, state,
-				gsurf_module_manager_is_typing(mgr(), view)) != GSURF_KEYMAP_FEED_NONE)
+		GsurfKeymapFeed fed = gsurf_keymap_manager_feed_key(km(), window, view, keyval,
+			state, gsurf_module_manager_is_typing(mgr(), view));
+
+		/* As the binary: a passthrough prefix reaches the page too. */
+		if (fed == GSURF_KEYMAP_FEED_PENDING_PASS)
+			return FALSE;
+		if (fed != GSURF_KEYMAP_FEED_NONE)
 			return TRUE;
 	}
 	if (typing && !gsurf_window_get_key_grab(window))
@@ -936,6 +941,74 @@ test_renderer(void)
 }
 
 /* ================================================================== */
+/* Passthrough prefixes: Ctrl+C still copies in doom (0.10.0)          */
+/* ================================================================== */
+
+#ifndef GSURF_BACKEND_GTK4
+/*
+ * In doom C-c is a prefix (C-c ' edits the field in $EDITOR), yet a real
+ * Ctrl+C on selected text in a page field still copies it, and a letter
+ * typed right after goes into the field instead of being "C-c a is
+ * undefined". GTK3 only: there the harness delivers real key events
+ * through the toplevel, so a key gsurf lets through reaches WebKit (the
+ * GTK4 harness can only emit the capture controller's signal).
+ */
+static void
+test_passthrough_copy(void)
+{
+	GsurfView *view;
+	g_autofree gchar *uri = NULL;
+	g_autofree gchar *copied = NULL;
+	g_autofree gchar *value = NULL;
+	GtkClipboard *clipboard;
+	guint i;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	harness();
+	reset("doom");
+	view = gsurf_window_get_active_view(h.window);
+	uri = g_strconcat(h.base, "/field", NULL);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(view), uri);
+
+	/* Text in the field, all of it selected, the field focused. */
+	g_free(gsurf_webkit_test_eval(gsurf_webkit_test_native(view),
+		"var f=document.getElementById('f');f.value='copy me';f.focus();f.select();''"));
+	for (i = 0; i < 100 && !gsurf_view_get_editing(view); i++)
+		gsurf_webkit_test_spin(20);
+	g_assert_true(gsurf_view_get_editing(view));
+	clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+	gtk_clipboard_set_text(clipboard, "before", -1);
+
+	/* Ctrl+C: the sequence waits, and the page copies. */
+	press("C-c");
+	g_assert_true(gsurf_keymap_manager_is_pending(km()));
+	for (i = 0; i < 100; i++) {
+		g_free(copied);
+		copied = gtk_clipboard_wait_for_text(clipboard);
+		if (g_strcmp0(copied, "copy me") == 0)
+			break;
+		gsurf_webkit_test_spin(20);
+	}
+	g_assert_cmpstr(copied, ==, "copy me");
+
+	/* A letter right after ends the sequence quietly and is typed. */
+	press("x");
+	g_assert_false(gsurf_keymap_manager_is_pending(km()));
+	for (i = 0; i < 100; i++) {
+		g_free(value);
+		value = gsurf_webkit_test_eval(gsurf_webkit_test_native(view),
+			"document.getElementById('f').value");
+		if (g_strcmp0(value, "x") == 0)
+			break;
+		gsurf_webkit_test_spin(20);
+	}
+	g_assert_cmpstr(value, ==, "x");
+	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
+}
+#endif
+
+/* ================================================================== */
 /* The which-key grid and aligned matches (0.9.0)                      */
 /* ================================================================== */
 
@@ -1274,6 +1347,9 @@ main(int argc, char *argv[])
 	}
 	g_test_add_func("/gsurf/keymap/webkit/renderer", test_renderer);
 	g_test_add_func("/gsurf/keymap/webkit/which-key-grid", test_which_key_grid);
+#ifndef GSURF_BACKEND_GTK4
+	g_test_add_func("/gsurf/keymap/webkit/passthrough-copy", test_passthrough_copy);
+#endif
 	g_test_add_func("/gsurf/keymap/webkit/overlay", test_overlay);
 	g_test_add_func("/gsurf/keymap/webkit/wmux", test_wmux);
 

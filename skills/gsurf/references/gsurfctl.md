@@ -37,7 +37,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `open [URL] [--bg] [--container ID] [--child-of VIEW]` | `open` | new tab (default URL: the new-view page); a file path opens as `file://` relative to your shell; `--container` takes an id, `temporary` or `default`; `--child-of` makes it a child in the tab tree; prints the new view |
 | `nav URL` | `navigate` | load URL in the view |
 | `back`, `forward`, `stop`, `reload [--hard]` | `back`, … | history and loading (`--hard` bypasses the cache) |
-| `tabs` | `views.list` | `ID TITLE URI` per view; `*` active, `+` on screen |
+| `tabs` | `views.list` | `ID TITLE URI` per view; `*` active, `+` on screen, `~` discarded (page unloaded, 0.10.0) |
 | `tab VIEW` | `views.activate` | switch to a view |
 | `close [VIEW]` | `views.close` | close a view (default the active one; never the last) |
 | `tree` | `tree.get` | the tab tree, indented (grouped per wmux window with wmux) |
