@@ -396,7 +396,8 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	$(OUTDIR)/test-backend-lrg \
 	$(OUTDIR)/test-media-webkit $(OUTDIR)/test-spell-webkit $(OUTDIR)/test-sandbox-webkit \
 	$(OUTDIR)/test-mpris-webkit \
-	$(OUTDIR)/test-edit-in-editor-webkit
+	$(OUTDIR)/test-edit-in-editor-webkit \
+	$(OUTDIR)/test-tab-memory-webkit
 	@if ! command -v xvfb-run >/dev/null 2>&1; then \
 		echo "test-gui: xvfb-run not found; skipping"; exit 0; fi; \
 	unset WAYLAND_DISPLAY; export GDK_BACKEND=x11; \
@@ -479,7 +480,11 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-sandbox-webkit || exit $$?; \
 	echo "Running edit-in-editor (fields, write-back, clipboard) tests..."; \
+	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-edit-in-editor-webkit || exit $$?; \
+	echo "Running tab memory (discard and restore, session scroll) tests..."; \
+	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
+	 $(GUI_RUN_CASES) $(OUTDIR)/test-tab-memory-webkit || exit $$?; \
 	echo "Running gsurfctl against a real gsurf..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-gsurfctl || exit $$?; \

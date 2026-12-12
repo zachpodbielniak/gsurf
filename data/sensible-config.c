@@ -168,6 +168,14 @@ sensible_modules(GsurfModuleConfigs *m)
 	m->mpris.enabled = TRUE;
 	GSURF_CONFIG_SET_STRING(m->mpris.identity, GSURF_MPRIS_DEFAULT_IDENTITY);
 	GSURF_CONFIG_SET_STRING(m->mpris.follow, GSURF_MPRIS_FOLLOW_LAST_PLAYING);
+
+	/* --- tab memory (docs/tab-memory.org): unload background tabs
+	 *     unused for 30 minutes; never one on screen, playing or being
+	 *     typed in --- */
+	m->tab_discard.enabled = TRUE;
+	m->tab_discard.after_minutes = 30;
+	m->tab_discard.max_loaded = 0;
+	m->tab_discard.keep_playing = TRUE;
 }
 
 G_MODULE_EXPORT gboolean

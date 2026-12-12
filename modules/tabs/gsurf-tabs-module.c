@@ -163,8 +163,8 @@ apply_tree_order(GsurfTabsModule *self)
 	self->syncing = FALSE;
 }
 
-/* Watch a view's title, favicon and audio state (the speaker glyph,
- * since 0.9.0) for its row. */
+/* Watch a view's title, favicon, audio state (the speaker glyph, since
+ * 0.9.0) and discarded state (dimmed, since 0.10.0) for its row. */
 static void
 watch_view(GsurfTabsModule *self, GsurfView *view)
 {
@@ -174,6 +174,8 @@ watch_view(GsurfTabsModule *self, GsurfView *view)
 	g_signal_connect(view, "favicon-changed", G_CALLBACK(on_view_favicon_changed), self);
 	g_signal_connect(view, "notify::muted", G_CALLBACK(on_view_audio_changed), self);
 	g_signal_connect(view, "notify::playing-audio", G_CALLBACK(on_view_audio_changed), self);
+	/* Discarded or back (since 0.10.0): the row is dimmed or not. */
+	g_signal_connect(view, "notify::discarded", G_CALLBACK(on_view_audio_changed), self);
 }
 
 static void
@@ -561,7 +563,8 @@ on_view_favicon_changed(GsurfView *view, gpointer user_data)
 	gsurf_tabs_ui_update_tab(GSURF_TABS_MODULE(user_data), gsurf_view_get_id(view));
 }
 
-/* Muted or playing-audio changed: the row's speaker glyph. */
+/* Muted, playing-audio or discarded changed: the row's speaker glyph
+ * and dimming. */
 static void
 on_view_audio_changed(GsurfView *view, GParamSpec *pspec, gpointer user_data)
 {

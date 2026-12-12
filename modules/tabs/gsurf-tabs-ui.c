@@ -182,7 +182,9 @@ build_css(GsurfTabsModule *self)
 		".gsurf-tab-group-current { background-color: %s; }\n"
 		".gsurf-tab-drop-before { box-shadow: inset 0px 2px %s; }\n"
 		".gsurf-tab-drop-after { box-shadow: inset 0px -2px %s; }\n"
-		".gsurf-tab-drop-child { box-shadow: inset 0px 0px 0px 2px %s; }\n",
+		".gsurf-tab-drop-child { box-shadow: inset 0px 0px 0px 2px %s; }\n"
+		/* Tab memory (since 0.10.0): a discarded tab is dimmed. */
+		".gsurf-tab-discarded, .gsurf-tab-row-discarded { opacity: 0.5; }\n",
 		self->bg_color, self->fg_color, self->fg_color,
 		self->active_color, self->active_color,
 		self->visible_color, self->visible_color, self->fg_color,
@@ -573,6 +575,9 @@ strip_rebuild(GsurfTabsModule *self)
 			gsurf_chrome_widget_add_class(tab, "gsurf-tab-active");
 		else if (gsurf_tabs_view_in_other_pane(self, view))
 			gsurf_chrome_widget_add_class(tab, "gsurf-tab-visible");
+		/* A discarded tab (its page unloaded, since 0.10.0) is dimmed. */
+		if (gsurf_view_get_discarded(view))
+			gsurf_chrome_widget_add_class(tab, "gsurf-tab-discarded");
 
 		button = gsurf_chrome_button_new_flat(label);
 		gsurf_tabs_set_widget_id(button, id);
@@ -1024,6 +1029,9 @@ row_update_content(GsurfTabsModule *self, GsurfTabsRow *row)
 	gtk_label_set_text(GTK_LABEL(row->title), shown);
 	gsurf_chrome_image_set_native(row->icon,
 		view != NULL ? gsurf_view_get_favicon(view) : NULL, GSURF_TABS_FAVICON_SIZE);
+	/* A discarded tab (its page unloaded, since 0.10.0) is dimmed. */
+	gsurf_chrome_widget_set_class(row->row, "gsurf-tab-row-discarded",
+		view != NULL && gsurf_view_get_discarded(view));
 
 	/* The stripe carries the container's colour class; its tooltip and
 	 * the row's name the container. */

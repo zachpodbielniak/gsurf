@@ -329,6 +329,16 @@ modules:
     identity: "gsurf"
     follow: last-playing           # last-playing | active
 
+  # Tab memory (docs/tab-memory.org): background tabs unused for 30
+  # minutes are unloaded; switching to one loads it again (history and
+  # scroll position kept). Never: tabs on screen, playing audio, being
+  # typed in or with unsaved input.
+  tab_discard:
+    enabled: true
+    after_minutes: 30
+    max_loaded: 0                  # 0 = no cap on loaded tabs
+    keep_playing: true
+
   # --- Opt-in extras (left disabled here) ---
   # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,
   # cert_manager, containers, session, proxy_switch, reader, spacesearch, form_autofill (profiles

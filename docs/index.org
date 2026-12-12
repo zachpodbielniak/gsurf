@@ -31,6 +31,7 @@ gsurf is a GLib/GObject web browser — a library-first port of suckless surf.
 - [[file:view-source.org][View source]] — the =view-source= command: a page's original response, highlighted with line numbers, in a child tab; =gsurf_view_get_source_async()= for embedders.
 - [[file:reader.org][Reader mode]] — Mozilla Readability article view in place, with Catppuccin, sepia, light, dark and your own themes.
 - [[file:tabs.org][Tabs]] — the tab strip and the tree-style tab sidebar.
+- [[file:tab-memory.org][Tab memory]] — scroll positions saved with the session, and the =tab_discard= module: background tabs unloaded to save memory, restored with their history and scroll position.
 - [[file:media.org][Media]] — muting tabs, the playing-audio indicator, and the =media= module's autoplay policy (allow, no-sound, deny) with per-site rules.
 - [[file:mpris.org][MPRIS and media keys]] — the =mpris= module: an MPRIS player on the session bus for the tab that plays (=playerctl -p gsurf=, desktop media controls), =navigator.mediaSession= metadata and handlers, the =media-*= commands and the =XF86Audio*= keys.
 - [[file:wmux.org][wmux]] — tmux-style panes, windows and a status line in one browser window.

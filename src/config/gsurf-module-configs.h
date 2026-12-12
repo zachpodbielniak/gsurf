@@ -63,6 +63,7 @@
 #include "config/modules/gsurf-site-styles-config.h"
 #include "config/modules/gsurf-spacesearch-config.h"
 #include "config/modules/gsurf-status-bar-config.h"
+#include "config/modules/gsurf-tab-discard-config.h"
 #include "config/modules/gsurf-tabs-config.h"
 #include "config/modules/gsurf-toggles-config.h"
 #include "config/modules/gsurf-uri-params-config.h"
@@ -128,6 +129,7 @@ G_BEGIN_DECLS
  * @site_styles: `modules.site_styles:`
  * @spacesearch: `modules.spacesearch:`
  * @status_bar: `modules.status_bar:`
+ * @tab_discard: `modules.tab_discard:` (since 0.10.0)
  * @tabs: `modules.tabs:`
  * @toggles: `modules.toggles:`
  * @uri_params: `modules.uri_params:`
@@ -174,6 +176,7 @@ typedef struct _GsurfModuleConfigs
 	GsurfSiteStylesConfig       site_styles;
 	GsurfSpacesearchConfig      spacesearch;
 	GsurfStatusBarConfig        status_bar;
+	GsurfTabDiscardConfig       tab_discard;
 	GsurfTabsConfig             tabs;
 	GsurfTogglesConfig          toggles;
 	GsurfUriParamsConfig        uri_params;

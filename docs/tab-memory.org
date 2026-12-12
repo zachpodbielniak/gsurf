@@ -1,0 +1,221 @@
+#+TITLE: Tab memory: scroll restore and discarding background tabs
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+Since 0.10.0 gsurf remembers more about a tab than its address, and can let go of the page of a tab you are not using:
+
+| Piece                                | Where                                         | What it does                                                                                                     |
+|--------------------------------------+-----------------------------------------------+------------------------------------------------------------------------------------------------------------------|
+| scroll positions in the session      | =session= module (=restore_scroll=)           | every tab's scroll position is saved with the session and restored after the restored tab loads                  |
+| =gsurf_view_discard()=               | core (=core/gsurf-view.h=)                    | unloads a view's page but keeps the view: id, place, URI, title, favicon, back/forward history, scroll position  |
+| =gsurf_view_undiscard()=             | core                                          | loads the page again, with its history and scroll position                                                       |
+| =GsurfView:discarded=                | core                                          | whether the page is unloaded; notified on every change                                                           |
+| =gsurf_view_restore_scroll()=        | core                                          | scrolls a page to a saved position once its next load finishes (session restore and undiscard use it)            |
+| =tab_discard= module                 | =modules/tab_discard/= (on in the shipped config) | unloads background tabs unused for =after_minutes=, or beyond =max_loaded= loaded tabs; =tab-discard= commands |
+| dimmed tabs                          | =tabs= module                                 | a discarded tab is drawn at half opacity, in the sidebar and in the strip                                         |
+| =discarded= in view objects          | control socket (=gsurfctl tabs=, =views.list=) | which tabs are discarded; =gsurfctl tabs= marks them =~=                                                         |
+
+A discarded tab comes back on its own when you use it: when it becomes the active tab, when a wmux pane shows it, when you navigate in it (load, reload, back, forward), and when a =gsurfctl= / control-socket page command (=page.text=, =page.eval=, =page.click=, ...) addresses it.
+
+* Scroll restore
+
+** What is saved
+
+For every saved tab, the scroll position of its top-level document: =window.scrollX= and =window.scrollY=, in CSS pixels, rounded to whole pixels. Frames keep no position of their own, and nothing else of the page's state (form contents, script state) is saved.
+
+The position is known before a save is asked for: a small script in an isolated script world (=gsurf-session=, invisible to the page's own scripts) reports the top document's position to the session module as the user scrolls, at most every 250 ms, the last position of a burst always included. So every save has it at hand without waiting on the page, the autosave timer's and the last one before quitting included. A report counts only for the page it was made for: a tab that navigated since saves no position (a new page starts at the top). A discarded tab saves the position it will restore.
+
+** Format and compatibility
+
+The session file is =version: 2= since 0.10.0. The only addition is two optional per-tab keys, written only when they are not 0:
+
+#+begin_src yaml
+version: 2
+windows:
+  - active: 0
+    tabs:
+      - uri: https://example.org/long-article
+        scroll_y: 1840             # CSS pixels from the top
+      - uri: https://example.org/wide-table
+        scroll_x: 320              # CSS pixels from the left
+#+end_src
+
+- A =version: 1= file (gsurf 0.3 to 0.9) loads as it always did: its tabs come back at the top of their pages. The =version= key is not checked at all.
+- gsurf 0.9 and older read a version 2 file too: they ignore unknown keys, so only the positions are lost.
+- A =scroll_x= / =scroll_y= that is not a whole number of pixels, 0 or more, is reported (=window N tab M: `scroll_y` is not a scroll offset=) and ignored; the tab is restored at the top.
+
+** Restoring
+
+When the session is restored, each tab with a saved position has a scroll restore armed for its first load (=gsurf_view_restore_scroll()=). When that load finishes, the page is scrolled to the position; once more after the page's =load= event and a short delay (300 ms), for content laid out late (images, web fonts, a page a script builds). If the user scrolls, clicks, taps or presses a key in the page first, the page is left where the user put it. A second navigation before the first load finishes cancels the restore.
+
+The scroll runs in its own isolated world (=gsurf-scroll=), so a page cannot see or override it. A position beyond the end of the page goes as far as the page reaches.
+
+** Option
+
+| Key (=modules.session=) | Default | Meaning |
+|-------------------------+---------+---------|
+| =restore_scroll=        | =true=  | Save each tab's scroll position with the session and restore it after the restored tab loads. =false= neither tracks, saves nor restores positions (the file then has no =scroll_x= / =scroll_y=). |
+
+From C: =config->modules.session.restore_scroll = FALSE;=
+
+* Discarding background tabs
+
+** What a discarded tab keeps and loses
+
+A discarded tab is still a tab: the same #GsurfView, with the same id, opener, container, position in the window and in the tab tree, and its place in wmux windows. It keeps:
+
+- its URI and title (=gsurf_view_get_uri()= and =gsurf_view_get_title()= answer the saved values; the tab's label does not change);
+- its favicon (the backend holds a reference to it);
+- its back/forward history: the web view's session state (=webkit_web_view_get_session_state()=) is kept and restored with =webkit_web_view_restore_session_state()=, so Back and Forward work after it comes back, and =gsurf_view_can_go_back()= / =_can_go_forward()= answer as before while it is discarded;
+- its scroll position, read from the page just before it is unloaded;
+- its mute flag (it belongs to the tab).
+
+It loses what lived only in the page: text typed into a form that was not submitted, a video's position, the state of the page's scripts (an editor's undo history, a game). A page whose history entries carry state of their own (=history.pushState()=) gets that back with the history; everything else is a fresh load. Because typed input would be lost, the =tab_discard= module never discards a page with changed form fields or one that asks before it is left (below).
+
+While a tab is discarded its view emits no =load-changed=, =uri-changed=, =title-changed=, =progress-changed=, =favicon-changed= or =web-process-terminated=: the blank page that stands in for it is nobody's business (no history entry, no session save, no address bar change). Its editing, page-fullscreen and playing-audio states are cleared, as for any page that goes away.
+
+** How it works
+
+The WebKit backends (GTK3 and GTK4) do not destroy the =WebKitWebView=: it is the widget the window, wmux panes, the modules' signal handlers and user scripts are attached to, and rebuilding all of that for a tab nobody looks at would cost more than it saves. Instead (=src/backend/webkit/gsurf-webkit-discard.c=):
+
+1. The web view's session state (the back/forward list) and its favicon are kept.
+2. The back/forward cache (=WebKitSettings:enable-page-cache=, the view's own settings) is switched off for the navigation away, so the old document is destroyed rather than suspended in memory, and switched back on once the blank page has loaded.
+3. The view loads =about:blank=: the old document, its scripts, images, media and their decoded data go.
+
+Restoring puts the session state back and loads its current entry (=webkit_web_view_go_to_back_forward_list_item()=); when the backend cannot, the saved URI is loaded instead. Once that load finishes, the saved scroll position is restored (as for session restore). Until the page commits, the tab still shows the saved URI and title.
+
+Why not the alternatives: =webkit_web_view_terminate_web_process()= is a crash as far as the page and every listener are concerned (and other views may share the process); loading =about:blank= alone would lose the history (Back would lead to the blank page); a new web view per restore would have to rewire every module.
+
+** Memory
+
+What is freed is the page: its DOM, the JavaScript heap of its scripts, decoded images and media, layers and their buffers, which is most of what a heavy page uses. How much of it the operating system sees again depends on the web process:
+
+- WebKitGTK runs a web process per web view (a popup shares its opener's). A discarded tab's process stays, showing =about:blank=; loading =about:blank= does not move the view to a new process, and neither does a =data:= URL (both were tried). When the page was the only one in its process, that process shrinks to what an empty page plus WebKit's retained heap needs; the process itself goes only with the tab.
+- A page sharing a process with others (a popup and its opener) frees its own part; the process stays as large as its other pages need.
+- Measured (GTK3, WebKitGTK 2.54, headless): a 7.9 MB page with 100000 elements and about 160 MB of script arrays, served over HTTP, had a 737 MB web process; discarded, the process was at 451 MB after 6 seconds and still 451 MB after 36 (an empty page's process is about 148 MB). Restored, the page loads again (955 MB). So expect a large part of a heavy page back, not all of it: WebKit's allocator and garbage collector keep some, and there is no public WebKitGTK call to make the web process collect or return memory.
+
+To see it:
+
+#+begin_src sh
+gsurfctl tabs                      # ~ marks a discarded tab
+gsurfctl -j tabs | yq -p json '.[] | select(.discarded) | .id'
+ps -o pid,rss,args -C WebKitWebProcess   # resident memory of each web process
+#+end_src
+
+** The tab_discard module
+
+On in the shipped configs. It decides which tabs to discard and when:
+
+- *By age* (=after_minutes=, default 30): a background tab that has been neither the active tab nor on screen (a wmux pane) for that long. The clock starts when the tab leaves the screen. =0= turns this off.
+- *By count* (=max_loaded=, default 0 = no cap): while more tabs than that are loaded, the least recently used background tabs go first, one per excess tab. Discarded tabs do not count.
+- *On command*: =tab-discard ID= discards that tab, or says why it may not; =tab-discard= without an argument and =tab-discard-others= discard every background tab the rules allow, now.
+
+The module looks every 60 seconds, and after every tab switch or pane change. A tab switch restores the tab you switch to (the window does that), and with =max_loaded= may then discard another.
+
+** What is never discarded
+
+In the order they are checked:
+
+1. a tab that is already discarded;
+2. a tab showing nothing or =about:blank= (nothing to free);
+3. the active tab;
+4. a tab on screen (=gsurf_window_get_view_visible()=: a wmux pane shows it);
+5. a tab playing audio (=keep_playing=, default =true=; =GsurfView:playing-audio=);
+6. a tab with a focused editable field (=gsurf_view_get_editing()=);
+7. a tab with a secret hold (a password or code was typed into it: =gsurf_view_get_secret_hold()=);
+8. a tab holding page fullscreen (=GsurfView:page-fullscreen=);
+9. a tab whose URI matches an =exclude= expression.
+
+Then the page itself is asked, in one script in its main world, which also reads its scroll position:
+
+10. a page with a form control whose value differs from the one the page shipped (typed text, a changed checkbox, radio button or selection, a picked file): discarding would lose that input;
+11. a page with a =beforeunload= handler: a page asks before it is left when it has something to lose (an unsaved draft, an upload in progress), so it is not left behind the user's back. The check finds =window.onbeforeunload= and listeners added with =window.addEventListener('beforeunload', ...)=, which a small document-start script counts (a page's own listeners are otherwise invisible to a script). That counter replaces =window.addEventListener= and =removeEventListener= on the top window with wrappers that call the originals; a page that inspects those functions can tell. Listeners added to the document or through =EventTarget.prototype= directly are not seen: the check is best effort.
+
+A page that does not answer (its scripts fail) is kept. The rules are checked again when the page's answer arrives, since the tab may have become active in between.
+
+** Options
+
+#+begin_src yaml
+modules:
+  tab_discard:
+    enabled: true
+    after_minutes: 30        # unused this long: discarded; 0 = never by time (at most 10080, a week)
+    max_loaded: 0            # keep at most N tabs loaded (least recently used go); 0 = no cap (at most 10000)
+    keep_playing: true       # never discard a tab playing audio
+    exclude:                 # URI regular expressions never discarded (default: none)
+      - '^https://mail\.example\.org/'
+      - '://chat\.'
+#+end_src
+
+| Key             | Default | Meaning |
+|-----------------+---------+---------|
+| =enabled=       | =false= (the shipped configs: =true=) | Turns the module on. |
+| =after_minutes= | =30=    | Discard a background tab unused for this many minutes. =0= never discards by time. A negative value or more than 10080 is reported and 30 is used. |
+| =max_loaded=    | =0=     | Keep at most this many tabs loaded, discarding the least recently used background tabs beyond it. =0= is no cap. A negative value or more than 10000 is reported and 0 is used. |
+| =exclude=       | none    | Regular expressions (GRegex, searched anywhere in the URI); a tab whose URI matches one is never discarded. An empty or invalid expression is reported and skipped. |
+| =keep_playing=  | =true=  | Never discard a tab playing audio. =false= lets such a tab go (its sound stops). |
+
+Every =configure()= starts from these defaults. The typed struct is #GsurfTabDiscardConfig:
+
+#+begin_src c
+config->modules.tab_discard.enabled = TRUE;
+config->modules.tab_discard.after_minutes = 60;
+config->modules.tab_discard.max_loaded = 12;
+config->modules.tab_discard.keep_playing = TRUE;
+GSURF_CONFIG_SET_STRV(config->modules.tab_discard.exclude,
+	((const gchar *[]){ "^https://mail\\.example\\.org/", NULL }));
+config->modules.session.restore_scroll = TRUE;
+#+end_src
+
+** Commands
+
+| Command              | Arguments  | What it does |
+|----------------------+------------+--------------|
+| =tab-discard=        | =[ID]=     | With a view id (=gsurfctl tabs= lists them): discard that tab, or fail with the rule that keeps it (=tab-discard: tab 7 is kept: it is playing audio=); a page that vetoes (rules 10 and 11) is kept without an error, as the answer comes later. Without: every background tab the rules allow. |
+| =tab-discard-others= | none       | Every background tab the rules allow (the same as =tab-discard= without an argument, for a plain key binding). |
+
+Neither has a default key: bind them in a keymap profile (=docs/keymap.org=), run them with =M-x=, or from the shell:
+
+#+begin_src sh
+gsurfctl action 'tab-discard 7'      # one tab, by id
+gsurfctl action tab-discard-others   # every background tab that may go
+#+end_src
+
+* The view API
+
+#+begin_src c
+/* Discard a background view, keeping its scroll position. */
+g_autoptr(GError) error = NULL;
+
+if (!gsurf_view_discard(view, scroll_x, scroll_y, &error))
+	g_warning("cannot discard: %s", error->message);
+
+/* Bring it back (the window does this on activation and in panes). */
+gsurf_view_undiscard(view);
+
+/* Follow it. */
+g_signal_connect(view, "notify::discarded", G_CALLBACK(on_discarded), NULL);
+#+end_src
+
+- =gsurf_view_discard(view, x, y, error)= fails with =G_IO_ERROR_NOT_SUPPORTED= on a backend without the =discard= / =undiscard= vfuncs (the =--lrg= backend today) and with =G_IO_ERROR_INVALID_ARGUMENT= for a view that shows nothing or =about:blank=. Discarding a discarded view succeeds and changes nothing. The core applies no rules: deciding what may go is the caller's business.
+- =gsurf_view_undiscard(view)= returns whether the view was discarded. The navigation calls wake a view too: =gsurf_view_reload()= is the restore itself (one load, not two); =gsurf_view_load_uri()=, =_load_html()=, =_go_back()= and =_go_forward()= restore the history first and then navigate, so Back still leads to the page the tab showed.
+- =gsurf_view_get_discarded_scroll(view, &x, &y)= gives the position a discarded view will restore.
+- =gsurf_view_restore_scroll(view, x, y)= arms a scroll restore for the view's next load (see "Restoring"); call it just before =gsurf_view_load_uri()=. (0, 0) arms nothing.
+- #GsurfWindow restores a discarded view in =gsurf_window_set_active_view()=, and before it emits =visible-views-changed= from a layout (=gsurf_window_layout_notify_visible()=, =gsurf_window_set_layout()=) for every discarded view now on screen.
+- A backend implements =GsurfViewClass.discard= (free the page, keep what restoring needs) and =GsurfViewClass.undiscard= (restore the history and, when asked, load its current entry; return whether that load started).
+
+* Control socket and gsurfctl
+
+- Every view object (=views.list=, =gsurfctl tabs -j=, events that carry views) has =discarded= (since 0.10.0); =gsurfctl tabs= marks a discarded tab =~= where an active one has =*= and one on screen =+=.
+- =page.uri=, =page.title= and =views.list= answer from the saved values and leave the tab discarded.
+- A page command addressed to a discarded view (=page.text=, =page.eval=, =page.frames=, =page.screenshot=, =page.click=, =page.type=, =page.key=, =page.fill_secret=) first brings the page back, then runs once it has loaded (or after 30 seconds, whatever the page did), as if it had been sent then. =page.navigate= and the =back= / =forward= / =reload= navigation calls wake it through the view.
+- The commands run through =action.run= (=gsurfctl action 'tab-discard 7'=) like any other command line.
+
+* Tests
+
+- =tests/test-tab-memory.c= (headless): the view API on a recording view (errors, the saved URI, title, history answers and scroll, the blank page's signals kept from every listener, notify once per change, the page state reset, the navigation calls that wake), the scroll restore (armed for one load, cancelled by a second navigation, never on a blank page or for (0, 0)), the window waking an activated or newly visible tab, and the real =tab_discard.so=: options and bad values, every "never" rule, the page probe (unsaved input, =beforeunload=, no answer, a malformed answer), =after_minutes= on a fixed clock (the module's =clock= property), =max_loaded= taking the least recently used, the commands.
+- =tests/test-session.c= (headless): positions saved per tab from the pages' reports, a report for a page the tab has left and malformed reports ignored, =restore_scroll: false=, bad =scroll_x= / =scroll_y= reported; the file is =version: 2=.
+- =tests/test-chrome-lifecycle.c= (=make test-gui=): the =tabs= module dims a discarded tab's sidebar row and strip tab and brightens it when it comes back.
+- =tests/test-module-configs.c=: =modules.tab_discard= and =session.restore_scroll= from YAML, as JSON, from C, and in the shipped configs.
+- =tests/test-tab-memory-webkit.c= (=make test-gui=, both toolkits, one case per process on GTK4): a real background tab with history, scrolled down, discarded with =tab-discard ID= (its web view shows =about:blank=, the tab keeps its URI, title and history, the page cache is on again) and restored on activation with its URI, title, scroll position and a working Back; typed form input, a =beforeunload= listener and sound keeping a tab; a real page's scroll position saved by the session module and restored from a version 2 file. Under the headless mutter of =xvfb-run=, a WebKitGTK 6 view after the first in a process can get =devicePixelRatio= = Infinity; the scroll checks then skip with that reason.

@@ -99,6 +99,8 @@ A binding's command is either an action name (the same names =keybinds:= uses, =
 | ~bookmark-add~           | bookmark this page (the =bookmarks= module)                                      |
 | ~bookmark-open~          | pick a bookmark (the =bookmarks= module)                                         |
 | ~play-external~          | play the page in the external player (the =playexternal= module)                 |
+| ~tab-discard [ID]~       | unload a background tab's page to save memory, or every background tab that may go (the =tab_discard= module, since 0.10.0, [[file:tab-memory.org][tab memory]]) |
+| ~tab-discard-others~     | unload every background tab that may go (=tab_discard=, since 0.10.0)             |
 
 Modules can register more commands (=gsurf_module_manager_register_command()=); M-x (=execute-command=) lists every action and command. A command that fails says why in the echo area (=layout-command: no window layout (wmux) is active=).
 
