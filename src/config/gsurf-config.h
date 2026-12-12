@@ -77,6 +77,13 @@ G_DECLARE_FINAL_TYPE(GsurfConfig, gsurf_config, GSURF, CONFIG, GObject)
  *   dictionaries, as language tags ("en-US") or dictionary names
  *   ("en_US") (`browser.spell_languages`; %NULL or empty: derived from
  *   @languages, else the locale's; since 0.9.0)
+ * @editor_command: (nullable): the external editor of the edit-in-editor
+ *   command (`editor.command`; %NULL or empty: $VISUAL, then $EDITOR;
+ *   since 0.10.0, docs/edit-in-editor.org)
+ * @editor_terminal: (nullable): the terminal a terminal editor runs in,
+ *   the program and the flag before the command, e.g. "gst -e"
+ *   (`editor.terminal`; %NULL or empty: $TERMINAL -e, else the first
+ *   known terminal on PATH; since 0.10.0)
  *
  * Public configuration struct. Fields are read directly by the rest of
  * the library and by C configs (gsurf_config_init()).
@@ -164,6 +171,12 @@ struct _GsurfConfig
 	 * else the locale's; see gsurf_languages_to_dictionaries()). */
 	gboolean    spell_check;
 	gchar     **spell_languages;
+
+	/* The external editor of edit-in-editor (`editor.command`,
+	 * `editor.terminal`, since 0.10.0; docs/edit-in-editor.org). NULL:
+	 * $VISUAL / $EDITOR, and $TERMINAL -e / a known terminal. */
+	gchar      *editor_command;
+	gchar      *editor_terminal;
 };
 
 /**

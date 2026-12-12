@@ -59,6 +59,11 @@ gsurf_config_init(void)
 	/* config->spell_check = FALSE; */
 	/* g_strfreev(config->spell_languages); config->spell_languages = g_strsplit("en-US,de", ",", -1); */
 
+	/* --- External editor of edit-in-editor (docs/edit-in-editor.org;
+	 *     NULL = $VISUAL / $EDITOR, and $TERMINAL -e / a known terminal) --- */
+	/* g_free(config->editor_command); config->editor_command = g_strdup("emacsclient -c"); */
+	/* g_free(config->editor_terminal); config->editor_terminal = g_strdup("gst -e"); */
+
 	/* --- 3D (--lrg=3d, docs/lrg-3d.org) --- */
 	/* g_free(config->lrg_arrangement); config->lrg_arrangement = g_strdup("grid"); */
 	/* g_free(config->lrg_environment); config->lrg_environment = g_strdup("sky"); */

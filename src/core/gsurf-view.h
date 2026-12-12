@@ -132,6 +132,8 @@ typedef struct {
  *   type (a g_strdup()ed string, or %NULL, freed with g_free());
  *   gsurf_view_get_source_finish() propagates both. %NULL fails with
  *   %G_IO_ERROR_NOT_SUPPORTED (since 0.9.0)
+ * @copy_text: put @text on the clipboard (see gsurf_view_copy_text();
+ *   since 0.10.0). %NULL: nothing is copied
  *
  * Virtual table for #GsurfView. Backend subclasses fill this in.
  */
@@ -231,10 +233,14 @@ struct _GsurfViewClass
 	 * view_source module (see gsurf_view_get_source_async()). */
 	void         (*get_source)                  (GsurfView *self, GTask *task);
 
+	/* --- Clipboard text (since 0.10.0): edit-in-editor's fallback when
+	 * the edited field is gone. */
+	void         (*copy_text)                   (GsurfView *self, const gchar *text);
+
 	/* Room to grow: a new vfunc takes a slot (and the padding shrinks by
 	 * one) so the class size stays the same.  send_page_message had no
 	 * slot left and grew the class; this restores the original 8. */
-	gpointer padding[5];
+	gpointer padding[4];
 };
 
 /* --- Navigation --- */
@@ -883,6 +889,29 @@ void gsurf_view_copy_uri(GsurfView *self);
  * Returns: (transfer full) (nullable): the clipboard text
  */
 gchar *gsurf_view_read_clipboard_text(GsurfView *self);
+
+/**
+ * gsurf_view_copy_text:
+ * @self: a #GsurfView
+ * @text: the text
+ *
+ * Puts @text on the clipboard (the CLIPBOARD selection of the view's
+ * display). A backend without a clipboard copies nothing; see
+ * gsurf_view_can_copy_text().
+ *
+ * Since: 0.10.0
+ */
+void gsurf_view_copy_text(GsurfView *self, const gchar *text);
+
+/**
+ * gsurf_view_can_copy_text:
+ * @self: a #GsurfView
+ *
+ * Returns: whether gsurf_view_copy_text() reaches a clipboard
+ *
+ * Since: 0.10.0
+ */
+gboolean gsurf_view_can_copy_text(GsurfView *self);
 
 /**
  * gsurf_view_add_user_script_for:

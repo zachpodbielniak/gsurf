@@ -435,6 +435,19 @@ gsurf_webkit6_view_copy_uri(GsurfView *v)
 		gdk_clipboard_set_text(gtk_widget_get_clipboard(widget), uri);
 }
 
+/* Any text on the clipboard (edit-in-editor's fallback). The display's
+ * clipboard, not the widget's: it works for a view whose web view is
+ * gone or not yet realized too. */
+static void
+gsurf_webkit6_view_copy_text(GsurfView *v, const gchar *text)
+{
+	GdkDisplay *display = gdk_display_get_default();
+
+	(void)v;
+	if (display != NULL)
+		gdk_clipboard_set_text(gdk_display_get_clipboard(display), text);
+}
+
 typedef struct {
 	GMainLoop *loop;
 	gchar     *text;
@@ -778,6 +791,7 @@ gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 	vc->get_snapshot_finish = gsurf_webkit6_view_get_snapshot_finish;
 	vc->copy_uri = gsurf_webkit6_view_copy_uri;
 	vc->read_clipboard_text = gsurf_webkit6_view_read_clipboard_text;
+	vc->copy_text = gsurf_webkit6_view_copy_text;
 	vc->register_script_message = gsurf_webkit6_view_register_script_message;
 	vc->add_user_script_in_world = gsurf_webkit6_view_add_user_script_in_world;
 	vc->run_javascript_in_world_async = gsurf_webkit6_view_run_js_in_world_async;

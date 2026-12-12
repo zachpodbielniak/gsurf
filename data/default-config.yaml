@@ -98,6 +98,14 @@ control:
   enabled: true                    # false: no socket (gsurfctl cannot see this instance)
   # name: work                     # gsurfctl -i work; a <name>.sock link next to the dirs
 
+# ===== External editor (edit-in-editor, docs/edit-in-editor.org) =====
+# M-x edit-in-editor opens the focused text field in your editor and
+# writes the text back when it exits. The draft is a 0600 file in a 0700
+# directory under $XDG_RUNTIME_DIR, wiped afterwards.
+editor:
+  command: ""                      # "" = $VISUAL, then $EDITOR; e.g. "emacsclient -c", "gvim -f"
+  terminal: ""                     # for terminal editors; "" = $TERMINAL -e, else gst -e, foot, ...
+
 # ===== 3D (--lrg=3d, docs/lrg-3d.org) =====
 # Every tab becomes a panel in a 3D scene.  --lrg=3d:ARRANGEMENT:ENVIRONMENT
 # on the command line overrides the two ids here.

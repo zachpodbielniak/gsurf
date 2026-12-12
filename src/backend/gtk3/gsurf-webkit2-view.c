@@ -452,6 +452,14 @@ gsurf_webkit2_view_copy_uri(GsurfView *view)
 		gtk_clipboard_set_text(cb, uri, -1);
 }
 
+/* Any text on the CLIPBOARD selection (edit-in-editor's fallback). */
+static void
+gsurf_webkit2_view_copy_text(GsurfView *view, const gchar *text)
+{
+	(void)view;
+	gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text, -1);
+}
+
 static gchar *
 gsurf_webkit2_view_read_clipboard_text(GsurfView *view)
 {
@@ -933,6 +941,7 @@ gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 	view_class->add_content_filter = gsurf_webkit2_view_add_content_filter;
 	view_class->copy_uri = gsurf_webkit2_view_copy_uri;
 	view_class->read_clipboard_text = gsurf_webkit2_view_read_clipboard_text;
+	view_class->copy_text = gsurf_webkit2_view_copy_text;
 	view_class->find = gsurf_webkit2_view_find;
 	view_class->find_next = gsurf_webkit2_view_find_next;
 	view_class->find_previous = gsurf_webkit2_view_find_previous;

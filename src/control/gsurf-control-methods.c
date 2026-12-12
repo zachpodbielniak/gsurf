@@ -2825,6 +2825,8 @@ core_config(GsurfConfig *c)
 	ADD_DBL("lrg.background-fps", c->lrg_background_fps);
 	ADD_INT("lrg.history-depth", c->lrg_history_depth);
 	ADD_BOOL("lrg.reading-single-tab", c->lrg_reading_single_tab);
+	ADD_STR("editor.command", c->editor_command);
+	ADD_STR("editor.terminal", c->editor_terminal);
 #undef ADD_STR
 #undef ADD_INT
 #undef ADD_DBL

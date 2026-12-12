@@ -14,6 +14,7 @@
 #include "module/gsurf-module-manager.h"
 #include "core/gsurf-application.h"
 #include "core/gsurf-container-registry.h"
+#include "core/gsurf-edit-field.h"
 #include "core/gsurf-prompt.h"
 #include "core/gsurf-spell-check.h"
 #include "gsurf-enums.h"
@@ -1137,6 +1138,23 @@ cmd_describe_bindings(GsurfWindow *window, GsurfView *view, const gchar *args,
 	return TRUE;
 }
 
+/* --- edit-in-editor (since 0.10.0, docs/edit-in-editor.org) --- */
+
+/* edit-in-editor: the focused text field in $EDITOR. Asynchronous: the
+ * outcome (written back, on the clipboard, or why not) goes to the echo
+ * area, so the command itself only needs a view. */
+static gboolean
+cmd_edit_in_editor(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
+                   GError **error)
+{
+	(void)args;
+	(void)data;
+	if (!need_view(view, "edit-in-editor", error))
+		return FALSE;
+	gsurf_edit_field_in_editor_async(view, window, NULL, NULL, NULL);
+	return TRUE;
+}
+
 void
 gsurf_commands_register_core(GsurfModuleManager *manager)
 {
@@ -1171,4 +1189,8 @@ gsurf_commands_register_core(GsurfModuleManager *manager)
 	gsurf_module_manager_register_command(manager, "spell-check-toggle",
 		"Turn spell checking of page fields on or off (every tab)",
 		GSURF_COMMAND_NONE, cmd_spell_check_toggle, NULL, NULL);
+	/* External editor (since 0.10.0). */
+	gsurf_module_manager_register_command(manager, "edit-in-editor",
+		"Edit the focused text field in $EDITOR",
+		GSURF_COMMAND_NONE, cmd_edit_in_editor, NULL, NULL);
 }

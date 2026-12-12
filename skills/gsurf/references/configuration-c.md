@@ -22,6 +22,7 @@ Sources: `docs/c-config.org`, `data/default-config.c`, `data/sensible-config.c`,
 | `default_zoom`, `smooth_scroll`, `fullscreen_on_start`, `remember_zoom` | `gdouble`, `gboolean` | `browser.*` |
 | `languages` | `gchar **` (NULL = the locale's) | `browser.languages` |
 | `spell_check`, `spell_languages` | `gboolean`, `gchar **` (NULL = from `languages`) | `browser.spell_check`, `browser.spell_languages` (0.9.0) |
+| `editor_command`, `editor_terminal` | `gchar *` (NULL = `$VISUAL`/`$EDITOR`, `$TERMINAL -e`/a known terminal) | `editor.command`, `editor.terminal` (0.10.0, `edit-in-editor`) |
 | `cookie_jar`, `data_dir`, `cache_dir`, `enable_disk_cache` | `gchar *`, `gboolean` | `storage.*` |
 | `proxy_mode` (`default`/`none`/`custom`), `proxy_uri`, `do_not_track`, `tls_strict` | | `network.*`, `tls.strict` |
 | `settings->javascript`, `images`, `webgl`, `webaudio`, `media`, `media_stream`, `webrtc`, `plugins`, `smooth_scrolling`, `caret_browsing`, `dns_prefetch`, `hyperlink_auditing`, `site_quirks`, `developer_extras`, `js_can_open_windows`, `js_can_access_clipboard` | `gboolean` | `webkit.*` (note the `js_` prefix for the two `javascript_can_*` keys) |
