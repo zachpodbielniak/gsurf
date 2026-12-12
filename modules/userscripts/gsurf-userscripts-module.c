@@ -1690,9 +1690,12 @@ gsurf_us_script_json(GsurfUserscriptsModule *self, UsScript *s, GsurfView *view)
 	UsViewState *vs = view != NULL ? g_hash_table_lookup(self->views, view) : NULL;
 	const gchar *uri = view != NULL ? gsurf_view_get_uri(view) : NULL;
 
+	g_autofree gchar *base = g_path_get_basename(s->path);
+
+	/* A script without metadata is named by its file. */
 	json_builder_begin_object(b);
 	add_nullable(b, "id", s->id);
-	add_nullable(b, "name", s->meta->name);
+	add_nullable(b, "name", s->meta->name != NULL ? s->meta->name : base);
 	add_nullable(b, "namespace", s->meta->namespace_);
 	add_nullable(b, "version", s->meta->version);
 	add_nullable(b, "description", s->meta->description);
