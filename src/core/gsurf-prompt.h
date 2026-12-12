@@ -211,38 +211,6 @@ void     gsurf_prompt_request_set_list_mode(GsurfPromptRequest *self, gboolean l
 gboolean gsurf_prompt_request_get_list_mode(GsurfPromptRequest *self);
 
 /**
- * gsurf_prompt_request_set_list_key:
- * @self: a #GsurfPromptRequest
- * @key: a key as the minibuffer names it ("RET", "d", "SPC", "C-d")
- * @action: (nullable): the action it performs, or %NULL to give @key its
- *   built-in meaning back
- *
- * In a buffer list (gsurf_prompt_request_set_list_mode()), makes @key act
- * on the selected candidate instead of its built-in meaning:
- * #GsurfPromptRequest::action is emitted with @action and the selected
- * candidate's value, and the list stays open (a handler updates the
- * candidates with gsurf_prompt_request_set_candidates()). The
- * site-settings list binds RET to "cycle" and d to "reset" this way.
- *
- * Since: 0.11.0
- */
-void gsurf_prompt_request_set_list_key(GsurfPromptRequest *self, const gchar *key,
-                                       const gchar *action);
-
-/**
- * gsurf_prompt_request_get_list_key:
- * @self: a #GsurfPromptRequest
- * @key: a key
- *
- * Returns: (transfer none) (nullable): the action @key performs in this
- *   buffer list (gsurf_prompt_request_set_list_key()), or %NULL when it
- *   keeps its built-in meaning
- *
- * Since: 0.11.0
- */
-const gchar *gsurf_prompt_request_get_list_key(GsurfPromptRequest *self, const gchar *key);
-
-/**
  * gsurf_prompt_request_add_candidate:
  * @self: a #GsurfPromptRequest
  * @candidate: (transfer full): a candidate
@@ -345,6 +313,66 @@ void gsurf_prompt_request_act(GsurfPromptRequest *self, const gchar *action,
 /* ------------------------------------------------------------------ */
 /* Showing requests                                                    */
 /* ------------------------------------------------------------------ */
+
+/**
+ * gsurf_prompt_request_add_list_key:
+ * @self: a #GsurfPromptRequest
+ * @key: a key as gsurf names it ("e", "RET", "C-d")
+ * @action: (nullable): the action #GsurfPromptRequest::action reports
+ *   ("edit"), or %NULL to unbind @key (it gets its built-in meaning back)
+ * @label: (nullable): its hint ("edit"); %NULL: @action
+ *
+ * Binds @key in a list-mode request (gsurf_prompt_request_set_list_mode())
+ * to @action: pressing it emits #GsurfPromptRequest::action with @action
+ * and the values of the marked candidates, or of the selected one when
+ * none is marked, and the list stays open. It takes precedence over the
+ * list's own keys (RET, d, u, x, ...), and the hint line shows it. A
+ * provider that has no list keys (an embedder's) ignores it. Binding a
+ * key again replaces its action. The site-settings list binds RET and
+ * SPC to "cycle" and d to "reset" this way; the userscripts list binds
+ * RET, e, x and u.
+ *
+ * Since: 0.11.0
+ */
+void gsurf_prompt_request_add_list_key(GsurfPromptRequest *self, const gchar *key,
+                                       const gchar *action, const gchar *label);
+
+/**
+ * gsurf_prompt_request_get_list_key_action:
+ * @self: a #GsurfPromptRequest
+ * @key: (nullable): a key
+ *
+ * Returns: (transfer none) (nullable): the action gsurf_prompt_request_add_list_key()
+ *   bound to @key, or %NULL
+ *
+ * Since: 0.11.0
+ */
+const gchar *gsurf_prompt_request_get_list_key_action(GsurfPromptRequest *self,
+                                                      const gchar *key);
+
+/**
+ * gsurf_prompt_request_get_list_key_label:
+ * @self: a #GsurfPromptRequest
+ * @key: (nullable): a key
+ *
+ * Returns: (transfer none) (nullable): the hint of the key bound with
+ *   gsurf_prompt_request_add_list_key(), or %NULL
+ *
+ * Since: 0.11.0
+ */
+const gchar *gsurf_prompt_request_get_list_key_label(GsurfPromptRequest *self,
+                                                     const gchar *key);
+
+/**
+ * gsurf_prompt_request_dup_list_keys:
+ * @self: a #GsurfPromptRequest
+ *
+ * Returns: (transfer full) (array zero-terminated=1): the keys bound with
+ *   gsurf_prompt_request_add_list_key(), in the order they were first bound
+ *
+ * Since: 0.11.0
+ */
+gchar **gsurf_prompt_request_dup_list_keys(GsurfPromptRequest *self);
 
 /**
  * gsurf_prompt_set_provider:

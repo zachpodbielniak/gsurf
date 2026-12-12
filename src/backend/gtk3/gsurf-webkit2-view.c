@@ -498,6 +498,19 @@ gsurf_webkit2_view_get_snapshot_finish(GsurfView *view, GAsyncResult *result, GE
 	return g_byte_array_free_to_bytes(png);
 }
 
+/* Tagged user scripts: the shared WebKit helper on this view's content
+ * manager (since 0.11.0). */
+static void
+gsurf_webkit2_view_tagged_user_script(GsurfView *view, const gchar *tag, const gchar *source,
+                                      GsurfUserScriptFlags flags, const gchar *const *allow,
+                                      const gchar *const *block, const gchar *world)
+{
+	WebKitUserContentManager *ucm =
+		webkit_web_view_get_user_content_manager(GSURF_WEBKIT2_VIEW(view)->webview);
+
+	gsurf_webkit_common_tagged_user_script(ucm, tag, source, flags, allow, block, world);
+}
+
 static void
 gsurf_webkit2_view_clear_user_content(GsurfView *view)
 {
@@ -505,6 +518,7 @@ gsurf_webkit2_view_clear_user_content(GsurfView *view)
 	WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(self->webview);
 
 	webkit_user_content_manager_remove_all_scripts(ucm);
+	gsurf_webkit_common_forget_tagged_scripts(ucm);
 	webkit_user_content_manager_remove_all_style_sheets(ucm);
 }
 
@@ -954,6 +968,7 @@ gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 	view_class->add_user_script_full = gsurf_webkit2_view_add_user_script_full;
 	view_class->add_user_style_full = gsurf_webkit2_view_add_user_style_full;
 	view_class->clear_user_content = gsurf_webkit2_view_clear_user_content;
+	view_class->tagged_user_script = gsurf_webkit2_view_tagged_user_script;
 	view_class->add_content_filter = gsurf_webkit2_view_add_content_filter;
 	view_class->copy_uri = gsurf_webkit2_view_copy_uri;
 	view_class->read_clipboard_text = gsurf_webkit2_view_read_clipboard_text;

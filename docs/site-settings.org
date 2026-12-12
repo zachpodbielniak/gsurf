@@ -228,7 +228,7 @@ A buffer list (no input line), one row per key: its name, the effective value, t
 
 From the default, RET skips the values the site already gets, so the first RET always changes something: on a site where JavaScript runs, RET turns it off; the next RET goes back to the default. Each change is kept at once, applied to the site's open tabs (reloading them when needed) and named in the echo area (=javascript off for example.org (1 tab reloaded)=). A key with nothing to step through (=user_agent= without presets, =zoom= with =remember_zoom: false=) says how to set it instead.
 
-The per-key list keys are a general prompt feature: =gsurf_prompt_request_set_list_key()= makes a key of a buffer list emit =::action= with the selected candidate and keep the list open.
+The per-key list keys are a general prompt feature: =gsurf_prompt_request_add_list_key()= makes a key of a buffer list emit =::action= with the selected candidate and keep the list open (see [[file:minibuffer.org][minibuffer.org]]).
 
 * Control socket, gsurfctl and MCP
 

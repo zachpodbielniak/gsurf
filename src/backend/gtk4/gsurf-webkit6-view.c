@@ -293,12 +293,26 @@ gsurf_webkit6_view_add_user_style(GsurfView *v, const gchar *css)
 	webkit_user_style_sheet_unref(ss);
 }
 
+/* Tagged user scripts: the shared WebKit helper on this view's content
+ * manager (since 0.11.0). */
+static void
+gsurf_webkit6_view_tagged_user_script(GsurfView *view, const gchar *tag, const gchar *source,
+                                      GsurfUserScriptFlags flags, const gchar *const *allow,
+                                      const gchar *const *block, const gchar *world)
+{
+	WebKitUserContentManager *ucm =
+		webkit_web_view_get_user_content_manager(GSURF_WEBKIT6_VIEW(view)->webview);
+
+	gsurf_webkit_common_tagged_user_script(ucm, tag, source, flags, allow, block, world);
+}
+
 static void
 gsurf_webkit6_view_clear_user_content(GsurfView *v)
 {
 	WebKitUserContentManager *ucm =
 		webkit_web_view_get_user_content_manager(GSURF_WEBKIT6_VIEW(v)->webview);
 	webkit_user_content_manager_remove_all_scripts(ucm);
+	gsurf_webkit_common_forget_tagged_scripts(ucm);
 	webkit_user_content_manager_remove_all_style_sheets(ucm);
 }
 
@@ -794,6 +808,7 @@ gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 	vc->add_user_style_full = gsurf_webkit6_view_add_user_style_full;
 	vc->add_content_filter = gsurf_webkit6_view_add_content_filter;
 	vc->clear_user_content = gsurf_webkit6_view_clear_user_content;
+	vc->tagged_user_script = gsurf_webkit6_view_tagged_user_script;
 	vc->find = gsurf_webkit6_view_find;
 	vc->find_next = gsurf_webkit6_view_find_next;
 	vc->find_previous = gsurf_webkit6_view_find_previous;

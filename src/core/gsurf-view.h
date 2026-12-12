@@ -57,6 +57,22 @@ typedef enum {
 	GSURF_VIEW_EXPORT_PRINT
 } GsurfViewExport;
 
+/**
+ * GsurfUserScriptFlags:
+ * @GSURF_USER_SCRIPT_NONE: run at document start, in every frame
+ * @GSURF_USER_SCRIPT_AT_END: run at document end instead of document start
+ * @GSURF_USER_SCRIPT_TOP_FRAME: run in the top frame only, never in iframes
+ *
+ * How gsurf_view_add_tagged_user_script() injects a script.
+ *
+ * Since: 0.11.0
+ */
+typedef enum {
+	GSURF_USER_SCRIPT_NONE      = 0,
+	GSURF_USER_SCRIPT_AT_END    = 1 << 0,
+	GSURF_USER_SCRIPT_TOP_FRAME = 1 << 1
+} GsurfUserScriptFlags;
+
 G_DECLARE_DERIVABLE_TYPE(GsurfView, gsurf_view, GSURF, VIEW, GObject)
 
 /**
@@ -143,6 +159,10 @@ typedef struct {
  *   %TRUE, load its current entry; return whether that load started
  *   (%FALSE makes gsurf_view_undiscard() load the saved URI instead)
  *   (since 0.10.0)
+ * @tagged_user_script: add a user script under @tag (@source set), or
+ *   remove every script added under @tag (@source %NULL); see
+ *   gsurf_view_add_tagged_user_script(). %NULL: tagged scripts are added
+ *   through @add_user_script_in_world and cannot be removed (since 0.11.0)
  *
  * Virtual table for #GsurfView. Backend subclasses fill this in.
  */
@@ -253,10 +273,20 @@ struct _GsurfViewClass
 	gboolean     (*discard)                     (GsurfView *self, GError **error);
 	gboolean     (*undiscard)                   (GsurfView *self, gboolean load);
 
+	/* --- Tagged user scripts (since 0.11.0; the userscripts module) ---
+	 * Scripts a module can take back again: @source %NULL removes every
+	 * script added under @tag. */
+	void         (*tagged_user_script)          (GsurfView *self, const gchar *tag,
+	                                             const gchar *source,
+	                                             GsurfUserScriptFlags flags,
+	                                             const gchar *const *allow,
+	                                             const gchar *const *block,
+	                                             const gchar *world);
+
 	/* Room to grow: a new vfunc takes a slot (and the padding shrinks by
 	 * one) so the class size stays the same.  send_page_message had no
 	 * slot left and grew the class; this restores the original 8. */
-	gpointer padding[2];
+	gpointer padding[1];
 };
 
 /* --- Navigation --- */
@@ -1206,6 +1236,46 @@ void gsurf_view_register_script_message(GsurfView *self, const gchar *name,
 void gsurf_view_add_user_script_in_world(GsurfView *self, const gchar *source,
                                          gboolean at_end, const gchar *const *allow,
                                          const gchar *world);
+
+/**
+ * gsurf_view_add_tagged_user_script:
+ * @self: a #GsurfView
+ * @tag: a name for the script's group (a module's own prefix, e.g.
+ *   "userscripts:3fa2b1c4"), for gsurf_view_remove_tagged_user_scripts()
+ * @source: the JavaScript source
+ * @flags: when and in which frames it runs (#GsurfUserScriptFlags)
+ * @allow: (nullable) (array zero-terminated=1): WebKit URL patterns the
+ *   script is limited to, %NULL for every page
+ * @block: (nullable) (array zero-terminated=1): WebKit URL patterns the
+ *   script never runs on, %NULL for none
+ * @world: (nullable): script world name, %NULL for the page's main world
+ *
+ * Injects a user script that can be taken back with
+ * gsurf_view_remove_tagged_user_scripts(), unlike the other user-script
+ * calls (whose scripts only gsurf_view_clear_user_content() removes, along
+ * with every other module's). Like them it applies from the next
+ * document on: a page already shown keeps what ran in it. Any number of
+ * scripts may share a tag. A backend without tagged scripts adds it
+ * through gsurf_view_add_user_script_in_world() (@block and
+ * %GSURF_USER_SCRIPT_TOP_FRAME ignored), and it cannot be removed.
+ *
+ * Since: 0.11.0
+ */
+void gsurf_view_add_tagged_user_script(GsurfView *self, const gchar *tag, const gchar *source,
+                                       GsurfUserScriptFlags flags, const gchar *const *allow,
+                                       const gchar *const *block, const gchar *world);
+
+/**
+ * gsurf_view_remove_tagged_user_scripts:
+ * @self: a #GsurfView
+ * @tag: the tag given to gsurf_view_add_tagged_user_script()
+ *
+ * Removes every user script added under @tag, from the next document on.
+ * An unknown tag is ignored.
+ *
+ * Since: 0.11.0
+ */
+void gsurf_view_remove_tagged_user_scripts(GsurfView *self, const gchar *tag);
 
 /**
  * gsurf_view_run_javascript_in_world_async:

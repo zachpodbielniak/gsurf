@@ -1230,8 +1230,8 @@ test_commands(void)
 	g_assert_nonnull(req);
 	g_assert_true(gsurf_prompt_request_get_list_mode(req));
 	g_assert_nonnull(strstr(gsurf_prompt_request_get_prompt(req), "example.org"));
-	g_assert_cmpstr(gsurf_prompt_request_get_list_key(req, "RET"), ==, "cycle");
-	g_assert_cmpstr(gsurf_prompt_request_get_list_key(req, "d"), ==, "reset");
+	g_assert_cmpstr(gsurf_prompt_request_get_list_key_action(req, "RET"), ==, "cycle");
+	g_assert_cmpstr(gsurf_prompt_request_get_list_key_action(req, "d"), ==, "reset");
 	{
 		g_autoptr(GPtrArray) rows = gsurf_prompt_request_get_candidates(req, NULL);
 
@@ -1388,10 +1388,10 @@ test_list_keys(void)
 
 	gsurf_prompt_request_set_list_mode(req, TRUE);
 	gsurf_prompt_request_add_candidate(req, gsurf_prompt_candidate_new("a", NULL, "a", NULL));
-	gsurf_prompt_request_set_list_key(req, "SPC", "cycle");
-	gsurf_prompt_request_set_list_key(req, "SPC", NULL);
-	g_assert_null(gsurf_prompt_request_get_list_key(req, "SPC"));
-	g_assert_null(gsurf_prompt_request_get_list_key(req, "RET"));
+	gsurf_prompt_request_add_list_key(req, "SPC", "cycle", NULL);
+	gsurf_prompt_request_add_list_key(req, "SPC", NULL, NULL);
+	g_assert_null(gsurf_prompt_request_get_list_key_action(req, "SPC"));
+	g_assert_null(gsurf_prompt_request_get_list_key_action(req, "RET"));
 	gsurf_minibuffer_read(mb, req);
 	key(mb, "RET");                      /* built in: chooses */
 	g_assert_null(gsurf_minibuffer_get_request(mb));

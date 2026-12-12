@@ -371,6 +371,18 @@ $(OBJDIR)/tests/test-view-source.o: modules/view_source/gsurf-view-source-render
 $(OBJDIR)/tests/test-hardening.o: modules/hardening/gsurf-hardening-rules.c \
 	modules/hardening/gsurf-hardening-rules.h
 
+# test-userscripts compiles the userscripts module's pure parts in
+# (#include of the metadata/URL-rule/SRI and the values/state code).
+# It also runs the module's embedded GM runtime (generated header) in
+# JavaScriptCore, so the module is built first.
+$(OBJDIR)/tests/test-userscripts.o: $(wildcard modules/userscripts/gsurf-userscripts-meta.[ch]) \
+	$(wildcard modules/userscripts/gsurf-userscripts-store.[ch]) \
+	$(wildcard modules/userscripts/gsurf-userscripts-wrap.[ch]) \
+	modules/userscripts/js/gm-runtime.js | modules
+$(OBJDIR)/tests/test-userscripts.o: TEST_CFLAGS += -I$(OUTDIR)/modules/userscripts-gen
+# The GUI test computes script ids with the module's metadata code.
+$(OBJDIR)/tests/test-userscripts-webkit.o: $(wildcard modules/userscripts/gsurf-userscripts-meta.[ch])
+
 .PHONY: tests
 tests: test
 
@@ -490,6 +502,9 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	echo "Running per-site settings (scripts, images, agent, dark mode, zoom) tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 $(GUI_RUN_CASES) $(OUTDIR)/test-site-settings-webkit || exit $$?; \
+	echo "Running user scripts (worlds, GM API, @connect, install, monitor) tests..."; \
+	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
+	 xvfb-run -a $(OUTDIR)/test-userscripts-webkit || exit $$?; \
 	echo "Running gsurfctl against a real gsurf..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-gsurfctl || exit $$?; \

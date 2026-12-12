@@ -911,6 +911,81 @@ test_minibuffer_live_candidates(void)
 	g_assert_cmpint(gsurf_minibuffer_get_state(mb), !=, GSURF_MINIBUFFER_PROMPT);
 }
 
+/* Keys a list-mode request binds itself (0.11.0): they act on the marks,
+ * else on the selection, the list stays open, the hint line shows them,
+ * and they win over the list's own keys; a handler may answer at once. */
+static void
+on_own_answer(GsurfPromptRequest *req, const gchar *action, gchar **values, gpointer data)
+{
+	(void)values;
+	(void)data;
+	if (g_strcmp0(action, "yes") == 0)
+		gsurf_prompt_request_finish(req, "yes");
+}
+
+static void
+test_minibuffer_list_keys(void)
+{
+	g_autoptr(GsurfMinibuffer) mb = gsurf_minibuffer_new(NULL);
+	g_autoptr(GPtrArray) cands = candidates("one", "1", "two", "2", "three", "3", NULL);
+	Answer a = { 0 };
+	g_autoptr(GsurfPromptRequest) req = request_with(&a, "Scripts", NULL);
+	g_autoptr(GsurfPromptRequest) ask = NULL;
+	g_auto(GStrv) keys = NULL;
+
+	values_from_details(cands);
+	gsurf_prompt_request_set_candidates(req, cands);
+	gsurf_prompt_request_set_list_mode(req, TRUE);
+	gsurf_prompt_request_add_list_key(req, "RET", "toggle", "toggle");
+	gsurf_prompt_request_add_list_key(req, "e", "edit", NULL);
+	gsurf_prompt_request_add_list_key(req, "u", "update", "update");
+	gsurf_prompt_request_add_list_key(req, "e", "edit", "edit it");
+	keys = gsurf_prompt_request_dup_list_keys(req);
+	g_assert_cmpuint(g_strv_length(keys), ==, 3);
+	g_assert_cmpstr(gsurf_prompt_request_get_list_key_action(req, "u"), ==, "update");
+	g_assert_cmpstr(gsurf_prompt_request_get_list_key_label(req, "e"), ==, "edit it");
+	g_assert_null(gsurf_prompt_request_get_list_key_action(req, "x"));
+	gsurf_minibuffer_read(mb, req);
+
+	/* 1. The hint line: the request's keys replace RET and u. */
+	g_assert_true(has_hint(mb, "RET", "toggle"));
+	g_assert_true(has_hint(mb, "u", "update"));
+	g_assert_true(has_hint(mb, "e", "edit it"));
+	g_assert_false(has_hint(mb, "RET", "choose"));
+	g_assert_false(has_hint(mb, "u", "unmark"));
+	g_assert_true(has_hint(mb, "d", "mark"));
+
+	/* 2. RET on the selection: an action, not an answer. */
+	key(mb, "j");
+	key(mb, "RET");
+	g_assert_cmpstr(a.action, ==, "toggle");
+	g_assert_cmpstr(a.action_values, ==, "2");
+	g_assert_cmpuint(a.finished, ==, 0);
+	g_assert_cmpint(gsurf_minibuffer_get_state(mb), ==, GSURF_MINIBUFFER_PROMPT);
+
+	/* 3. Marks win over the selection; u is no longer unmark. */
+	key(mb, "g");
+	key(mb, "d");
+	key(mb, "d");
+	key(mb, "e");
+	g_assert_cmpstr(a.action, ==, "edit");
+	g_assert_cmpstr(a.action_values, ==, "1,2");
+	key(mb, "u");
+	g_assert_cmpstr(a.action, ==, "update");
+	g_assert_cmpstr(a.action_values, ==, "3");
+
+	/* 4. A handler that answers closes the list (y/n prompts). */
+	ask = request_with(&a, "Install? (y/n)", cands);
+	gsurf_prompt_request_set_list_mode(ask, TRUE);
+	gsurf_prompt_request_add_list_key(ask, "y", "yes", "install");
+	g_signal_connect(ask, "action", G_CALLBACK(on_own_answer), NULL);
+	gsurf_minibuffer_read(mb, ask);
+	key(mb, "y");
+	g_assert_cmpstr(a.value, ==, "yes");
+	g_assert_cmpint(gsurf_minibuffer_get_state(mb), !=, GSURF_MINIBUFFER_PROMPT);
+	answer_clear(&a);
+}
+
 static void
 test_minibuffer_echo(void)
 {
@@ -1125,6 +1200,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/prompt/minibuffer/list", test_minibuffer_list);
 	g_test_add_func("/gsurf/prompt/minibuffer/live-candidates", test_minibuffer_live_candidates);
 	g_test_add_func("/gsurf/prompt/minibuffer/echo", test_minibuffer_echo);
+	g_test_add_func("/gsurf/prompt/minibuffer/list-keys", test_minibuffer_list_keys);
 	g_test_add_func("/gsurf/prompt/commands/complete-file", test_complete_file);
 	g_test_add_func("/gsurf/prompt/commands/is-path", test_is_path);
 	g_test_add_func("/gsurf/prompt/commands/history", test_history);

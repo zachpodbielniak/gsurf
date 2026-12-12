@@ -65,6 +65,8 @@ WebKit's navigation policy decision (=before_navigate=) is also made for iframe 
 
 Modules can run code in an isolated script world — sharing the page's DOM but not its JavaScript globals — and receive messages from it: =gsurf_view_add_user_script_in_world()=, =gsurf_view_run_javascript_in_world_async()= / =_finish()= (the result's source object is the =GsurfView=), and =gsurf_view_register_script_message(view, name, world)=, whose messages arrive as the detailed signal =script-message::<name>= with the posted value as JSON. Backends without worlds ignore registration and complete evaluations with =G_IO_ERROR_NOT_SUPPORTED=.
 
+User scripts added with those calls stay for the life of the view (only =gsurf_view_clear_user_content()= removes them, everyone's). Since 0.11.0 =gsurf_view_add_tagged_user_script(view, tag, source, flags, allow, block, world)= adds one under a tag that =gsurf_view_remove_tagged_user_scripts(view, tag)= takes back (from the next document on); =flags= are =GSURF_USER_SCRIPT_AT_END= and =GSURF_USER_SCRIPT_TOP_FRAME=, =block= is WebKit's block list. The WebKit backends keep a tag table on the view's =WebKitUserContentManager= (=gsurf_webkit_common_tagged_user_script()=); a backend without the =tagged_user_script= vfunc falls back to a plain world script. The userscripts module applies every script this way, so a toggle, an edit or an install replaces exactly its own scripts ([[file:userscripts.org][userscripts.org]]).
+
 * Backend abstraction
 
 The web engine is reached only through =GsurfView= / =GsurfWindow=. Exactly one

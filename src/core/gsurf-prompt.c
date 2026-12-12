@@ -377,8 +377,26 @@ struct _GsurfPromptRequest
 	gpointer             completer_data;
 	GDestroyNotify       completer_destroy;
 	gboolean             finished;
-	GHashTable          *list_keys;    /* key -> action (since 0.11.0), or NULL */
+	GPtrArray           *list_keys;    /* ListKey* (since 0.11.0) */
 };
+
+/* One key a list-mode request binds itself (since 0.11.0). */
+typedef struct {
+	gchar *key;
+	gchar *action;
+	gchar *label;
+} ListKey;
+
+static void
+list_key_free(gpointer data)
+{
+	ListKey *k = data;
+
+	g_free(k->key);
+	g_free(k->action);
+	g_free(k->label);
+	g_free(k);
+}
 
 G_DEFINE_FINAL_TYPE(GsurfPromptRequest, gsurf_prompt_request, G_TYPE_OBJECT)
 
@@ -410,7 +428,7 @@ gsurf_prompt_request_finalize(GObject *object)
 	g_free(self->prompt);
 	g_free(self->initial);
 	g_clear_pointer(&self->candidates, g_ptr_array_unref);
-	g_clear_pointer(&self->list_keys, g_hash_table_unref);
+	g_clear_pointer(&self->list_keys, g_ptr_array_unref);
 	G_OBJECT_CLASS(gsurf_prompt_request_parent_class)->finalize(object);
 }
 
@@ -521,33 +539,6 @@ gsurf_prompt_request_set_list_mode(GsurfPromptRequest *self, gboolean list_mode)
 {
 	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
 	self->list_mode = list_mode;
-}
-
-void
-gsurf_prompt_request_set_list_key(GsurfPromptRequest *self, const gchar *key,
-                                  const gchar *action)
-{
-	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
-	g_return_if_fail(key != NULL);
-
-	if (action == NULL) {
-		if (self->list_keys != NULL)
-			g_hash_table_remove(self->list_keys, key);
-		return;
-	}
-	if (self->list_keys == NULL)
-		self->list_keys = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-	g_hash_table_replace(self->list_keys, g_strdup(key), g_strdup(action));
-}
-
-const gchar *
-gsurf_prompt_request_get_list_key(GsurfPromptRequest *self, const gchar *key)
-{
-	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), NULL);
-
-	if (self->list_keys == NULL || key == NULL)
-		return NULL;
-	return g_hash_table_lookup(self->list_keys, key);
 }
 
 gboolean
@@ -673,6 +664,89 @@ gsurf_prompt_request_act(GsurfPromptRequest *self, const gchar *action,
 	if (self->finished)
 		return;
 	g_signal_emit(self, signals[SIG_ACTION], 0, action, values);
+}
+
+/* The entry binding @key, or NULL. */
+static ListKey *
+find_list_key(GsurfPromptRequest *self, const gchar *key)
+{
+	guint i;
+
+	for (i = 0; self->list_keys != NULL && i < self->list_keys->len; i++) {
+		ListKey *k = g_ptr_array_index(self->list_keys, i);
+
+		if (g_strcmp0(k->key, key) == 0)
+			return k;
+	}
+	return NULL;
+}
+
+void
+gsurf_prompt_request_add_list_key(GsurfPromptRequest *self, const gchar *key,
+                                  const gchar *action, const gchar *label)
+{
+	ListKey *k;
+
+	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
+	g_return_if_fail(key != NULL && *key != '\0');
+	g_return_if_fail(action == NULL || *action != '\0');
+
+	/* A NULL action unbinds the key: it gets its built-in meaning back. */
+	k = find_list_key(self, key);
+	if (action == NULL) {
+		if (k != NULL)
+			g_ptr_array_remove(self->list_keys, k);
+		return;
+	}
+
+	/* A key bound again takes the new action (and label). */
+	if (k == NULL) {
+		if (self->list_keys == NULL)
+			self->list_keys = g_ptr_array_new_with_free_func(list_key_free);
+		k = g_new0(ListKey, 1);
+		k->key = g_strdup(key);
+		g_ptr_array_add(self->list_keys, k);
+	}
+	g_free(k->action);
+	k->action = g_strdup(action);
+	g_free(k->label);
+	k->label = g_strdup(label != NULL ? label : action);
+}
+
+const gchar *
+gsurf_prompt_request_get_list_key_action(GsurfPromptRequest *self, const gchar *key)
+{
+	ListKey *k;
+
+	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), NULL);
+
+	k = key != NULL ? find_list_key(self, key) : NULL;
+	return k != NULL ? k->action : NULL;
+}
+
+const gchar *
+gsurf_prompt_request_get_list_key_label(GsurfPromptRequest *self, const gchar *key)
+{
+	ListKey *k;
+
+	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), NULL);
+
+	k = key != NULL ? find_list_key(self, key) : NULL;
+	return k != NULL ? k->label : NULL;
+}
+
+gchar **
+gsurf_prompt_request_dup_list_keys(GsurfPromptRequest *self)
+{
+	g_autoptr(GStrvBuilder) builder = NULL;
+	guint i;
+
+	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), NULL);
+
+	builder = g_strv_builder_new();
+	for (i = 0; self->list_keys != NULL && i < self->list_keys->len; i++)
+		g_strv_builder_add(builder, ((ListKey *)g_ptr_array_index(self->list_keys, i))->key);
+	return g_strv_builder_end(builder);
 }
 
 /* ================================================================== */

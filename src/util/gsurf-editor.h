@@ -201,6 +201,40 @@ void gsurf_editor_edit_async(GsurfConfig *config, const gchar *text, const gchar
 gchar *gsurf_editor_edit_finish(GAsyncResult *result, GError **error);
 
 /**
+ * gsurf_editor_open_file_async:
+ * @config: (nullable): the configuration (`editor.command`,
+ *   `editor.terminal`)
+ * @path: the file to edit in place
+ * @cancellable: (nullable): a #GCancellable (the editor is not killed)
+ * @callback: (scope async) (closure user_data): completed with gsurf_editor_open_file_finish()
+ * @user_data: data for @callback
+ *
+ * Runs the editor of gsurf_editor_edit_async() (the same command, and the
+ * same retry inside a terminal) on @path itself, without blocking, and
+ * completes once it exited: no draft, no copy, nothing read back or
+ * wiped. The userscripts module edits a script file with it.
+ *
+ * Since: 0.11.0
+ */
+void gsurf_editor_open_file_async(GsurfConfig *config, const gchar *path,
+                                  GCancellable *cancellable, GAsyncReadyCallback callback,
+                                  gpointer user_data);
+
+/**
+ * gsurf_editor_open_file_finish:
+ * @result: the #GAsyncResult
+ * @error: return location for a #GError
+ *
+ * Finishes gsurf_editor_open_file_async().
+ *
+ * Returns: %TRUE when the editor exited successfully, %FALSE with @error
+ *   set (#GSURF_EDITOR_ERROR) otherwise
+ *
+ * Since: 0.11.0
+ */
+gboolean gsurf_editor_open_file_finish(GAsyncResult *result, GError **error);
+
+/**
  * gsurf_editor_strip_final_newline:
  * @text: (inout): a NUL-terminated string, changed in place
  *

@@ -86,6 +86,10 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `containers.reopen` | `container`, `view?` | the new view (new id); kiosk refuses |
 | `downloads.list` | | `[{id, uri, destination, filename, state, progress, received, total, started}]`, oldest first; `state` active/finished/failed/cancelled, `total` 0 = unknown, `started` epoch s (provider: `downloads` module, 0.9.0) |
 | `download.cancel` | `id` | the download, now `cancelled`; -32001 unknown id, -32000 not running, -32602 bad id; allowed in kiosk (provider: `downloads`) |
+| `userscripts.list` | `view?` | `[{id, name, namespace, version, description, file, enabled, metadata, world, problem, matches, includes, grants, connects, requires, run_at, matches_page, runs}]` (provider: `userscripts`, 0.11.0) |
+| `userscripts.set` | `id`, `enabled` | the script after the switch (state.yaml; next page load); -32001 unknown id (provider: `userscripts`) |
+| `userscripts.install` | `url` or `path` | installs/updates with its @require/@resource downloads WITHOUT asking; the script; -32000 with the reason (provider: `userscripts`) |
+| `userscripts.reload` | | reads the scripts again; their number (provider: `userscripts`) |
 | `layout.describe` | | `{loaded, enabled, active, kiosk, name, prefix, status, mouse, width, height}` |
 | `layout.groups` | | wmux windows with their panes |
 | `layout.panes` | `window?` | one window: `index, name, current, last, zoomed, panes` (`index, id, view, uri, title, active, focused, zoomed, visible, rect, fraction`) |

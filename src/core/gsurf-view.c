@@ -2530,6 +2530,40 @@ gsurf_view_add_user_script_in_world(GsurfView *self, const gchar *source,
 		klass->add_user_script_in_world(self, source, at_end, allow, world);
 }
 
+void
+gsurf_view_add_tagged_user_script(GsurfView *self, const gchar *tag, const gchar *source,
+                                  GsurfUserScriptFlags flags, const gchar *const *allow,
+                                  const gchar *const *block, const gchar *world)
+{
+	GsurfViewClass *klass;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+	g_return_if_fail(tag != NULL);
+	g_return_if_fail(source != NULL);
+
+	klass = GSURF_VIEW_GET_CLASS(self);
+	if (klass->tagged_user_script != NULL) {
+		klass->tagged_user_script(self, tag, source, flags, allow, block, world);
+		return;
+	}
+	/* No tagged scripts in this backend: a plain one (kept for good). */
+	gsurf_view_add_user_script_in_world(self, source, (flags & GSURF_USER_SCRIPT_AT_END) != 0,
+		allow, world);
+}
+
+void
+gsurf_view_remove_tagged_user_scripts(GsurfView *self, const gchar *tag)
+{
+	GsurfViewClass *klass;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+	g_return_if_fail(tag != NULL);
+
+	klass = GSURF_VIEW_GET_CLASS(self);
+	if (klass->tagged_user_script != NULL)
+		klass->tagged_user_script(self, tag, NULL, GSURF_USER_SCRIPT_NONE, NULL, NULL, NULL);
+}
+
 /* The backend's evaluation finished: finish it through the backend and
  * complete the caller's task, whose source object is the GsurfView (the
  * backend's own result has the native web view as its source). */

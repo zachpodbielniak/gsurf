@@ -98,6 +98,11 @@ Containers; reopen a view in another one.
 The downloads (id, state, progress, size, file name, destination; needs the
 downloads module); cancel a running one.
 .TP
+.BR userscripts " [list | " enable " \fIID\fR | " disable " \fIID\fR | " install " \fIURL\fR|\fIFILE\fR | " reload ]"
+The user scripts (id, on/off, version, world, name, problem; needs the
+userscripts module); switch one on or off; install one (without asking);
+read them again.
+.TP
 .BR title ", " uri ", " text ", " eval " \fIJS\fR, " screenshot " \fIFILE\fR, " window-screenshot " \fIFILE\fR"
 The page; window-screenshot captures the whole window, chrome and minibuffer included.
 .TP
@@ -174,6 +179,7 @@ gsurfctl open https://example.org \-\-bg
 gsurfctl \-j tabs
 gsurfctl wmux 'split\-window \-h https://github.com'
 gsurfctl downloads && gsurfctl download\-cancel 3
+gsurfctl userscripts disable Hide_ads\-3fa2b1c4d5e6
 gsurfctl mode insert
 gsurfctl keymap doom
 gsurfctl keymap press 'C\-x b'
