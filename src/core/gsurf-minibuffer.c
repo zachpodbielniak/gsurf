@@ -131,8 +131,16 @@ update_hints(GsurfMinibuffer *self)
 		const gchar *const (*table)[2] = list ? list_hints : prompt_hints;
 		guint n = list ? G_N_ELEMENTS(list_hints) : G_N_ELEMENTS(prompt_hints);
 
-		for (i = 0; i < n; i++)
-			g_ptr_array_add(self->hints, hint_new(table[i][0], table[i][1]));
+		/* A list key the request gave an action of its own (since
+		 * 0.11.0: the site-settings list's RET "cycle", d "reset") is
+		 * named by that action. */
+		for (i = 0; i < n; i++) {
+			const gchar *own = list
+				? gsurf_prompt_request_get_list_key(self->request, table[i][0]) : NULL;
+
+			g_ptr_array_add(self->hints, hint_new(table[i][0],
+				own != NULL ? own : table[i][1]));
+		}
 	} else if (self->state == GSURF_MINIBUFFER_ECHO && self->entries != NULL) {
 		/* Terse, as which-key and szzl's hint line: the binding's label,
 		 * else the command it runs ("find-file", "layout-command
@@ -769,6 +777,22 @@ static void
 list_key(GsurfMinibuffer *self, const gchar *key)
 {
 	GsurfPromptCandidate *c = selected_match(self);
+	const gchar *action = gsurf_prompt_request_get_list_key(self->request, key);
+
+	/* A key the request gave an action (since 0.11.0): act on the
+	 * selected candidate and stay open; the handler may have replaced the
+	 * candidates (candidates-changed keeps the selection). */
+	if (action != NULL) {
+		if (c != NULL) {
+			g_autofree gchar *value = g_strdup(c->value);
+			const gchar *values[] = { value, NULL };
+
+			gsurf_prompt_request_act(self->request, action, values);
+		}
+		if (self->request != NULL)
+			changed(self);
+		return;
+	}
 
 	if (g_strcmp0(key, "n") == 0 || g_strcmp0(key, "j") == 0 ||
 	    g_strcmp0(key, "C-n") == 0 || g_strcmp0(key, "C-j") == 0 ||

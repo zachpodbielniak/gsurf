@@ -109,6 +109,8 @@ modules:
 
 The policy of a page is the =autoplay= of the *first* site whose =match= matches the page's URI and that sets =autoplay=; with none, the default =autoplay=. A site that sets only =muted= does not stop the search.
 
+*Per-site settings (0.11.0).* The =autoplay= and =muted= keys of the per-site settings ([[file:site-settings.org][site-settings.org]]: the user's choices from =site-settings= / =gsurfctl site=, and the config's top-level =sites:=) come before =sites= here: =sites: { "*.video.example": { autoplay: deny, muted: true } }=. Their patterns are hosts or =*.domain=, matched on the top-level page's host; =muted: false= keeps a =sites= mute off for that site.
+
 Invalid values are reported when the config loads and fall back: an unknown default (=autoplay: block=) warns and uses =allow= (an empty one quietly does); an unknown site policy warns and the site uses the default; a site without =match=, an element that is not a mapping and a key the module does not know are reported and skipped. When the module configures it also compiles each =match= with GLib's regex engine and skips (with a warning) a site whose expression does not compile.
 
 ** What each policy does
@@ -162,7 +164,8 @@ g_ptr_array_add(config->modules.media.sites,
 
 The module adds one user script, at document start, in the page's own script world, to every frame of every tab made while it is configured (=GsurfScriptInjector=). The script carries the default policy and the sites that set one, as JSON, and:
 
-1. works out the page's policy itself, by matching the sites against the *top-level* page's URI (=window.top.location.href=); a cross-origin frame, which cannot read that, matches the top page's origin (=location.ancestorOrigins=), so a video embedded in a denied page is denied too, and one embedded in an allowed page is allowed;
+0. registers itself (since 0.11.0): the newest script of the tab decides, older ones step aside;
+1. works out the page's policy itself: the first per-site setting (=hosts=, in precedence order) whose pattern matches the top-level page's host, else by matching the sites against the *top-level* page's URI (=window.top.location.href=); a cross-origin frame, which cannot read that, matches the top page's origin (=location.ancestorOrigins=), so a video embedded in a denied page is denied too, and one embedded in an allowed page is allowed;
 2. replaces =HTMLMediaElement.prototype.play= with a wrapper that, before activation, rejects (=deny=) or mutes the element first (=no-sound=);
 3. registers capture-phase listeners on =window=, before any page script can register its own, that catch what does not call =play()=: =loadstart= (=deny= clears the element's =autoplay=, =no-sound= mutes it), =play= and =playing= (=deny= pauses, =no-sound= mutes) and, for =no-sound=, =volumechange= (unmuting before activation is undone).
 
@@ -172,7 +175,7 @@ The engine still has a say: on current WebKitGTK (2.5x) a web view's default aut
 
 ** Limitations
 
-- *Options are per tab.* A tab keeps the script it was made with: a =config-reload= or a C config change reaches tabs opened afterwards. Per-site muting uses the current options on every navigation.
+- *Options apply from the next load.* Since 0.11.0 a change of the options (a =config-reload=, a per-site =autoplay= choice) gives every tab that has the script a newer one: each script registers a generation with a token only the module's scripts know (=window.__gsurf_media_reg=, not writable), and an older script steps aside when a newer one has registered, so a tab follows the new options from its next load (=site-settings= reloads the site's tabs). Per-site muting uses the current options on every navigation and changes at once.
 - *Web Audio.* =AudioContext= is not covered: a page that makes sound with Web Audio before any interaction is not stopped (WebKit starts an =AudioContext= suspended until a gesture under its own policy, but the module turns that off while enabled). Mute the tab (=muted: true= on the site, or =tab-mute-toggle=) to silence it; the engine's mute covers Web Audio.
 - *Cross-origin frames* match the top page's origin, not its full URI: a rule with a path (='/watch'=) does not reach a cross-origin frame. Frames the engine does not run user scripts in (=about:blank= and =srcdoc= frames created by script) are not covered by the wrapper, but their elements' events still reach the listeners when they are in the document.
 - *Sites that play again on your gesture.* Many players call =play()= again on the first click; that is activation, so it plays. That is the point of the policy: you decide by interacting.

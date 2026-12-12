@@ -89,6 +89,7 @@
 #include "util/gsurf-languages.h"
 #include "util/gsurf-runtime-dir.h"
 #include "util/gsurf-site-zoom.h"
+#include "core/gsurf-site-settings.h"
 #include "util/gsurf-keyseq.h"
 #include "util/gsurf-columns.h"
 #include "util/gsurf-editor.h"

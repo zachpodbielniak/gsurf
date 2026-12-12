@@ -86,17 +86,8 @@ on_load_changed(WebKitWebView *wv, WebKitLoadEvent event, gpointer user_data)
 {
 	GsurfWebkit6View *self = user_data;
 
-	if (event == WEBKIT_LOAD_STARTED) {
-		GsurfConfig *cfg = gsurf_config_get_default();
-		if (cfg != NULL && cfg->settings != NULL) {
-			GsurfSettings *s = gsurf_settings_copy(cfg->settings);
-			gsurf_module_manager_dispatch_apply_settings(
-				gsurf_module_manager_get_default(), GSURF_VIEW(self),
-				s, webkit_web_view_get_uri(wv));
-			gsurf_view_apply_settings(GSURF_VIEW(self), s);
-			g_object_unref(s);
-		}
-	}
+	if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED)
+		gsurf_webkit_common_apply_uri_settings(GSURF_VIEW(self), webkit_web_view_get_uri(wv));
 	gsurf_view_emit_load_changed(GSURF_VIEW(self), (GsurfLoadEvent)event);
 }
 
@@ -172,7 +163,11 @@ on_permission_request(WebKitWebView *wv, WebKitPermissionRequest *req, gpointer 
 /* --- vfuncs --- */
 
 static void gsurf_webkit6_view_load_uri(GsurfView *v, const gchar *uri)
-{ webkit_web_view_load_uri(GSURF_WEBKIT6_VIEW(v)->webview, uri); }
+{
+	/* The site's settings before the request goes out (user agent). */
+	gsurf_webkit_common_apply_uri_settings(v, uri);
+	webkit_web_view_load_uri(GSURF_WEBKIT6_VIEW(v)->webview, uri);
+}
 
 static void gsurf_webkit6_view_load_html(GsurfView *v, const gchar *html, const gchar *base)
 { webkit_web_view_load_html(GSURF_WEBKIT6_VIEW(v)->webview, html, base); }

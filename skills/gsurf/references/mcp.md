@@ -39,7 +39,7 @@ All take an optional `view` (stable id, from `list_views`) where a page is meant
 | Group | Tools |
 |---|---|
 | Page | `navigate {uri}`, `get_current_uri`, `get_title`, `go_back`, `go_forward`, `reload {bypass_cache?}`, `stop`, `get_page_text {frame?}`, `list_frames`, `get_page_html`, `get_links`, `execute_javascript {code, frame?}`, `scroll {direction}`, `find_text {text, backward?}`, `click_link {index? \| selector?}`, `screenshot`, `save_screenshot {path}`, `get_history {limit?}`, `get_cookies` |
-| Config | `get_config`, `set_config`, `set_setting {key, value}`, `list_modules`, `toggle_module {name, enabled?}` |
+| Config | `get_config`, `set_config`, `set_setting {key, value}`, `list_modules`, `toggle_module {name, enabled?}`, `site_settings {host?, key?, value?, reset?}` (0.11.0) |
 | Views | `list_views`, `switch_view`, `open_view {uri?, container?}`, `close_view`, `open_child_view {parent?, uri?, background?, container?}` |
 | Tab tree | `get_tab_tree`, `move_view {view, parent \| before \| after \| index}`, `set_collapsed {view, collapsed?}` |
 | Containers | `list_containers`, `reopen_in_container {view?, container}`, `new_temporary_container_view {uri?, background?}` |

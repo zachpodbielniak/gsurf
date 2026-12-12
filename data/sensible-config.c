@@ -253,6 +253,16 @@ gsurf_config_init(void)
 	g_free(config->editor_terminal);
 	config->editor_terminal = NULL;                /* $TERMINAL -e, else gst -e, foot, ...; e.g. g_strdup("gst -e") */
 
+	/* ===== Per-site settings (`sites:`, docs/site-settings.org) =====
+	 * A host or "*.domain" (the domain and its subdomains); the most
+	 * specific pattern wins per key; NULL removes one. The user's choices
+	 * (M-x site-settings, gsurfctl site) beat these, these beat the
+	 * uri_params / useragent / media / dark_mode rules. */
+	/* gsurf_config_set_site(config, "*.example.org", "javascript", "false"); */
+	/* gsurf_config_set_site(config, "*.example.org", "zoom", "1.25"); */
+	/* gsurf_config_set_site(config, "news.example.com", "dark_mode", "on"); */
+	/* gsurf_config_set_site(config, "video.example.net", "autoplay", "deny"); */
+
 	/* ===== 3D (--lrg=3d, docs/lrg-3d.org) ===== */
 	g_free(config->lrg_arrangement);
 	config->lrg_arrangement = g_strdup("carousel"); /* grid, free, single-panel, stack */

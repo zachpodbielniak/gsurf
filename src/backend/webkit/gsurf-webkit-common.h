@@ -47,6 +47,14 @@ gboolean gsurf_webkit_common_handle_tls_error(WebKitWebView *webview,
                                               GTlsCertificate *certificate,
                                               GTlsCertificateFlags errors);
 
+/* The engine settings for @uri applied to @view: the config's, then the
+ * setting-provider modules (uri_params, useragent), then the per-site
+ * settings (gsurf_site_settings_apply_settings()). Called before a load
+ * the host asks for (so the main request already carries the site's user
+ * agent), when a load starts and after a redirect. Without a default
+ * config nothing is applied. */
+void gsurf_webkit_common_apply_uri_settings(GsurfView *view, const gchar *uri);
+
 /* Dispatch a permission request to permission-handler modules. Returns
  * %TRUE when a module allowed or denied it. */
 gboolean gsurf_webkit_common_handle_permission(GsurfView *view,

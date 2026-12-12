@@ -171,7 +171,8 @@ test_offline(void)
 		"3d-history",
 		"3d-focus", "3d-pin", "3d-unpin-all", "3d-camera", "3d-shot",
 		"actions", "action", "mode", "keymap", "panes", "windows", "wmux",
-		"select-window", "rename-window", "config", "modules", "module", "methods", "watch",
+		"select-window", "rename-window", "config", "modules", "module", "site", "methods",
+		"watch",
 		"call", "help", NULL
 	};
 	gchar *out = NULL;

@@ -249,6 +249,19 @@ searches them all.
 See
 .B \-\-generate\-yaml\-config
 for the full, documented binding set.
+.PP
+Per\-site settings (JavaScript, images, user agent, zoom, dark mode, autoplay,
+reader mode, notification and location permissions) are shown and changed for the
+current tab's site with
+.B M\-x site\-settings
+(RET changes a value, d goes back to the default),
+.BR site\-toggle\-javascript ", " site\-toggle\-images ", " site\-settings\-reset
+and
+.BR site\-settings\-list ;
+the config's
+.B sites:
+section sets them per host or
+.IR *.domain .
 .SH FILES
 .TP
 .I ~/.config/gsurf/config.yaml
@@ -256,6 +269,13 @@ Per-user YAML configuration.
 .TP
 .I ~/.config/gsurf/config.c
 Optional per-user C configuration (compiled at startup).
+.TP
+.I ~/.local/share/gsurf/site\-settings.yaml
+The per\-site settings chosen at run time (since 0.11.0; in
+.BR storage.data_dir ).
+.TP
+.I ~/.local/share/gsurf/site\-zoom.yaml
+The zoom level remembered for each site.
 .TP
 .I @DATADIR@/gsurf/
 System data directory.

@@ -36,19 +36,11 @@ on_load_changed(WebKitWebView *wv, WebKitLoadEvent event, gpointer user_data)
 {
 	GsurfWebkit2View *self = user_data;
 
-	/* Apply per-URI setting overrides (uri-params, useragent) at the
-	 * start of each navigation. */
-	if (event == WEBKIT_LOAD_STARTED) {
-		GsurfConfig *cfg = gsurf_config_get_default();
-		if (cfg != NULL && cfg->settings != NULL) {
-			GsurfSettings *s = gsurf_settings_copy(cfg->settings);
-			gsurf_module_manager_dispatch_apply_settings(
-				gsurf_module_manager_get_default(), GSURF_VIEW(self),
-				s, webkit_web_view_get_uri(wv));
-			gsurf_view_apply_settings(GSURF_VIEW(self), s);
-			g_object_unref(s);
-		}
-	}
+	/* Apply per-URI setting overrides (uri-params, useragent, then the
+	 * per-site settings) at the start of each navigation and again after a
+	 * redirect, which may lead to another site. */
+	if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED)
+		gsurf_webkit_common_apply_uri_settings(GSURF_VIEW(self), webkit_web_view_get_uri(wv));
 
 	/* WebKitLoadEvent and GsurfLoadEvent share the same ordering. */
 	gsurf_view_emit_load_changed(GSURF_VIEW(self), (GsurfLoadEvent)event);
@@ -158,6 +150,9 @@ static void
 gsurf_webkit2_view_load_uri(GsurfView *view, const gchar *uri)
 {
 	GsurfWebkit2View *self = GSURF_WEBKIT2_VIEW(view);
+
+	/* The site's settings before the request goes out (user agent). */
+	gsurf_webkit_common_apply_uri_settings(view, uri);
 	webkit_web_view_load_uri(self->webview, uri);
 }
 

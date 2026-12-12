@@ -377,6 +377,7 @@ struct _GsurfPromptRequest
 	gpointer             completer_data;
 	GDestroyNotify       completer_destroy;
 	gboolean             finished;
+	GHashTable          *list_keys;    /* key -> action (since 0.11.0), or NULL */
 };
 
 G_DEFINE_FINAL_TYPE(GsurfPromptRequest, gsurf_prompt_request, G_TYPE_OBJECT)
@@ -409,6 +410,7 @@ gsurf_prompt_request_finalize(GObject *object)
 	g_free(self->prompt);
 	g_free(self->initial);
 	g_clear_pointer(&self->candidates, g_ptr_array_unref);
+	g_clear_pointer(&self->list_keys, g_hash_table_unref);
 	G_OBJECT_CLASS(gsurf_prompt_request_parent_class)->finalize(object);
 }
 
@@ -519,6 +521,33 @@ gsurf_prompt_request_set_list_mode(GsurfPromptRequest *self, gboolean list_mode)
 {
 	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
 	self->list_mode = list_mode;
+}
+
+void
+gsurf_prompt_request_set_list_key(GsurfPromptRequest *self, const gchar *key,
+                                  const gchar *action)
+{
+	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
+	g_return_if_fail(key != NULL);
+
+	if (action == NULL) {
+		if (self->list_keys != NULL)
+			g_hash_table_remove(self->list_keys, key);
+		return;
+	}
+	if (self->list_keys == NULL)
+		self->list_keys = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	g_hash_table_replace(self->list_keys, g_strdup(key), g_strdup(action));
+}
+
+const gchar *
+gsurf_prompt_request_get_list_key(GsurfPromptRequest *self, const gchar *key)
+{
+	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), NULL);
+
+	if (self->list_keys == NULL || key == NULL)
+		return NULL;
+	return g_hash_table_lookup(self->list_keys, key);
 }
 
 gboolean

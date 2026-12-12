@@ -43,6 +43,7 @@ leaves every other module without `enabled: true`, so modal, chromebar, search_e
 | `control` | `enabled` (true: open the control socket `gsurfctl` uses), `name` (an instance name for `gsurfctl -i NAME`): see [control-protocol.md](control-protocol.md) |
 | `lrg` | `arrangement`, `environment`, `background-fps` (4), `history-depth` (8), `reading-single-tab` (true): the `--lrg=3d` scene, see [keybindings-and-modes.md](keybindings-and-modes.md) |
 | `keybinds`, `mousebinds` | `"Mods+Key": action`: see [keybindings-and-modes.md](keybindings-and-modes.md) |
+| `sites` | per-site settings (0.11.0): `"*.example.org": { javascript: false, images: false, zoom: 1.25, dark_mode: on, autoplay: deny, muted: true, reader: true, reader_theme: sepia, user_agent: firefox, notifications: deny, geolocation: allow }`; a key is a host or `*.domain` (the domain and its subdomains), the most specific wins per key; documents merge per key (null removes). The user's runtime choices (`M-x site-settings`, `gsurfctl site`) live in `<data_dir>/site-settings.yaml` and beat this; this beats `uri_params`, `useragent`, `media.sites`, `dark_mode.sites` and the permission policies. gsurf's `docs/site-settings.org` |
 | `modules` | one mapping per module: see [modules-catalog.md](modules-catalog.md) |
 | `ignore_yaml` | root boolean: skip this document |
 

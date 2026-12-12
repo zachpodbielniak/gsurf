@@ -20,7 +20,13 @@
  *   { version, enabled, fallback,
  *     global:  { mode, scheme, brightness, contrast, sepia, grayscale },
  *     rules:   [ { pattern, mode?, scheme?, brightness?, ... } ],
- *     overrides: { "<host>": true|false } }
+ *     overrides: { "<host>": true|false },
+ *     site_rules: [ { pattern, dark } ] }
+ *
+ * site_rules are the per-site settings' dark_mode choices (gsurf
+ * site-settings, the config's sites:), in precedence order: the first
+ * whose pattern ("host" or "*.domain") matches the host wins, over the
+ * legacy overrides.
  *
  * The decision is made for the top-level page's host; subframes follow
  * it. decide() is a pure function so tests can exercise it directly.
@@ -80,12 +86,40 @@
 	}
 
 	/*
+	 * pattern_matches(pattern, host): "example.org" matches only that
+	 * host, "*.example.org" the domain and every subdomain of it.
+	 */
+	function pattern_matches(pattern, host) {
+		var domain;
+
+		pattern = String(pattern || '');
+		if (pattern.slice(0, 2) !== '*.')
+			return pattern === host;
+		domain = pattern.slice(2);
+		return host === domain ||
+			(host.length > domain.length &&
+			 host.slice(host.length - domain.length - 1) === '.' + domain);
+	}
+
+	/* The dark value of the first site rule matching host, or undefined. */
+	function site_rule(state, host) {
+		var rules = (state && state.site_rules) || [];
+		var i;
+
+		for (i = 0; i < rules.length; i++)
+			if (pattern_matches(rules[i].pattern, host))
+				return rules[i].dark === true;
+		return undefined;
+	}
+
+	/*
 	 * decide(state, host) -> decision
 	 *
 	 * Precedence, highest first: the global on/off switch
-	 * (state.enabled), the per-site override from the state file
-	 * (state.overrides[host]), the first config rule whose pattern
-	 * matches host, the global settings. A matching rule replaces only
+	 * (state.enabled), the per-site setting (state.site_rules), the
+	 * legacy override from the old state file (state.overrides[host]),
+	 * the first config rule whose pattern matches host, the global
+	 * settings. A matching rule replaces only
 	 * the keys it sets; the rest come from the global settings. An
 	 * override of true on a host whose configured mode is not dark uses
 	 * the rule's mode, else the global mode, else state.fallback.
@@ -134,9 +168,12 @@
 			});
 		}
 
-		/* The runtime per-site override (state file). */
-		ov = out.host !== '' && Object.prototype.hasOwnProperty.call(overrides, out.host)
-			? overrides[out.host] : undefined;
+		/* The per-site setting (site_rules, first match), else the
+		 * legacy runtime override (the old state file). */
+		ov = out.host !== '' ? site_rule(state, out.host) : undefined;
+		if (ov === undefined)
+			ov = out.host !== '' && Object.prototype.hasOwnProperty.call(overrides, out.host)
+				? overrides[out.host] : undefined;
 		if (ov === false) {
 			out.mode = 'off';
 			out.source = 'override';

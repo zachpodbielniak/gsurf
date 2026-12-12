@@ -103,6 +103,7 @@ Since 0.6.2 the gsurf binary remembers the zoom level of each site and puts it b
 - *Ephemeral sessions.* With =config->ephemeral = TRUE= (a C config) the levels are kept in memory for the run and never written.
 - *C config.* =config->remember_zoom = FALSE;=
 - *Library.* Embedders get the same store as =GsurfSiteZoom= (=util/gsurf-site-zoom.h=) and wire it to their own zoom handling.
+- *Per-site settings (0.11.0).* The zoom level is also the =zoom= key of the per-site settings: the config's =sites:= can give a host or a domain a level (applied on each load, also with =remember_zoom: false=), zooming a site back to that level forgets it, and =site-settings= / =gsurfctl site HOST zoom 1.25= set a remembered level. See [[file:site-settings.org][site-settings.org]].
 
 #+begin_src yaml
 # ~/.local/share/gsurf/site-zoom.yaml
@@ -110,6 +111,23 @@ sites:
   example.com: 1.20
   news.example.org: 0.80
 #+end_src
+
+* Per-site settings (=sites=)
+
+#+begin_src yaml
+sites:
+  "*.example.org":          # the domain and every subdomain
+    javascript: false
+    zoom: 1.25
+  www.example.org:          # this host: beats *.example.org key by key
+    images: false
+    dark_mode: on
+    autoplay: deny
+    user_agent: firefox     # a modules.useragent.presets name, or a literal
+    notifications: deny
+#+end_src
+
+Since 0.11.0 the =sites:= section sets per-site settings: =javascript=, =images=, =webgl=, =webaudio=, =media_stream=, =webrtc=, =caret_browsing=, =user_agent=, =zoom=, =dark_mode=, =autoplay=, =muted=, =reader=, =reader_theme=, =notifications= and =geolocation=. A key is a host or =*.domain=; the most specific pattern wins per key. The user's runtime choices (=M-x site-settings=, =gsurfctl site=) are kept in =<data_dir>/site-settings.yaml= and beat this section; this section beats the older module rules (=uri_params=, =useragent=, =media.sites=, =dark_mode.sites=, the permission policies). Documents merge per pattern and key; a null value removes an earlier one. From C: =gsurf_config_set_site(config, "*.example.org", "javascript", "false")=. Everything else is in [[file:site-settings.org][site-settings.org]].
 
 * Spell checking (=browser.spell_check=, =browser.spell_languages=)
 

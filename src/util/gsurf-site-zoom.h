@@ -138,6 +138,17 @@ gboolean gsurf_site_zoom_remember(GsurfSiteZoom *self, const gchar *uri, gdouble
  */
 guint gsurf_site_zoom_get_size(GsurfSiteZoom *self);
 
+/**
+ * gsurf_site_zoom_list_sites:
+ * @self: a #GsurfSiteZoom
+ *
+ * Returns: (transfer full) (element-type utf8): every site with a
+ *   remembered level, sorted
+ *
+ * Since: 0.11.0
+ */
+GPtrArray *gsurf_site_zoom_list_sites(GsurfSiteZoom *self);
+
 G_END_DECLS
 
 #endif /* GSURF_SITE_ZOOM_H */

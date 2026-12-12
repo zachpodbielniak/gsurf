@@ -26,6 +26,7 @@
 #include "config/gsurf-keymap.h"
 #include "core/gsurf-commands.h"
 #include "core/gsurf-prompt.h"
+#include "core/gsurf-site-settings.h"
 #include "util/gsurf-kiosk.h"
 
 #include <gio/gio.h>
@@ -1065,6 +1066,25 @@ gsurf_module_manager_dispatch_permission(GsurfModuleManager *self, GsurfView *vi
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), GSURF_PERMISSION_PROMPT);
 
+	/* 1. A per-site setting (since 0.11.0) answers before the modules'
+	 *    policies: the top-level page's site decides, for its frames too
+	 *    (the engine does not say which frame asks). "ask" leaves the
+	 *    request to the host's prompt, or the engine's default. */
+	if (view != NULL && gsurf_site_settings_get_default() != NULL &&
+	    (g_strcmp0(type, "geolocation") == 0 || g_strcmp0(type, "notification") == 0)) {
+		g_autofree gchar *host = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+		g_autofree gchar *value = gsurf_site_settings_lookup(gsurf_site_settings_get_default(),
+			host, g_strcmp0(type, "geolocation") == 0 ? "geolocation" : "notifications", NULL);
+
+		if (g_strcmp0(value, "allow") == 0)
+			return GSURF_PERMISSION_ALLOW;
+		if (g_strcmp0(value, "deny") == 0)
+			return GSURF_PERMISSION_DENY;
+		if (g_strcmp0(value, "ask") == 0)
+			return GSURF_PERMISSION_PROMPT;
+	}
+
+	/* 2. The permission-handler modules, first answer wins. */
 	for (i = 0; i < self->modules->len; i++) {
 		GsurfModule *m = g_ptr_array_index(self->modules, i);
 		GsurfPermissionVerdict v;

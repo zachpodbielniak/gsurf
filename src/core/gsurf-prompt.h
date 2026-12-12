@@ -211,6 +211,38 @@ void     gsurf_prompt_request_set_list_mode(GsurfPromptRequest *self, gboolean l
 gboolean gsurf_prompt_request_get_list_mode(GsurfPromptRequest *self);
 
 /**
+ * gsurf_prompt_request_set_list_key:
+ * @self: a #GsurfPromptRequest
+ * @key: a key as the minibuffer names it ("RET", "d", "SPC", "C-d")
+ * @action: (nullable): the action it performs, or %NULL to give @key its
+ *   built-in meaning back
+ *
+ * In a buffer list (gsurf_prompt_request_set_list_mode()), makes @key act
+ * on the selected candidate instead of its built-in meaning:
+ * #GsurfPromptRequest::action is emitted with @action and the selected
+ * candidate's value, and the list stays open (a handler updates the
+ * candidates with gsurf_prompt_request_set_candidates()). The
+ * site-settings list binds RET to "cycle" and d to "reset" this way.
+ *
+ * Since: 0.11.0
+ */
+void gsurf_prompt_request_set_list_key(GsurfPromptRequest *self, const gchar *key,
+                                       const gchar *action);
+
+/**
+ * gsurf_prompt_request_get_list_key:
+ * @self: a #GsurfPromptRequest
+ * @key: a key
+ *
+ * Returns: (transfer none) (nullable): the action @key performs in this
+ *   buffer list (gsurf_prompt_request_set_list_key()), or %NULL when it
+ *   keeps its built-in meaning
+ *
+ * Since: 0.11.0
+ */
+const gchar *gsurf_prompt_request_get_list_key(GsurfPromptRequest *self, const gchar *key);
+
+/**
  * gsurf_prompt_request_add_candidate:
  * @self: a #GsurfPromptRequest
  * @candidate: (transfer full): a candidate

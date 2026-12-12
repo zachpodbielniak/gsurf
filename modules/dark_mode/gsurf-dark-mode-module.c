@@ -9,8 +9,12 @@
  * CSS invert filter with brightness/contrast/sepia/grayscale, media
  * re-inverted) and dynamic (the vendored upstream Dark Reader engine).
  * Config rules choose a mode and adjustments per host; a runtime per-site
- * toggle is persisted to $XDG_DATA_HOME/gsurf/dark_mode/sites.yaml and a
- * global toggle switches everything off and on again.
+ * toggle is the `dark_mode` per-site setting (#GsurfSiteSettings,
+ * site-settings.yaml, since 0.11.0) and a global toggle switches
+ * everything off and on again. The old state file
+ * ($XDG_DATA_HOME/gsurf/dark_mode/sites.yaml) is migrated into the site
+ * settings once (and kept as sites.yaml.migrated); without a persistent
+ * site settings store it is still read and written as before.
  *
  * Implements:
  *   - #GsurfScriptInjector: one document-start script per view, in the
@@ -127,6 +131,9 @@ struct _GsurfDarkModeModule
 
 	/* Views we injected into (weak; removed on finalization). */
 	GHashTable      *views;
+
+	/* The per-site settings store followed (a ref), or NULL. */
+	GsurfSiteSettings *store;
 
 	/* Assets, loaded from the GResource on first use. */
 	gchar           *engine_js;
@@ -465,6 +472,27 @@ build_state_json(GsurfDarkModeModule *self)
 	}
 	json_builder_end_object(b);
 
+	/* The per-site settings' dark_mode rules, in precedence order (the
+	 * page takes the first that matches); none without a store. */
+	if (self->store != NULL) {
+		g_autoptr(GPtrArray) site_rules = gsurf_site_settings_list_rules(self->store,
+			"dark_mode");
+
+		json_builder_set_member_name(b, "site_rules");
+		json_builder_begin_array(b);
+		for (i = 0; i < site_rules->len; i++) {
+			GsurfSiteSettingsRule *rule = g_ptr_array_index(site_rules, i);
+
+			json_builder_begin_object(b);
+			json_builder_set_member_name(b, "pattern");
+			json_builder_add_string_value(b, rule->pattern);
+			json_builder_set_member_name(b, "dark");
+			json_builder_add_boolean_value(b, g_strcmp0(rule->value, "true") == 0);
+			json_builder_end_object(b);
+		}
+		json_builder_end_array(b);
+	}
+
 	json_builder_end_object(b);
 
 	root = json_builder_get_root(b);
@@ -770,13 +798,59 @@ set_enabled(GsurfDarkModeModule *self, gboolean enabled)
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
 }
 
+/* Whether the legacy overrides or, without one, config alone darken
+ * @host: what the site gets without a per-site setting. */
+static gboolean
+module_dark(GsurfDarkModeModule *self, const gchar *host)
+{
+	gpointer value = NULL;
+
+	if (g_hash_table_lookup_extended(self->overrides, host, NULL, &value))
+		return GPOINTER_TO_INT(value);
+	return configured_dark(self, host);
+}
+
+/* The store's config-layer (`sites:`) dark_mode for @host, or -1. */
+static gint
+config_site_dark(GsurfDarkModeModule *self, const gchar *host)
+{
+	g_autoptr(GPtrArray) rules = NULL;
+	guint i;
+
+	if (self->store == NULL)
+		return -1;
+	rules = gsurf_site_settings_list_rules(self->store, "dark_mode");
+	for (i = 0; i < rules->len; i++) {
+		GsurfSiteSettingsRule *rule = g_ptr_array_index(rules, i);
+
+		if (rule->source == GSURF_SITE_SETTING_SOURCE_CONFIG &&
+		    gsurf_site_settings_pattern_matches(rule->pattern, host))
+			return g_strcmp0(rule->value, "true") == 0;
+	}
+	return -1;
+}
+
+/* Whether @view is in a temporary container (choices for the session). */
+static gboolean
+view_is_temporary(GsurfView *view)
+{
+	const gchar *id = gsurf_view_get_container_id(view);
+	GsurfContainer *container = id != NULL
+		? gsurf_container_registry_lookup(gsurf_container_registry_get_default(), id) : NULL;
+
+	return container != NULL && gsurf_container_get_temporary(container);
+}
+
 /*
  * toggle_site:
  *
  * Flips @view's top-level host between "never dark" and dark (its rule's
- * mode, else the global mode, else filter). An override equal to what
- * the config already does is dropped instead of stored, so the state
- * file only lists real exceptions.
+ * mode, else the global mode, else filter). With a site settings store
+ * the choice is the site's `dark_mode` setting (for the session only in
+ * a temporary container); without one it goes to the old state file. A
+ * choice equal to what the site gets anyway (the `sites:` config, else
+ * the module's rules) is dropped instead of stored, so only real
+ * exceptions are kept.
  */
 static void
 toggle_site(GsurfDarkModeModule *self, GsurfView *view)
@@ -790,21 +864,150 @@ toggle_site(GsurfDarkModeModule *self, GsurfView *view)
 		g_message("gsurf: dark mode: this page has no host to toggle");
 		return;
 	}
-	configured = configured_dark(self, host);
-	current = g_hash_table_lookup_extended(self->overrides, host, NULL, &value)
-		? GPOINTER_TO_INT(value) : configured;
-	want = !current;
-	if (want == configured)
-		g_hash_table_remove(self->overrides, host);
-	else
-		g_hash_table_replace(self->overrides, g_strdup(host), GINT_TO_POINTER(want));
 
+	if (self->store != NULL) {
+		g_autoptr(GError) error = NULL;
+		gboolean chosen;
+		gint config = config_site_dark(self, host);
+
+		/* 1. The site settings: what the site gets, and without a choice. */
+		configured = config >= 0 ? config : module_dark(self, host);
+		current = gsurf_site_settings_lookup_boolean(self->store, host, "dark_mode", &chosen)
+			? chosen : configured;
+		want = !current;
+		if (!gsurf_site_settings_set_full(self->store, host, "dark_mode",
+				want == configured ? NULL : (want ? "true" : "false"),
+				view_is_temporary(view), &error))
+			g_warning("gsurf: dark mode: %s", error->message);
+		/* The store's changed signal pushed the new state. */
+	} else {
+		/* 2. No store: the old state file. */
+		configured = configured_dark(self, host);
+		current = g_hash_table_lookup_extended(self->overrides, host, NULL, &value)
+			? GPOINTER_TO_INT(value) : configured;
+		want = !current;
+		if (want == configured)
+			g_hash_table_remove(self->overrides, host);
+		else
+			g_hash_table_replace(self->overrides, g_strdup(host), GINT_TO_POINTER(want));
+
+		self->version++;
+		save_state_file(self);
+		push_state(self);
+		g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
+	}
+	/* The echo area (logged when there is none). */
+	{
+		g_autofree gchar *text = g_strdup_printf("Dark mode %s for %s%s", want ? "on" : "off",
+			host, self->enabled ? "" : " (dark mode is switched off globally)");
+
+		gsurf_prompt_message(NULL, text);
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Site settings                                                       */
+/* ------------------------------------------------------------------ */
+
+/* A dark_mode choice changed (or a site was reset): every open view
+ * gets the new state. */
+static void
+on_site_changed(GsurfSiteSettings *store, const gchar *pattern, const gchar *key,
+                gpointer data)
+{
+	GsurfDarkModeModule *self = data;
+
+	(void)store;
+	(void)pattern;
+	if (key != NULL && g_strcmp0(key, "dark_mode") != 0)
+		return;
 	self->version++;
-	save_state_file(self);
 	push_state(self);
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
-	g_message("gsurf: dark mode %s for %s%s", want ? "on" : "off", host,
-		self->enabled ? "" : " (dark mode is switched off globally)");
+}
+
+/* What the module would do for @host without a per-site setting (for
+ * the site-settings list). */
+static gchar *
+on_query_default(GsurfSiteSettings *store, const gchar *host, const gchar *key,
+                 gpointer data)
+{
+	GsurfDarkModeModule *self = data;
+
+	(void)store;
+	if (g_strcmp0(key, "dark_mode") != 0 || !gsurf_module_is_active(GSURF_MODULE(self)))
+		return NULL;
+	return g_strdup(module_dark(self, host) ? "true" : "false");
+}
+
+/* Follow the default site settings store (connect, or move over). */
+static void
+follow_store(GsurfDarkModeModule *self)
+{
+	GsurfSiteSettings *store = gsurf_site_settings_get_default();
+
+	if (store == self->store)
+		return;
+	if (self->store != NULL) {
+		g_signal_handlers_disconnect_by_data(self->store, self);
+		g_clear_object(&self->store);
+	}
+	if (store == NULL)
+		return;
+	self->store = g_object_ref(store);
+	g_signal_connect(store, "changed", G_CALLBACK(on_site_changed), self);
+	g_signal_connect(store, "query-default", G_CALLBACK(on_query_default), self);
+}
+
+/*
+ * migrate_state_file:
+ *
+ * Moves the old state file's choices into a persistent site settings
+ * store once: each host without a dark_mode choice of its own gets the
+ * file's, then the file is kept as sites.yaml.migrated (never deleted)
+ * so it is not imported again. Without a persistent store (none, or an
+ * ephemeral session) the file stays the module's legacy layer.
+ */
+static void
+migrate_state_file(GsurfDarkModeModule *self)
+{
+	g_autoptr(GList) hosts = NULL;
+	g_autofree gchar *moved = NULL;
+	GList *l;
+	gboolean ok = TRUE;
+
+	if (self->store == NULL || gsurf_site_settings_get_path(self->store) == NULL ||
+	    self->state_file_bad || g_hash_table_size(self->overrides) == 0)
+		return;
+
+	hosts = g_hash_table_get_keys(self->overrides);
+	for (l = hosts; l != NULL; l = l->next) {
+		g_autoptr(GHashTable) choices = gsurf_site_settings_dup_choices(self->store, l->data);
+		g_autoptr(GError) error = NULL;
+		gboolean dark = GPOINTER_TO_INT(g_hash_table_lookup(self->overrides, l->data));
+
+		if (g_hash_table_contains(choices, "dark_mode"))
+			continue;
+		if (!gsurf_site_settings_set(self->store, l->data, "dark_mode",
+				dark ? "true" : "false", &error)) {
+			g_warning("%s: %s: %s; the file is kept", self->state_file,
+				(const gchar *)l->data, error->message);
+			ok = FALSE;
+		}
+	}
+	if (!ok)
+		return;
+
+	/* Every choice is in the store now. */
+	moved = g_strconcat(self->state_file, ".migrated", NULL);
+	if (g_rename(self->state_file, moved) != 0) {
+		g_warning("%s: could not rename it to %s; it is read again next time",
+			self->state_file, moved);
+		return;
+	}
+	g_message("dark_mode: moved the per-site choices of %s into the site settings "
+		"(the old file is kept as %s)", self->state_file, moved);
+	g_hash_table_remove_all(self->overrides);
 }
 
 /* ------------------------------------------------------------------ */
@@ -969,13 +1172,23 @@ gsurf_dark_mode_configure(GsurfModule *module, gpointer config_ptr)
 		"sites.yaml", NULL);
 	load_state_file(self);
 
-	/* 4. Hand the new state to open views. */
+	/* 4. The per-site settings: follow the store, and move the old
+	 *    state file's choices into it (once). */
+	follow_store(self);
+	migrate_state_file(self);
+
+	/* 5. Hand the new state to open views. */
 	self->version++;
 	push_state(self);
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
 }
 
-static gboolean gsurf_dark_mode_activate(GsurfModule *m) { return TRUE; }
+static gboolean
+gsurf_dark_mode_activate(GsurfModule *m)
+{
+	follow_store(GSURF_DARK_MODE_MODULE(m));
+	return TRUE;
+}
 
 static void
 gsurf_dark_mode_module_get_property(GObject *object, guint prop_id, GValue *value,
@@ -1037,6 +1250,9 @@ gsurf_dark_mode_module_finalize(GObject *object)
 		g_object_weak_unref(G_OBJECT(key), on_view_finalized, self);
 	g_clear_pointer(&self->views, g_hash_table_unref);
 
+	if (self->store != NULL)
+		g_signal_handlers_disconnect_by_data(self->store, self);
+	g_clear_object(&self->store);
 	g_clear_object(&self->rules);
 	g_clear_pointer(&self->rule_settings, g_array_unref);
 	g_clear_pointer(&self->overrides, g_hash_table_unref);

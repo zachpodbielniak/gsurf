@@ -93,6 +93,9 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =config [KEY]=                                       | =config.get=          | A config value: =browser.homepage=, =control.name=, =modules.wmux.prefix= ...; no KEY: the core keys |
 | =modules [--names]=                                  | =modules.list=        | The loaded modules |
 | =module NAME [on/off]=                               | =modules.toggle=      | Switch a module (no on/off: flip) |
+| =site [HOST] [KEY [VALUE/default]]=                  | =site.get= / =site.set= | A site's per-site settings (default: the active tab's site): every key with value and source; one KEY: =VALUE<TAB>SOURCE=; KEY VALUE sets it, =default= forgets the choice (since 0.11.0, [[file:site-settings.org][site-settings.org]]) |
+| =site list=                                          | =site.list=           | Every site with choices of its own, =HOST<TAB>key=value, ...= |
+| =site reset [HOST]=                                  | =site.reset=          | Forget every choice for the site |
 | =methods [--names]=                                  | =methods.list=        | Every method of the socket |
 | =watch [TOPIC...]=                                   | =events.subscribe=    | Print events (topics =view=, =uri=, =title=, =load=, =mode=, =layout=, =download=, =lrg=, =keymap=; default all) until interrupted: =[topic] event key: value ...=, or JSON lines with =-j=; ends quietly when gsurf quits |
 | =call METHOD [JSON/K=V...]=                          | any                   | A raw call; =K=V= values are JSON when they parse (=n=3=, =b=true=), else strings; a ={...}= argument merges in |
@@ -141,6 +144,10 @@ gsurfctl wmux 'split-window -h https://github.com'
 gsurfctl select-window 1 && gsurfctl panes
 gsurfctl config modules.wmux.prefix
 gsurfctl module wmux off
+gsurfctl site                              # the active tab's site settings (0.11.0)
+gsurfctl site example.org javascript off   # kept; the site's tabs reload
+gsurfctl site example.org dark_mode default
+gsurfctl site list && gsurfctl site reset example.org
 gsurfctl watch view uri
 gsurfctl 3d-arrange grid && gsurfctl 3d-env sky
 gsurfctl 3d-focus 7 && gsurfctl 3d-reading on

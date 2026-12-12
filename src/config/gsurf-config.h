@@ -89,6 +89,11 @@ G_DECLARE_FINAL_TYPE(GsurfConfig, gsurf_config, GSURF, CONFIG, GObject)
  *   the program and the flag before the command, e.g. "gst -e"
  *   (`editor.terminal`; %NULL or empty: $TERMINAL -e, else the first
  *   known terminal on PATH; since 0.10.0)
+ * @sites: (element-type utf8 GLib.HashTable): the `sites:` section,
+ *   per-site settings (since 0.11.0, docs/site-settings.org): a pattern
+ *   (a host, or "*.domain" for the domain and its subdomains) -> a table
+ *   of key -> normalized value (javascript, zoom, dark_mode, ...). Set it
+ *   from C with gsurf_config_set_site(). Never %NULL.
  *
  * Public configuration struct. Fields are read directly by the rest of
  * the library and by C configs (gsurf_config_init()).
@@ -186,6 +191,11 @@ struct _GsurfConfig
 	 * $VISUAL / $EDITOR, and $TERMINAL -e / a known terminal. */
 	gchar      *editor_command;
 	gchar      *editor_terminal;
+
+	/* Per-site settings (`sites:`, since 0.11.0; docs/site-settings.org):
+	 * pattern -> (key -> normalized value), the config layer of
+	 * #GsurfSiteSettings. Use gsurf_config_set_site() from C. */
+	GHashTable *sites;
 };
 
 /**
@@ -345,6 +355,27 @@ const gchar *gsurf_config_get_mousebind_command(GsurfConfig *self, const gchar *
  * Since: 0.8.1
  */
 GHashTable *gsurf_config_list_keybind_commands(GsurfConfig *self);
+
+/**
+ * gsurf_config_set_site:
+ * @self: a #GsurfConfig
+ * @pattern: a host ("example.org") or "*.example.org" (the domain and its
+ *   subdomains)
+ * @key: a per-site setting (javascript, images, zoom, dark_mode,
+ *   user_agent, ...; see gsurf_site_settings_list_keys())
+ * @value: (nullable): its value ("false", "1.25", "deny", ...), or %NULL
+ *   to remove it
+ *
+ * Sets one per-site setting in the `sites:` section, the config layer of
+ * #GsurfSiteSettings: what a C config uses for `sites:`. An unknown key,
+ * a bad pattern or a bad value is reported with a warning and ignored.
+ *
+ * Returns: %TRUE when the setting was taken
+ *
+ * Since: 0.11.0
+ */
+gboolean gsurf_config_set_site(GsurfConfig *self, const gchar *pattern, const gchar *key,
+                               const gchar *value);
 
 /**
  * gsurf_config_set_keymap_profile:

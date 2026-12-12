@@ -50,6 +50,13 @@ Working today:
   layouts per window with a status line, layouts saved with the session, tabs dragged from the sidebar into panes; off by default),
   and =mcp= (=MCP=1=).
   See [[file:docs/modules.org][docs/modules.org]].
+- *Per-site settings* (0.11.0): one place for what differs per site, Firefox
+  "site settings" style: JavaScript, images, WebGL, user agent, zoom, dark mode,
+  autoplay and muting, reader mode, notification and location permissions.
+  =M-x site-settings= shows and changes them for the current tab's site (kept in
+  =site-settings.yaml=), =gsurfctl site= and =site.*= drive them from the shell,
+  and the config's =sites:= section sets them per host or =*.domain=. See
+  [[file:docs/site-settings.org][docs/site-settings.org]].
 - Embedded default config + =--generate-yaml-config= / =--generate-c-config= /
   =--list-modules=.
 

@@ -1,0 +1,332 @@
+#+TITLE: Per-site settings
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+Since 0.11.0 gsurf has one place for everything that differs per site, in the style of the "site settings" page of Firefox and Chromium: JavaScript, images and the other engine switches, the user agent, the zoom level, dark mode, media autoplay and muting, reader mode and its theme, and the notification and location permissions. The user sees and changes them for the current site at run time (=M-x site-settings=, =gsurfctl site=, the control socket, MCP) and the choices are kept across restarts in =<data_dir>/site-settings.yaml=. The configuration can set the same keys per host or per domain in a =sites:= section.
+
+Before 0.11.0 these were scattered: zoom was remembered on its own (=site-zoom.yaml=), dark mode had its own per-site state file, =uri_params=, =useragent= and =media= had config-only regex rules, and permissions were module-wide policies. Those all keep working; the per-site settings sit on top of them.
+
+#+begin_example
+Site settings: news.example.org  (RET change, d default, q quit)
+  javascript      off              site     reload
+  images          on               default  reload
+  webgl           on               default  reload
+  ...
+  zoom            1.20             site
+  dark_mode       on               config
+  autoplay        deny             module   reload
+  reader          off              module
+  notifications   deny             module
+#+end_example
+
+* The model
+
+** Sites and patterns
+
+A *site* is the page's host, lowercased, without the port: =www.example.com= and =example.com= are two sites, as for the zoom level. A page without a host (=about:blank=, =file://=, =data:=) has no site and is never stored; the commands say so.
+
+A *pattern* names the sites a setting applies to:
+
+- =example.org= is exactly that host;
+- =*.example.org= is =example.org= itself and every subdomain of it (=www.example.org=, =a.b.example.org=), never a lookalike such as =badexample.org=.
+
+Patterns are lowercased; a trailing dot is dropped and an IPv6 address may be written with or without its brackets. Anything else (a scheme, a path, a port, another wildcard, spaces) is refused with a message.
+
+** Layers
+
+Every setting is looked up in layers; the first layer that sets it wins:
+
+1. *session*: choices made in a tab of a temporary container (and only kept in memory);
+2. *site*: the user's choices, kept in =site-settings.yaml= (=site-zoom.yaml= for zoom);
+3. *config*: the =sites:= section of the configuration (YAML or C);
+4. *module*: the older per-module rules: =uri_params= and =useragent= rules, =media.sites=, =dark_mode= rules and mode, the =geolocation= and =notifications= policies, the =reader= theme;
+5. *default*: the global configuration (=webkit:= settings, =browser.default_zoom=) and the built-in defaults.
+
+Within a layer the *most specific* pattern that sets the key wins: a host before any domain, a longer domain before a shorter one. A layer always beats the ones below it, whatever the specificity: a runtime choice for =*.example.org= wins over a config entry for =www.example.org=.
+
+The minibuffer list, =gsurfctl site= and =site.get= show where each value comes from: =session=, =site=, =config=, =module= or =default=.
+
+** Precedence, an example
+
+#+begin_src yaml
+# config.yaml
+sites:
+  "*.example.org":
+    javascript: false
+    zoom: 1.25
+  www.example.org:
+    images: false
+modules:
+  uri_params:
+    enabled: true
+    rules:
+      - { regex: "^https://shop\\.example\\.org/", settings: { javascript: true, webgl: false } }
+#+end_src
+
+#+begin_src yaml
+# ~/.local/share/gsurf/site-settings.yaml (the user's choices)
+version: 1
+sites:
+  "shop.example.org":
+    javascript: true
+#+end_src
+
+| Site               | javascript                                                        | images           | webgl                     | zoom          |
+|--------------------+-------------------------------------------------------------------+------------------+---------------------------+---------------|
+| =www.example.org=  | off (config, =*.example.org=)                                     | off (config)     | on (default)              | 1.25 (config) |
+| =shop.example.org= | on (site: the user's choice beats the config's =*.example.org=) | on (default)     | off (module: =uri_params=) | 1.25 (config) |
+| =example.com=      | on (default)                                                      | on (default)     | on (default)              | 1.00 (default) |
+
+Without the user's choice =shop.example.org= would get JavaScript off: the config's =sites:= beats the =uri_params= rule that turns it on.
+
+* The settings
+
+Every key is unset by default; unset means "whatever the layers below decide".
+
+| Key              | Values                                | Applies                    | Mechanism                                                                                                                                                         |
+|------------------+---------------------------------------+----------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| =javascript=     | =true= / =false=                      | on the next load (reload)  | WebKit's JavaScript switch for the tab, set before every load of the site                                                                                          |
+| =images=         | =true= / =false=                      | on the next load (reload)  | WebKit's automatic image loading                                                                                                                                  |
+| =webgl=          | =true= / =false=                      | on the next load (reload)  | WebKit's WebGL switch                                                                                                                                             |
+| =webaudio=       | =true= / =false=                      | on the next load (reload)  | the Web Audio API                                                                                                                                                 |
+| =media_stream=   | =true= / =false=                      | on the next load (reload)  | =getUserMedia= (camera, microphone)                                                                                                                               |
+| =webrtc=         | =true= / =false=                      | on the next load (reload)  | WebRTC                                                                                                                                                            |
+| =caret_browsing= | =true= / =false=                      | on the next load (reload)  | a text cursor in the page                                                                                                                                         |
+| =user_agent=     | a string, or a =useragent= preset name | on the next load (reload)  | the User-Agent of the site's requests; a value that names a preset of =modules.useragent.presets= becomes that preset                                             |
+| =zoom=           | a level from 0.1 to 10                | at once                    | the zoom store (=browser.remember_zoom=, =site-zoom.yaml=) and the config's =sites:=; see below                                                                   |
+| =dark_mode=      | =on= / =off= (=true= / =false=)       | at once                    | the =dark_mode= module: on darkens with the site's rule mode, else the global mode, else =filter=; off leaves the site alone                                     |
+| =autoplay=       | =allow=, =no-sound=, =deny=           | on the next load (reload)  | the =media= module's page script                                                                                                                                  |
+| =muted=          | =true= / =false=                      | at once                    | the =media= module mutes the site's tabs (=false= keeps a =media.sites= mute off)                                                                                 |
+| =reader=         | =true= / =false=                      | at once, then on each load | the =reader= module opens each page of the site in reader mode once it has loaded                                                                                 |
+| =reader_theme=   | a reader theme name                   | at once                    | the =reader= module's theme for that site's reader pages (an unknown name falls back to the theme in force)                                                       |
+| =notifications=  | =allow=, =deny=, =ask=                | at the next request        | answered by the core before the =notifications= module's policy                                                                                                   |
+| =geolocation=    | =allow=, =deny=, =ask=                | at the next request        | answered by the core before the =geolocation= module's policy                                                                                                     |
+
+Booleans also take =on=/=off=, =yes=/=no= and =1=/=0=; they are stored as =true= / =false= and shown as =on= / =off=.
+
+** Engine switches and the user agent
+
+The engine switches and =user_agent= go through the same path as =uri_params= and =useragent=: before every load of a page (when gsurf loads a URI, when a load starts and after a redirect), the backend takes the global settings, lets the setting-provider modules change them for the URI, then applies the per-site settings over them (=gsurf_site_settings_apply_settings()=) and hands the result to the tab. Applying before the load is what makes =javascript: false= really stop the page's scripts, including inline ones, and what puts the site's user agent on the page's own request. A link followed inside the page starts its load before gsurf sees it: its scripts, images and switches follow the site, but its very first request still carries the previous page's user agent (the subresources carry the new one).
+
+A change made at run time reloads the site's open tabs (the commands, =site.set= and the MCP tool do it), and the echo area says how many.
+
+A container's own user agent (=containers=) replaces only the global user agent: a per-site =user_agent= is kept.
+
+** Zoom
+
+The zoom level keeps its own file: the site layer of =zoom= is the =GsurfSiteZoom= store (=site-zoom.yaml=), so =browser.remember_zoom=, the zoom keys and the =GsurfSiteZoom= API work as before. What changes:
+
+- the config's =sites:= can give a host or a domain a zoom level; it applies on each committed load of the site, also with =remember_zoom: false=;
+- zooming a site back to its config level (or to =browser.default_zoom= without one) forgets the remembered level;
+- =zoom= set from =site-settings= or =site.set= is a remembered level, kept per host (a domain is refused: use =sites:=), and is refused with =remember_zoom: false=;
+- in =site-settings=, RET steps through 50%, 67%, 75%, 80%, 90%, 110%, 125%, 150%, 175%, 200% from the current level, then back to the default.
+
+** Dark mode
+
+=dark_mode= is the per-site toggle of the =dark_mode= module: =dark-mode-toggle-site= writes it (a choice equal to what the site would get anyway is dropped instead of stored). The page engine receives the rules in precedence order (=site_rules= in its state) and takes the first whose pattern matches the top-level host, before the legacy overrides and the module's own rules. A change reaches every open tab at once.
+
+*Migration.* The old state file, =$XDG_DATA_HOME/gsurf/dark_mode/sites.yaml=, is moved into the site settings the first time the module is configured with a persistent store: every host in it without a =dark_mode= choice of its own gets the file's value, and the file is renamed to =sites.yaml.migrated= (never deleted) so it is not imported again. Without a persistent store (an ephemeral session, or an embedder that sets none) the old file is still read, and without any store it is also still written, as before 0.11.0.
+
+** Autoplay and muting
+
+=autoplay= and =muted= come before =media.sites=. The =media= module decides autoplay in the page at document start; its script carries the site rules first (=hosts=, matched on the top-level host), then =sites= (regexes on the URI). When the options change, every tab that has the script gets a newer one; each script registers a generation with a token only the module's scripts know, and an older one steps aside, so the newest decides from the tab's next load on. =muted= mutes the site's tabs at once; =muted: false= keeps a =media.sites= mute off for the site. A tab the user muted stays muted, as before.
+
+** Reader mode
+
+=reader: true= makes the =reader= module open every page of the site in reader mode once it has finished loading (quietly: a page without an article stays as it is). Leaving reader mode with =reader-toggle= turns it off for that site in that tab until the tab leaves the site. Switching =reader= on at run time puts the site's loaded tabs into reader mode at once. =reader_theme= picks the theme of the site's reader pages; reader pages that are open change at once.
+
+** Notifications and geolocation
+
+WebKit asks gsurf when a page requests notifications or the location. A per-site =allow= or =deny= answers at once, before the permission modules' policies; =ask= leaves the request to the host's prompt (gsurf has no permission prompt of its own: the engine then denies it). The top-level page's site decides, for its frames too, because the engine does not say which frame asks. The modules only tell the site-settings list what they would decide (=query-default=). Since there is no prompt, there is no answer to remember: a permission is set from =site-settings= (RET cycles allow, deny, ask, default), =gsurfctl site= or the config.
+
+** Dropped
+
+Nothing of the requested set was dropped. The other =uri_params= switches (=plugins=, =smooth_scrolling=, =site_quirks=, =developer_extras=) are not site settings: they are not things a user changes per site.
+
+* The file
+
+The user's choices live in =<data_dir>/site-settings.yaml= (=storage.data_dir=, default =~/.local/share/gsurf=). It is written owner-only (0600, its directory 0700) and atomically after every change, and read when gsurf starts. It is plain YAML and may be edited while gsurf is not running (gsurf rewrites it on the next change).
+
+#+begin_src yaml
+# gsurf per-site settings: the choices made with the site-settings
+# commands, gsurfctl site and site.set. ...
+version: 1
+sites:
+  "example.org":
+    autoplay: deny
+    javascript: false
+  "*.news.example":
+    dark_mode: true
+    user_agent: "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+#+end_src
+
+- Sites are sorted, keys within a site too, so the file diffs cleanly.
+- A bad pattern, an unknown key or a bad value is skipped with a warning; the rest loads. =zoom= in this file is ignored with a warning: it lives in =site-zoom.yaml=.
+- Loose permissions are reported; the next write makes the file 0600.
+- A file that is not YAML, or whose =sites= is not a mapping, is reported and ignored; the next write keeps it as =site-settings.yaml.bad= before writing a new one.
+- *Ephemeral sessions* (=config->ephemeral=) keep every choice in memory only: no file is read or written.
+- *Temporary containers*: a choice made in a tab of a temporary container goes to the session layer (memory only) and applies to the site everywhere until gsurf exits; it never reaches the file. The list's prompt says =[this session]=.
+
+* Configuration (=sites:=)
+
+#+begin_src yaml
+sites:
+  "*.example.org":            # the domain and every subdomain
+    javascript: false
+    images: false
+    zoom: 1.25
+  www.example.org:            # this host: beats *.example.org key by key
+    images: true
+  video.example.net:
+    autoplay: deny
+    muted: true
+  news.example.com:
+    dark_mode: on
+    reader: true
+    reader_theme: sepia
+    user_agent: firefox       # a modules.useragent.presets name, or a literal
+    notifications: deny
+    geolocation: deny
+#+end_src
+
+Documents merge per pattern and key (a later =config.yaml= or a =--config= file changes only the keys it sets); a key set to null (=javascript: ~=) removes an earlier document's value. Bad entries are reported when the config loads (=gsurf: config: sites...=) and skipped. A reload of the config (=gsurf_config_reload_from()=) takes the new section from the next lookup.
+
+** From C
+
+The section is =config->sites=, a =GHashTable= of pattern to a =GHashTable= of key to normalized value; set it with =gsurf_config_set_site()=, which checks like the YAML loader does:
+
+#+begin_src c
+gsurf_config_set_site(config, "*.example.org", "javascript", "false");
+gsurf_config_set_site(config, "*.example.org", "zoom", "1.25");
+gsurf_config_set_site(config, "news.example.com", "dark_mode", "on");
+gsurf_config_set_site(config, "news.example.com", "dark_mode", NULL);   /* remove */
+#+end_src
+
+* Commands and keys
+
+The commands are core commands (every host has them, =M-x= lists them). No key is bound by default in this release; bind them in a keymap profile or with =keybinds:= (=keybinds: { "Ctrl+Alt+s": site-settings }=).
+
+| Command                  | What it does                                                                                                                  |
+|--------------------------+-------------------------------------------------------------------------------------------------------------------------------|
+| =site-settings [HOST]=   | the list of every setting of the current tab's site (or HOST): value and source; RET changes, d goes back to the default       |
+| =site-settings-reset [HOST]= | asks, then forgets every choice for the site (session, file, zoom); the config's =sites:= stays                         |
+| =site-toggle-javascript [HOST]= | JavaScript on/off for the site, kept; the site's tabs reload ("JavaScript off for example.com")                      |
+| =site-toggle-images [HOST]= | images on/off for the site, kept ("Images off for example.com")                                                          |
+| =site-settings-list=     | every site with choices of its own and those choices; RET opens that site's list, d marks, x forgets the marked sites         |
+
+** The site-settings list
+
+A buffer list (no input line), one row per key: its name, the effective value, the source and =reload= for the keys a page only sees when it loads again. The prompt shows the site, and =[this session]= in a temporary container, =[not saved]= in an ephemeral session.
+
+| Key           | Does                                                                                                                         |
+|---------------+------------------------------------------------------------------------------------------------------------------------------|
+| =RET=, =SPC=  | cycle the row's value: booleans on, off, default; enumerations their values, then default; zoom the next step; =user_agent= the useragent presets; =reader_theme= the reader themes |
+| =d=           | back to the default (forget the choice for this site)                                                                        |
+| =n= / =p=, =j= / =k=, =C-n= / =C-p= | move                                                                                                   |
+| =q=, =C-g=    | close                                                                                                                        |
+
+From the default, RET skips the values the site already gets, so the first RET always changes something: on a site where JavaScript runs, RET turns it off; the next RET goes back to the default. Each change is kept at once, applied to the site's open tabs (reloading them when needed) and named in the echo area (=javascript off for example.org (1 tab reloaded)=). A key with nothing to step through (=user_agent= without presets, =zoom= with =remember_zoom: false=) says how to set it instead.
+
+The per-key list keys are a general prompt feature: =gsurf_prompt_request_set_list_key()= makes a key of a buffer list emit =::action= with the selected candidate and keep the list open.
+
+* Control socket, gsurfctl and MCP
+
+** Methods
+
+| Method       | Params                                                   | Result                                                                    |
+|--------------+----------------------------------------------------------+---------------------------------------------------------------------------|
+| =site.get=   | ={host?, view?, index?}=                                 | ={host, saved, settings: {key: {value, source, reload}}}=                 |
+| =site.set=   | ={host?, key, value, view?, index?}=                     | the site as =site.get=, plus =reloaded= (tabs reloaded)                   |
+| =site.reset= | ={host?, view?, index?}=                                 | the site as =site.get=, plus =reloaded=                                   |
+| =site.list=  | ={}=                                                     | ={saved, path, sites: [{host, settings: {key: value}}]}=                  |
+
+The site is =host= (a host or =*.domain=), else the site of the view (default: the active one). =value= is a string, a number or a boolean; =null= or ="default"= forgets the choice. Values come back typed: booleans as JSON booleans, =zoom= as a number, the rest as strings, nothing known as =null=. =site.set= and =site.reset= are refused in kiosk mode; a bad key or value is =-32602= (invalid params) and =zoom= with =remember_zoom: false= is =-32002= (unsupported); without a store (an embedder that sets none) every method answers "unsupported".
+
+#+begin_src sh
+$ gsurfctl call site.set host=example.org key=javascript value=false
+#+end_src
+
+#+begin_src json
+{"host": "example.org", "saved": true, "reloaded": 1,
+ "settings": {"javascript": {"value": false, "source": "site", "reload": true},
+              "images": {"value": true, "source": "default", "reload": true},
+              "zoom": {"value": 1.0, "source": "default", "reload": false},
+              "dark_mode": {"value": false, "source": "module", "reload": false},
+              "...": "..."}}
+#+end_src
+
+#+begin_src json
+{"saved": true, "path": "/home/me/.local/share/gsurf/site-settings.yaml",
+ "sites": [{"host": "example.org", "settings": {"javascript": false, "zoom": 1.2}}]}
+#+end_src
+
+** gsurfctl
+
+#+begin_example
+gsurfctl site                         # the active tab's site: every key, value, source
+gsurfctl site example.org             # another site
+gsurfctl site javascript              # one key of the active tab's site: "off	site"
+gsurfctl site example.org javascript off
+gsurfctl site '*.example.org' zoom 1.25   # refused: zoom is per host
+gsurfctl site example.org dark_mode default   # forget the choice
+gsurfctl site list                    # every site with choices
+gsurfctl site reset example.org       # forget them all
+#+end_example
+
+The first word is the host unless it is a setting's name; =list= and =reset= are verbs. =--json= prints the method's result.
+
+** MCP
+
+The =site_settings= tool (off by default like every tool: =modules.mcp.tools.site_settings: true=) takes =host?=, =key?=, =value?=, =reset?= and =view?= and answers with the site's settings as JSON. See [[file:mcp.org][mcp.org]].
+
+* Embedding API
+
+=GsurfSiteSettings= (=core/gsurf-site-settings.h=, in =gsurf.h=) is the store; the gsurf binary makes one at start and sets it as the default, after the config is final and before the modules activate. An embedder does the same, or sets none (then the commands and methods say the host keeps no site settings, and the modules behave as before 0.11.0):
+
+#+begin_src c
+GsurfSiteSettings *sites = gsurf_site_settings_new(path);   /* NULL: memory only */
+g_autoptr(GError) error = NULL;
+
+gsurf_site_settings_set_config(sites, config);               /* the sites: layer */
+gsurf_site_settings_set_zoom_store(sites, zoom);             /* optional */
+if (!gsurf_site_settings_load(sites, &error))
+	g_warning("%s", error->message);
+gsurf_site_settings_set_default(sites);
+g_object_unref(sites);
+#+end_src
+
+| Function                                         | Use                                                                                        |
+|--------------------------------------------------+--------------------------------------------------------------------------------------------|
+| =gsurf_site_settings_lookup()= / =_lookup_boolean()= / =_lookup_zoom()= | the store's value of a key for a site and its source (no modules, no defaults) |
+| =gsurf_site_settings_describe()=                 | the value a site gets with everything below the store, for display                          |
+| =gsurf_site_settings_set()= / =_set_full()=      | a choice (=_full= with =temporary=: the session layer); =NULL= forgets                      |
+| =gsurf_site_settings_reset_site()=               | forget every choice of a pattern                                                           |
+| =gsurf_site_settings_list_sites()= / =_dup_choices()= | the patterns with choices, and one pattern's choices                                 |
+| =gsurf_site_settings_list_rules()=               | every pattern that sets a key, in precedence order (for page scripts)                      |
+| =gsurf_site_settings_apply_settings()=           | apply the engine switches and the user agent of a URI's site to a =GsurfSettings=           |
+| =gsurf_site_settings_apply_live()=               | bring the open tabs of a pattern up to date after a change (zoom, reloads)                  |
+| =gsurf_site_settings_views_for_site()=           | the application's open views of a pattern                                                  |
+| =gsurf_site_settings_list_keys()= and the =_key_= functions | the keys, their choices, descriptions, whether a change needs a reload           |
+| =gsurf_site_settings_normalize_value()= / =_normalize_pattern()= / =_pattern_matches()= | the rules the store applies                      |
+
+Signals:
+
+- =changed (pattern, key)=: a choice changed (=key= is =NULL= when a site was reset). The =dark_mode=, =media= and =reader= modules follow it.
+- =query-default (host, key) -> value=: asked by =describe()= for a key no layer sets; a module that decides the key answers (first answer wins). =dark_mode=, =media=, =reader=, =geolocation= and =notifications= answer for their keys.
+
+A module that wants a site's value looks the default store up with =gsurf_site_settings_get_default()= when it needs it; the modules shipped with gsurf follow the store from =configure()= and =activate()=.
+
+* Limitations
+
+- A link followed inside a page sends its first request before gsurf can switch the user agent: that request carries the previous site's user agent (switches, scripts and subresources follow the new site).
+- The permission keys decide for the top-level site; a frame of another site asking gets the top site's answer.
+- =ask= has no prompt of gsurf's own: without an embedder's prompt the engine denies.
+- =zoom= is kept per host (domains only through =sites:=) and needs =browser.remember_zoom= to be changed at run time; zoom set in a temporary container is remembered like any zoom.
+- A choice in a temporary container applies to the site in every tab until gsurf exits (the store is global).
+- =autoplay= and the engine switches reach an open page only when it loads again (the list reloads the site's tabs).
+
+* Tests
+
+- =tests/test-site-settings.c= (=make test=): keys, values and patterns; the layers and their precedence; the =sites:= section from YAML and C; the file (modes, atomic write, read back, bad entries, loose permissions, =.bad=); ephemeral and temporary choices; the =changed= signal; zoom through the zoom store; applying over the =uri_params= module, presets, =describe()= and =query-default=; permissions before and with the =geolocation= module; the =dark_mode= migration (and none without a persistent store), its toggle and page state; every command with the minibuffer (RET, d, cycling, the quick toggles, reset, the site list); the control methods (typed values, errors, kiosk).
+- =tests/test-site-settings-webkit.c= (=make test-gui=, both toolkits, one case per process on GTK4): =javascript: false= runs no script (no beacon, title unchanged) while the other site does; =images: false= loads no image; =user_agent= (literal and preset) is the request's User-Agent; =dark_mode= and =zoom= change an open page at once; =site-toggle-javascript= reloads without scripts, is written to the file and holds after a restart of the store and the view.

@@ -72,6 +72,7 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | `page.fill_secret` | `selector`, `text`, `submit?`, `host?`, `view?`/`index?` | `{done, secret_hold}`: types a secret into the field as key input (old contents replaced); sets the secret hold first; with `host`, refused (-32003) unless the page is still there; never echoes `text`; replies once the page has every key (0.5.14); kiosk refuses |
 | `page.secret_hold` | `hold?` (only `true`), `view?`/`index?` | `{view, secret_hold}`; only navigating away lifts a hold (`hold: false` is -32003) |
 | `page.mute` | `muted?`, `view?`/`index?` | `{view, muted, playing_audio}`: sets the tab's mute, or flips it without `muted` (0.9.0) |
+| `site.get` / `site.set` / `site.reset` / `site.list` | `host?` (host or `*.domain`; default the view's site), `key`, `value` (null or `"default"` forgets), `view?`/`index?` | per-site settings (0.11.0): `{host, saved, settings: {KEY: {value, source, reload}}}` (set/reset add `reloaded`); list: `{saved, path, sites: [{host, settings}]}`; set/reset refused in kiosk mode |
 | `actions.list` | | `[{name, allowed}]` |
 | `action.run` | `name`, `view?`/`index?` | `{action, performed}` |
 | `keymap.get` / `keymap.set_profile` | `profile?` / `profile` | `{profile, active, which_key_delay, pending, profiles, bindings: [{keys, state, command, description}]}` (0.7.0; [keymap-profiles.md](keymap-profiles.md)) |
