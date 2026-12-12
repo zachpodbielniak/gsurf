@@ -9,6 +9,7 @@
 #include "backend/webkit/gsurf-webkit-content.h"
 #include "backend/webkit/gsurf-webkit-session.h"
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-discard.h"
 
 #include "util/gsurf-kiosk.h"
 #include "backend/gtk3/gsurf-webkit2-view.h"
@@ -716,7 +717,11 @@ gsurf_webkit2_view_run_javascript_in_world_async(GsurfView *view, const gchar *s
 static gpointer
 gsurf_webkit2_view_get_favicon(GsurfView *view)
 {
-	return webkit_web_view_get_favicon(GSURF_WEBKIT2_VIEW(view)->webview);
+	WebKitWebView *webview = GSURF_WEBKIT2_VIEW(view)->webview;
+	gpointer kept = gsurf_webkit_discard_get_favicon(webview);
+
+	/* Discarded: the icon of the page it showed, not the blank one's. */
+	return kept != NULL ? kept : webkit_web_view_get_favicon(webview);
 }
 
 /* Build the native web view inside the view's container. A popup is a
@@ -891,6 +896,22 @@ gsurf_webkit2_view_get_source(GsurfView *view, GTask *task)
 	gsurf_webkit_common_get_source(GSURF_WEBKIT2_VIEW(view)->webview, task);
 }
 
+/* --- Tab memory (since 0.10.0; docs/tab-memory.org) --- */
+
+/* Free the page, keeping its history and favicon (about:blank). */
+static gboolean
+gsurf_webkit2_view_discard(GsurfView *view, GError **error)
+{
+	return gsurf_webkit_discard_page(GSURF_WEBKIT2_VIEW(view)->webview, error);
+}
+
+/* Bring the history back and, with @load, its current page. */
+static gboolean
+gsurf_webkit2_view_undiscard(GsurfView *view, gboolean load)
+{
+	return gsurf_webkit_discard_restore(GSURF_WEBKIT2_VIEW(view)->webview, load);
+}
+
 static void
 gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 {
@@ -941,6 +962,8 @@ gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 	view_class->send_page_message = gsurf_webkit2_view_send_page_message;
 	view_class->export_page = gsurf_webkit2_view_export_page;
 	view_class->get_source = gsurf_webkit2_view_get_source;
+	view_class->discard = gsurf_webkit2_view_discard;
+	view_class->undiscard = gsurf_webkit2_view_undiscard;
 	view_class->set_proxy = gsurf_webkit2_view_set_proxy;
 	view_class->register_script_message = gsurf_webkit2_view_register_script_message;
 	view_class->add_user_script_in_world = gsurf_webkit2_view_add_user_script_in_world;

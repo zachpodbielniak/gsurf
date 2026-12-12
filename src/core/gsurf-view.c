@@ -13,6 +13,7 @@
 #include "config/gsurf-config.h"
 
 #include <errno.h>
+#include <math.h>
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
 #include <pwd.h>
@@ -37,6 +38,25 @@ typedef struct {
 	 * makes sound, kept in step by the backend (docs/media.org). */
 	gboolean   muted;          /* the page's audio is muted */
 	gboolean   playing_audio;  /* the page is playing audio */
+
+	/* Tab memory (since 0.10.0, docs/tab-memory.org). While discarded
+	 * the backend shows a blank page, so the URI, title and history
+	 * answers saved at discard time stand in for it; they stay until
+	 * the restored page commits (waking). */
+	gboolean   discarded;      /* the page is unloaded */
+	gboolean   waking;         /* undiscarded, its page not committed yet */
+	gchar     *saved_uri;      /* the URI at discard time */
+	gchar     *saved_title;    /* the title at discard time */
+	gboolean   saved_can_back; /* the history at discard time */
+	gboolean   saved_can_forward;
+	gdouble    saved_scroll_x; /* the scroll position to bring back */
+	gdouble    saved_scroll_y;
+
+	/* A scroll restore armed for the next load (gsurf_view_restore_scroll()). */
+	gboolean   scroll_pending;
+	gboolean   scroll_started; /* that load has started */
+	gdouble    scroll_x;
+	gdouble    scroll_y;
 } GsurfViewPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE(GsurfView, gsurf_view, G_TYPE_OBJECT)
@@ -54,6 +74,7 @@ enum {
 	PROP_PAGE_FULLSCREEN,
 	PROP_MUTED,          /* since 0.9.0 */
 	PROP_PLAYING_AUDIO,  /* since 0.9.0 */
+	PROP_DISCARDED,      /* since 0.10.0 */
 	N_PROPS
 };
 
@@ -139,6 +160,8 @@ gsurf_view_finalize(GObject *object)
 	g_clear_pointer(&priv->requested, g_free);
 	g_clear_pointer(&priv->container_id, g_free);
 	g_clear_pointer(&priv->initial_uri, g_free);
+	g_clear_pointer(&priv->saved_uri, g_free);
+	g_clear_pointer(&priv->saved_title, g_free);
 	G_OBJECT_CLASS(gsurf_view_parent_class)->finalize(object);
 }
 
@@ -205,6 +228,7 @@ gsurf_view_get_property(GObject *object, guint prop_id,
 	case PROP_PAGE_FULLSCREEN: g_value_set_boolean(value, priv->page_fullscreen); break;
 	case PROP_MUTED:        g_value_set_boolean(value, priv->muted); break;
 	case PROP_PLAYING_AUDIO: g_value_set_boolean(value, priv->playing_audio); break;
+	case PROP_DISCARDED:    g_value_set_boolean(value, priv->discarded); break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
 	}
@@ -339,6 +363,17 @@ gsurf_view_class_init(GsurfViewClass *klass)
 	 */
 	props[PROP_PLAYING_AUDIO] = g_param_spec_boolean("playing-audio", NULL, NULL,
 		FALSE, G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+	/**
+	 * GsurfView:discarded:
+	 *
+	 * Whether the view's page is unloaded to save memory
+	 * (gsurf_view_discard()); gsurf_view_undiscard() and the navigation
+	 * calls bring it back. Notified only when the value changes.
+	 *
+	 * Since: 0.10.0
+	 */
+	props[PROP_DISCARDED] = g_param_spec_boolean("discarded", NULL, NULL,
+		FALSE, G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
 	g_object_class_install_properties(object_class, N_PROPS, props);
 
 	/**
@@ -471,6 +506,10 @@ gsurf_view_init(GsurfView *self)
 }
 
 /* --- Navigation --- */
+
+/* Tab memory: brings a discarded view back before a navigation call
+ * acts on it (defined with the rest of the tab memory code below). */
+static gboolean view_wake(GsurfView *self, gboolean load);
 
 /* TRUE if S begins with a real URI scheme ("http:", "about:", "file:", …).
  * Rejects host:port forms ("duckduckgo.com:8080", "localhost:8080") so they
@@ -724,6 +763,10 @@ gsurf_view_load_uri(GsurfView *self, const gchar *uri)
 	if (klass->load_uri == NULL)
 		return;
 
+	/* A discarded tab gets its history back first, so Back returns to
+	 * the page it showed. */
+	view_wake(self, FALSE);
+
 	/* Supply a missing scheme, and turn filesystem paths into file URIs. */
 	normalized = gsurf_view_normalize_uri(uri);
 	klass->load_uri(self, normalized);
@@ -739,6 +782,7 @@ gsurf_view_load_html(GsurfView *self, const gchar *html, const gchar *base_uri)
 	g_return_if_fail(html != NULL);
 
 	klass = GSURF_VIEW_GET_CLASS(self);
+	view_wake(self, FALSE);
 	if (klass->load_html != NULL)
 		klass->load_html(self, html, base_uri);
 }
@@ -750,6 +794,9 @@ gsurf_view_reload(GsurfView *self, gboolean bypass_cache)
 
 	g_return_if_fail(GSURF_IS_VIEW(self));
 
+	/* Reloading a discarded tab is restoring it: one load, not two. */
+	if (view_wake(self, TRUE))
+		return;
 	klass = GSURF_VIEW_GET_CLASS(self);
 	if (klass->reload != NULL)
 		klass->reload(self, bypass_cache);
@@ -762,6 +809,9 @@ gsurf_view_stop_loading(GsurfView *self)
 
 	g_return_if_fail(GSURF_IS_VIEW(self));
 
+	/* A discarded tab loads nothing (its blank page is its own business). */
+	if (gsurf_view_get_discarded(self))
+		return;
 	klass = GSURF_VIEW_GET_CLASS(self);
 	if (klass->stop_loading != NULL)
 		klass->stop_loading(self);
@@ -775,6 +825,7 @@ gsurf_view_go_back(GsurfView *self)
 	g_return_if_fail(GSURF_IS_VIEW(self));
 
 	klass = GSURF_VIEW_GET_CLASS(self);
+	view_wake(self, FALSE);
 	if (klass->go_back != NULL)
 		klass->go_back(self);
 }
@@ -787,6 +838,7 @@ gsurf_view_go_forward(GsurfView *self)
 	g_return_if_fail(GSURF_IS_VIEW(self));
 
 	klass = GSURF_VIEW_GET_CLASS(self);
+	view_wake(self, FALSE);
 	if (klass->go_forward != NULL)
 		klass->go_forward(self);
 }
@@ -794,10 +846,15 @@ gsurf_view_go_forward(GsurfView *self)
 gboolean
 gsurf_view_can_go_back(GsurfView *self)
 {
+	GsurfViewPrivate *priv;
 	GsurfViewClass *klass;
 
 	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
 
+	/* Discarded: the history as it was (the blank page is not in it). */
+	priv = gsurf_view_get_instance_private(self);
+	if (priv->discarded)
+		return priv->saved_can_back;
 	klass = GSURF_VIEW_GET_CLASS(self);
 	return klass->can_go_back != NULL ? klass->can_go_back(self) : FALSE;
 }
@@ -805,10 +862,14 @@ gsurf_view_can_go_back(GsurfView *self)
 gboolean
 gsurf_view_can_go_forward(GsurfView *self)
 {
+	GsurfViewPrivate *priv;
 	GsurfViewClass *klass;
 
 	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
 
+	priv = gsurf_view_get_instance_private(self);
+	if (priv->discarded)
+		return priv->saved_can_forward;
 	klass = GSURF_VIEW_GET_CLASS(self);
 	return klass->can_go_forward != NULL ? klass->can_go_forward(self) : FALSE;
 }
@@ -818,10 +879,15 @@ gsurf_view_can_go_forward(GsurfView *self)
 const gchar *
 gsurf_view_get_uri(GsurfView *self)
 {
+	GsurfViewPrivate *priv;
 	GsurfViewClass *klass;
 
 	g_return_val_if_fail(GSURF_IS_VIEW(self), NULL);
 
+	/* Discarded (or waking up): the page it showed, not the blank one. */
+	priv = gsurf_view_get_instance_private(self);
+	if ((priv->discarded || priv->waking) && priv->saved_uri != NULL)
+		return priv->saved_uri;
 	klass = GSURF_VIEW_GET_CLASS(self);
 	return klass->get_uri != NULL ? klass->get_uri(self) : NULL;
 }
@@ -829,10 +895,14 @@ gsurf_view_get_uri(GsurfView *self)
 const gchar *
 gsurf_view_get_title(GsurfView *self)
 {
+	GsurfViewPrivate *priv;
 	GsurfViewClass *klass;
 
 	g_return_val_if_fail(GSURF_IS_VIEW(self), NULL);
 
+	priv = gsurf_view_get_instance_private(self);
+	if (priv->discarded || priv->waking)
+		return priv->saved_title;
 	klass = GSURF_VIEW_GET_CLASS(self);
 	return klass->get_title != NULL ? klass->get_title(self) : NULL;
 }
@@ -1591,6 +1661,248 @@ gsurf_view_set_playing_audio(GsurfView *self, gboolean playing)
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_PLAYING_AUDIO]);
 }
 
+/* --- Tab memory: discard and scroll restore (since 0.10.0) ---
+ *
+ * See docs/tab-memory.org. The core keeps what a tab shows while its
+ * page is gone (URI, title, history answers, scroll position) and
+ * silences the backend's blank page; the backend (the discard and
+ * undiscard vfuncs) frees the page and brings its history back. The
+ * scroll restore is shared with session restore: a script in an
+ * isolated world, run when the armed load finishes. */
+
+#define SCROLL_WORLD "gsurf-scroll"
+
+/* Scrolls the top document to (x, y) now, and once more after the
+ * page's load event and a short delay (content laid out late: images,
+ * web fonts, a script-built page). The first wheel, key, pointer or
+ * touch input stops it: the user has taken over. */
+#define SCROLL_RESTORE_JS \
+	"(function(x,y){" \
+	"var w=window,user=false;" \
+	"var stop=function(){user=true;};" \
+	"['wheel','keydown','mousedown','touchstart'].forEach(function(t){" \
+	"w.addEventListener(t,stop,{capture:true,passive:true,once:true});});" \
+	"var apply=function(){if(!user)w.scrollTo(x,y);};" \
+	"var late=function(){w.setTimeout(apply,300);};" \
+	"apply();" \
+	"if(document.readyState==='complete')late();" \
+	"else w.addEventListener('load',late,{once:true});" \
+	"return true;})(%s,%s)"
+
+/* Runs the scroll restore script in the page (isolated world). */
+static void
+scroll_restore_run(GsurfView *self, gdouble x, gdouble y)
+{
+	gchar xs[G_ASCII_DTOSTR_BUF_SIZE];
+	gchar ys[G_ASCII_DTOSTR_BUF_SIZE];
+	g_autofree gchar *script = NULL;
+
+	/* Locale-independent numbers ("1.5", never "1,5"). */
+	g_ascii_dtostr(xs, sizeof(xs), x);
+	g_ascii_dtostr(ys, sizeof(ys), y);
+	script = g_strdup_printf(SCROLL_RESTORE_JS, xs, ys);
+	gsurf_view_run_javascript_in_world_async(self, script, SCROLL_WORLD, NULL, NULL, NULL);
+}
+
+/*
+ * scroll_restore_on_load:
+ * @self: the view
+ * @event: the load event just emitted
+ *
+ * Follows the load an armed scroll restore waits for: its start, then
+ * its end, where the script runs. A second start before the end is
+ * another navigation (the user's): the restore is dropped. An end
+ * without a start (a load that was already under way) or on a blank
+ * page waits for the next load.
+ */
+static void
+scroll_restore_on_load(GsurfView *self, GsurfLoadEvent event)
+{
+	GsurfViewPrivate *priv = gsurf_view_get_instance_private(self);
+	const gchar *uri;
+
+	if (!priv->scroll_pending)
+		return;
+
+	/* 1. The start: the first is ours, a second is someone else's. */
+	if (event == GSURF_LOAD_STARTED) {
+		if (priv->scroll_started)
+			priv->scroll_pending = FALSE;
+		priv->scroll_started = TRUE;
+		return;
+	}
+
+	/* 2. The end of our load, on a real page: scroll. */
+	if (event != GSURF_LOAD_FINISHED || !priv->scroll_started)
+		return;
+	uri = gsurf_view_get_uri(self);
+	if (uri == NULL || *uri == '\0' || g_strcmp0(uri, "about:blank") == 0)
+		return;
+	priv->scroll_pending = FALSE;
+	scroll_restore_run(self, priv->scroll_x, priv->scroll_y);
+}
+
+void
+gsurf_view_restore_scroll(GsurfView *self, gdouble scroll_x, gdouble scroll_y)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	/* A page starts at the top anyway; a nonsense offset is not kept. */
+	priv = gsurf_view_get_instance_private(self);
+	priv->scroll_pending = FALSE;
+	if (!isfinite(scroll_x) || !isfinite(scroll_y) ||
+	    (scroll_x <= 0.0 && scroll_y <= 0.0))
+		return;
+	priv->scroll_pending = TRUE;
+	priv->scroll_started = FALSE;
+	priv->scroll_x = MAX(scroll_x, 0.0);
+	priv->scroll_y = MAX(scroll_y, 0.0);
+}
+
+gboolean
+gsurf_view_get_discarded(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	priv = gsurf_view_get_instance_private(self);
+	return priv->discarded;
+}
+
+gboolean
+gsurf_view_get_discarded_scroll(GsurfView *self, gdouble *scroll_x, gdouble *scroll_y)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	priv = gsurf_view_get_instance_private(self);
+	if (scroll_x != NULL)
+		*scroll_x = priv->discarded ? priv->saved_scroll_x : 0.0;
+	if (scroll_y != NULL)
+		*scroll_y = priv->discarded ? priv->saved_scroll_y : 0.0;
+	return priv->discarded;
+}
+
+gboolean
+gsurf_view_discard(GsurfView *self, gdouble scroll_x, gdouble scroll_y, GError **error)
+{
+	GsurfViewPrivate *priv;
+	GsurfViewClass *klass;
+	const gchar *uri;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+	priv = gsurf_view_get_instance_private(self);
+	klass = GSURF_VIEW_GET_CLASS(self);
+
+	/* 1. Already discarded: nothing to do. A backend without the vfunc
+	 *    cannot, and a blank tab has nothing worth freeing. */
+	if (priv->discarded)
+		return TRUE;
+	if (klass->discard == NULL || klass->undiscard == NULL) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+			"this backend cannot discard a page");
+		return FALSE;
+	}
+	uri = gsurf_view_get_uri(self);
+	if (uri == NULL || *uri == '\0' || g_strcmp0(uri, "about:blank") == 0) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+			"the view shows no page to discard");
+		return FALSE;
+	}
+
+	/* 2. What the tab goes on showing: saved before the backend blanks
+	 *    the page (a restore half-way through, waking, still has them). */
+	if (!priv->waking) {
+		g_free(priv->saved_uri);
+		priv->saved_uri = g_strdup(uri);
+		g_free(priv->saved_title);
+		priv->saved_title = g_strdup(gsurf_view_get_title(self));
+	}
+	priv->saved_can_back = gsurf_view_can_go_back(self);
+	priv->saved_can_forward = gsurf_view_can_go_forward(self);
+
+	/* 3. Silence the view first: the blank page's load, URI and title
+	 *    must reach no one. A backend failure undoes it. */
+	priv->discarded = TRUE;
+	priv->waking = FALSE;
+	if (!klass->discard(self, error)) {
+		priv->discarded = FALSE;
+		g_clear_pointer(&priv->saved_uri, g_free);
+		g_clear_pointer(&priv->saved_title, g_free);
+		return FALSE;
+	}
+
+	/* 4. The page and its state are gone: no focused field, no
+	 *    fullscreen, no sound, no pending scroll for it. */
+	priv->scroll_pending = FALSE;
+	priv->saved_scroll_x = (isfinite(scroll_x) && scroll_x > 0.0) ? scroll_x : 0.0;
+	priv->saved_scroll_y = (isfinite(scroll_y) && scroll_y > 0.0) ? scroll_y : 0.0;
+	gsurf_view_set_editing(self, FALSE);
+	gsurf_view_set_page_fullscreen(self, FALSE);
+	gsurf_view_set_playing_audio(self, FALSE);
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_DISCARDED]);
+	return TRUE;
+}
+
+/*
+ * view_wake:
+ * @self: the view
+ * @load: load the page it showed (%FALSE: only its history comes back,
+ *   the caller navigates)
+ *
+ * Ends a discard. With @load the saved URI and title stand in until the
+ * page commits (waking); without, they are dropped at once. With @load the saved scroll position is armed for
+ * that load, and when the backend cannot load the history's current
+ * entry the saved URI is loaded instead.
+ *
+ * Returns: %TRUE when the view was discarded
+ */
+static gboolean
+view_wake(GsurfView *self, gboolean load)
+{
+	GsurfViewPrivate *priv = gsurf_view_get_instance_private(self);
+	GsurfViewClass *klass = GSURF_VIEW_GET_CLASS(self);
+	g_autofree gchar *uri = NULL;
+
+	if (!priv->discarded)
+		return FALSE;
+
+	/* 1. Signals flow again: the restore load is the user's business.
+	 *    Restoring the page, the saved URI and title stand in until it
+	 *    commits; navigating elsewhere, they have nothing to stand for. */
+	priv->discarded = FALSE;
+	uri = g_strdup(priv->saved_uri);
+	priv->waking = load;
+	if (!load) {
+		g_clear_pointer(&priv->saved_uri, g_free);
+		g_clear_pointer(&priv->saved_title, g_free);
+	}
+	if (load)
+		gsurf_view_restore_scroll(self, priv->saved_scroll_x, priv->saved_scroll_y);
+	priv->saved_scroll_x = 0.0;
+	priv->saved_scroll_y = 0.0;
+
+	/* 2. The backend restores the history (and loads its entry). */
+	if (!klass->undiscard(self, load) && load && uri != NULL && klass->load_uri != NULL)
+		klass->load_uri(self, uri);
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_DISCARDED]);
+	return TRUE;
+}
+
+gboolean
+gsurf_view_undiscard(GsurfView *self)
+{
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	return view_wake(self, TRUE);
+}
+
 /* --- Keyboard focus --- */
 
 void
@@ -1907,6 +2219,8 @@ void
 gsurf_view_emit_favicon_changed(GsurfView *self)
 {
 	g_return_if_fail(GSURF_IS_VIEW(self));
+	if (gsurf_view_get_discarded(self))
+		return;   /* the blank page's; the backend keeps the old icon */
 	g_signal_emit(self, signals[SIG_FAVICON_CHANGED], 0);
 }
 
@@ -1990,10 +2304,27 @@ gsurf_view_check_secret_hold(GsurfView *self, const gchar *what, GError **error)
 
 /* --- Signal emission helpers --- */
 
+/* Forward declaration: the scroll restore follows the load events. */
+static void scroll_restore_on_load(GsurfView *self, GsurfLoadEvent event);
+
 void
 gsurf_view_emit_load_changed(GsurfView *self, GsurfLoadEvent event)
 {
+	GsurfViewPrivate *priv;
+
 	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	/* Tab memory: a discarded view's blank page is nobody's business
+	 * (no history entry, no session save, no address bar). A restored
+	 * page's commit ends the saved URI and title standing in for it. */
+	priv = gsurf_view_get_instance_private(self);
+	if (priv->discarded)
+		return;
+	if (priv->waking && event == GSURF_LOAD_COMMITTED) {
+		priv->waking = FALSE;
+		g_clear_pointer(&priv->saved_uri, g_free);
+		g_clear_pointer(&priv->saved_title, g_free);
+	}
 
 	/* A committed load replaced the document, and with it any focused
 	 * field: the old page can no longer report its focusout, and a page
@@ -2009,12 +2340,15 @@ gsurf_view_emit_load_changed(GsurfView *self, GsurfLoadEvent event)
 	if (event == GSURF_LOAD_COMMITTED)
 		set_secret_hold(self, FALSE);
 	g_signal_emit(self, signals[SIG_LOAD_CHANGED], 0, event);
+	scroll_restore_on_load(self, event);
 }
 
 void
 gsurf_view_emit_uri_changed(GsurfView *self, const gchar *uri)
 {
 	g_return_if_fail(GSURF_IS_VIEW(self));
+	if (gsurf_view_get_discarded(self))
+		return;
 	g_signal_emit(self, signals[SIG_URI_CHANGED], 0, uri);
 }
 
@@ -2022,6 +2356,8 @@ void
 gsurf_view_emit_title_changed(GsurfView *self, const gchar *title)
 {
 	g_return_if_fail(GSURF_IS_VIEW(self));
+	if (gsurf_view_get_discarded(self))
+		return;
 	g_signal_emit(self, signals[SIG_TITLE_CHANGED], 0, title);
 }
 
@@ -2029,6 +2365,8 @@ void
 gsurf_view_emit_progress_changed(GsurfView *self, gdouble progress)
 {
 	g_return_if_fail(GSURF_IS_VIEW(self));
+	if (gsurf_view_get_discarded(self))
+		return;
 	g_signal_emit(self, signals[SIG_PROGRESS_CHANGED], 0, progress);
 }
 
@@ -2036,6 +2374,11 @@ void
 gsurf_view_emit_web_process_terminated(GsurfView *self)
 {
 	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	/* A discarded view has no page to lose: nothing to report (a host
+	 * would otherwise reload it, undoing the discard). */
+	if (gsurf_view_get_discarded(self))
+		return;
 
 	/* The page is gone, and its focused field, fullscreen and sound
 	 * with it. The mute flag stays: it belongs to the tab, not the
