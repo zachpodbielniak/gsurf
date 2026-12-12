@@ -131,8 +131,16 @@ update_hints(GsurfMinibuffer *self)
 		const gchar *const (*table)[2] = list ? list_hints : prompt_hints;
 		guint n = list ? G_N_ELEMENTS(list_hints) : G_N_ELEMENTS(prompt_hints);
 
+		g_auto(GStrv) own = list ? gsurf_prompt_request_dup_list_keys(self->request) : NULL;
+
+		/* The list's keys, then the ones the request binds itself (which
+		 * replace a built-in key of the same name). */
 		for (i = 0; i < n; i++)
-			g_ptr_array_add(self->hints, hint_new(table[i][0], table[i][1]));
+			if (gsurf_prompt_request_get_list_key_action(self->request, table[i][0]) == NULL)
+				g_ptr_array_add(self->hints, hint_new(table[i][0], table[i][1]));
+		for (i = 0; own != NULL && own[i] != NULL; i++)
+			g_ptr_array_add(self->hints, hint_new(own[i],
+				gsurf_prompt_request_get_list_key_label(self->request, own[i])));
 	} else if (self->state == GSURF_MINIBUFFER_ECHO && self->entries != NULL) {
 		/* Terse, as which-key and szzl's hint line: the binding's label,
 		 * else the command it runs ("find-file", "layout-command
@@ -764,11 +772,48 @@ act_on_marks(GsurfMinibuffer *self, const gchar *action)
 		update_matches(self, TRUE);
 }
 
+/* A key the request bound itself (since 0.11.0): its action on the
+ * marks, else on the selected candidate. The list stays open. */
+static void
+act_on_own_key(GsurfMinibuffer *self, const gchar *action)
+{
+	g_autoptr(GStrvBuilder) builder = g_strv_builder_new();
+	g_autoptr(GsurfPromptRequest) request = g_object_ref(self->request);
+	g_auto(GStrv) values = NULL;
+	GsurfPromptCandidate *c;
+	guint i;
+
+	for (i = 0; i < self->matches->len; i++)
+		if (gsurf_minibuffer_is_marked(self, i))
+			g_strv_builder_add(builder,
+				((GsurfPromptCandidate *)g_ptr_array_index(self->matches, i))->value);
+	values = g_strv_builder_end(builder);
+	if (values[0] == NULL && (c = selected_match(self)) != NULL) {
+		g_strfreev(values);
+		values = g_new0(gchar *, 2);
+		values[0] = g_strdup(c->value);
+	}
+	g_hash_table_remove_all(self->marks);
+	/* The handler may answer the request (closing the list) or change
+	 * its candidates; @request stays alive meanwhile. */
+	gsurf_prompt_request_act(request, action, (const gchar *const *)values);
+	if (self->request != NULL)
+		update_matches(self, TRUE);
+}
+
 /* Keys of a buffer list. */
 static void
 list_key(GsurfMinibuffer *self, const gchar *key)
 {
 	GsurfPromptCandidate *c = selected_match(self);
+	const gchar *own = gsurf_prompt_request_get_list_key_action(self->request, key);
+
+	if (own != NULL) {
+		act_on_own_key(self, own);
+		if (self->request != NULL)
+			changed(self);
+		return;
+	}
 
 	if (g_strcmp0(key, "n") == 0 || g_strcmp0(key, "j") == 0 ||
 	    g_strcmp0(key, "C-n") == 0 || g_strcmp0(key, "C-j") == 0 ||

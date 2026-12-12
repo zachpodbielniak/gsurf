@@ -18,6 +18,7 @@ The pieces:
 | =gsurf_edit_field_in_editor_async()= | =src/core/gsurf-edit-field.{c,h}= | the page's side: find the field, remember it, write the text back, the clipboard fallback, the echo area |
 | =gsurf_editor_edit_async()= | =src/util/gsurf-editor.{c,h}= | the editor's side: command resolution, the private draft, spawning, the terminal retry, reading back, wiping |
 | =editor.command=, =editor.terminal= | =src/config/gsurf-config.{c,h}= | the options (=config->editor_command=, =config->editor_terminal=) |
+| =gsurf_editor_open_file_async()= | =src/util/gsurf-editor.{c,h}= | since 0.11.0: the same editor (and terminal retry) on a file in place, no draft; the userscripts module's =e= key and =userscript-new= ([[file:userscripts.org][userscripts.org]]) |
 | =gsurf_view_copy_text()= | =src/core/gsurf-view.{c,h}= + backends | the clipboard, for a field that is gone |
 
 * Which fields

@@ -121,6 +121,17 @@ void gsurf_webkit_common_track_fullscreen(GsurfView *view, WebKitWebView *webvie
  * is-playing-audio reports flow back into the view. */
 void gsurf_webkit_common_track_audio(GsurfView *view, WebKitWebView *webview);
 
+/* Tagged user scripts (since 0.11.0; gsurf_view_add_tagged_user_script()):
+ * with @source, add a script under @tag to @ucm; with @source NULL,
+ * remove every script added under @tag. The tag table lives on @ucm.
+ * gsurf_webkit_common_forget_tagged_scripts() drops the table (after
+ * webkit_user_content_manager_remove_all_scripts()). */
+void gsurf_webkit_common_tagged_user_script(WebKitUserContentManager *ucm, const gchar *tag,
+                                            const gchar *source, GsurfUserScriptFlags flags,
+                                            const gchar *const *allow,
+                                            const gchar *const *block, const gchar *world);
+void gsurf_webkit_common_forget_tagged_scripts(WebKitUserContentManager *ucm);
+
 /* The website policies a new web view is constructed with (since
  * 0.9.0): autoplay ALLOW while `modules.media.enabled` is set in the
  * default config (the media module's page script enforces its policy),

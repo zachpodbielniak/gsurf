@@ -315,6 +315,63 @@ void gsurf_prompt_request_act(GsurfPromptRequest *self, const gchar *action,
 /* ------------------------------------------------------------------ */
 
 /**
+ * gsurf_prompt_request_add_list_key:
+ * @self: a #GsurfPromptRequest
+ * @key: a key as gsurf names it ("e", "RET", "C-d")
+ * @action: the action #GsurfPromptRequest::action reports ("edit")
+ * @label: (nullable): its hint ("edit"); %NULL: @action
+ *
+ * Binds @key in a list-mode request (gsurf_prompt_request_set_list_mode())
+ * to @action: pressing it emits #GsurfPromptRequest::action with @action
+ * and the values of the marked candidates, or of the selected one when
+ * none is marked, and the list stays open. It takes precedence over the
+ * list's own keys (RET, d, u, x, ...), and the hint line shows it. A
+ * provider that has no list keys (an embedder's) ignores it. Binding a
+ * key again replaces its action.
+ *
+ * Since: 0.11.0
+ */
+void gsurf_prompt_request_add_list_key(GsurfPromptRequest *self, const gchar *key,
+                                       const gchar *action, const gchar *label);
+
+/**
+ * gsurf_prompt_request_get_list_key_action:
+ * @self: a #GsurfPromptRequest
+ * @key: (nullable): a key
+ *
+ * Returns: (transfer none) (nullable): the action gsurf_prompt_request_add_list_key()
+ *   bound to @key, or %NULL
+ *
+ * Since: 0.11.0
+ */
+const gchar *gsurf_prompt_request_get_list_key_action(GsurfPromptRequest *self,
+                                                      const gchar *key);
+
+/**
+ * gsurf_prompt_request_get_list_key_label:
+ * @self: a #GsurfPromptRequest
+ * @key: (nullable): a key
+ *
+ * Returns: (transfer none) (nullable): the hint of the key bound with
+ *   gsurf_prompt_request_add_list_key(), or %NULL
+ *
+ * Since: 0.11.0
+ */
+const gchar *gsurf_prompt_request_get_list_key_label(GsurfPromptRequest *self,
+                                                     const gchar *key);
+
+/**
+ * gsurf_prompt_request_dup_list_keys:
+ * @self: a #GsurfPromptRequest
+ *
+ * Returns: (transfer full) (array zero-terminated=1): the keys bound with
+ *   gsurf_prompt_request_add_list_key(), in the order they were first bound
+ *
+ * Since: 0.11.0
+ */
+gchar **gsurf_prompt_request_dup_list_keys(GsurfPromptRequest *self);
+
+/**
  * gsurf_prompt_set_provider:
  * @provider: (nullable): an object implementing #GsurfPromptProvider, or
  *   %NULL to go back to the modules and the core minibuffer
