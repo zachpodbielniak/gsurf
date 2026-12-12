@@ -410,7 +410,7 @@ show_settings(GsurfWindow *window, GsurfView *view, const gchar *host, gboolean 
 	gsurf_prompt_request_set_require_match(req, TRUE);
 	gsurf_prompt_request_add_list_key(req, "RET", "cycle", "cycle");
 	gsurf_prompt_request_add_list_key(req, "SPC", "cycle", "cycle");
-	gsurf_prompt_request_add_list_key(req, "d", "reset", "default");
+	gsurf_prompt_request_add_list_key(req, "d", "reset", "reset");
 	g_signal_connect_data(req, "action", G_CALLBACK(on_settings_action),
 		site_ctx_new(window, view, host, temporary), site_ctx_free, 0);
 
