@@ -113,8 +113,12 @@ other and no `BUILDDIR=` is needed: `make GTK_BACKEND=gtk4` (same for `test`,
 `test-gui`). `BUILD_VARIANT=name` gives any other side-by-side tree
 (`build/release-name`); the vendored deps always build into their own `build/`. `test-gui` needs `xvfb-run` on `PATH` (any wrapper that runs the
 command on a private display works). With `GTK_BACKEND=gtk4` the suites that open a window per
-case run each case in its own process (`tests/run-gui-cases.sh`): a headless mutter gives a WebKitGTK 6
-view in a second toplevel window an infinite devicePixelRatio. Web processes run in
+case run each case in its own process (`tests/run-gui-cases.sh`), and every GUI case must pass alone
+(`-p PATH`) and in any order (several `-p` run in the order given): build URLs only after
+the fixture's server has its port, and let gsurf touch WebKit before a plain `WebKitWebView`
+(its first touch sets up the sandbox). `xvfb-run` leaves GTK without a font resolution,
+which gives later WebKitGTK 6 views an infinite devicePixelRatio; `gsurf_webkit_test_init()`
+sets 96 dpi on GTK4. Web processes run in
 WebKit's bubblewrap sandbox on both toolkits (GTK3 since 0.10.0, `browser.sandbox`), so
 web-process extensions must be readable inside it and every `test-*-webkit` suite runs
 sandboxed: see "Web-process extensions and the sandbox" in docs/architecture.org. Never

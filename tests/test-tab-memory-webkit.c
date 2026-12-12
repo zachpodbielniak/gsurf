@@ -22,10 +22,10 @@
  *  4. session-scroll-restored: a saved session restores the page and
  *     scrolls it to the saved scroll_y.
  *
- * Under the headless mutter of xvfb-run a WebKitGTK 6 view after the
- * first in a process may get devicePixelRatio = Infinity, which leaves no
- * usable scroll position: the scroll checks then skip with that reason
- * (gsurf_webkit_test_display_unusable()); the rest still runs.
+ * A display that leaves a WebKitGTK 6 view a non-finite devicePixelRatio
+ * leaves no usable scroll position: the scroll checks then skip with
+ * that reason (gsurf_webkit_test_display_unusable(); the test init gives
+ * GTK the font resolution whose absence caused it); the rest still runs.
  */
 
 #include <gsurf.h>

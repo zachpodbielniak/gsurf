@@ -1404,11 +1404,11 @@ test_frames(void)
 	view = gsurf_view_lookup((guint64)id);
 	g_assert_nonnull(view);
 	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(view), "outer-ready") == 0);
-	/* Positions in the page are needed; a headless mutter denies them to a
-	 * second WebKitGTK 6 view (devicePixelRatio = Infinity). */
+	/* Positions in the page are needed (see
+	 * gsurf_webkit_test_display_unusable()). */
 	if (gsurf_webkit_test_display_unusable(gsurf_webkit_test_native(view))) {
-		g_test_skip("the test display gives this second view devicePixelRatio = Infinity "
-			"(headless mutter + WebKitGTK 6); element positions cannot be measured");
+		g_test_skip("the test display gives this view a non-finite devicePixelRatio "
+			"(WebKitGTK 6, see gsurf_webkit_test_init()); element positions cannot be measured");
 		h_free(&h);
 		return;
 	}
@@ -1566,11 +1566,11 @@ test_frames_decoy(void)
 	view = gsurf_view_lookup((guint64)id);
 	g_assert_nonnull(view);
 	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(view), "outer-ready") == 0);
-	/* Positions in the page are needed; a headless mutter denies them to a
-	 * second WebKitGTK 6 view (devicePixelRatio = Infinity). */
+	/* Positions in the page are needed (see
+	 * gsurf_webkit_test_display_unusable()). */
 	if (gsurf_webkit_test_display_unusable(gsurf_webkit_test_native(view))) {
-		g_test_skip("the test display gives this second view devicePixelRatio = Infinity "
-			"(headless mutter + WebKitGTK 6); element positions cannot be measured");
+		g_test_skip("the test display gives this view a non-finite devicePixelRatio "
+			"(WebKitGTK 6, see gsurf_webkit_test_init()); element positions cannot be measured");
 		h_free(&h);
 		return;
 	}
@@ -1666,11 +1666,11 @@ test_frames_focus_stolen(void)
 	g_clear_pointer(&node, json_node_unref);
 	view = gsurf_view_lookup((guint64)id);
 	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(view), "outer-ready") == 0);
-	/* Positions in the page are needed; a headless mutter denies them to a
-	 * second WebKitGTK 6 view (devicePixelRatio = Infinity). */
+	/* Positions in the page are needed (see
+	 * gsurf_webkit_test_display_unusable()). */
 	if (gsurf_webkit_test_display_unusable(gsurf_webkit_test_native(view))) {
-		g_test_skip("the test display gives this second view devicePixelRatio = Infinity "
-			"(headless mutter + WebKitGTK 6); element positions cannot be measured");
+		g_test_skip("the test display gives this view a non-finite devicePixelRatio "
+			"(WebKitGTK 6, see gsurf_webkit_test_init()); element positions cannot be measured");
 		h_free(&h);
 		return;
 	}
