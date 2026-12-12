@@ -95,6 +95,7 @@ A binding's command is either an action name (the same names =keybinds:= uses, =
 | ~inspector~              | the web inspector                                                                |
 | ~tab-mute-toggle~        | mute or unmute this tab's audio; the echo area says =Muted= / =Unmuted= (since 0.9.0, [[file:media.org][media]]) |
 | ~spell-check-toggle~     | spell checking of page fields on or off, for every tab (since 0.9.0, =browser.spell_check=) |
+| ~edit-in-editor~         | edit the focused text field in =$EDITOR= and write the text back (since 0.10.0, [[file:edit-in-editor.org][edit-in-editor]]) |
 | ~bookmark-add~           | bookmark this page (the =bookmarks= module)                                      |
 | ~bookmark-open~          | pick a bookmark (the =bookmarks= module)                                         |
 | ~play-external~          | play the page in the external player (the =playexternal= module)                 |

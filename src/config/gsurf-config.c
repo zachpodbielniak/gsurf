@@ -390,6 +390,25 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 				yaml_mapping_get_boolean_member(m, "reading-single-tab");
 	}
 
+	/* editor: the external editor of edit-in-editor (since 0.10.0,
+	 * docs/edit-in-editor.org); an empty value goes back to the
+	 * environment ($VISUAL / $EDITOR, $TERMINAL). */
+	m = yaml_mapping_get_mapping_member(root, "editor");
+	if (m != NULL) {
+		if (yaml_mapping_has_member(m, "command")) {
+			const gchar *v = yaml_mapping_get_string_member(m, "command");
+
+			g_free(self->editor_command);
+			self->editor_command = (v != NULL && *v != '\0') ? g_strdup(v) : NULL;
+		}
+		if (yaml_mapping_has_member(m, "terminal")) {
+			const gchar *v = yaml_mapping_get_string_member(m, "terminal");
+
+			g_free(self->editor_terminal);
+			self->editor_terminal = (v != NULL && *v != '\0') ? g_strdup(v) : NULL;
+		}
+	}
+
 	/* modules: each built-in module's section overlays its typed struct
 	 * (only the keys this document sets change). The raw mapping is
 	 * retained for modules gsurf does not ship. */
@@ -753,6 +772,8 @@ gsurf_config_finalize(GObject *object)
 	g_clear_pointer(&self->lrg_environment, g_free);
 	g_clear_pointer(&self->languages, g_strfreev);
 	g_clear_pointer(&self->spell_languages, g_strfreev);
+	g_clear_pointer(&self->editor_command, g_free);
+	g_clear_pointer(&self->editor_terminal, g_free);
 	g_clear_pointer(&self->modules_mapping, yaml_mapping_unref);
 	gsurf_module_configs_clear(&self->modules);
 	g_clear_pointer(&self->keymap_profile, g_free);
@@ -810,6 +831,9 @@ gsurf_config_reload_from(GsurfConfig *self, GsurfConfig *source)
 	self->spell_check = source->spell_check;
 	g_strfreev(self->spell_languages);
 	self->spell_languages = g_strdupv(source->spell_languages);
+	/* Read by every edit-in-editor run (since 0.10.0). */
+	take_string(&self->editor_command, source->editor_command);
+	take_string(&self->editor_terminal, source->editor_terminal);
 
 	/* 2. Keys: the flat keybinds and mousebinds, and the keymap. */
 	g_clear_pointer(&self->keybinds, g_hash_table_unref);
@@ -852,6 +876,8 @@ gsurf_config_init(GsurfConfig *self)
 	self->spell_check = TRUE;      /* since 0.9.0 */
 	self->spell_languages = NULL;  /* from browser.languages */
 	self->sandbox = TRUE;          /* since 0.10.0 */
+	self->editor_command = NULL;   /* since 0.10.0: $VISUAL, $EDITOR */
+	self->editor_terminal = NULL;  /* $TERMINAL -e, a known terminal */
 	self->keymap_profile = NULL;
 	self->which_key_delay = 0;
 	self->keymap_profile_nodes = g_ptr_array_new_with_free_func((GDestroyNotify)yaml_node_unref);

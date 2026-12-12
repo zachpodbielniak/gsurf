@@ -82,6 +82,13 @@ G_DECLARE_FINAL_TYPE(GsurfConfig, gsurf_config, GSURF, CONFIG, GObject)
  *   (GTK3) reads it when each web context is made, so a change takes
  *   effect at the next start; WebKitGTK 6 (GTK4) always sandboxes and
  *   only logs that %FALSE cannot be honoured. See docs/architecture.org.
+ * @editor_command: (nullable): the external editor of the edit-in-editor
+ *   command (`editor.command`; %NULL or empty: $VISUAL, then $EDITOR;
+ *   since 0.10.0, docs/edit-in-editor.org)
+ * @editor_terminal: (nullable): the terminal a terminal editor runs in,
+ *   the program and the flag before the command, e.g. "gst -e"
+ *   (`editor.terminal`; %NULL or empty: $TERMINAL -e, else the first
+ *   known terminal on PATH; since 0.10.0)
  *
  * Public configuration struct. Fields are read directly by the rest of
  * the library and by C configs (gsurf_config_init()).
@@ -174,6 +181,11 @@ struct _GsurfConfig
 	 * WebKit's bubblewrap sandbox on for every web context when TRUE;
 	 * GTK4 is always sandboxed. Read when a context is made. */
 	gboolean    sandbox;
+	/* The external editor of edit-in-editor (`editor.command`,
+	 * `editor.terminal`, since 0.10.0; docs/edit-in-editor.org). NULL:
+	 * $VISUAL / $EDITOR, and $TERMINAL -e / a known terminal. */
+	gchar      *editor_command;
+	gchar      *editor_terminal;
 };
 
 /**

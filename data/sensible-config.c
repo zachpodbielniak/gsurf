@@ -239,6 +239,12 @@ gsurf_config_init(void)
 	g_free(config->control_name);
 	config->control_name = NULL;                   /* e.g. g_strdup("main"): gsurfctl -i main */
 
+	/* ===== External editor (edit-in-editor, docs/edit-in-editor.org) ===== */
+	g_free(config->editor_command);
+	config->editor_command = NULL;                 /* $VISUAL, then $EDITOR; e.g. g_strdup("emacsclient -c") */
+	g_free(config->editor_terminal);
+	config->editor_terminal = NULL;                /* $TERMINAL -e, else gst -e, foot, ...; e.g. g_strdup("gst -e") */
+
 	/* ===== 3D (--lrg=3d, docs/lrg-3d.org) ===== */
 	g_free(config->lrg_arrangement);
 	config->lrg_arrangement = g_strdup("carousel"); /* grid, free, single-panel, stack */

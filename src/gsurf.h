@@ -51,6 +51,7 @@
 #include "core/gsurf-prompt.h"
 #include "core/gsurf-minibuffer.h"
 #include "core/gsurf-spell-check.h"
+#include "core/gsurf-edit-field.h"
 
 /* Window */
 #include "window/gsurf-window.h"
@@ -90,6 +91,7 @@
 #include "util/gsurf-site-zoom.h"
 #include "util/gsurf-keyseq.h"
 #include "util/gsurf-columns.h"
+#include "util/gsurf-editor.h"
 
 #undef GSURF_INSIDE
 

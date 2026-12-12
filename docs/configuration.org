@@ -35,6 +35,10 @@ browser:
 
 user_agent: ""                 # "" = engine default
 
+editor:                        # edit-in-editor (below)
+  command: ""                  # "" = $VISUAL, then $EDITOR
+  terminal: ""                 # "" = $TERMINAL -e, else a known terminal
+
 webkit:                        # web engine defaults (surf defconfig analogue)
   javascript: true
   images: true
@@ -145,6 +149,17 @@ Since 0.10.0 gsurf runs every web process -- the process that parses pages and r
 - *C config.* =config->sandbox = FALSE;=.
 
 Tests: =tests/test-sandbox-webkit.c= (=make test-gui=: the default, a persistent and a temporary container context are sandboxed by default and none with =sandbox: false= (GTK3), the GTK4 notice; a local page with a local image and iframe, an upload through =<input type=file>=, a download, MHTML and PDF export and the inspector with the sandbox on), and every other =test-*-webkit= suite, which runs with the default config and therefore sandboxed: =test-hardening-webkit= and =test-adblock-webkit= prove the extensions load inside it.
+* External editor (=editor=)
+editor:
+  command: ""        # default: $VISUAL, then $EDITOR; e.g. "emacsclient -c", "gvim -f", "foot nvim"
+  terminal: ""       # default: $TERMINAL -e, else gst -e, foot, kitty, alacritty -e, wezterm start --,
+                     #          gnome-terminal --wait --, xterm -e, xdg-terminal-exec (first on PATH)
+Since 0.10.0 the core command =edit-in-editor= opens the focused page field (=<textarea>=, a text =<input>=, contenteditable; through open shadow roots and same-origin frames) in an external editor and writes the edited text back into the same field, with the =input= / =change= events pages and frameworks listen for; the browser keeps running while the editor is open. The full reference is [[file:edit-in-editor.org][edit-in-editor.org]].
+- *=editor.command=* (C: =config->editor_command=, a string; =NULL= / =""= by default): the editor, else =$VISUAL=, else =$EDITOR=. Split like a shell quotes (=g_shell_parse_argv()=) and run directly, never through a shell; the draft's path is the last argument. A graphical editor must wait until you are done (=gvim -f=, =code --wait=, =emacsclient= without =-n=).
+- *=editor.terminal=* (C: =config->editor_terminal=; =NULL= / =""= by default): an editor that fails within 2 seconds (a terminal editor without a terminal: =vi=, =nano=, =emacsclient -t=) runs again inside this terminal, given as the program plus the flag before the command (=gst -e=). Empty: =$TERMINAL -e=, else the first known terminal on =PATH=.
+- The draft is a =0600= file (named after the page's host, =github.com.txt=) in a fresh =0700= directory under =$XDG_RUNTIME_DIR=, wiped (zeroed, synced, removed, with the editor's swap and backup files) on every path; at most 1 MiB of UTF-8 comes back, without the editor's final newline.
+- Merges key by key across config files; read at every edit, so =config-reload= applies at once. =config.get= reports =editor.command= and =editor.terminal=.
+- C config: =g_free(config->editor_command); config->editor_command = g_strdup("emacsclient -c");= (the same for =editor_terminal=).
 
 * Keymap profiles (=keymap=)
 

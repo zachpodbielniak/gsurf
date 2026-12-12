@@ -1668,6 +1668,22 @@ gsurf_view_read_clipboard_text(GsurfView *self)
 }
 
 void
+gsurf_view_copy_text(GsurfView *self, const gchar *text)
+{
+	GSURF_VIEW_VOID_VFUNC(copy_text) {
+		g_return_if_fail(text != NULL);
+		klass->copy_text(self, text);
+	}
+}
+
+gboolean
+gsurf_view_can_copy_text(GsurfView *self)
+{
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+	return GSURF_VIEW_GET_CLASS(self)->copy_text != NULL;
+}
+
+void
 gsurf_view_clear_user_content(GsurfView *self)
 {
 	GSURF_VIEW_VOID_VFUNC(clear_user_content) klass->clear_user_content(self);

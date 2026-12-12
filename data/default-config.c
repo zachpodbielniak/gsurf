@@ -62,6 +62,10 @@ gsurf_config_init(void)
 	/* --- Web-process sandbox (bubblewrap; GTK3 only, GTK4 always
 	 *     sandboxes; since 0.10.0) --- */
 	/* config->sandbox = FALSE; */
+	/* --- External editor of edit-in-editor (docs/edit-in-editor.org;
+	 *     NULL = $VISUAL / $EDITOR, and $TERMINAL -e / a known terminal) --- */
+	/* g_free(config->editor_command); config->editor_command = g_strdup("emacsclient -c"); */
+	/* g_free(config->editor_terminal); config->editor_terminal = g_strdup("gst -e"); */
 
 	/* --- 3D (--lrg=3d, docs/lrg-3d.org) --- */
 	/* g_free(config->lrg_arrangement); config->lrg_arrangement = g_strdup("grid"); */
