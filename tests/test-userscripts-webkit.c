@@ -575,6 +575,18 @@ test_install_link(void)
 	g_assert_cmpstr(gsurf_prompt_request_get_prompt(req), ==,
 		"Install user script New one? (y/n)");
 	g_assert_cmpstr(gsurf_view_get_uri(h->view), ==, page);
+	/* A confirmation marks nothing: no d/u/x on the hint line. */
+	g_assert_false(gsurf_prompt_request_get_list_marks(req));
+	{
+		GPtrArray *hints = gsurf_minibuffer_get_hints(minibuffer(h));
+
+		for (i = 0; i < hints->len; i++) {
+			GsurfKeymapEntry *e = g_ptr_array_index(hints, i);
+
+			g_assert_cmpstr(e->key, !=, "x");
+			g_assert_cmpstr(e->key, !=, "u");
+		}
+	}
 	matches = gsurf_minibuffer_get_matches(minibuffer(h));
 	for (i = 0; i < matches->len; i++) {
 		GsurfPromptCandidate *c = g_ptr_array_index(matches, i);

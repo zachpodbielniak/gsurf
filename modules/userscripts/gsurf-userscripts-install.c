@@ -413,7 +413,9 @@ job_ask(UsInstallJob *job)
 		? "context-menu (userscript-menu)" : "document-end");
 	add_row(req, "From", job->source);
 
-	/* 3. Keys, and waiting for the answer. */
+	/* 3. Keys, and waiting for the answer. A confirmation marks no rows,
+	 * so the hint line names y, n, RET and q only. */
+	gsurf_prompt_request_set_list_marks(req, FALSE);
 	gsurf_prompt_request_add_list_key(req, "y", "yes", "install");
 	gsurf_prompt_request_add_list_key(req, "n", "no", "cancel");
 	g_signal_connect(req, "action", G_CALLBACK(on_confirm_action), job);
