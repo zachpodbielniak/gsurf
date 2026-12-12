@@ -478,6 +478,7 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~C-x x r~ | global | ~reader-toggle~ | Reader mode (eww-readable) |
 | ~C-x x R~ | global | ~reader-theme-next~ | Next reader theme |
 | ~C-x x v~ | global | ~view-source~ | View the page source |
+| ~C-x x z~ | global | ~tab-discard-others~ | Unload background tabs (free memory) |
 | ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |
 | ~C-g~ | global | ~keyboard-quit~ | Quit: cancel keys, stop loading, leave the field |
 | ~C-c '~ | global | ~edit-in-editor~ | Edit the focused field in $EDITOR (org-edit-special) |
@@ -509,6 +510,7 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC b r~ | leader | ~reload~ | Reload the page |
 | ~SPC b s~ | leader | ~save-page~ | Save the page to a file (MHTML) |
 | ~SPC b u~ | leader | ~tab-reopen~ | Reopen the last closed tab |
+| ~SPC b z~ | leader | ~tab-discard-others~ | Unload background tabs (free memory) |
 | ~SPC b m~ | leader | ~tab-move-down~ | Move the current tab down |
 | ~SPC b M~ | leader | ~tab-move-up~ | Move the current tab up |
 | ~SPC f f~ | leader | ~find-file~ | Find file: open a file or URL from the minibuffer |
@@ -663,6 +665,7 @@ No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its 
 | ~C-x x r~ | global | ~reader-toggle~ | Reader mode (eww-readable) |
 | ~C-x x R~ | global | ~reader-theme-next~ | Next reader theme |
 | ~C-x x v~ | global | ~view-source~ | View the page source |
+| ~C-x x z~ | global | ~tab-discard-others~ | Unload background tabs (free memory) |
 | ~C-h b~ | global | ~describe-bindings~ | Search the key bindings (describe-bindings) |
 | ~C-h k~ | global | ~show-keybinds~ | Show all keybindings |
 | ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |

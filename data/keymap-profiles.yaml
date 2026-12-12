@@ -152,6 +152,7 @@ profiles:
         "C-x x r": { command: reader-toggle, label: "Reader mode (eww-readable)" }
         "C-x x R": { command: reader-theme-next, label: "Next reader theme" }
         "C-x x v": { command: view-source, label: "View the page source" }
+        "C-x x z": { command: tab-discard-others, label: "Unload background tabs (free memory)" }
         "M-x": execute-command
         "C-g": keyboard-quit
         "C-c '": { command: edit-in-editor, label: "Edit the focused field in $EDITOR (org-edit-special)" }
@@ -210,6 +211,7 @@ profiles:
         "b r": reload
         "b s": save-page
         "b u": tab-reopen
+        "b z": { command: tab-discard-others, label: "Unload background tabs (free memory)" }
         "b m": tab-move-down
         "b M": tab-move-up
         "f f": find-file
@@ -387,6 +389,7 @@ profiles:
         "C-x x r": { command: reader-toggle, label: "Reader mode (eww-readable)" }
         "C-x x R": { command: reader-theme-next, label: "Next reader theme" }
         "C-x x v": { command: view-source, label: "View the page source" }
+        "C-x x z": { command: tab-discard-others, label: "Unload background tabs (free memory)" }
         "C-h b": { command: describe-bindings, label: "Search the key bindings (describe-bindings)" }
         "C-h k": show-keybinds
         "M-x": execute-command

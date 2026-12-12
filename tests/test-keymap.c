@@ -116,7 +116,8 @@ stub_command(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer u
  * test_module_commands()). */
 static const gchar *const module_commands[] = { "bookmark-add", "bookmark-open", "play-external",
 	"history", "history-new-tab", "history-list", "downloads", "downloads-open-dir",
-	"reader-toggle", "reader-theme-next", "view-source", NULL };
+	"reader-toggle", "reader-theme-next", "view-source", "tab-discard", "tab-discard-others",
+	NULL };
 
 /* Install the recorder once: the recorder module on the default module
  * manager, and stubs for every registered command and the module ones. */
@@ -981,6 +982,7 @@ test_module_commands(void)
 		{ "downloads",    { "downloads", "downloads-open-dir", NULL, NULL } },
 		{ "reader",       { "reader-toggle", "reader-theme-next", NULL, NULL } },
 		{ "view_source",  { "view-source", NULL, NULL, NULL } },
+		{ "tab_discard",  { "tab-discard", "tab-discard-others", NULL, NULL } },
 	};
 	GsurfModuleManager *def = gsurf_module_manager_get_default();
 	g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
