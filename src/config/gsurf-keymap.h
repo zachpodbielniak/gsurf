@@ -297,18 +297,36 @@ guint gsurf_keymap_get_n_bindings(GsurfKeymap *self);
 /**
  * GsurfKeymapFeed:
  * @GSURF_KEYMAP_FEED_NONE: the key is not the keymap's; route it as usual
+ *   (also a key that does not continue a passthrough prefix, and ends it)
  * @GSURF_KEYMAP_FEED_PENDING: the key started or continued a prefix
  * @GSURF_KEYMAP_FEED_DONE: the key completed or ended a sequence (a
  *   command ran, or the sequence was undefined or cancelled)
+ * @GSURF_KEYMAP_FEED_PENDING_PASS: the key started a passthrough prefix
+ *   (a profile's `passthrough:`, such as C-c in doom and emacs): the
+ *   sequence is pending AND the key goes on to the page as usual, so
+ *   Ctrl+C still copies (since 0.10.0)
  *
  * What gsurf_keymap_manager_feed_key() did with a key. The caller
- * consumes the key for every value but %GSURF_KEYMAP_FEED_NONE.
+ * consumes the key for %GSURF_KEYMAP_FEED_PENDING and
+ * %GSURF_KEYMAP_FEED_DONE, and lets it through for
+ * %GSURF_KEYMAP_FEED_NONE and %GSURF_KEYMAP_FEED_PENDING_PASS.
  */
 typedef enum {
 	GSURF_KEYMAP_FEED_NONE,
 	GSURF_KEYMAP_FEED_PENDING,
-	GSURF_KEYMAP_FEED_DONE
+	GSURF_KEYMAP_FEED_DONE,
+	GSURF_KEYMAP_FEED_PENDING_PASS
 } GsurfKeymapFeed;
+
+/**
+ * GSURF_KEYMAP_PASSTHROUGH_DELAY_MS:
+ *
+ * How long a passthrough prefix (C-c) waits before the echo area shows
+ * what may follow it: usually it was only a copy.
+ *
+ * Since: 0.10.0
+ */
+#define GSURF_KEYMAP_PASSTHROUGH_DELAY_MS 600
 
 #define GSURF_TYPE_KEYMAP_MANAGER (gsurf_keymap_manager_get_type())
 

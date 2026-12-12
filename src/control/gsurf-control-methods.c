@@ -1570,7 +1570,9 @@ m_keymap_unbind(GsurfControlServer *server, GsurfControlInvocation *inv, gpointe
 	keymap_bind(inv, FALSE);
 }
 
-static const gchar *const feed_names[] = { "none", "pending", "done" };
+/* Indexed by GsurfKeymapFeed; "pending-pass": a passthrough prefix (C-c)
+ * that also reached the page (since 0.10.0). */
+static const gchar *const feed_names[] = { "none", "pending", "done", "pending-pass" };
 
 /* keymap.press: type a key sequence into the active profile, as if from
  * the keyboard of the active window ("C-x b", "SPC b b"). */

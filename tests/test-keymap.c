@@ -172,7 +172,9 @@ type_sequence(GsurfKeymapManager *km, const gchar *sequence, gboolean typing)
 
 		g_assert_true(gsurf_keyseq_key_to_event(keys[i], &keyval, &mods));
 		result = gsurf_keymap_manager_feed_key(km, NULL, NULL, keyval, mods, typing);
-		if (keys[i + 1] != NULL && result != GSURF_KEYMAP_FEED_PENDING)
+		/* A passthrough prefix (C-c) is pending too. */
+		if (keys[i + 1] != NULL && result != GSURF_KEYMAP_FEED_PENDING &&
+		    result != GSURF_KEYMAP_FEED_PENDING_PASS)
 			return result;
 	}
 	return result;
@@ -664,6 +666,136 @@ echo_has_key(Echo *echo, const gchar *key)
 		if (g_strcmp0(g_ptr_array_index(echo->last_keys, i), key) == 0)
 			return TRUE;
 	return FALSE;
+}
+
+/* Ends a main loop run from a timeout. */
+static gboolean
+quit_loop_cb(gpointer data)
+{
+	g_main_loop_quit(data);
+	return G_SOURCE_REMOVE;
+}
+
+/* Feed one canonical key ("C-c", "'", "a"), as typed outside a field. */
+static GsurfKeymapFeed
+feed_one(GsurfKeymapManager *km, const gchar *key)
+{
+	guint keyval, mods;
+
+	g_assert_true(gsurf_keyseq_key_to_event(key, &keyval, &mods));
+	return gsurf_keymap_manager_feed_key(km, NULL, NULL, keyval, mods, FALSE);
+}
+
+/*
+ * Passthrough prefixes (0.10.0): in doom and emacs C-c is a prefix
+ * (C-c ' edits a field in $EDITOR) whose first press still reaches the
+ * page, so Ctrl+C copies. It reports PENDING_PASS (the host lets the key
+ * through), completes C-c ', and stays quiet otherwise: a key that does
+ * not continue it is the page's (NONE, no "undefined" message), ESC is
+ * the page's, C-g just ends it without "Quit", and which-key waits
+ * GSURF_KEYMAP_PASSTHROUGH_DELAY_MS before listing what may follow. A
+ * profile without passthrough (default) leaves C-c alone, and a normal
+ * prefix (C-x) is unchanged.
+ */
+static void
+test_passthrough(void)
+{
+	g_autoptr(GsurfKeymapManager) km = gsurf_keymap_manager_new();
+	g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	Echo echo = { 0 };
+	g_autofree gchar *ran = NULL;
+
+	install_recorder();
+	if (!gsurf_module_manager_has_command(mgr, "edit-in-editor"))
+		gsurf_module_manager_register_command(mgr, "edit-in-editor", "stub",
+			GSURF_COMMAND_NONE, stub_command, g_strdup("edit-in-editor"), g_free);
+	g_signal_connect(km, "pending-changed", G_CALLBACK(on_pending), &echo);
+	g_signal_connect(km, "message", G_CALLBACK(on_message), &echo);
+
+	/* 1. default: no passthrough, C-c is nobody's. */
+	gsurf_keymap_manager_set_profile(km, GSURF_KEYMAP_DEFAULT_PROFILE, NULL);
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_NONE);
+	g_assert_false(gsurf_keymap_manager_is_pending(km));
+
+	/* 2. doom: C-c passes through and waits; C-c ' runs the editor. */
+	gsurf_keymap_manager_set_profile(km, "doom", NULL);
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_PENDING_PASS);
+	g_assert_true(gsurf_keymap_manager_is_pending(km));
+	/* which-key not yet: the sequence is echoed without what follows. */
+	g_assert_cmpstr(echo.last_sequence, ==, "C-c");
+	g_assert_false(echo_has_key(&echo, "'"));
+	g_assert_cmpint(feed_one(km, "'"), ==, GSURF_KEYMAP_FEED_DONE);
+	ran = take_recorded();
+	g_assert_cmpstr(ran, ==, "edit-in-editor");
+	g_clear_pointer(&ran, g_free);
+	g_assert_false(gsurf_keymap_manager_is_pending(km));
+
+	/* 3. Typing on after a copy: the key is the page's, nothing said. */
+	echo_clear(&echo);
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_PENDING_PASS);
+	g_assert_cmpint(feed_one(km, "a"), ==, GSURF_KEYMAP_FEED_NONE);
+	g_assert_false(gsurf_keymap_manager_is_pending(km));
+	g_assert_null(echo.message);
+	ran = take_recorded();
+	g_assert_null(ran);
+
+	/* 4. ESC after it is the page's; C-g ends it quietly (no "Quit"). */
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_PENDING_PASS);
+	g_assert_cmpint(feed_one(km, "ESC"), ==, GSURF_KEYMAP_FEED_NONE);
+	g_assert_false(gsurf_keymap_manager_is_pending(km));
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_PENDING_PASS);
+	g_assert_cmpint(feed_one(km, "C-g"), ==, GSURF_KEYMAP_FEED_DONE);
+	g_assert_false(gsurf_keymap_manager_is_pending(km));
+	g_assert_null(echo.message);
+
+	/* 5. A pause after C-c lists what may follow (which-key, delayed). */
+	echo_clear(&echo);
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_PENDING_PASS);
+	g_timeout_add(GSURF_KEYMAP_PASSTHROUGH_DELAY_MS + 200, quit_loop_cb, loop);
+	g_main_loop_run(loop);
+	g_assert_true(echo_has_key(&echo, "'"));
+	gsurf_keymap_manager_cancel(km);
+
+	/* 6. An ordinary prefix is unchanged: C-x still consumes and errs. */
+	g_assert_cmpint(feed_one(km, "C-x"), ==, GSURF_KEYMAP_FEED_PENDING);
+	g_assert_cmpint(feed_one(km, "C-z"), ==, GSURF_KEYMAP_FEED_DONE);
+	g_assert_cmpstr(echo.message, ==, "C-x C-z is undefined");
+
+	/* 7. emacs has it too; vim has none (Ctrl+G edits there). */
+	gsurf_keymap_manager_set_profile(km, "emacs", NULL);
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_PENDING_PASS);
+	gsurf_keymap_manager_cancel(km);
+	gsurf_keymap_manager_set_profile(km, "vim", NULL);
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_NONE);
+
+	echo_clear(&echo);
+	gsurf_keymap_manager_set_profile(km, GSURF_KEYMAP_DEFAULT_PROFILE, NULL);
+}
+
+/* A passthrough list outside global is refused with a warning; a user
+ * profile can turn C-c's passthrough off with an empty list. */
+static void
+test_passthrough_config(void)
+{
+	g_autoptr(GsurfKeymapManager) km = gsurf_keymap_manager_new();
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+
+	install_recorder();
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*normal.passthrough belongs to global*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"keymap:\n  profiles:\n"
+		"    mine:\n      inherit: doom\n"
+		"      global: { passthrough: [] }\n"
+		"      normal: { passthrough: [\"g\"], bindings: { \"g z\": reload } }\n", -1, &error));
+	g_assert_no_error(error);
+	gsurf_keymap_manager_load_config(km, config);
+	g_test_assert_expected_messages();
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "mine", NULL));
+	/* Inherits doom's C-c ' but not its passthrough: C-c is consumed. */
+	g_assert_cmpint(feed_one(km, "C-c"), ==, GSURF_KEYMAP_FEED_PENDING);
+	gsurf_keymap_manager_cancel(km);
 }
 
 /* Pending prefix, which-key at once, completion, undefined, C-g, ESC,
@@ -1376,6 +1508,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/keymap/manager/config-bad-profile", test_manager_config_bad_profile);
 	g_test_add_func("/gsurf/keymap/manager/module-overrides", test_manager_module_overrides);
 	g_test_add_func("/gsurf/keymap/manager/feed", test_feed);
+	g_test_add_func("/gsurf/keymap/manager/passthrough", test_passthrough);
+	g_test_add_func("/gsurf/keymap/manager/passthrough-config", test_passthrough_config);
 	g_test_add_func("/gsurf/keymap/manager/which-key-delay", test_which_key_delay);
 	g_test_add_func("/gsurf/keymap/commands/execute", test_execute_command);
 	g_test_add_func("/gsurf/keymap/commands/modules", test_module_commands);

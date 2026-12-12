@@ -191,8 +191,13 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state, gpoi
 	if (gsurf_keymap_manager_is_pending(km()) ||
 	    (!gsurf_window_get_key_grab(window) && mode != GSURF_MODE_FOLLOW &&
 	     mode != GSURF_MODE_FIND)) {
-		if (gsurf_keymap_manager_feed_key(km(), window, view, keyval, state,
-				gsurf_module_manager_is_typing(mgr(), view)) != GSURF_KEYMAP_FEED_NONE)
+		GsurfKeymapFeed fed = gsurf_keymap_manager_feed_key(km(), window, view, keyval,
+			state, gsurf_module_manager_is_typing(mgr(), view));
+
+		/* As the binary: a passthrough prefix reaches the page too. */
+		if (fed == GSURF_KEYMAP_FEED_PENDING_PASS)
+			return FALSE;
+		if (fed != GSURF_KEYMAP_FEED_NONE)
 			return TRUE;
 	}
 	if (typing && !gsurf_window_get_key_grab(window))
