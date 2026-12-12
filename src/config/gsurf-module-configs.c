@@ -35,6 +35,7 @@ static const GsurfModuleConfigClass *const classes[] = {
 	&gsurf_media_config_class,
 	&gsurf_minibuffer_config_class,
 	&gsurf_modal_config_class,
+	&gsurf_mpris_config_class,
 	&gsurf_notifications_config_class,
 	&gsurf_omnibar_config_class,
 	&gsurf_playexternal_config_class,

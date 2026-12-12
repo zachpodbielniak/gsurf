@@ -225,6 +225,7 @@ static const GsurfBuiltinModule builtin_modules[] = {
 	{ "media",          "Autoplay policy (allow, no-sound, deny) and per-site muting" },
 	{ "minibuffer",     "Emacs-style minibuffer (find-file, buffers, M-x) and which-key echo area" },
 	{ "modal",          "Vim-like modal input and link hinting (vimium-style 'f')" },
+	{ "mpris",          "MPRIS player on the session bus and media keys for the playing tab" },
 	{ "notifications",  "Desktop notifications (downloads, Web Notifications)" },
 	{ "omnibar",        "Frequency/recency-ranked history completion popup" },
 	{ "playexternal",   "Send media/page/link URI to an external player (mpv)" },

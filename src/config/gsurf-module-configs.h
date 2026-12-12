@@ -52,6 +52,7 @@
 #include "config/modules/gsurf-media-config.h"
 #include "config/modules/gsurf-minibuffer-config.h"
 #include "config/modules/gsurf-modal-config.h"
+#include "config/modules/gsurf-mpris-config.h"
 #include "config/modules/gsurf-notifications-config.h"
 #include "config/modules/gsurf-omnibar-config.h"
 #include "config/modules/gsurf-playexternal-config.h"
@@ -116,6 +117,7 @@ G_BEGIN_DECLS
  * @media: `modules.media:` (since 0.9.0)
  * @minibuffer: `modules.minibuffer:`
  * @modal: `modules.modal:`
+ * @mpris: `modules.mpris:` (since 0.10.0)
  * @notifications: `modules.notifications:`
  * @omnibar: `modules.omnibar:`
  * @playexternal: `modules.playexternal:`
@@ -161,6 +163,7 @@ typedef struct _GsurfModuleConfigs
 	GsurfMediaConfig            media;
 	GsurfMinibufferConfig       minibuffer;
 	GsurfModalConfig            modal;
+	GsurfMprisConfig            mpris;
 	GsurfNotificationsConfig    notifications;
 	GsurfOmnibarConfig          omnibar;
 	GsurfPlayexternalConfig     playexternal;

@@ -22,6 +22,24 @@
 G_BEGIN_DECLS
 
 /**
+ * gsurf_keys_keyval_name:
+ * @keyval: a GDK keyval
+ *
+ * The name gsurf spells @keyval with: GDK's name, except for the XF86
+ * keys (media, volume, brightness and the other keysyms in
+ * 0x1008FF00-0x1008FFFF), which GDK names without the "XF86" prefix
+ * ("AudioPlay") but xkb, xev and window managers print with it
+ * ("XF86AudioPlay"). Config strings may use either spelling; both
+ * normalize to this one, as live key events do.
+ *
+ * Returns: (transfer full) (nullable): the name, or %NULL if @keyval has
+ *   no name
+ *
+ * Since: 0.10.0
+ */
+gchar *gsurf_keys_keyval_name(guint keyval);
+
+/**
  * gsurf_keys_to_string:
  * @keyval: a GDK keyval
  * @mods: a #GsurfKeyMod modifier mask

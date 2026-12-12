@@ -152,6 +152,14 @@ keybinds:
   "Ctrl+Alt+m": tab-mute-toggle    # mute or unmute this tab (Ctrl+m: playexternal)
   "Ctrl+Alt+r": reader-toggle      # reader mode (reader module)
   "Ctrl+u": view-source            # this page's source (view_source module)
+  # Since 0.10.0: the keyboard's media keys, while a gsurf window has the
+  # focus (mpris module, docs/mpris.org). Desktop-wide media keys reach
+  # gsurf through MPRIS instead (playerctl, gowl).
+  "XF86AudioPlay": media-play-pause  # play or pause the media tab
+  "XF86AudioPause": media-play-pause
+  "XF86AudioNext": media-next        # the page's next track
+  "XF86AudioPrev": media-previous    # the page's previous track
+  "XF86AudioStop": media-stop
   # Open the address bar.  Under --lrg this drives the libregnum window's
   # built-in URL editor; on GTK the chromebar module handles it (Escape
   # there returns to the page).
@@ -407,6 +415,15 @@ modules:
     #   - match: '://([^/]*\.)?news\.example/'
     #     autoplay: deny
     #     muted: true              # mute the tab while it shows such a page
+
+  # MPRIS player on the session bus (docs/mpris.org): playerctl, gowl and
+  # desktop media keys see the tab that plays and control it. `follow`
+  # picks that tab: last-playing (the one that most recently started
+  # playing; switching tabs keeps it) or active (the active tab).
+  mpris:
+    enabled: true
+    identity: "gsurf"              # the player's name in MPRIS clients
+    follow: last-playing           # last-playing | active
 
   userscripts:
     enabled: false

@@ -45,6 +45,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 | =form_autofill= | (new; autofill)   | implemented (off by default; see [[file:form-autofill.org][form-autofill.org]]) |
 | =mcp=         | (new; AI control)   | implemented (=MCP=1=) |
 | =media=       | (new; autoplay policy) | implemented (=GsurfScriptInjector= + =GsurfNavigationHook=; off by default; allow / no-sound / deny before the user interacts, per-site rules and muting; see [[file:media.org][media.org]]) |
+| =mpris=       | (new; MPRIS player) | implemented (=GsurfScriptInjector=; on in the shipped configs; =org.mpris.MediaPlayer2= for the playing tab, =mediaSession= metadata and handlers, =media-*= commands and media keys; see [[file:mpris.org][mpris.org]]) |
 | =wmux=        | tmux(1) panes and windows | implemented (=GsurfWindowLayout= + =GsurfInputHandler= + =GsurfActionHandler=; off by default; see [[file:wmux.org][wmux.org]]) |
 
 * Tier 3 — nice-to-have
@@ -55,7 +56,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 =dlconsole= are intentionally folded into =toggles= and =downloads=
 respectively (they were redundant catalog entries).
 
-All 38 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
+All 39 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
 
 * AI modules (deferred)
 
@@ -274,6 +275,7 @@ Each module's options are a plain struct in =GsurfConfig::modules= (=src/config/
 | =downloads=      | =GsurfDownloadsConfig=     | =dir=, =persist=, =max_entries=, =notify= (since 0.9.0; [[file:downloads.org][downloads.org]])                         |
 | =view_source=    | =GsurfViewSourceConfig=    | =new_tab=, =max_bytes= (=gint=, > 0), =wrap=, =line_numbers=, =theme= (=catppuccin-mocha=, =catppuccin-latte=); see [[file:view-source.org][view-source.org]] |
 | =media=          | =GsurfMediaConfig=         | =autoplay= (=allow=, =no-sound=, =deny=), =sites= (since 0.9.0)                           |
+| =mpris=          | =GsurfMprisConfig=         | =identity=, =follow= (=last-playing=, =active=) (since 0.10.0; [[file:mpris.org][mpris.org]])      |
 
 The list and map members are never =NULL= and a YAML value replaces them whole:
 
@@ -310,6 +312,8 @@ config->modules.media.enabled = TRUE;
 GSURF_CONFIG_SET_STRING(config->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_NO_SOUND);
 g_ptr_array_add(config->modules.media.sites,
 	gsurf_media_config_site_new("^https://(www\\.)?youtube\\.com/", GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE));
+config->modules.mpris.enabled = TRUE;
+GSURF_CONFIG_SET_STRING(config->modules.mpris.follow, GSURF_MPRIS_FOLLOW_ACTIVE);
 #+end_src
 
 Since 0.8.0 these modules reject keys they never read: =history.dmenu_cmd= (=history.max_entries= is a real option again since 0.9.0), =homepage.new_tab_uri= (use =browser.new_view_uri=), =bookmarks.prefix=, =playexternal.also_links= and =context_menu_entry= (the "Play externally" menu entry is always there), =downloads.ask_destination=, =key_list=, =notify_complete= and =open_when_done=, =notifications.urgency=, =timeout= and =notify_downloads=, =inspector.detached=, =spacesearch.engine= (use =url=) and =geolocation.per_site= were listed in the default config but did nothing; a config that still sets them gets a warning and works as before. An unknown =geolocation.default= or =notifications.allow_web_notifications= value, an unknown =externalpipe= =input=, a command without a key or command, and a =toggles= key that is not a key are reported. =toggles.keys= and =externalpipe.commands= now replace the previous bindings on every =configure()= instead of adding to them.

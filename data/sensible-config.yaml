@@ -114,6 +114,12 @@ keybinds:
   "Ctrl+Alt+m": tab-mute-toggle    # mute or unmute this tab (Ctrl+m: playexternal)
   "Ctrl+Alt+r": reader-toggle      # reader mode (reader module)
   "Ctrl+u": view-source            # this page's source (view_source module)
+  # Since 0.10.0: media keys while gsurf has the focus (mpris module).
+  "XF86AudioPlay": media-play-pause
+  "XF86AudioPause": media-play-pause
+  "XF86AudioNext": media-next
+  "XF86AudioPrev": media-previous
+  "XF86AudioStop": media-stop
   # --lrg=3d (docs/lrg-3d.org); elsewhere these keys pass through to the page.
   "Alt+Shift+a": lrg-cycle-arrangement       # next arrangement (carousel, grid, stack, free)
   "Alt+Shift+e": lrg-cycle-environment       # next environment (studio, sky, workshop, cockpit, void)
@@ -310,6 +316,13 @@ modules:
     enabled: false
     autoplay: allow                # allow | no-sound | deny
     sites: []
+
+  # MPRIS (docs/mpris.org): playerctl and desktop media keys control the
+  # tab that played last.
+  mpris:
+    enabled: true
+    identity: "gsurf"
+    follow: last-playing           # last-playing | active
 
   # --- Opt-in extras (left disabled here) ---
   # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,

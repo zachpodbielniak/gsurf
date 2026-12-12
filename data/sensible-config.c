@@ -162,6 +162,12 @@ sensible_modules(GsurfModuleConfigs *m)
 	GSURF_CONFIG_SET_STRING(m->media.autoplay, GSURF_MEDIA_AUTOPLAY_ALLOW);
 	/* g_ptr_array_add(m->media.sites, gsurf_media_config_site_new(
 	 *     "^https://(www\\.)?youtube\\.com/", GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE)); */
+
+	/* --- mpris: the tab that played last answers playerctl and the
+	 *     desktop's media keys (docs/mpris.org) --- */
+	m->mpris.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(m->mpris.identity, GSURF_MPRIS_DEFAULT_IDENTITY);
+	GSURF_CONFIG_SET_STRING(m->mpris.follow, GSURF_MPRIS_FOLLOW_LAST_PLAYING);
 }
 
 G_MODULE_EXPORT gboolean
@@ -268,6 +274,12 @@ gsurf_config_init(void)
 	gsurf_config_set_keybind_command(config, "Ctrl+Alt+m",   "tab-mute-toggle");
 	gsurf_config_set_keybind_command(config, "Ctrl+Alt+r",   "reader-toggle");
 	gsurf_config_set_keybind_command(config, "Ctrl+u",       "view-source");
+	/* Since 0.10.0: media keys while gsurf has the focus (mpris module) */
+	gsurf_config_set_keybind_command(config, "XF86AudioPlay",  "media-play-pause");
+	gsurf_config_set_keybind_command(config, "XF86AudioPause", "media-play-pause");
+	gsurf_config_set_keybind_command(config, "XF86AudioNext",  "media-next");
+	gsurf_config_set_keybind_command(config, "XF86AudioPrev",  "media-previous");
+	gsurf_config_set_keybind_command(config, "XF86AudioStop",  "media-stop");
 
 	/* --lrg=3d (docs/lrg-3d.org); elsewhere these keys reach the page */
 	gsurf_config_set_keybind(config, "Alt+Shift+a",         GSURF_ACTION_LRG_CYCLE_ARRANGEMENT);
