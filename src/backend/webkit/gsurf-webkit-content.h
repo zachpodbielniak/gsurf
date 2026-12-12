@@ -24,8 +24,11 @@
 void gsurf_webkit_content_add_filter(WebKitWebView *view, const gchar *identifier,
                                      const gchar *json_rules);
 
-/* Connect the web-process extension registry to @context. Call before the
- * first view of the context is created; repeated calls are no-ops. */
+/* Connect the web-process extension registry to @context and set up its
+ * web-process sandbox (browser.sandbox on WebKitGTK 4.1, always on 6; the
+ * per-process extension directory is exposed read-only). Call on the
+ * context's first use, before anything can start one of its subprocesses;
+ * repeated calls are no-ops. */
 void gsurf_webkit_content_attach_context(WebKitWebContext *context);
 
 #endif

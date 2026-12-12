@@ -6,6 +6,7 @@
  */
 #include "gsurf-webkit-content.h"
 #include "core/gsurf-web-process.h"
+#include "config/gsurf-config.h"
 #include <string.h>
 
 /* --- content-blocker ruleset cache ---
@@ -213,9 +214,8 @@ gsurf_webkit_content_add_filter(WebKitWebView *view, const gchar *identifier,
 		filter_compile(entry);
 }
 
-/* --- web-process extensions --- */
+/* --- web-process extensions and the sandbox --- */
 
-#ifdef GSURF_BACKEND_GTK4
 /* Paths the WebKit sandbox already exposes read-only to every web
  * process; only other locations need adding. */
 static gboolean
@@ -229,20 +229,37 @@ is_system_path(const gchar *path)
 			return TRUE;
 	return FALSE;
 }
+
+/* Whether @context's web processes run in WebKit's sandbox. WebKitGTK 6
+ * always sandboxes them; WebKitGTK 4.1 does when gsurf turned it on in
+ * apply_sandbox(). */
+static gboolean
+context_is_sandboxed(WebKitWebContext *context)
+{
+#ifdef GSURF_BACKEND_GTK4
+	(void)context;
+	return TRUE;
+#else
+	return webkit_web_context_get_sandbox_enabled(context);
 #endif
+}
 
 static void
 on_initialize_extensions(WebKitWebContext *context, gpointer user_data)
 {
-#ifdef GSURF_BACKEND_GTK4
-	/* Sandboxed web processes: copies in the directory the sandbox was
-	 * given when the context was attached (see attach_context). */
-	g_autofree gchar *dir = gsurf_web_process_extension_build_copy_directory();
-#else
-	g_autofree gchar *dir = gsurf_web_process_extension_get_directory();
-#endif
+	g_autofree gchar *dir = NULL;
 	g_autoptr(GVariant) data = NULL;
 
+	(void)user_data;
+	/* A sandboxed web process sees only system paths and what its
+	 * context exposed (apply_sandbox()): it loads copies from the
+	 * per-process directory given to the sandbox. An unsandboxed one
+	 * (GTK3 with browser.sandbox: false) loads the extensions where they
+	 * are, or through the links of the same directory. */
+	if (context_is_sandboxed(context))
+		dir = gsurf_web_process_extension_build_copy_directory();
+	else
+		dir = gsurf_web_process_extension_get_directory();
 	if (dir == NULL)
 		return;
 	data = gsurf_web_process_extension_get_user_data();
@@ -255,6 +272,48 @@ on_initialize_extensions(WebKitWebContext *context, gpointer user_data)
 #endif
 }
 
+/* Set up @context's web-process sandbox. A sandboxed web process sees
+ * only system paths and the paths its context was given: extensions in
+ * a build tree, under $HOME or behind links in $XDG_RUNTIME_DIR are
+ * invisible to it and silently never load (https-only, adblock
+ * scriptlets, frames). The extensions are therefore copied into one
+ * directory per gsurf process (on_initialize_extensions), whose fixed
+ * path -- and nothing else -- is given to the sandbox here, read-only.
+ *
+ * Both the switch (WebKitGTK 4.1) and the path must be set before the
+ * context's first subprocess: giving a path later is fatal. The callers
+ * therefore attach a context on its very first use, before any session
+ * policy, preparation or view can start one. */
+static void
+apply_sandbox(WebKitWebContext *context)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+	gboolean wanted = cfg != NULL ? cfg->sandbox : TRUE;
+	g_autofree gchar *dir = NULL;
+
+#ifdef GSURF_BACKEND_GTK4
+	/* WebKitGTK 6 has no switch: say so once, then sandbox anyway. */
+	if (!wanted) {
+		static gsize warned = 0;
+
+		if (g_once_init_enter(&warned)) {
+			g_message("gsurf: browser.sandbox: false is ignored: WebKitGTK 6 "
+				"always runs web processes in its sandbox");
+			g_once_init_leave(&warned, 1);
+		}
+	}
+#else
+	/* WebKitGTK 4.1 sandboxes nothing unless asked, per context: the
+	 * default one and each container's (persistent or ephemeral). */
+	webkit_web_context_set_sandbox_enabled(context, wanted);
+	if (!wanted)
+		return;
+#endif
+	dir = gsurf_web_process_extension_get_link_directory();
+	if (dir != NULL && !is_system_path(dir))
+		webkit_web_context_add_path_to_sandbox(context, dir, TRUE);
+}
+
 void
 gsurf_webkit_content_attach_context(WebKitWebContext *context)
 {
@@ -263,23 +322,8 @@ gsurf_webkit_content_attach_context(WebKitWebContext *context)
 	if (g_object_get_data(G_OBJECT(context), "gsurf-web-process-attached") != NULL)
 		return;
 	g_object_set_data(G_OBJECT(context), "gsurf-web-process-attached", GINT_TO_POINTER(1));
+	apply_sandbox(context);
 #ifdef GSURF_BACKEND_GTK4
-	/* WebKitGTK 6 always sandboxes the web process, which sees only
-	 * system paths and the paths its context was given: extensions in a
-	 * build tree, under $HOME or behind links in $XDG_RUNTIME_DIR were
-	 * invisible to it and silently never loaded (https-only, adblock
-	 * scriptlets, frames). The extensions are copied into one directory
-	 * per gsurf process (on_initialize_extensions), whose fixed path is
-	 * given to the sandbox here. A path can be given only before the
-	 * context's first subprocess -- giving one later is fatal -- so the
-	 * GTK4 glue attaches the default context on its very first use,
-	 * before any session policy, preparation or view can start one. */
-	{
-		g_autofree gchar *dir = gsurf_web_process_extension_get_link_directory();
-
-		if (dir != NULL && !is_system_path(dir))
-			webkit_web_context_add_path_to_sandbox(context, dir, TRUE);
-	}
 	g_signal_connect(context, "initialize-web-process-extensions",
 		G_CALLBACK(on_initialize_extensions), NULL);
 #else

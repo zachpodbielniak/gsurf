@@ -394,7 +394,7 @@ endif
 
 test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-protocol-webkit $(OUTDIR)/test-adblock-webkit $(OUTDIR)/test-keynav-webkit $(OUTDIR)/test-chrome-lifecycle $(OUTDIR)/test-containers-webkit $(OUTDIR)/test-dark-mode-webkit $(OUTDIR)/test-form-autofill-webkit $(OUTDIR)/test-containers-module-webkit $(OUTDIR)/test-session $(OUTDIR)/test-hardening-webkit $(OUTDIR)/test-tabs-webkit $(OUTDIR)/test-window-layout-webkit $(OUTDIR)/test-wmux-webkit $(OUTDIR)/test-temp-storage-webkit $(OUTDIR)/test-modal-webkit $(OUTDIR)/test-mcp-webkit $(OUTDIR)/test-control-webkit $(OUTDIR)/test-gsurfctl $(OUTDIR)/test-keymap-webkit $(OUTDIR)/test-view-source-webkit $(OUTDIR)/test-reader-webkit \
 	$(OUTDIR)/test-backend-lrg \
-	$(OUTDIR)/test-media-webkit $(OUTDIR)/test-spell-webkit
+	$(OUTDIR)/test-media-webkit $(OUTDIR)/test-spell-webkit $(OUTDIR)/test-sandbox-webkit
 	@if ! command -v xvfb-run >/dev/null 2>&1; then \
 		echo "test-gui: xvfb-run not found; skipping"; exit 0; fi; \
 	unset WAYLAND_DISPLAY; export GDK_BACKEND=x11; \
@@ -470,6 +470,9 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	echo "Running spell checking (contexts, toggle, menu) tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-spell-webkit || exit $$?; \
+	echo "Running web-process sandbox (contexts, file pages, uploads, exports) tests..."; \
+	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
+	 xvfb-run -a $(OUTDIR)/test-sandbox-webkit || exit $$?; \
 	echo "Running gsurfctl against a real gsurf..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-gsurfctl || exit $$?; \

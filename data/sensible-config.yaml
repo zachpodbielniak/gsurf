@@ -27,6 +27,7 @@ browser:
   languages: []                    # [en-US, de]; empty = the locale's
   spell_check: true                # page fields, via enchant (hunspell-<lang>)
   spell_languages: []              # [en-US, de]; empty = the languages above
+  sandbox: true                    # web processes in bubblewrap (GTK4: always)
 
 # Empty = engine default UA (the useragent module can override per-site).
 user_agent: ""

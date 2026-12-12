@@ -304,7 +304,8 @@ session_create(const gchar *id, const gchar *data_dir, const gchar *cache_dir)
 		cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
 	}
 	/* Web-process extensions (adblock, hardening) must reach this
-	 * context's processes too. */
+	 * context's processes too, and its sandbox (browser.sandbox) is
+	 * set before anything can start one of them. */
 	gsurf_webkit_content_attach_context(ctx);
 	prepare_context(ctx, cookies);
 	return ctx;
@@ -315,6 +316,9 @@ session_apply_policy(gpointer native, gboolean itp, gint cookie_policy)
 {
 	WebKitWebContext *ctx = native != NULL ? native : webkit_web_context_get_default();
 
+	/* The first touch of a context may start a subprocess: set its
+	 * sandbox before (gsurf_webkit_content_attach_context()). */
+	gsurf_webkit_content_attach_context(ctx);
 	webkit_website_data_manager_set_itp_enabled(
 		webkit_web_context_get_website_data_manager(ctx), itp);
 	if (cookie_policy >= 0)
@@ -328,6 +332,9 @@ gsurf_webkit_session_prepare_default(void)
 {
 	GsurfConfig *cfg = gsurf_config_get_default();
 
+	/* The sandbox and the extension directory before anything here can
+	 * start a subprocess of the default context. */
+	gsurf_webkit_content_attach_context(webkit_web_context_get_default());
 	if (cfg == NULL)
 		return;
 	prepare_context(webkit_web_context_get_default(),

@@ -258,6 +258,9 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 			self->spell_check = yaml_mapping_get_boolean_member(m, "spell_check");
 		if (yaml_mapping_has_member(m, "spell_languages"))
 			parse_language_list(m, "spell_languages", &self->spell_languages);
+		/* The web-process sandbox (since 0.10.0). */
+		if (yaml_mapping_has_member(m, "sandbox"))
+			self->sandbox = yaml_mapping_get_boolean_member(m, "sandbox");
 	}
 
 	/* user_agent: (top level) */
@@ -848,6 +851,7 @@ gsurf_config_init(GsurfConfig *self)
 	self->remember_zoom = TRUE;
 	self->spell_check = TRUE;      /* since 0.9.0 */
 	self->spell_languages = NULL;  /* from browser.languages */
+	self->sandbox = TRUE;          /* since 0.10.0 */
 	self->keymap_profile = NULL;
 	self->which_key_delay = 0;
 	self->keymap_profile_nodes = g_ptr_array_new_with_free_func((GDestroyNotify)yaml_node_unref);

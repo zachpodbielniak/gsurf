@@ -2804,6 +2804,7 @@ core_config(GsurfConfig *c)
 		gsurf_keymap_manager_get_which_key_delay(gsurf_keymap_manager_get_default()));
 	ADD_BOOL("browser.smooth_scroll", c->smooth_scroll);
 	ADD_BOOL("browser.fullscreen_on_start", c->fullscreen_on_start);
+	ADD_BOOL("browser.sandbox", c->sandbox);
 	ADD_STR("user_agent", c->user_agent);
 	ADD_STR("window.title", c->window_title);
 	ADD_INT("window.width", c->window_width);
