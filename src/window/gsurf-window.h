@@ -48,7 +48,6 @@ G_DECLARE_DERIVABLE_TYPE(GsurfWindow, gsurf_window, GSURF, WINDOW, GObject)
  *   buttons, focus) without packing it into the stack; used for views
  *   added while a layout is set. Must be safe to call more than once for
  *   the same view, as must @insert_view (it also wires).
- *
  * @snapshot_png: optional (since 0.9.0); render the whole toplevel --
  *   chrome, minibuffer, panels and the page -- to PNG bytes, or set
  *   @error and return %NULL.

@@ -1015,7 +1015,7 @@ tool_set_keymap_profile(McpServer *s, const gchar *name, JsonObject *args, gpoin
 static McpToolResult *
 tool_press_keys(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 {
-	static const gchar *const results[] = { "none", "pending", "done" };
+	static const gchar *const results[] = { "none", "pending", "done", "pending-pass" };
 	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 	const gchar *text = gsurf_mcp_arg_string(args, "keys");
