@@ -408,6 +408,7 @@ show_settings(GsurfWindow *window, GsurfView *view, const gchar *host, gboolean 
 	req = gsurf_prompt_request_new(prompt, GSURF_PROMPT_CATEGORY_TEXT);
 	gsurf_prompt_request_set_list_mode(req, TRUE);
 	gsurf_prompt_request_set_require_match(req, TRUE);
+	gsurf_prompt_request_set_list_marks(req, FALSE);
 	gsurf_prompt_request_add_list_key(req, "RET", "cycle", "cycle");
 	gsurf_prompt_request_add_list_key(req, "SPC", "cycle", "cycle");
 	gsurf_prompt_request_add_list_key(req, "d", "reset", "reset");

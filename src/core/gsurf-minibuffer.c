@@ -132,12 +132,20 @@ update_hints(GsurfMinibuffer *self)
 		guint n = list ? G_N_ELEMENTS(list_hints) : G_N_ELEMENTS(prompt_hints);
 
 		g_auto(GStrv) own = list ? gsurf_prompt_request_dup_list_keys(self->request) : NULL;
+		gboolean marks = !list || gsurf_prompt_request_get_list_marks(self->request);
 
 		/* The list's keys, then the ones the request binds itself (which
-		 * replace a built-in key of the same name). */
-		for (i = 0; i < n; i++)
-			if (gsurf_prompt_request_get_list_key_action(self->request, table[i][0]) == NULL)
-				g_ptr_array_add(self->hints, hint_new(table[i][0], table[i][1]));
+		 * replace a built-in key of the same name); a list without
+		 * marking does not name d, u and x. */
+		for (i = 0; i < n; i++) {
+			if (gsurf_prompt_request_get_list_key_action(self->request, table[i][0]) != NULL)
+				continue;
+			if (!marks && (g_strcmp0(table[i][0], "d") == 0 ||
+			               g_strcmp0(table[i][0], "u") == 0 ||
+			               g_strcmp0(table[i][0], "x") == 0))
+				continue;
+			g_ptr_array_add(self->hints, hint_new(table[i][0], table[i][1]));
+		}
 		for (i = 0; own != NULL && own[i] != NULL; i++)
 			g_ptr_array_add(self->hints, hint_new(own[i],
 				gsurf_prompt_request_get_list_key_label(self->request, own[i])));
@@ -827,6 +835,10 @@ list_key(GsurfMinibuffer *self, const gchar *key)
 		move_selection(self, -(gint)self->matches->len);
 	else if (g_strcmp0(key, "M->") == 0 || g_strcmp0(key, "G") == 0)
 		move_selection(self, (gint)self->matches->len);
+	else if (!gsurf_prompt_request_get_list_marks(self->request) &&
+	         (g_strcmp0(key, "d") == 0 || g_strcmp0(key, "u") == 0 ||
+	          g_strcmp0(key, "U") == 0 || g_strcmp0(key, "x") == 0))
+		; /* a list without marking (site-settings): nothing */
 	else if (g_strcmp0(key, "d") == 0 && c != NULL) {
 		g_hash_table_add(self->marks, g_strdup(c->value));
 		move_selection(self, 1);

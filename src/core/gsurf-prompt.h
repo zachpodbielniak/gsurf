@@ -211,6 +211,32 @@ void     gsurf_prompt_request_set_list_mode(GsurfPromptRequest *self, gboolean l
 gboolean gsurf_prompt_request_get_list_mode(GsurfPromptRequest *self);
 
 /**
+ * gsurf_prompt_request_set_list_marks:
+ * @self: a #GsurfPromptRequest
+ * @marks: whether the buffer list marks rows (d marks, u and U unmark,
+ *   x kills the marked rows); %TRUE by default
+ *
+ * A list whose rows cannot be marked (the site-settings list) turns
+ * marking off: d, u, U and x then do nothing unless the request binds
+ * them (gsurf_prompt_request_add_list_key()), and the hint line does not
+ * name them.
+ *
+ * Since: 0.11.0
+ */
+void gsurf_prompt_request_set_list_marks(GsurfPromptRequest *self, gboolean marks);
+
+/**
+ * gsurf_prompt_request_get_list_marks:
+ * @self: a #GsurfPromptRequest
+ *
+ * Returns: whether the buffer list marks rows
+ *   (gsurf_prompt_request_set_list_marks())
+ *
+ * Since: 0.11.0
+ */
+gboolean gsurf_prompt_request_get_list_marks(GsurfPromptRequest *self);
+
+/**
  * gsurf_prompt_request_add_candidate:
  * @self: a #GsurfPromptRequest
  * @candidate: (transfer full): a candidate

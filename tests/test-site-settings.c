@@ -1253,16 +1253,20 @@ test_commands(void)
 	{
 		/* The hint line names the list's own actions. */
 		GPtrArray *hints = gsurf_minibuffer_get_hints(mb);
-		gboolean cycle = FALSE, reset = FALSE;
+		gboolean cycle = FALSE, reset = FALSE, marking = FALSE;
 
 		for (i = 0; i < hints->len; i++) {
 			GsurfKeymapEntry *e = g_ptr_array_index(hints, i);
 
 			cycle = cycle || (g_strcmp0(e->key, "RET") == 0 && g_strcmp0(e->label, "cycle") == 0);
 			reset = reset || (g_strcmp0(e->key, "d") == 0 && g_strcmp0(e->label, "reset") == 0);
+			/* The list marks nothing: no u (unmark) or x (kill marked). */
+			marking = marking || g_strcmp0(e->key, "u") == 0 || g_strcmp0(e->key, "x") == 0;
 		}
 		g_assert_true(cycle);
 		g_assert_true(reset);
+		g_assert_false(marking);
+		g_assert_false(gsurf_prompt_request_get_list_marks(req));
 	}
 	key(mb, "RET");
 	g_assert_true(gsurf_site_settings_lookup_boolean(store, "example.org", "javascript", &on));

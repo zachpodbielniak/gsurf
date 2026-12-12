@@ -371,6 +371,7 @@ struct _GsurfPromptRequest
 	gchar               *initial;
 	gboolean             require_match;
 	gboolean             list_mode;
+	gboolean             no_marks;     /* list without d/u/x marking (0.11.0) */
 	guint                selected;
 	GPtrArray           *candidates;   /* GsurfPromptCandidate* */
 	GsurfPromptCompleter completer;
@@ -546,6 +547,23 @@ gsurf_prompt_request_get_list_mode(GsurfPromptRequest *self)
 {
 	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), FALSE);
 	return self->list_mode;
+}
+
+void
+gsurf_prompt_request_set_list_marks(
+	GsurfPromptRequest *self,
+	gboolean            marks
+){
+	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
+	self->no_marks = !marks;
+}
+
+gboolean
+gsurf_prompt_request_get_list_marks(
+	GsurfPromptRequest *self
+){
+	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), TRUE);
+	return !self->no_marks;
 }
 
 void
