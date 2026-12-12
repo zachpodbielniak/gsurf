@@ -162,6 +162,14 @@ sensible_modules(GsurfModuleConfigs *m)
 	GSURF_CONFIG_SET_STRING(m->media.autoplay, GSURF_MEDIA_AUTOPLAY_ALLOW);
 	/* g_ptr_array_add(m->media.sites, gsurf_media_config_site_new(
 	 *     "^https://(www\\.)?youtube\\.com/", GSURF_MEDIA_AUTOPLAY_ALLOW, FALSE)); */
+
+	/* --- tab memory (docs/tab-memory.org): unload background tabs
+	 *     unused for 30 minutes; never one on screen, playing or being
+	 *     typed in --- */
+	m->tab_discard.enabled = TRUE;
+	m->tab_discard.after_minutes = 30;
+	m->tab_discard.max_loaded = 0;
+	m->tab_discard.keep_playing = TRUE;
 }
 
 G_MODULE_EXPORT gboolean

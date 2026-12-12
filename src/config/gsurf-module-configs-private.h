@@ -47,6 +47,7 @@ extern const GsurfModuleConfigClass gsurf_session_config_class;
 extern const GsurfModuleConfigClass gsurf_site_styles_config_class;
 extern const GsurfModuleConfigClass gsurf_spacesearch_config_class;
 extern const GsurfModuleConfigClass gsurf_status_bar_config_class;
+extern const GsurfModuleConfigClass gsurf_tab_discard_config_class;
 extern const GsurfModuleConfigClass gsurf_tabs_config_class;
 extern const GsurfModuleConfigClass gsurf_toggles_config_class;
 extern const GsurfModuleConfigClass gsurf_uri_params_config_class;

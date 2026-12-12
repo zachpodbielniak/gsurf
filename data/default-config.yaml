@@ -652,6 +652,24 @@ modules:
     slots: true                    # each running gsurf gets session-N.yaml of its own
     autosave_interval: 30          # seconds; 0 = off (unchanged sessions are not rewritten)
     key_save: "Ctrl+Shift+s"
+    restore_scroll: true           # save each tab's scroll position, restore it (docs/tab-memory.org)
+
+  # Tab memory (docs/tab-memory.org): unload the pages of background tabs
+  # you have not looked at for a while. The tab stays where it is, with
+  # its title, favicon, back/forward history and scroll position; its page
+  # loads again when you switch to it. Never unloaded: the active tab, a
+  # tab on screen (wmux panes), one playing audio, one you are typing in,
+  # one with unsaved form input or a "leave page?" handler, page
+  # fullscreen, and addresses matching `exclude`. Commands: tab-discard
+  # [ID], tab-discard-others (bind them in a keymap profile).
+  tab_discard:
+    enabled: true
+    after_minutes: 30              # unused this long: unloaded; 0 = never by time (max 10080)
+    max_loaded: 0                  # keep at most N tabs loaded (least recently used go); 0 = no cap
+    keep_playing: true             # never unload a tab playing audio
+    # exclude:                     # URI regular expressions never unloaded
+    #   - '^https://mail\.example\.org/'
+    #   - '://chat\.'
 
   # wmux: tmux-style panes, windows and a status line in one browser
   # window (docs/wmux.org). Opt in with enabled: true; C-h/j/k/l then move

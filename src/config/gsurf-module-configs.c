@@ -45,6 +45,7 @@ static const GsurfModuleConfigClass *const classes[] = {
 	&gsurf_site_styles_config_class,
 	&gsurf_spacesearch_config_class,
 	&gsurf_status_bar_config_class,
+	&gsurf_tab_discard_config_class,
 	&gsurf_tabs_config_class,
 	&gsurf_toggles_config_class,
 	&gsurf_uri_params_config_class,

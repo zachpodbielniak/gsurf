@@ -16,7 +16,12 @@
  *     an isolated world, cancelled by a second navigation, never on a
  *     blank page or for (0, 0);
  *  3. the window: activating a discarded tab, or a layout putting it on
- *     screen, brings it back.
+ *     screen, brings it back;
+ *  4. the real tab_discard module (tab_discard.so): options, a second
+ *     configure(), bad input; every "never discard" rule; the page probe
+ *     (unsaved input, beforeunload, no answer); after_minutes on a fixed
+ *     clock; max_loaded taking the least recently used tabs; the
+ *     tab-discard and tab-discard-others commands.
  *
  * The WebKit side (a real page freed and restored, with its history and
  * scroll) runs in test-tab-memory-webkit.c.
@@ -564,6 +569,404 @@ test_window_wakes(void)
 	drain();
 }
 
+/* ===================================================================
+ * 4. The tab_discard module
+ * =================================================================== */
+
+typedef struct {
+	GsurfConfig        *config;
+	GsurfApplication   *app;
+	GsurfWindow        *window;
+	GsurfModuleManager *mgr;
+	GsurfModule        *module;
+} Host;
+
+static gchar *
+module_so_path(void)
+{
+	g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+	g_autofree gchar *dir = g_path_get_dirname(exe);
+
+	return g_build_filename(dir, "modules", "tab_discard.so", NULL);
+}
+
+/* An application with one headless window on the default manager, and
+ * tab_discard.so configured from @yaml. FALSE (skipped) when the module
+ * is not built. */
+static gboolean
+host_init(Host *host, const gchar *yaml)
+{
+	g_autofree gchar *so = module_so_path();
+	g_autoptr(GError) error = NULL;
+
+	memset(host, 0, sizeof(*host));
+	if (!g_file_test(so, G_FILE_TEST_EXISTS)) {
+		g_test_skip("tab_discard.so is not built");
+		return FALSE;
+	}
+	host->config = gsurf_config_new();
+	g_assert_true(gsurf_config_load_from_data(host->config, yaml, -1, &error));
+	g_assert_no_error(error);
+	gsurf_config_set_default(host->config);
+	host->app = gsurf_application_new(host->config);
+	host->window = g_object_new(test_window_get_type(), NULL);
+	gsurf_application_add_window(host->app, host->window);
+	gsurf_module_manager_set_application(gsurf_module_manager_get_default(), host->app);
+	host->mgr = gsurf_module_manager_new();
+	gsurf_module_manager_set_config(host->mgr, host->config);
+	host->module = gsurf_module_manager_load_module(host->mgr, so, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(host->module);
+	gsurf_module_manager_activate_all(host->mgr);
+	g_assert_true(gsurf_module_is_active(host->module));
+	return TRUE;
+}
+
+static void
+host_free(Host *host)
+{
+	gpointer weak = host->module;
+
+	drain();
+	g_object_add_weak_pointer(G_OBJECT(host->module), &weak);
+	g_clear_object(&host->mgr);
+	g_assert_null(weak);
+	gsurf_module_manager_set_application(gsurf_module_manager_get_default(), NULL);
+	gsurf_config_set_default(NULL);
+	g_clear_object(&host->window);
+	g_clear_object(&host->app);
+	g_clear_object(&host->config);
+}
+
+/* Run a command line on the default manager. */
+static gboolean
+run(Host *host, const gchar *command, GError **error)
+{
+	return gsurf_module_manager_execute_command(gsurf_module_manager_get_default(),
+		host->window, NULL, command, error);
+}
+
+/* `tab-discard ID` for @view; TRUE when it was accepted. */
+static gboolean
+discard_by_id(Host *host, TestView *view, GError **error)
+{
+	g_autofree gchar *command = g_strdup_printf("tab-discard %" G_GUINT64_FORMAT,
+		gsurf_view_get_id(GSURF_VIEW(view)));
+	gboolean ok = run(host, command, error);
+
+	drain();
+	return ok;
+}
+
+/* Expect `tab-discard` to refuse @view with @reason in the message, and
+ * the view's discarded state to stay what it was. */
+static void
+assert_kept(Host *host, TestView *view, const gchar *reason)
+{
+	g_autoptr(GError) error = NULL;
+	gboolean before = gsurf_view_get_discarded(GSURF_VIEW(view));
+
+	g_assert_false(discard_by_id(host, view, &error));
+	g_assert_nonnull(error);
+	g_assert_nonnull(strstr(error->message, reason));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(view)) == before);
+}
+
+static void
+test_module_config(void)
+{
+	GsurfTabDiscardConfig *opts;
+	Host host;
+
+	/* 1. The library defaults (the shipped configs turn it on). */
+	{
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
+
+		opts = &config->modules.tab_discard;
+		g_assert_false(opts->enabled);
+		g_assert_cmpint(opts->after_minutes, ==, 30);
+		g_assert_cmpint(opts->max_loaded, ==, 0);
+		g_assert_null(opts->exclude);
+		g_assert_true(opts->keep_playing);
+	}
+
+	/* 2. Every key from YAML. */
+	if (!host_init(&host, "modules:\n  tab_discard:\n    enabled: true\n"
+	    "    after_minutes: 5\n    max_loaded: 3\n    keep_playing: false\n"
+	    "    exclude: ['^https://mail\\.example/', 'chat']\n"))
+		return;
+	opts = &host.config->modules.tab_discard;
+	g_assert_cmpint(opts->after_minutes, ==, 5);
+	g_assert_cmpint(opts->max_loaded, ==, 3);
+	g_assert_false(opts->keep_playing);
+	g_assert_cmpuint(g_strv_length(opts->exclude), ==, 2);
+	g_assert_true(gsurf_module_manager_has_command(gsurf_module_manager_get_default(),
+		"tab-discard"));
+	g_assert_true(gsurf_module_manager_has_command(gsurf_module_manager_get_default(),
+		"tab-discard-others"));
+
+	/* 3. Bad values: reported, the default used, a broken expression
+	 *    skipped (a second configure() starts from scratch). */
+	opts->after_minutes = -1;
+	opts->max_loaded = GSURF_TAB_DISCARD_MAX_LOADED + 1;
+	GSURF_CONFIG_SET_STRV(opts->exclude, ((const gchar *[]){ "(", "", "ok", NULL }));
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*after_minutes -1 is out of range*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*max_loaded 10001 is out of range*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*exclude[0] '(' is not a valid*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*exclude[1] is empty*");
+	gsurf_module_configure(host.module, host.config);
+	g_test_assert_expected_messages();
+
+	/* 4. Deactivated: the commands go. */
+	gsurf_module_manager_set_module_active(host.mgr, host.module, FALSE);
+	g_assert_false(gsurf_module_manager_has_command(gsurf_module_manager_get_default(),
+		"tab-discard"));
+	host_free(&host);
+}
+
+static void
+test_module_rules(void)
+{
+	TestView *active, *bg, *other;
+	g_autoptr(GError) error = NULL;
+	Host host;
+
+	if (!host_init(&host, "modules:\n  tab_discard:\n    enabled: true\n"
+	    "    after_minutes: 0\n    exclude: ['^https://keep\\.example/']\n"))
+		return;
+	active = add_to(host.window, new_view("https://example.org/active", "Active"));
+	bg = add_to(host.window, new_view("https://example.org/bg", "Background"));
+	other = add_to(host.window, new_view("https://keep.example/x", "Excluded"));
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(active));
+
+	/* 1. The tabs the rules keep, and why. */
+	assert_kept(&host, active, "active tab");
+	assert_kept(&host, other, "matches `exclude`");
+	gsurf_view_set_playing_audio(GSURF_VIEW(bg), TRUE);
+	assert_kept(&host, bg, "playing audio");
+	gsurf_view_set_playing_audio(GSURF_VIEW(bg), FALSE);
+	gsurf_view_set_editing(GSURF_VIEW(bg), TRUE);
+	assert_kept(&host, bg, "being edited");
+	gsurf_view_set_editing(GSURF_VIEW(bg), FALSE);
+	gsurf_view_set_page_fullscreen(GSURF_VIEW(bg), TRUE);
+	assert_kept(&host, bg, "fullscreen");
+	gsurf_view_set_page_fullscreen(GSURF_VIEW(bg), FALSE);
+	gsurf_view_set_secret_hold(GSURF_VIEW(bg));
+	assert_kept(&host, bg, "secret");
+	gsurf_view_emit_load_changed(GSURF_VIEW(bg), GSURF_LOAD_COMMITTED);  /* ends the hold */
+
+	/* 2. The page is asked: unsaved input, a beforeunload handler, no
+	 *    answer and a malformed answer all keep the tab. */
+	set_string(&bg->probe_answer, "{\"x\":0,\"y\":10,\"dirty\":true,\"beforeunload\":false}");
+	g_assert_true(discard_by_id(&host, bg, NULL));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(bg)));
+	set_string(&bg->probe_answer, "{\"x\":0,\"y\":10,\"dirty\":false,\"beforeunload\":true}");
+	g_assert_true(discard_by_id(&host, bg, NULL));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(bg)));
+	set_string(&bg->probe_answer, NULL);
+	g_assert_true(discard_by_id(&host, bg, NULL));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(bg)));
+	set_string(&bg->probe_answer, "not json");
+	g_assert_true(discard_by_id(&host, bg, NULL));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(bg)));
+	g_assert_cmpuint(bg->main_scripts, ==, 4);
+
+	/* 3. A clean page goes, with the scroll position it reported. */
+	set_string(&bg->probe_answer, "{\"x\":3,\"y\":2400,\"dirty\":false,\"beforeunload\":false}");
+	g_assert_true(discard_by_id(&host, bg, NULL));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(bg)));
+	{
+		gdouble x = 0, y = 0;
+
+		g_assert_true(gsurf_view_get_discarded_scroll(GSURF_VIEW(bg), &x, &y));
+		g_assert_cmpfloat(x, ==, 3.0);
+		g_assert_cmpfloat(y, ==, 2400.0);
+	}
+	assert_kept(&host, bg, "already discarded");
+
+	/* 4. keep_playing: false lets a playing tab go. */
+	host.config->modules.tab_discard.keep_playing = FALSE;
+	gsurf_module_configure(host.module, host.config);
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(bg));   /* wakes it */
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(active));
+	gsurf_view_set_playing_audio(GSURF_VIEW(bg), TRUE);
+	g_assert_true(discard_by_id(&host, bg, NULL));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(bg)));
+
+	/* 5. Bad ids. */
+	g_assert_false(run(&host, "tab-discard nope", &error));
+	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+	g_clear_error(&error);
+	g_assert_false(run(&host, "tab-discard 999999", &error));
+	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+	host_free(&host);
+}
+
+/* A wmux pane on screen is never discarded. */
+static void
+test_module_visible(void)
+{
+	TestView *active, *shown;
+	PaneLayout *layout;
+	Host host;
+
+	if (!host_init(&host, "modules:\n  tab_discard:\n    enabled: true\n"))
+		return;
+	active = add_to(host.window, new_view("https://example.org/a", "A"));
+	shown = add_to(host.window, new_view("https://example.org/b", "B"));
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(active));
+	layout = g_object_new(pane_layout_get_type(), NULL);
+	layout->shown = GSURF_VIEW(shown);
+	g_assert_true(gsurf_window_set_layout(host.window, GSURF_WINDOW_LAYOUT(layout)));
+	g_object_unref(layout);
+	assert_kept(&host, shown, "on screen");
+	host_free(&host);
+}
+
+/* after_minutes on a fixed clock (the module's `clock` property). */
+static void
+test_module_after_minutes(void)
+{
+	const gint64 t0 = G_GINT64_CONSTANT(1000) * G_USEC_PER_SEC;
+	const gint64 minute = G_GINT64_CONSTANT(60) * G_USEC_PER_SEC;
+	TestView *a, *b, *c;
+	Host host;
+
+	if (!host_init(&host, "modules:\n  tab_discard:\n    enabled: true\n"
+	    "    after_minutes: 30\n"))
+		return;
+	g_object_set(host.module, "clock", t0, NULL);
+	a = add_to(host.window, new_view("https://example.org/a", "A"));
+	b = add_to(host.window, new_view("https://example.org/b", "B"));
+	c = add_to(host.window, new_view("https://example.org/c", "C"));
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(a));
+	drain();
+
+	/* 1. 29 minutes: nothing is old enough. */
+	g_object_set(host.module, "clock", t0 + 29 * minute, NULL);
+	drain();
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(b)));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(c)));
+
+	/* 2. B was looked at in between: only C is 30 minutes old. */
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(b));
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(a));
+	g_object_set(host.module, "clock", t0 + 31 * minute, NULL);
+	drain();
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(a)));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(b)));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(c)));
+
+	/* 3. Later, B too; the active tab never. */
+	g_object_set(host.module, "clock", t0 + 120 * minute, NULL);
+	drain();
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(b)));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(a)));
+
+	/* 4. after_minutes: 0 never discards by time. */
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(b));
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(a));
+	host.config->modules.tab_discard.after_minutes = 0;
+	gsurf_module_configure(host.module, host.config);
+	g_object_set(host.module, "clock", t0 + 10000 * minute, NULL);
+	drain();
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(b)));
+	host_free(&host);
+}
+
+/* max_loaded: beyond the cap, the least recently used go first. */
+static void
+test_module_max_loaded(void)
+{
+	const gint64 t0 = G_GINT64_CONSTANT(5000) * G_USEC_PER_SEC;
+	TestView *v[5];
+	guint i;
+	Host host;
+
+	if (!host_init(&host, "modules:\n  tab_discard:\n    enabled: true\n"
+	    "    after_minutes: 0\n"))
+		return;
+	g_object_set(host.module, "clock", t0, NULL);
+	for (i = 0; i < 5; i++) {
+		g_autofree gchar *uri = g_strdup_printf("https://example.org/%u", i);
+
+		v[i] = add_to(host.window, new_view(uri, uri));
+	}
+
+	/* 1. Used in the order 4, 3, 2, 1, 0 (0 last: active); then a cap
+	 *    of 2: 5 loaded, so the 3 least recently used go: 4, 3, 2. */
+	for (i = 5; i-- > 0;) {
+		g_object_set(host.module, "clock", t0 + (gint64)(5 - i) * G_USEC_PER_SEC, NULL);
+		gsurf_window_set_active_view(host.window, GSURF_VIEW(v[i]));
+		drain();
+	}
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(v[4])));
+	host.config->modules.tab_discard.max_loaded = 2;
+	gsurf_module_configure(host.module, host.config);
+	g_object_set(host.module, "clock", t0 + 10 * G_USEC_PER_SEC, NULL);
+	drain();
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(v[0])));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(v[1])));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(v[2])));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(v[3])));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(v[4])));
+
+	/* 2. Coming back to one pushes the next least recently used out. */
+	g_object_set(host.module, "clock", t0 + 20 * G_USEC_PER_SEC, NULL);
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(v[4]));
+	drain();
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(v[4])));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(v[0])));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(v[1])));
+	host_free(&host);
+}
+
+/* tab-discard without an argument and tab-discard-others. */
+static void
+test_module_commands(void)
+{
+	TestView *a, *b, *c;
+	Host host;
+
+	if (!host_init(&host, "modules:\n  tab_discard:\n    enabled: true\n"
+	    "    after_minutes: 0\n"))
+		return;
+	a = add_to(host.window, new_view("https://example.org/a", "A"));
+	b = add_to(host.window, new_view("https://example.org/b", "B"));
+	c = add_to(host.window, new_view("about:blank", NULL));
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(a));
+
+	g_assert_true(run(&host, "tab-discard", NULL));
+	drain();
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(a)));
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(b)));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(c)));   /* blank */
+
+	gsurf_window_set_active_view(host.window, GSURF_VIEW(b));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(b)));
+	g_assert_true(run(&host, "tab-discard-others", NULL));
+	drain();
+	g_assert_true(gsurf_view_get_discarded(GSURF_VIEW(a)));
+	g_assert_false(gsurf_view_get_discarded(GSURF_VIEW(b)));
+	host_free(&host);
+}
+
+/* Each discarded view's page gets the beforeunload counter once. */
+static void
+test_module_injects_once(void)
+{
+	TestView *a;
+	Host host;
+
+	if (!host_init(&host, "modules:\n  tab_discard:\n    enabled: true\n"))
+		return;
+	a = add_to(host.window, new_view("https://example.org/a", "A"));
+	gsurf_script_injector_inject(GSURF_SCRIPT_INJECTOR(host.module), GSURF_VIEW(a), NULL);
+	gsurf_script_injector_inject(GSURF_SCRIPT_INJECTOR(host.module), GSURF_VIEW(a), NULL);
+	g_assert_nonnull(g_object_get_data(G_OBJECT(a), "gsurf-tab-discard-tracked"));
+	host_free(&host);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -575,5 +978,12 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/tab-memory/view/navigation-wakes", test_navigation_wakes);
 	g_test_add_func("/gsurf/tab-memory/view/restore-scroll", test_restore_scroll);
 	g_test_add_func("/gsurf/tab-memory/window/wakes", test_window_wakes);
+	g_test_add_func("/gsurf/tab-memory/module/config", test_module_config);
+	g_test_add_func("/gsurf/tab-memory/module/rules", test_module_rules);
+	g_test_add_func("/gsurf/tab-memory/module/visible", test_module_visible);
+	g_test_add_func("/gsurf/tab-memory/module/after-minutes", test_module_after_minutes);
+	g_test_add_func("/gsurf/tab-memory/module/max-loaded", test_module_max_loaded);
+	g_test_add_func("/gsurf/tab-memory/module/commands", test_module_commands);
+	g_test_add_func("/gsurf/tab-memory/module/injects-once", test_module_injects_once);
 	return g_test_run();
 }

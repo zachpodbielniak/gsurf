@@ -86,6 +86,13 @@ gsurf_config_init(void)
 	/* config->modules.session.enabled = TRUE; */
 	/* config->modules.session.auto_restore = TRUE; */
 	/* GSURF_CONFIG_SET_STRING(config->modules.session.key_save, "Ctrl+Alt+s"); */
+	/* config->modules.session.restore_scroll = FALSE;  (no scroll positions) */
+	/* Tab memory (docs/tab-memory.org): unload background tabs sooner,
+	 * keep at most 12 loaded, never unload mail: */
+	/* config->modules.tab_discard.after_minutes = 10; */
+	/* config->modules.tab_discard.max_loaded = 12; */
+	/* GSURF_CONFIG_SET_STRV(config->modules.tab_discard.exclude,
+	 *     ((const gchar *[]){ "^https://mail\\.example\\.org/", NULL })); */
 	/* config->modules.media.enabled = TRUE;  (autoplay policy, docs/media.org) */
 	/* GSURF_CONFIG_SET_STRING(config->modules.media.autoplay, GSURF_MEDIA_AUTOPLAY_NO_SOUND); */
 	/* g_ptr_array_add(config->modules.media.sites,

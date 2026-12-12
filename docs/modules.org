@@ -45,6 +45,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 | =form_autofill= | (new; autofill)   | implemented (off by default; see [[file:form-autofill.org][form-autofill.org]]) |
 | =mcp=         | (new; AI control)   | implemented (=MCP=1=) |
 | =media=       | (new; autoplay policy) | implemented (=GsurfScriptInjector= + =GsurfNavigationHook=; off by default; allow / no-sound / deny before the user interacts, per-site rules and muting; see [[file:media.org][media.org]]) |
+| =tab_discard= | (new; tab memory)   | implemented (=GsurfScriptInjector= + window signals + commands; on in the shipped config; unloads background tabs unused for =after_minutes= or beyond =max_loaded=, keeping their history and scroll position; =tab-discard=, =tab-discard-others=; see [[file:tab-memory.org][tab-memory.org]]) |
 | =wmux=        | tmux(1) panes and windows | implemented (=GsurfWindowLayout= + =GsurfInputHandler= + =GsurfActionHandler=; off by default; see [[file:wmux.org][wmux.org]]) |
 
 * Tier 3 — nice-to-have
@@ -55,7 +56,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 =dlconsole= are intentionally folded into =toggles= and =downloads=
 respectively (they were redundant catalog entries).
 
-All 38 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
+All 39 modules build with =make= (the =mcp= module requires =MCP=1=), with =GTK_BACKEND=gtk3= and =GTK_BACKEND=gtk4= alike.
 
 * AI modules (deferred)
 
@@ -274,6 +275,8 @@ Each module's options are a plain struct in =GsurfConfig::modules= (=src/config/
 | =downloads=      | =GsurfDownloadsConfig=     | =dir=, =persist=, =max_entries=, =notify= (since 0.9.0; [[file:downloads.org][downloads.org]])                         |
 | =view_source=    | =GsurfViewSourceConfig=    | =new_tab=, =max_bytes= (=gint=, > 0), =wrap=, =line_numbers=, =theme= (=catppuccin-mocha=, =catppuccin-latte=); see [[file:view-source.org][view-source.org]] |
 | =media=          | =GsurfMediaConfig=         | =autoplay= (=allow=, =no-sound=, =deny=), =sites= (since 0.9.0)                           |
+| =tab_discard=    | =GsurfTabDiscardConfig=    | =after_minutes= (0-10080, 0: never by time), =max_loaded= (0: no cap), =exclude= (=gchar **=, URI regexes), =keep_playing= (since 0.10.0; [[file:tab-memory.org][tab-memory.org]]) |
+| =session=        | =GsurfSessionConfig=       | =auto_restore=, =file=, =slots=, =autosave_interval=, =key_save=, =restore_scroll= (since 0.10.0; [[file:configuration.org][configuration.org]], "Session") |
 
 The list and map members are never =NULL= and a YAML value replaces them whole:
 
@@ -298,6 +301,10 @@ g_ptr_array_add(config->modules.externalpipe.commands,
 GSURF_CONFIG_SET_STRING(config->modules.history.file, "~/notes/history");
 config->modules.history.max_entries = 2000;
 GSURF_CONFIG_SET_STRV(config->modules.history.exclude, private_patterns);  /* NULL-terminated */
+
+config->modules.tab_discard.after_minutes = 60;
+config->modules.tab_discard.max_loaded = 12;
+config->modules.session.restore_scroll = TRUE;
 GSURF_CONFIG_SET_STRING(config->modules.geolocation.default_policy, "ask");
 
 config->modules.downloads.enabled = TRUE;
