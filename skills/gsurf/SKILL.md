@@ -2,7 +2,7 @@
 name: gsurf
 description: >
   Drive a running gsurf browser with gsurfctl (tabs, panes, page text, events, 3D tabs via --lrg=3d);
-  configure it in YAML or config.c (39 modules, wmux, tree tabs, containers, keys, keymap profiles);
+  configure it in YAML or config.c (40 modules, wmux, tree tabs, containers, keys, keymap profiles);
   write modules, embed libgsurf, build, troubleshoot.
 ---
 

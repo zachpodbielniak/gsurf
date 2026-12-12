@@ -1,6 +1,6 @@
 # Modules catalog
 
-All 39 modules, what they do, and every key each one reads under `modules.<name>`. "On" means the shipped default config sets `enabled: true`; a module with no `enabled: true` in the merged config stays off. `gsurf --list-modules` prints the same names. Keys are read at startup (each `configure()` call); restart after editing.
+All 40 modules, what they do, and every key each one reads under `modules.<name>`. "On" means the shipped default config sets `enabled: true`; a module with no `enabled: true` in the merged config stays off. `gsurf --list-modules` prints the same names. Keys are read at startup (each `configure()` call); restart after editing.
 
 **Typed options (0.8.0).** A ported module's options are a C struct, `config->modules.<name>` in a C config (members named like the keys; e.g. `config->modules.modal.hint_font_size = 15`). For those modules (so far session, wmux, modal, minibuffer, chromebar, status_bar, find_bar, omnibar) an unknown key or a value of the wrong type is reported at load (`gsurf: config: modules.<name>.<key>: ...`), and the dead keys the default config used to list for them are gone.
 
