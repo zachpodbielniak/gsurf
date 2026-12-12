@@ -47,6 +47,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `reopen VIEW CONTAINER` | `containers.reopen` | reopen in a container (id, `temporary`, `default`), in place; prints the new view (new id) |
 | `downloads` | `downloads.list` | `ID STATE PROGRESS SIZE FILENAME DESTINATION` per download, oldest first (PROGRESS `-` when the size is unknown); needs the `downloads` module (0.9.0) |
 | `download-cancel ID` | `download.cancel` | cancel a running download; prints it (`cancelled`); exit 1 for an unknown or ended id |
+| `userscripts [list\|enable ID\|disable ID\|install URL\|FILE\|reload]` | `userscripts.*` | `ID ON\|OFF VERSION WORLD NAME [PROBLEM]` per user script; switch, install (no prompt; a file made absolute), re-read; needs the `userscripts` module (0.11.0) |
 | `title`, `uri`, `text` | `page.*` | the page's title, URI, rendered text |
 | `eval JS` | `page.eval` | run JavaScript; strings print as they are, other values as JSON (refused in kiosk) |
 | `screenshot FILE` | `page.screenshot` | PNG of the visible page (0600), relative to your shell |

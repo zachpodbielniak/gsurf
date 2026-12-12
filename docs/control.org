@@ -202,6 +202,24 @@ The downloads module is a provider: while it is active the socket has
 <- {"jsonrpc":"2.0","id":2,"result":{"id":3,...,"state":"cancelled",...}}
 #+end_example
 
+** The userscripts module: =userscripts.*= (since 0.11.0)
+
+While the userscripts module is active the socket has
+
+| Method                | Params                   | Result |
+|-----------------------+--------------------------+--------|
+| =userscripts.list=    | =view?: int=             | =[{id, name, namespace, version, description, file, enabled, metadata, world, problem, matches, includes, grants, connects, requires, run_at, matches_page, runs}]=, the scripts of the scripts directory; =matches_page= and =runs= are for =view= (default: the active view) |
+| =userscripts.set=     | =id: string, enabled: bool= | the script after the switch (kept in =state.yaml=, applied from the next page load); -32001 for an unknown id, -32602 for missing or mistyped params |
+| =userscripts.install= | =url: string= or =path: string= | installs or updates the script and its =@require=/=@resource= downloads WITHOUT a confirmation, then answers with the script; -32000 with the reason when it fails |
+| =userscripts.reload=  | —                        | reads the scripts again; the number of scripts |
+
+=world= is =page= or =isolated=; =metadata= is false for a script without a =// ==UserScript== block; =problem= says why a script cannot run (a missing download), else null. =userscripts.install= does not ask because the socket is the user's own (mode 0600): whatever can call it can already run JavaScript in any page with =page.eval=. See [[file:userscripts.org][userscripts.org]].
+
+#+begin_example
+-> {"jsonrpc":"2.0","id":1,"method":"userscripts.set","params":{"id":"Hide_ads-3fa2b1c4d5e6","enabled":false}}
+<- {"jsonrpc":"2.0","id":1,"result":{"id":"Hide_ads-3fa2b1c4d5e6","name":"Hide ads","namespace":"https://example.org","version":"1.2","enabled":false,"metadata":true,"world":"isolated","problem":null,"matches":["https://*.example.org/*"],"includes":[],"grants":["GM_getValue","GM_setValue"],"connects":[],"requires":[],"run_at":"document-end","matches_page":false,"runs":0,...}}
+#+end_example
+
 * Client API
 
 #+begin_src c

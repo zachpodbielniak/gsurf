@@ -108,6 +108,11 @@ gsurf_config_init(void)
 	/* MPRIS (docs/mpris.org): on in the YAML defaults; follow the active tab: */
 	/* GSURF_CONFIG_SET_STRING(config->modules.mpris.follow, GSURF_MPRIS_FOLLOW_ACTIVE); */
 	/* gsurf_config_set_keybind_command(config, "XF86AudioPlay", "media-play-pause"); */
+	/* User scripts (docs/userscripts.org): Greasemonkey-style scripts from
+	 * ~/.config/gsurf/scripts, *.user.js links offer an install: */
+	/* config->modules.userscripts.enabled = TRUE; */
+	/* config->modules.userscripts.xhr_timeout = 20;  (GM_xmlhttpRequest, seconds) */
+	/* config->modules.userscripts.gm_api = FALSE;  (no GM API: GM_info only) */
 	/* Reader mode (docs/reader.org), themed Catppuccin Mocha: */
 	/* config->modules.reader.enabled = TRUE; */
 	/* GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha"); */

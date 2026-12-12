@@ -36,7 +36,7 @@ Status: *implemented* modules ship and are tested; *planned* modules are designe
 | =bookmarks=   | bookmarking         | implemented |
 | =externalpipe=| externalpipe        | implemented |
 | =downloads=   | dlconsole/download  | implemented (destinations; since 0.9.0 the =downloads= list, =downloads-open-dir=, a persist file and =downloads.list= / =download.cancel=; see [[file:downloads.org][downloads.org]]) |
-| =userscripts= | script.js           | implemented |
+| =userscripts= | script.js           | implemented (=GsurfScriptInjector= + =GsurfNavigationHook= + control provider; since 0.11.0 Greasemonkey-style user scripts: metadata blocks, an isolated world and the GM API per granted script, =GM_xmlhttpRequest= limited by =@connect=, install from =*.user.js= links, the =userscripts= list and =userscript-*= commands; see [[file:userscripts.org][userscripts.org]]) |
 | =site_styles= | styles[]            | implemented |
 | =uri_params=  | uriparams[]         | implemented |
 | =cert_manager=| certs[]             | implemented |
@@ -112,6 +112,7 @@ modules:
 #+end_src
 
 - =site_styles= and =userscripts= patterns are WebKit URL patterns (=scheme://host/path= with =*= wildcards), handed to WebKit's allow-list; =useragent= and =uri_params= use regular expressions matched against the whole URI.
+- Since 0.11.0 a =userscripts= script with a =// ==UserScript== block decides itself where it runs (=@match=, =@include=, =@exclude=), and =userscripts= has =gm_api=, =install_from_links=, =xhr_max_bytes=, =xhr_timeout= and =values_max_bytes=; a script without a block, =global= and =rules= run as before. With =dir= empty the scripts directory is =$XDG_CONFIG_HOME/gsurf/scripts= (managed scripts only). See [[file:userscripts.org][userscripts.org]].
 - A =site_styles= rule takes its =file= when it has one, else its =css=. Unreadable files are skipped silently (a missing =~/.config/gsurf/script.js= is normal).
 - =uri_params= setting names: =javascript=, =images=, =webgl=, =webaudio=, =media_stream=, =webrtc=, =plugins=, =smooth_scrolling=, =caret_browsing=, =site_quirks=, =developer_extras=.
 - Shapes and types are reported when the config loads (=gsurf: config: modules.<name>...=): a list that is not a list, a rule that is not a mapping or lacks its pattern (=match=, =regex=; =useragent= also needs =ua=, =uri_params= =settings=), an unknown key in a rule, a value that is not a string (or, in =settings=, not a boolean). The bad rule or value is dropped, the rest loads.

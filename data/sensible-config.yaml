@@ -340,7 +340,8 @@ modules:
     keep_playing: true
 
   # --- Opt-in extras (left disabled here) ---
-  # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,
+  # omnibar, externalpipe, userscripts (Greasemonkey-style; docs/userscripts.org),
+  # site_styles, uri_params, useragent,
   # cert_manager, containers, session, proxy_switch, reader, spacesearch, form_autofill (profiles
   # in a chmod 600 ~/.config/gsurf/autofill.yaml), hardening (LibreWolf-style
   # privacy; see docs/hardening.org), and the MCP server

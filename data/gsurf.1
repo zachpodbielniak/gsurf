@@ -257,6 +257,13 @@ Per-user YAML configuration.
 .I ~/.config/gsurf/config.c
 Optional per-user C configuration (compiled at startup).
 .TP
+.I ~/.config/gsurf/scripts/
+User scripts (the userscripts module): Greasemonkey-style
+.I *.user.js
+files; a link to one offers to install it.
+Their values, downloads and on/off state live in
+.IR ~/.local/share/gsurf/userscripts/ .
+.TP
 .I @DATADIR@/gsurf/
 System data directory.
 .SH ENVIRONMENT

@@ -79,6 +79,9 @@ sensible_modules(GsurfModuleConfigs *m)
 
 	/* Reader mode is opt-in: m->reader.enabled = TRUE; then bind
 	 * reader-toggle / reader-theme-next (docs/reader.org). */
+	/* User scripts are opt-in: m->userscripts.enabled = TRUE; then bind
+	 * userscripts / userscript-new / userscript-menu (docs/userscripts.org);
+	 * m->userscripts.install_from_links = FALSE keeps *.user.js links as text. */
 
 	/* --- history, homepage --- */
 	m->history.enabled = TRUE;

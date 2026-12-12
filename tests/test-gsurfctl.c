@@ -166,7 +166,7 @@ test_offline(void)
 	static const gchar *const names[] = {
 		"list", "info", "open", "nav", "back", "forward", "reload", "stop", "tabs", "tab",
 		"close", "tree", "move", "collapse", "containers", "reopen", "downloads",
-		"download-cancel", "title", "uri", "text",
+		"download-cancel", "userscripts", "title", "uri", "text",
 		"eval", "screenshot", "window-screenshot", "3d", "3d-arrange", "3d-env", "3d-reading",
 		"3d-history",
 		"3d-focus", "3d-pin", "3d-unpin-all", "3d-camera", "3d-shot",

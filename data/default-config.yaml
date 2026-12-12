@@ -433,12 +433,20 @@ modules:
     identity: "gsurf"              # the player's name in MPRIS clients
     follow: last-playing           # last-playing | active
 
+  # User scripts (docs/userscripts.org): scripts with a // ==UserScript==
+  # block are Greasemonkey-style (@match, @grant, @connect, @require, ...);
+  # scripts without one, `global` and `rules` run as is on their pages.
   userscripts:
     enabled: false
     global: "~/.config/gsurf/script.js"
-    dir: "~/.config/gsurf/scripts"
-    inject_time: end               # start or end
+    dir: "~/.config/gsurf/scripts"   # "" = $XDG_CONFIG_HOME/gsurf/scripts (installed scripts only)
+    inject_time: end               # start or end (scripts without metadata)
     rules: {}
+    gm_api: true                   # the GM API for scripts that @grant it (own isolated world)
+    install_from_links: true       # a *.user.js link offers to install the script
+    xhr_max_bytes: 10485760        # GM_xmlhttpRequest body cap (10 MiB)
+    xhr_timeout: 30                # GM_xmlhttpRequest time limit, seconds
+    values_max_bytes: 1048576      # GM_setValue store cap per script (1 MiB)
 
   site_styles:
     enabled: true

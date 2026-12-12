@@ -430,6 +430,21 @@ print_download(JsonObject *d)
 		*destination != '\0' ? destination : "-");
 }
 
+/* "ID\tON|OFF\tVERSION\tWORLD\tNAME[\tPROBLEM]" for a user script
+ * (userscripts.list, userscripts.set, userscripts.install). */
+static void
+print_userscript(JsonObject *s)
+{
+	const gchar *problem = str_member(s, "problem");
+	const gchar *version = str_member(s, "version");
+
+	g_print("%s\t%s\t%s\t%s\t%s%s%s\n", str_member(s, "id"),
+		bool_member(s, "enabled") ? "on" : "off", *version != '\0' ? version : "-",
+		str_member(s, "world"), str_member(s, "name"),
+		problem != NULL && *problem != '\0' ? "\t" : "",
+		problem != NULL ? problem : "");
+}
+
 /* The human form of @result for command @name. */
 static void
 print_for(const gchar *name, JsonNode *result)
@@ -471,6 +486,16 @@ print_for(const gchar *name, JsonNode *result)
 	}
 	if (g_strcmp0(name, "download-cancel") == 0 && object != NULL) {
 		print_download(object);
+		return;
+	}
+	if (g_strcmp0(name, "userscripts") == 0 && array != NULL) {
+		for (i = 0; i < json_array_get_length(array); i++)
+			print_userscript(json_array_get_object_element(array, i));
+		return;
+	}
+	if (g_strcmp0(name, "userscripts") == 0 && object != NULL &&
+	    json_object_has_member(object, "id")) {
+		print_userscript(object);
 		return;
 	}
 	if (g_strcmp0(name, "containers") == 0 && array != NULL) {
@@ -1085,6 +1110,47 @@ b_keymap(Words *w, JsonObject *params, GError **error)
 	return TRUE;
 }
 
+/* userscripts: no argument or `list` (userscripts.list), `enable ID`,
+ * `disable ID` (userscripts.set), `install URL|FILE`
+ * (userscripts.install), `reload` (userscripts.reload). The method is
+ * chosen in run_command(). */
+static gboolean
+b_userscripts(Words *w, JsonObject *params, GError **error)
+{
+	const gchar *verb = w->args->len > 0 ? g_ptr_array_index(w->args, 0) : NULL;
+	const gchar *arg = w->args->len > 1 ? g_ptr_array_index(w->args, 1) : NULL;
+
+	if (verb == NULL || g_strcmp0(verb, "list") == 0 || g_strcmp0(verb, "reload") == 0) {
+		if (w->args->len > 1)
+			return usage_error(error, "userscripts [list|reload]");
+		return TRUE;
+	}
+	if (g_strcmp0(verb, "enable") == 0 || g_strcmp0(verb, "disable") == 0) {
+		if (w->args->len != 2)
+			return usage_error(error, "userscripts %s ID", verb);
+		json_object_set_string_member(params, "id", arg);
+		json_object_set_boolean_member(params, "enabled", g_strcmp0(verb, "enable") == 0);
+		return TRUE;
+	}
+	if (g_strcmp0(verb, "install") == 0) {
+		g_autofree gchar *path = NULL;
+
+		if (w->args->len != 2)
+			return usage_error(error, "userscripts install URL|FILE");
+		/* A URL as is; a file made absolute (the browser's working
+		 * directory is not this one). */
+		if (strstr(arg, "://") != NULL) {
+			json_object_set_string_member(params, "url", arg);
+			return TRUE;
+		}
+		path = g_canonicalize_filename(arg, NULL);
+		json_object_set_string_member(params, "path", path);
+		return TRUE;
+	}
+	return usage_error(error, "userscripts [list | enable ID | disable ID | install URL|FILE "
+		"| reload]");
+}
+
 static const Command commands[] = {
 	{ "list", NULL, "list [--names]", "the running instances: pid, name, views, active page",
 	  0, 0, FALSE, NULL },
@@ -1119,6 +1185,10 @@ static const Command commands[] = {
 	  "file name, destination (needs the downloads module)", 0, 0, FALSE, NULL },
 	{ "download-cancel", "download.cancel", "download-cancel ID",
 	  "cancel the running download ID (an id from downloads)", 1, 1, FALSE, b_download_cancel },
+	{ "userscripts", NULL, "userscripts [list | enable ID | disable ID | install URL|FILE | "
+	  "reload]", "the user scripts (id, on/off, version, world, name, problem); enable or "
+	  "disable one; install one without asking; read them again (needs the userscripts "
+	  "module)", 0, 2, FALSE, b_userscripts },
 	{ "title", "page.title", "title [--view VIEW]", "the page title", 0, 0, FALSE, b_view },
 	{ "uri", "page.uri", "uri [--view VIEW]", "the page URI", 0, 0, FALSE, b_view },
 	{ "text", "page.text", "text [--view VIEW]", "the page's rendered text", 0, 0, FALSE,
@@ -1455,6 +1525,17 @@ run_on(const gchar *path, const gchar *instance, const Command *cmd, Words *w)
 			method = "keymap.press";
 		else
 			method = "keymap.set_profile";
+	} else if (g_strcmp0(cmd->name, "userscripts") == 0) {
+		const gchar *verb = w->args->len > 0 ? g_ptr_array_index(w->args, 0) : NULL;
+
+		if (g_strcmp0(verb, "enable") == 0 || g_strcmp0(verb, "disable") == 0)
+			method = "userscripts.set";
+		else if (g_strcmp0(verb, "install") == 0)
+			method = "userscripts.install";
+		else if (g_strcmp0(verb, "reload") == 0)
+			method = "userscripts.reload";
+		else
+			method = "userscripts.list";
 	}
 
 	/* 2. The params. */
