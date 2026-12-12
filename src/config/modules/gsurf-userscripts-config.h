@@ -12,6 +12,7 @@
  *   GSURF_CONFIG_SET_STRING(config->modules.userscripts.global,
  *       "~/.config/gsurf/script.js");
  *   GSURF_CONFIG_SET_STRING(config->modules.userscripts.inject_time, "start");
+ *   config->modules.userscripts.xhr_timeout = 20;
  *   g_ptr_array_add(config->modules.userscripts.rules,
  *       gsurf_userscripts_config_rule_new("https://www.example.org/" "*",
  *                                         "~/.config/gsurf/example.js"));
@@ -90,8 +91,27 @@ void gsurf_userscripts_config_rule_free(GsurfUserscriptsConfigRule *rule);
  *   (`rules`, a YAML mapping of URL pattern to file, default empty;
  *   never %NULL from the loader), injected in order; the array frees its
  *   elements
+ * @gm_api: give scripts that ask for it (`@grant`) the GM API in their own
+ *   isolated world (`gm_api`, default %TRUE; %FALSE: every script with a
+ *   metadata block runs without GM functions, GM_info only). Since 0.11.0
+ * @install_from_links: following a link to a `*.user.js` URL (a top-level
+ *   navigation) offers to install the script instead of showing its
+ *   text (`install_from_links`, default %TRUE). Since 0.11.0
+ * @xhr_max_bytes: the largest GM_xmlhttpRequest request or response body,
+ *   in bytes (`xhr_max_bytes`, default 10485760 = 10 MiB; at least 1024).
+ *   Since 0.11.0
+ * @xhr_timeout: the longest a GM_xmlhttpRequest may take, in seconds
+ *   (`xhr_timeout`, default 30; a script's own `timeout` may only be
+ *   shorter; at least 1). Since 0.11.0
+ * @values_max_bytes: the size cap of one script's GM_setValue() store
+ *   (`values_max_bytes`, default 1048576 = 1 MiB; at least 1024).
+ *   Since 0.11.0
  *
- * The options of the userscripts module (`modules.userscripts:`).
+ * The options of the userscripts module (`modules.userscripts:`). With
+ * `dir` empty the scripts directory is $XDG_CONFIG_HOME/gsurf/scripts
+ * (installs go there too), and only scripts with a metadata block run
+ * from it; a configured `dir` runs every `*.js` in it, as before 0.11.0.
+ * See docs/userscripts.org.
  *
  * Since: 0.8.0
  */
@@ -102,6 +122,11 @@ typedef struct _GsurfUserscriptsConfig
 	gchar     *dir;
 	gchar     *inject_time;
 	GPtrArray *rules;
+	gboolean   gm_api;
+	gboolean   install_from_links;
+	gint       xhr_max_bytes;
+	gint       xhr_timeout;
+	gint       values_max_bytes;
 } GsurfUserscriptsConfig;
 
 G_END_DECLS

@@ -10,6 +10,7 @@
 #include "boxed/gsurf-menu-item.h"
 #include "module/gsurf-module-manager.h"
 #include "config/gsurf-config.h"
+#include "core/gsurf-site-settings.h"
 
 /* --- focus tracking --- */
 
@@ -602,6 +603,24 @@ gsurf_webkit_common_handle_tls_error(WebKitWebView *wv, const gchar *failing_uri
 	return TRUE;
 }
 
+void
+gsurf_webkit_common_apply_uri_settings(GsurfView *view, const gchar *uri)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+	GsurfSiteSettings *sites = gsurf_site_settings_get_default();
+	g_autoptr(GsurfSettings) s = NULL;
+
+	if (cfg == NULL || cfg->settings == NULL)
+		return;
+	s = gsurf_settings_copy(cfg->settings);
+	gsurf_module_manager_dispatch_apply_settings(gsurf_module_manager_get_default(), view, s,
+		uri);
+	/* Per-site settings win over the modules' rules (since 0.11.0). */
+	if (sites != NULL)
+		gsurf_site_settings_apply_settings(sites, s, uri);
+	gsurf_view_apply_settings(view, s);
+}
+
 gboolean
 gsurf_webkit_common_handle_permission(GsurfView *view, WebKitPermissionRequest *req)
 {
@@ -915,4 +934,84 @@ gsurf_webkit_common_add_cookie_async(GsurfView *view, WebKitCookieManager *manag
 	/* WebKit copies the cookie. */
 	webkit_cookie_manager_add_cookie(manager, sc, cancellable, cookie_added, task);
 	soup_cookie_free(sc);
+}
+
+/* ------------------------------------------------------------------ */
+/* Tagged user scripts (since 0.11.0)                                  */
+/* ------------------------------------------------------------------ */
+
+/* The object-data key of a content manager's tag table: tag ->
+ * GPtrArray of the WebKitUserScript refs added under it. */
+#define TAGGED_SCRIPTS_KEY "gsurf-tagged-user-scripts"
+
+static void
+tagged_scripts_free(gpointer data)
+{
+	g_ptr_array_unref(data);
+}
+
+void
+gsurf_webkit_common_tagged_user_script(WebKitUserContentManager *ucm, const gchar *tag,
+                                       const gchar *source, GsurfUserScriptFlags flags,
+                                       const gchar *const *allow, const gchar *const *block,
+                                       const gchar *world)
+{
+	GHashTable *table;
+	GPtrArray *scripts;
+	WebKitUserScript *script;
+	guint i;
+
+	g_return_if_fail(WEBKIT_IS_USER_CONTENT_MANAGER(ucm));
+	g_return_if_fail(tag != NULL);
+
+	table = g_object_get_data(G_OBJECT(ucm), TAGGED_SCRIPTS_KEY);
+
+	/* 1. Removal: take every script of the tag out of the manager. */
+	if (source == NULL) {
+		if (table == NULL)
+			return;
+		scripts = g_hash_table_lookup(table, tag);
+		for (i = 0; scripts != NULL && i < scripts->len; i++)
+			webkit_user_content_manager_remove_script(ucm, g_ptr_array_index(scripts, i));
+		g_hash_table_remove(table, tag);
+		return;
+	}
+
+	/* 2. A new script: in @world (or the main one), every frame or the
+	 *    top one, at the start or the end of the document. */
+	if (table == NULL) {
+		table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, tagged_scripts_free);
+		g_object_set_data_full(G_OBJECT(ucm), TAGGED_SCRIPTS_KEY, table,
+			(GDestroyNotify)g_hash_table_unref);
+	}
+	if (world != NULL)
+		script = webkit_user_script_new_for_world(source,
+			(flags & GSURF_USER_SCRIPT_TOP_FRAME) ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
+			                                      : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+			(flags & GSURF_USER_SCRIPT_AT_END) ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END
+			                                   : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+			world, (const gchar * const *)allow, (const gchar * const *)block);
+	else
+		script = webkit_user_script_new(source,
+			(flags & GSURF_USER_SCRIPT_TOP_FRAME) ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
+			                                      : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+			(flags & GSURF_USER_SCRIPT_AT_END) ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END
+			                                   : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+			(const gchar * const *)allow, (const gchar * const *)block);
+	webkit_user_content_manager_add_script(ucm, script);
+
+	/* 3. Remembered under its tag (the array owns the reference). */
+	scripts = g_hash_table_lookup(table, tag);
+	if (scripts == NULL) {
+		scripts = g_ptr_array_new_with_free_func((GDestroyNotify)webkit_user_script_unref);
+		g_hash_table_insert(table, g_strdup(tag), scripts);
+	}
+	g_ptr_array_add(scripts, script);
+}
+
+void
+gsurf_webkit_common_forget_tagged_scripts(WebKitUserContentManager *ucm)
+{
+	g_return_if_fail(WEBKIT_IS_USER_CONTENT_MANAGER(ucm));
+	g_object_set_data(G_OBJECT(ucm), TAGGED_SCRIPTS_KEY, NULL);
 }

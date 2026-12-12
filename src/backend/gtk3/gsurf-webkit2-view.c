@@ -36,19 +36,11 @@ on_load_changed(WebKitWebView *wv, WebKitLoadEvent event, gpointer user_data)
 {
 	GsurfWebkit2View *self = user_data;
 
-	/* Apply per-URI setting overrides (uri-params, useragent) at the
-	 * start of each navigation. */
-	if (event == WEBKIT_LOAD_STARTED) {
-		GsurfConfig *cfg = gsurf_config_get_default();
-		if (cfg != NULL && cfg->settings != NULL) {
-			GsurfSettings *s = gsurf_settings_copy(cfg->settings);
-			gsurf_module_manager_dispatch_apply_settings(
-				gsurf_module_manager_get_default(), GSURF_VIEW(self),
-				s, webkit_web_view_get_uri(wv));
-			gsurf_view_apply_settings(GSURF_VIEW(self), s);
-			g_object_unref(s);
-		}
-	}
+	/* Apply per-URI setting overrides (uri-params, useragent, then the
+	 * per-site settings) at the start of each navigation and again after a
+	 * redirect, which may lead to another site. */
+	if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED)
+		gsurf_webkit_common_apply_uri_settings(GSURF_VIEW(self), webkit_web_view_get_uri(wv));
 
 	/* WebKitLoadEvent and GsurfLoadEvent share the same ordering. */
 	gsurf_view_emit_load_changed(GSURF_VIEW(self), (GsurfLoadEvent)event);
@@ -158,6 +150,9 @@ static void
 gsurf_webkit2_view_load_uri(GsurfView *view, const gchar *uri)
 {
 	GsurfWebkit2View *self = GSURF_WEBKIT2_VIEW(view);
+
+	/* The site's settings before the request goes out (user agent). */
+	gsurf_webkit_common_apply_uri_settings(view, uri);
 	webkit_web_view_load_uri(self->webview, uri);
 }
 
@@ -503,6 +498,19 @@ gsurf_webkit2_view_get_snapshot_finish(GsurfView *view, GAsyncResult *result, GE
 	return g_byte_array_free_to_bytes(png);
 }
 
+/* Tagged user scripts: the shared WebKit helper on this view's content
+ * manager (since 0.11.0). */
+static void
+gsurf_webkit2_view_tagged_user_script(GsurfView *view, const gchar *tag, const gchar *source,
+                                      GsurfUserScriptFlags flags, const gchar *const *allow,
+                                      const gchar *const *block, const gchar *world)
+{
+	WebKitUserContentManager *ucm =
+		webkit_web_view_get_user_content_manager(GSURF_WEBKIT2_VIEW(view)->webview);
+
+	gsurf_webkit_common_tagged_user_script(ucm, tag, source, flags, allow, block, world);
+}
+
 static void
 gsurf_webkit2_view_clear_user_content(GsurfView *view)
 {
@@ -510,6 +518,7 @@ gsurf_webkit2_view_clear_user_content(GsurfView *view)
 	WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(self->webview);
 
 	webkit_user_content_manager_remove_all_scripts(ucm);
+	gsurf_webkit_common_forget_tagged_scripts(ucm);
 	webkit_user_content_manager_remove_all_style_sheets(ucm);
 }
 
@@ -959,6 +968,7 @@ gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 	view_class->add_user_script_full = gsurf_webkit2_view_add_user_script_full;
 	view_class->add_user_style_full = gsurf_webkit2_view_add_user_style_full;
 	view_class->clear_user_content = gsurf_webkit2_view_clear_user_content;
+	view_class->tagged_user_script = gsurf_webkit2_view_tagged_user_script;
 	view_class->add_content_filter = gsurf_webkit2_view_add_content_filter;
 	view_class->copy_uri = gsurf_webkit2_view_copy_uri;
 	view_class->read_clipboard_text = gsurf_webkit2_view_read_clipboard_text;

@@ -430,6 +430,81 @@ print_download(JsonObject *d)
 		*destination != '\0' ? destination : "-");
 }
 
+/* site: the key `site KEY` asks for alone (set by b_site(), printed by
+ * print_site()). */
+static const gchar *site_key_shown = NULL;
+
+/* A site setting's JSON value as text: on/off, a number, a string,
+ * "-" for none. */
+static gchar *
+site_value_text(JsonNode *node)
+{
+	if (node == NULL || JSON_NODE_HOLDS_NULL(node))
+		return g_strdup("-");
+	if (JSON_NODE_HOLDS_VALUE(node)) {
+		GType type = json_node_get_value_type(node);
+
+		if (type == G_TYPE_BOOLEAN)
+			return g_strdup(json_node_get_boolean(node) ? "on" : "off");
+		if (type == G_TYPE_DOUBLE) {
+			gchar buf[G_ASCII_DTOSTR_BUF_SIZE];
+
+			return g_strdup(g_ascii_formatd(buf, sizeof buf, "%.2f",
+				json_node_get_double(node)));
+		}
+		if (type == G_TYPE_STRING)
+			return g_strdup(*json_node_get_string(node) != '\0' ? json_node_get_string(node)
+			                                                    : "(engine default)");
+	}
+	return json_to_string(node, FALSE);
+}
+
+/* site / site.get: "key  value  source" per setting (one row for
+ * `site KEY`), after the site's name. */
+static void
+print_site(JsonObject *site)
+{
+	JsonObject *settings = json_object_get_object_member(site, "settings");
+	const gchar *const *keys = gsurf_site_settings_list_keys();
+	guint i;
+
+	if (settings == NULL)
+		return;
+	if (site_key_shown == NULL)
+		g_print("%s%s\n", str_member(site, "host"),
+			bool_member(site, "saved") ? "" : "  (not saved: ephemeral session)");
+	for (i = 0; keys[i] != NULL; i++) {
+		JsonObject *entry;
+		g_autofree gchar *value = NULL;
+
+		if (site_key_shown != NULL && g_strcmp0(site_key_shown, keys[i]) != 0)
+			continue;
+		if (!json_object_has_member(settings, keys[i]))
+			continue;
+		entry = json_object_get_object_member(settings, keys[i]);
+		value = site_value_text(json_object_get_member(entry, "value"));
+		if (site_key_shown != NULL)
+			g_print("%s\t%s\n", value, str_member(entry, "source"));
+		else
+			g_print("  %-15s %-18s %s\n", keys[i], value, str_member(entry, "source"));
+	}
+}
+
+/* "ID\tON|OFF\tVERSION\tWORLD\tNAME[\tPROBLEM]" for a user script
+ * (userscripts.list, userscripts.set, userscripts.install). */
+static void
+print_userscript(JsonObject *s)
+{
+	const gchar *problem = str_member(s, "problem");
+	const gchar *version = str_member(s, "version");
+
+	g_print("%s\t%s\t%s\t%s\t%s%s%s\n", str_member(s, "id"),
+		bool_member(s, "enabled") ? "on" : "off", *version != '\0' ? version : "-",
+		str_member(s, "world"), str_member(s, "name"),
+		problem != NULL && *problem != '\0' ? "\t" : "",
+		problem != NULL ? problem : "");
+}
+
 /* The human form of @result for command @name. */
 static void
 print_for(const gchar *name, JsonNode *result)
@@ -471,6 +546,16 @@ print_for(const gchar *name, JsonNode *result)
 	}
 	if (g_strcmp0(name, "download-cancel") == 0 && object != NULL) {
 		print_download(object);
+		return;
+	}
+	if (g_strcmp0(name, "userscripts") == 0 && array != NULL) {
+		for (i = 0; i < json_array_get_length(array); i++)
+			print_userscript(json_array_get_object_element(array, i));
+		return;
+	}
+	if (g_strcmp0(name, "userscripts") == 0 && object != NULL &&
+	    json_object_has_member(object, "id")) {
+		print_userscript(object);
 		return;
 	}
 	if (g_strcmp0(name, "containers") == 0 && array != NULL) {
@@ -542,6 +627,33 @@ print_for(const gchar *name, JsonNode *result)
 		g_print("%s%s%s\n", str_member(object, "result"),
 			pending != NULL && *pending != '\0' ? "\t" : "",
 			pending != NULL ? pending : "");
+		return;
+	}
+	if (g_strcmp0(name, "site") == 0 && object != NULL &&
+	    json_object_has_member(object, "settings")) {
+		print_site(object);
+		return;
+	}
+	if (g_strcmp0(name, "site") == 0 && object != NULL &&
+	    json_object_has_member(object, "sites")) {
+		JsonArray *sites = json_object_get_array_member(object, "sites");
+
+		for (i = 0; sites != NULL && i < json_array_get_length(sites); i++) {
+			JsonObject *site = json_array_get_object_element(sites, i);
+			JsonObject *settings = json_object_get_object_member(site, "settings");
+			g_autoptr(GList) keys = settings != NULL ? json_object_get_members(settings)
+			                                         : NULL;
+			GList *l;
+
+			g_print("%s", str_member(site, "host"));
+			for (l = keys; l != NULL; l = l->next) {
+				g_autofree gchar *value = site_value_text(
+					json_object_get_member(settings, l->data));
+
+				g_print("%s%s=%s", l == keys ? "\t" : ", ", (const gchar *)l->data, value);
+			}
+			g_print("\n");
+		}
 		return;
 	}
 	if (g_strcmp0(name, "3d-shot") == 0 && object != NULL) {
@@ -1085,6 +1197,118 @@ b_keymap(Words *w, JsonObject *params, GError **error)
 	return TRUE;
 }
 
+/*
+ * b_site:
+ *
+ * site [HOST] [KEY [VALUE|default]], site list, site reset [HOST]. The
+ * first word is the host unless it is a setting's name; VALUE "default"
+ * forgets the choice. The method is chosen in run_command() from the
+ * same words (site_method()).
+ */
+static gboolean
+b_site(Words *w, JsonObject *params, GError **error)
+{
+	guint n = w->args->len, at = 0;
+	const gchar *first = n > 0 ? g_ptr_array_index(w->args, 0) : NULL;
+
+	if (g_strcmp0(first, "list") == 0)
+		return n == 1 || usage_error(error, "site list");
+	if (g_strcmp0(first, "reset") == 0) {
+		if (n > 2)
+			return usage_error(error, "site reset [HOST]");
+		if (n == 2)
+			json_object_set_string_member(params, "host", g_ptr_array_index(w->args, 1));
+		return add_view_flag(w, params, error);
+	}
+
+	/* [HOST] KEY [VALUE] */
+	if (first != NULL && !gsurf_site_settings_key_is_valid(first)) {
+		json_object_set_string_member(params, "host", first);
+		at = 1;
+	}
+	if (at < n) {
+		const gchar *key = g_ptr_array_index(w->args, at);
+
+		if (!gsurf_site_settings_key_is_valid(key)) {
+			g_autofree gchar *keys = g_strjoinv(", ",
+				(gchar **)gsurf_site_settings_list_keys());
+
+			return usage_error(error, "'%s' is not a site setting (%s)", key, keys);
+		}
+		json_object_set_string_member(params, "key", key);
+		site_key_shown = key;
+	}
+	if (at + 1 < n) {
+		const gchar *value = g_ptr_array_index(w->args, at + 1);
+
+		if (at + 2 < n)
+			return usage_error(error, "site [HOST] [KEY [VALUE|default]] (quote a value "
+				"with spaces)");
+		if (g_strcmp0(value, "default") == 0)
+			json_object_set_null_member(params, "value");
+		else
+			json_object_set_string_member(params, "value", value);
+		site_key_shown = NULL;
+	}
+	return add_view_flag(w, params, error);
+}
+
+/* The method of a `site` command line (see b_site()). */
+static const gchar *
+site_method(Words *w)
+{
+	guint n = w->args->len;
+	const gchar *first = n > 0 ? g_ptr_array_index(w->args, 0) : NULL;
+	guint at = (first != NULL && !gsurf_site_settings_key_is_valid(first)) ? 1 : 0;
+
+	if (g_strcmp0(first, "list") == 0)
+		return "site.list";
+	if (g_strcmp0(first, "reset") == 0)
+		return "site.reset";
+	return at + 1 < n ? "site.set" : "site.get";
+}
+
+/* userscripts: no argument or `list` (userscripts.list), `enable ID`,
+ * `disable ID` (userscripts.set), `install URL|FILE`
+ * (userscripts.install), `reload` (userscripts.reload). The method is
+ * chosen in run_command(). */
+static gboolean
+b_userscripts(Words *w, JsonObject *params, GError **error)
+{
+	const gchar *verb = w->args->len > 0 ? g_ptr_array_index(w->args, 0) : NULL;
+	const gchar *arg = w->args->len > 1 ? g_ptr_array_index(w->args, 1) : NULL;
+
+	if (verb == NULL || g_strcmp0(verb, "list") == 0 || g_strcmp0(verb, "reload") == 0) {
+		if (w->args->len > 1)
+			return usage_error(error, "userscripts [list|reload]");
+		return TRUE;
+	}
+	if (g_strcmp0(verb, "enable") == 0 || g_strcmp0(verb, "disable") == 0) {
+		if (w->args->len != 2)
+			return usage_error(error, "userscripts %s ID", verb);
+		json_object_set_string_member(params, "id", arg);
+		json_object_set_boolean_member(params, "enabled", g_strcmp0(verb, "enable") == 0);
+		return TRUE;
+	}
+	if (g_strcmp0(verb, "install") == 0) {
+		g_autofree gchar *path = NULL;
+
+		if (w->args->len != 2)
+			return usage_error(error, "userscripts install URL|FILE");
+		/* A URL as is; a file made absolute (the browser's working
+		 * directory is not this one). */
+		if (strstr(arg, "://") != NULL) {
+			json_object_set_string_member(params, "url", arg);
+			return TRUE;
+		}
+		path = g_canonicalize_filename(arg, NULL);
+		json_object_set_string_member(params, "path", path);
+		return TRUE;
+	}
+	return usage_error(error, "userscripts [list | enable ID | disable ID | install URL|FILE "
+		"| reload]");
+}
+
 static const Command commands[] = {
 	{ "list", NULL, "list [--names]", "the running instances: pid, name, views, active page",
 	  0, 0, FALSE, NULL },
@@ -1119,6 +1343,10 @@ static const Command commands[] = {
 	  "file name, destination (needs the downloads module)", 0, 0, FALSE, NULL },
 	{ "download-cancel", "download.cancel", "download-cancel ID",
 	  "cancel the running download ID (an id from downloads)", 1, 1, FALSE, b_download_cancel },
+	{ "userscripts", NULL, "userscripts [list | enable ID | disable ID | install URL|FILE | "
+	  "reload]", "the user scripts (id, on/off, version, world, name, problem); enable or "
+	  "disable one; install one without asking; read them again (needs the userscripts "
+	  "module)", 0, 2, FALSE, b_userscripts },
 	{ "title", "page.title", "title [--view VIEW]", "the page title", 0, 0, FALSE, b_view },
 	{ "uri", "page.uri", "uri [--view VIEW]", "the page URI", 0, 0, FALSE, b_view },
 	{ "text", "page.text", "text [--view VIEW]", "the page's rendered text", 0, 0, FALSE,
@@ -1180,6 +1408,10 @@ static const Command commands[] = {
 	{ "modules", "modules.list", "modules [--names]", "the loaded modules", 0, 0, FALSE, NULL },
 	{ "module", "modules.toggle", "module NAME [on|off]",
 	  "switch a module on or off (no on/off: flip it)", 1, 2, FALSE, b_module },
+	{ "site", NULL, "site [HOST] [KEY [VALUE|default]] | site list | site reset [HOST]",
+	  "a site's per-site settings (value and source; default: the active tab's site), one "
+	  "of them, or set one (default forgets the choice); list: every site with choices; "
+	  "reset: forget a site's choices", 0, 3, FALSE, b_site },
 	{ "methods", "methods.list", "methods [--names]", "every method of the control socket",
 	  0, 0, FALSE, NULL },
 	{ "watch", NULL, "watch [TOPIC...]",
@@ -1442,6 +1674,8 @@ run_on(const gchar *path, const gchar *instance, const Command *cmd, Words *w)
 		}
 	} else if (g_strcmp0(cmd->name, "mode") == 0) {
 		method = w->args->len > 0 ? "mode.set" : "mode.get";
+	} else if (g_strcmp0(cmd->name, "site") == 0) {
+		method = site_method(w);
 	} else if (g_strcmp0(cmd->name, "keymap") == 0) {
 		const gchar *verb = w->args->len > 0 ? g_ptr_array_index(w->args, 0) : NULL;
 
@@ -1455,6 +1689,17 @@ run_on(const gchar *path, const gchar *instance, const Command *cmd, Words *w)
 			method = "keymap.press";
 		else
 			method = "keymap.set_profile";
+	} else if (g_strcmp0(cmd->name, "userscripts") == 0) {
+		const gchar *verb = w->args->len > 0 ? g_ptr_array_index(w->args, 0) : NULL;
+
+		if (g_strcmp0(verb, "enable") == 0 || g_strcmp0(verb, "disable") == 0)
+			method = "userscripts.set";
+		else if (g_strcmp0(verb, "install") == 0)
+			method = "userscripts.install";
+		else if (g_strcmp0(verb, "reload") == 0)
+			method = "userscripts.reload";
+		else
+			method = "userscripts.list";
 	}
 
 	/* 2. The params. */

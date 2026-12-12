@@ -505,6 +505,15 @@ finish_thread(
 
 	(void)source;
 	(void)cancellable;
+	/* A file edited in place (gsurf_editor_open_file_async()): nothing to
+	 * read back or wipe, only the outcome. */
+	if (job->draft == NULL) {
+		if (job->error != NULL)
+			g_task_return_error(task, g_error_copy(job->error));
+		else
+			g_task_return_boolean(task, TRUE);
+		return;
+	}
 	if (job->error == NULL)
 		text = draft_read(job->draft, &error);
 	else
@@ -697,4 +706,64 @@ gsurf_editor_edit_finish(
 	g_return_val_if_fail(g_task_get_source_tag(G_TASK(result)) == gsurf_editor_edit_async, NULL);
 
 	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+void
+gsurf_editor_open_file_async(
+	GsurfConfig         *config,
+	const gchar         *path,
+	GCancellable        *cancellable,
+	GAsyncReadyCallback  callback,
+	gpointer             user_data
+){
+	g_autoptr(GTask) task = NULL;
+	g_auto(GStrv) editor = NULL;
+	GError *error = NULL;
+	GPtrArray *full;
+	EditJob *job;
+	guint i;
+
+	g_return_if_fail(path != NULL);
+
+	task = g_task_new(NULL, cancellable, callback, user_data);
+	g_task_set_source_tag(task, gsurf_editor_open_file_async);
+
+	/* 1. The editor, as for a draft. */
+	editor = gsurf_editor_get_argv(config, &error);
+	if (editor == NULL) {
+		g_task_return_error(task, error);
+		return;
+	}
+	job = g_new0(EditJob, 1);
+	job->config = config != NULL ? g_object_ref(config) : NULL;
+	g_task_set_task_data(task, job, (GDestroyNotify)edit_job_free);
+
+	/* 2. The editor and @path (no draft: the file is edited in place). */
+	full = g_ptr_array_new();
+	for (i = 0; editor[i] != NULL; i++)
+		g_ptr_array_add(full, g_strdup(editor[i]));
+	g_ptr_array_add(full, g_strdup(path));
+	g_ptr_array_add(full, NULL);
+	job->argv = (gchar **)g_ptr_array_free(full, FALSE);
+
+	/* 3. Started like a draft's editor (the terminal retry included). */
+	if (!edit_job_spawn(task, &error)) {
+		GError *failed = g_error_new(GSURF_EDITOR_ERROR, GSURF_EDITOR_ERROR_FAILED,
+			"cannot start the editor: %s", error->message);
+
+		g_clear_error(&error);
+		edit_job_finish(task, failed);
+	}
+}
+
+gboolean
+gsurf_editor_open_file_finish(
+	GAsyncResult  *result,
+	GError       **error
+){
+	g_return_val_if_fail(g_task_is_valid(result, NULL), FALSE);
+	g_return_val_if_fail(
+		g_task_get_source_tag(G_TASK(result)) == gsurf_editor_open_file_async, FALSE);
+
+	return g_task_propagate_boolean(G_TASK(result), error);
 }

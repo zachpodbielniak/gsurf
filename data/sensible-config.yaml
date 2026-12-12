@@ -81,6 +81,25 @@ editor:
   command: ""                      # "" = $VISUAL, then $EDITOR
   terminal: ""                     # "" = $TERMINAL -e, else gst -e, foot, kitty, ...
 
+# ===== Per-site settings (docs/site-settings.org, since 0.11.0) =====
+# A host, or "*.domain" for the domain and every subdomain; the most
+# specific pattern wins per key. M-x site-settings / gsurfctl site change
+# them at run time (kept in <data_dir>/site-settings.yaml, which beats
+# this section); this section beats uri_params, useragent, media.sites,
+# dark_mode.sites and the permission modules' policies. Keys: javascript,
+# images, webgl, webaudio, media_stream, webrtc, caret_browsing,
+# user_agent (a string or a useragent preset), zoom, dark_mode (on/off),
+# autoplay (allow/no-sound/deny), muted, reader, reader_theme,
+# notifications and geolocation (allow/deny/ask).
+# sites:
+#   "*.example.org":
+#     javascript: false
+#     zoom: 1.25
+#   news.example.com:
+#     dark_mode: on
+#     reader: true
+#     autoplay: deny
+
 # ===== 3D (--lrg=3d, docs/lrg-3d.org) =====
 # Every tab becomes a panel in a 3D scene.  --lrg=3d:ARRANGEMENT:ENVIRONMENT
 # on the command line overrides the two ids here.
@@ -340,7 +359,8 @@ modules:
     keep_playing: true
 
   # --- Opt-in extras (left disabled here) ---
-  # omnibar, externalpipe, userscripts, site_styles, uri_params, useragent,
+  # omnibar, externalpipe, userscripts (Greasemonkey-style; docs/userscripts.org),
+  # site_styles, uri_params, useragent,
   # cert_manager, containers, session, proxy_switch, reader, spacesearch, form_autofill (profiles
   # in a chmod 600 ~/.config/gsurf/autofill.yaml), hardening (LibreWolf-style
   # privacy; see docs/hardening.org), and the MCP server

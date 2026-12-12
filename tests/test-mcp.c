@@ -43,7 +43,7 @@ static const gchar *const all_tools[] = {
 	"get_page_text", "list_frames", "get_page_html", "get_links", "execute_javascript", "scroll",
 	"find_text", "click_link", "screenshot", "save_screenshot", "get_history",
 	"get_cookies", "set_cookie", "get_config", "set_config", "set_setting", "list_modules",
-	"toggle_module",
+	"toggle_module", "site_settings",
 	"list_views", "switch_view", "open_view", "close_view", "open_child_view",
 	"move_view", "set_collapsed", "get_tab_tree", "list_containers",
 	"reopen_in_container", "new_temporary_container_view", "get_mode", "set_mode",
@@ -1531,6 +1531,57 @@ test_c_config(void)
 	h_free(&h);
 }
 
+/* site_settings (since 0.11.0): read, set (kept in the store), forget,
+ * reset; no store and bad input are error results. */
+static void
+test_site_settings(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	g_autoptr(GsurfSiteSettings) store = gsurf_site_settings_new(NULL);
+	g_autoptr(JsonNode) root = NULL;
+	JsonObject *entry;
+	gboolean on = TRUE;
+	gchar *text;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	text = call(&h, "site_settings", "{\"host\":\"example.org\"}", TRUE);
+	g_assert_nonnull(strstr(text, "no site settings"));
+	g_free(text);
+	gsurf_site_settings_set_default(store);
+
+	text = call(&h, "site_settings",
+		"{\"host\":\"Example.org\",\"key\":\"images\",\"value\":\"off\"}", FALSE);
+	root = parse(text);
+	g_free(text);
+	g_assert_cmpstr(json_object_get_string_member(json_node_get_object(root), "host"), ==,
+		"example.org");
+	entry = json_object_get_object_member(json_object_get_object_member(
+		json_node_get_object(root), "settings"), "images");
+	g_assert_cmpstr(json_object_get_string_member(entry, "value"), ==, "false");
+	g_assert_cmpstr(json_object_get_string_member(entry, "source"), ==, "site");
+	g_assert_true(gsurf_site_settings_lookup_boolean(store, "example.org", "images", &on));
+	g_assert_false(on);
+
+	text = call(&h, "site_settings",
+		"{\"host\":\"example.org\",\"key\":\"images\",\"value\":\"default\"}", FALSE);
+	g_free(text);
+	g_assert_false(gsurf_site_settings_lookup_boolean(store, "example.org", "images", &on));
+	g_assert_true(gsurf_site_settings_set(store, "example.org", "webgl", "on", NULL));
+	text = call(&h, "site_settings", "{\"host\":\"example.org\",\"reset\":true}", FALSE);
+	g_free(text);
+	g_assert_null(gsurf_site_settings_lookup(store, "example.org", "webgl", NULL));
+
+	g_free(call(&h, "site_settings", "{\"host\":\"https://x/\"}", TRUE));
+	g_free(call(&h, "site_settings", "{\"host\":\"x.org\",\"key\":\"nope\"}", TRUE));
+	g_free(call(&h, "site_settings",
+		"{\"host\":\"x.org\",\"key\":\"autoplay\",\"value\":\"loud\"}", TRUE));
+
+	gsurf_site_settings_set_default(NULL);
+	h_free(&h);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1554,6 +1605,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/mcp/secret-hold", test_secret_hold);
 	g_test_add_func("/mcp/frames", test_frames);
 	g_test_add_func("/mcp/c-config", test_c_config);
+	g_test_add_func("/mcp/site-settings", test_site_settings);
 
 	ret = g_test_run();
 	if (so_handle != NULL)

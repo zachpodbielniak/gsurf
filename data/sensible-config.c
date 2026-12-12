@@ -79,6 +79,9 @@ sensible_modules(GsurfModuleConfigs *m)
 
 	/* Reader mode is opt-in: m->reader.enabled = TRUE; then bind
 	 * reader-toggle / reader-theme-next (docs/reader.org). */
+	/* User scripts are opt-in: m->userscripts.enabled = TRUE; then bind
+	 * userscripts / userscript-new / userscript-menu (docs/userscripts.org);
+	 * m->userscripts.install_from_links = FALSE keeps *.user.js links as text. */
 
 	/* --- history, homepage --- */
 	m->history.enabled = TRUE;
@@ -252,6 +255,16 @@ gsurf_config_init(void)
 	config->editor_command = NULL;                 /* $VISUAL, then $EDITOR; e.g. g_strdup("emacsclient -c") */
 	g_free(config->editor_terminal);
 	config->editor_terminal = NULL;                /* $TERMINAL -e, else gst -e, foot, ...; e.g. g_strdup("gst -e") */
+
+	/* ===== Per-site settings (`sites:`, docs/site-settings.org) =====
+	 * A host or "*.domain" (the domain and its subdomains); the most
+	 * specific pattern wins per key; NULL removes one. The user's choices
+	 * (M-x site-settings, gsurfctl site) beat these, these beat the
+	 * uri_params / useragent / media / dark_mode rules. */
+	/* gsurf_config_set_site(config, "*.example.org", "javascript", "false"); */
+	/* gsurf_config_set_site(config, "*.example.org", "zoom", "1.25"); */
+	/* gsurf_config_set_site(config, "news.example.com", "dark_mode", "on"); */
+	/* gsurf_config_set_site(config, "video.example.net", "autoplay", "deny"); */
 
 	/* ===== 3D (--lrg=3d, docs/lrg-3d.org) ===== */
 	g_free(config->lrg_arrangement);

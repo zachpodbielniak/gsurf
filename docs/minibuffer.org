@@ -124,7 +124,9 @@ A command asks with a =GsurfPromptRequest= (=core/gsurf-prompt.h=): a prompt, a 
 2. active modules implementing =GsurfPromptProvider=, in priority order,
 3. the window's core minibuffer.
 
-The answer comes back through =GsurfPromptRequest::finished= (the value, or =NULL= when cancelled); a list's actions through =::action= (="kill"= and the marked values). The same chain shows the echo area (=gsurf_prompt_echo()=) and messages (=gsurf_prompt_message()=); the keymap manager's =pending-changed= and =message= signals are routed there.
+The answer comes back through =GsurfPromptRequest::finished= (the value, or =NULL= when cancelled); a list's actions through =::action= (="kill"= and the marked values).
+
+Since 0.11.0 a list-mode request can bind keys of its own with =gsurf_prompt_request_add_list_key(request, key, action, label)=: the key emits =::action= with =action= and the marked values, or the selected one when none is marked, and the list stays open (a handler may answer it with =gsurf_prompt_request_finish()=). Such a key wins over the list's built-in one of the same name (=RET=, =u=, =x=, ...), and the hint line shows its label instead. The =userscripts= list binds =RET= (toggle), =e=, =x= and =u=; the user script install prompt binds =y= and =n= ([[file:userscripts.org][userscripts.org]]). An embedder's provider sees the keys with =gsurf_prompt_request_dup_list_keys()= and =gsurf_prompt_request_get_list_key_action()=. The same chain shows the echo area (=gsurf_prompt_echo()=) and messages (=gsurf_prompt_message()=); the keymap manager's =pending-changed= and =message= signals are routed there. A =NULL= action unbinds a key again. =gsurf_prompt_request_set_list_marks(request, FALSE)= turns marking off for a list whose rows cannot be marked: d, u, U and x then do nothing unless bound, and the hint line leaves them out (the site-settings list does this). The site-settings list binds RET and SPC to =cycle= and d to =reset=; the userscripts list binds RET, e, x and u.
 
 ** Replacing it from an embedder (cmacs)
 

@@ -75,7 +75,7 @@ GTK3, GTK4, and LRG apply =webkit.webrtc= to the engine on each settings update.
 
 An empty =user_agent= (or =NULL= in C settings) restores the engine's default user agent, including after a per-URI user-agent override stops matching. This reset applies to all three backends.
 
-Native settings regressions run with =make test-gui= under Xvfb (any =xvfb-run= on =PATH=; a headless-compositor stand-in works). With =GTK_BACKEND=gtk4= the suites that open a new window per test case (control, mcp, form-autofill, wmux) run one case per process (=tests/run-gui-cases.sh=): under a headless mutter a WebKitGTK 6 view in a /second/ toplevel window of one process gets =devicePixelRatio= = Infinity (a NaN zoom level and 1px fonts), which a headless wlroots compositor and real sessions do not show, so suites that open a new window per case would fail on the test display alone. On an existing display, run =GSURF_TEST_GUI=1 ./build/release/test-backend-settings= after =make test=; ordinary headless tests skip these display-dependent checks.
+Native settings regressions run with =make test-gui= under Xvfb (any =xvfb-run= on =PATH=; a headless-compositor stand-in works). With =GTK_BACKEND=gtk4= the suites that open a new window per test case (control, mcp, form-autofill, wmux) run one case per process (=tests/run-gui-cases.sh=). Every case passes alone and in any order. =xvfb-run= keeps GTK away from portals and dconf, so =GtkSettings:gtk-xft-dpi= stays unset (-1), and WebKitGTK 6 then gives every view after the first in a process an infinite page scale (=devicePixelRatio= = Infinity, a NaN zoom level, 1px fonts) on any compositor (headless mutter and headless gowl alike); =gsurf_webkit_test_init()= sets 96 dpi when it is unset, so the frame and scroll checks run instead of skipping. On an existing display, run =GSURF_TEST_GUI=1 ./build/release/test-backend-settings= after =make test=; ordinary headless tests skip these display-dependent checks.
 
 =browser.languages= (since 0.5.8) lists the languages pages see, most preferred first: =navigator.language= (the first one; WebKit exposes only that) and the =Accept-Language= header (all of them, with decreasing =q= weights). Give BCP 47 tags (=[en-US, de]=); POSIX names (=de_DE.UTF-8=) are converted, a comma string (="en-US, de"=) works too, and an entry that is not a language is dropped. Empty (the default) takes the locale's languages from =LANGUAGE=, =LC_ALL=, =LC_MESSAGES= and =LANG=. The C and POSIX locales name no language, so gsurf then uses =en-US=, as Firefox and Chromium do. Before 0.5.8 gsurf left this to WebKit, which reported ="C"= under =LANG=C.UTF-8=; =Intl= rejects that tag, so pages broke with =RangeError: invalid language tag: C= (Forgejo's =webcomponents.js=, for one). All backends apply it, to the default context and to every container's. In a C config: =config->languages = g_strsplit("en-US,de", ",", -1);=.
 
@@ -103,6 +103,7 @@ Since 0.6.2 the gsurf binary remembers the zoom level of each site and puts it b
 - *Ephemeral sessions.* With =config->ephemeral = TRUE= (a C config) the levels are kept in memory for the run and never written.
 - *C config.* =config->remember_zoom = FALSE;=
 - *Library.* Embedders get the same store as =GsurfSiteZoom= (=util/gsurf-site-zoom.h=) and wire it to their own zoom handling.
+- *Per-site settings (0.11.0).* The zoom level is also the =zoom= key of the per-site settings: the config's =sites:= can give a host or a domain a level (applied on each load, also with =remember_zoom: false=), zooming a site back to that level forgets it, and =site-settings= / =gsurfctl site HOST zoom 1.25= set a remembered level. See [[file:site-settings.org][site-settings.org]].
 
 #+begin_src yaml
 # ~/.local/share/gsurf/site-zoom.yaml
@@ -110,6 +111,23 @@ sites:
   example.com: 1.20
   news.example.org: 0.80
 #+end_src
+
+* Per-site settings (=sites=)
+
+#+begin_src yaml
+sites:
+  "*.example.org":          # the domain and every subdomain
+    javascript: false
+    zoom: 1.25
+  www.example.org:          # this host: beats *.example.org key by key
+    images: false
+    dark_mode: on
+    autoplay: deny
+    user_agent: firefox     # a modules.useragent.presets name, or a literal
+    notifications: deny
+#+end_src
+
+Since 0.11.0 the =sites:= section sets per-site settings: =javascript=, =images=, =webgl=, =webaudio=, =media_stream=, =webrtc=, =caret_browsing=, =user_agent=, =zoom=, =dark_mode=, =autoplay=, =muted=, =reader=, =reader_theme=, =notifications= and =geolocation=. A key is a host or =*.domain=; the most specific pattern wins per key. The user's runtime choices (=M-x site-settings=, =gsurfctl site=) are kept in =<data_dir>/site-settings.yaml= and beat this section; this section beats the older module rules (=uri_params=, =useragent=, =media.sites=, =dark_mode.sites=, the permission policies). Documents merge per pattern and key; a null value removes an earlier one. From C: =gsurf_config_set_site(config, "*.example.org", "javascript", "false")=. Everything else is in [[file:site-settings.org][site-settings.org]].
 
 * Spell checking (=browser.spell_check=, =browser.spell_languages=)
 

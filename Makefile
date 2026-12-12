@@ -371,6 +371,18 @@ $(OBJDIR)/tests/test-view-source.o: modules/view_source/gsurf-view-source-render
 $(OBJDIR)/tests/test-hardening.o: modules/hardening/gsurf-hardening-rules.c \
 	modules/hardening/gsurf-hardening-rules.h
 
+# test-userscripts compiles the userscripts module's pure parts in
+# (#include of the metadata/URL-rule/SRI and the values/state code).
+# It also runs the module's embedded GM runtime (generated header) in
+# JavaScriptCore, so the module is built first.
+$(OBJDIR)/tests/test-userscripts.o: $(wildcard modules/userscripts/gsurf-userscripts-meta.[ch]) \
+	$(wildcard modules/userscripts/gsurf-userscripts-store.[ch]) \
+	$(wildcard modules/userscripts/gsurf-userscripts-wrap.[ch]) \
+	modules/userscripts/js/gm-runtime.js | modules
+$(OBJDIR)/tests/test-userscripts.o: TEST_CFLAGS += -I$(OUTDIR)/modules/userscripts-gen
+# The GUI test computes script ids with the module's metadata code.
+$(OBJDIR)/tests/test-userscripts-webkit.o: $(wildcard modules/userscripts/gsurf-userscripts-meta.[ch])
+
 .PHONY: tests
 tests: test
 
@@ -380,12 +392,13 @@ tests: test
 # Forces GTK onto Xvfb's X display, so running it from a Wayland session
 # never opens test windows on the user's desktop.
 .PHONY: test-gui
-# How test-gui runs the suites that open a fresh window per test case.
-# Under the headless mutter of xvfb-run a WebKitGTK 6 view in a second
-# toplevel window of one process gets an infinite devicePixelRatio (a NaN
-# zoom, 1px fonts) -- a test-display artefact (headless wlroots and real
-# sessions are fine) -- so on GTK4 those suites run each case in its own
-# process (tests/run-gui-cases.sh). Every other suite runs whole.
+# How test-gui runs the suites that open a fresh window per test case:
+# on GTK4 each case in its own process (tests/run-gui-cases.sh), which
+# also keeps the cases free of order dependencies. (It began as a
+# workaround for an infinite devicePixelRatio in a process's later
+# WebKitGTK 6 views; that was GTK's unset font resolution under
+# xvfb-run, which tests/webkit-test-util.h now sets, on any compositor.)
+# Every other suite runs whole.
 ifeq ($(GTK_BACKEND),gtk4)
 GUI_RUN_CASES := tests/run-gui-cases.sh
 else
@@ -397,7 +410,8 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	$(OUTDIR)/test-media-webkit $(OUTDIR)/test-spell-webkit $(OUTDIR)/test-sandbox-webkit \
 	$(OUTDIR)/test-mpris-webkit \
 	$(OUTDIR)/test-edit-in-editor-webkit \
-	$(OUTDIR)/test-tab-memory-webkit
+	$(OUTDIR)/test-tab-memory-webkit \
+	$(OUTDIR)/test-site-settings-webkit
 	@if ! command -v xvfb-run >/dev/null 2>&1; then \
 		echo "test-gui: xvfb-run not found; skipping"; exit 0; fi; \
 	unset WAYLAND_DISPLAY; export GDK_BACKEND=x11; \
@@ -485,6 +499,12 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	echo "Running tab memory (discard and restore, session scroll) tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 $(GUI_RUN_CASES) $(OUTDIR)/test-tab-memory-webkit || exit $$?; \
+	echo "Running per-site settings (scripts, images, agent, dark mode, zoom) tests..."; \
+	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
+	 $(GUI_RUN_CASES) $(OUTDIR)/test-site-settings-webkit || exit $$?; \
+	echo "Running user scripts (worlds, GM API, @connect, install, monitor) tests..."; \
+	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
+	 xvfb-run -a $(OUTDIR)/test-userscripts-webkit || exit $$?; \
 	echo "Running gsurfctl against a real gsurf..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-gsurfctl || exit $$?; \

@@ -1,4 +1,4 @@
-.TH GSURFCTL 1 "2026" "gsurf 0.10.0" "User Commands"
+.TH GSURFCTL 1 "2026" "gsurf 0.11.0" "User Commands"
 .SH NAME
 gsurfctl \- drive a running gsurf from the shell
 .SH SYNOPSIS
@@ -98,6 +98,11 @@ Containers; reopen a view in another one.
 The downloads (id, state, progress, size, file name, destination; needs the
 downloads module); cancel a running one.
 .TP
+.BR userscripts " [list | " enable " \fIID\fR | " disable " \fIID\fR | " install " \fIURL\fR|\fIFILE\fR | " reload ]"
+The user scripts (id, on/off, version, world, name, problem; needs the
+userscripts module); switch one on or off; install one (without asking);
+read them again.
+.TP
 .BR title ", " uri ", " text ", " eval " \fIJS\fR, " screenshot " \fIFILE\fR, " window-screenshot " \fIFILE\fR"
 The page; window-screenshot captures the whole window, chrome and minibuffer included.
 .TP
@@ -143,6 +148,12 @@ Write a PNG of the next 3D frame (scene and chrome, as shown).
 .BR config " [\fIKEY\fR], " modules ", " module " \fINAME\fR [on|off], " methods
 Configuration, modules, the socket's methods.
 .TP
+.BR site " [\fIHOST\fR] [\fIKEY\fR [\fIVALUE\fR|default]] | " "site list" " | " "site reset" " [\fIHOST\fR]"
+Per\-site settings (since 0.11.0): every setting of a site (default: the active
+tab's) with its value and source, one of them, or set one (\fBdefault\fR forgets
+the choice); \fBlist\fR: every site with choices; \fBreset\fR: forget a site's
+choices.
+.TP
 .BR watch " [\fITOPIC\fR...]"
 Print events (view, uri, title, load, mode, layout, download, lrg, keymap) until
 interrupted.
@@ -168,12 +179,15 @@ gsurfctl open https://example.org \-\-bg
 gsurfctl \-j tabs
 gsurfctl wmux 'split\-window \-h https://github.com'
 gsurfctl downloads && gsurfctl download\-cancel 3
+gsurfctl userscripts disable Hide_ads\-3fa2b1c4d5e6
 gsurfctl mode insert
 gsurfctl keymap doom
 gsurfctl keymap press 'C\-x b'
 gsurfctl watch view uri
 gsurfctl 3d\-arrange grid
 gsurfctl 3d\-reading on
+gsurfctl site example.org javascript off
+gsurfctl site list
 gsurfctl \-i work open https://mail.example.org
 gsurfctl call open uri=https://example.org background=true
 .fi

@@ -34,6 +34,10 @@
  *     is dropped
  *   - /gsurf/editor/config: editor.command / editor.terminal from YAML,
  *     empty values, a reload
+ *   - /gsurf/editor/open-file: a file edited in place (0.11.0, the
+ *     userscripts module): the editor gets the path itself, the file is
+ *     changed and kept; a failing editor is an error; a terminal editor
+ *     runs again in a terminal
  */
 
 #include <gsurf.h>
@@ -655,6 +659,64 @@ test_config(void)
 	g_assert_null(config->editor_terminal);
 }
 
+/* Runs one in-place edit to its end. */
+static gboolean
+open_file(GsurfConfig *config, const gchar *path, GError **error)
+{
+	GAsyncResult *result = NULL;
+	gboolean ok;
+
+	gsurf_editor_open_file_async(config, path, NULL, on_edited, &result);
+	while (result == NULL)
+		g_main_context_iteration(NULL, TRUE);
+	ok = gsurf_editor_open_file_finish(result, error);
+	g_object_unref(result);
+	return ok;
+}
+
+static void
+test_open_file(void)
+{
+	g_autoptr(GsurfConfig) ok = config_with("ok");
+	g_autoptr(GsurfConfig) fail = config_with("fail");
+	g_autoptr(GsurfConfig) tty = config_with("tty");
+	g_autofree gchar *path = g_build_filename(scratch, "script.user.js", NULL);
+	g_autofree gchar *terminal = fake_terminal();
+	g_autofree gchar *terminal_log = g_build_filename(scratch, "terminal-open.log", NULL);
+	g_autofree gchar *text = NULL;
+	g_autofree gchar *log = NULL;
+	g_autoptr(GError) error = NULL;
+
+	clear_env();
+	g_assert_true(g_file_set_contents(path, "alert(1)", -1, NULL));
+
+	/* 1. The editor gets the file itself and changes it; it stays. */
+	g_assert_true(open_file(ok, path, &error));
+	g_assert_no_error(error);
+	g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
+	g_assert_cmpstr(text, ==, "edited: alert(1)\n");
+	log = read_log();
+	g_assert_nonnull(strstr(log, "script.user.js"));
+
+	/* 2. A failing editor is an error; the file is as it was. */
+	g_assert_false(open_file(fail, path, &error));
+	g_assert_error(error, GSURF_EDITOR_ERROR, GSURF_EDITOR_ERROR_FAILED);
+	g_clear_error(&error);
+	g_free(text);
+	g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
+	g_assert_cmpstr(text, ==, "edited: alert(1)\n");
+
+	/* 3. A terminal editor: once more, inside the terminal. */
+	g_setenv("FAKE_TERMINAL_LOG", terminal_log, TRUE);
+	tty->editor_terminal = g_shell_quote(terminal);
+	g_assert_true(open_file(tty, path, &error));
+	g_assert_no_error(error);
+	g_free(text);
+	g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
+	g_assert_cmpstr(text, ==, "edited in a terminal: edited: alert(1)\n");
+	g_assert_true(g_file_test(path, G_FILE_TEST_IS_REGULAR));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -681,6 +743,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/editor/draft-name", test_draft_name);
 	g_test_add_func("/gsurf/editor/newline", test_newline);
 	g_test_add_func("/gsurf/editor/config", test_config);
+	g_test_add_func("/gsurf/editor/open-file", test_open_file);
 	status = g_test_run();
 
 	gsurf_test_rmtree(scratch);

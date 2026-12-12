@@ -47,6 +47,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `reopen VIEW CONTAINER` | `containers.reopen` | reopen in a container (id, `temporary`, `default`), in place; prints the new view (new id) |
 | `downloads` | `downloads.list` | `ID STATE PROGRESS SIZE FILENAME DESTINATION` per download, oldest first (PROGRESS `-` when the size is unknown); needs the `downloads` module (0.9.0) |
 | `download-cancel ID` | `download.cancel` | cancel a running download; prints it (`cancelled`); exit 1 for an unknown or ended id |
+| `userscripts [list\|enable ID\|disable ID\|install URL\|FILE\|reload]` | `userscripts.*` | `ID ON\|OFF VERSION WORLD NAME [PROBLEM]` per user script; switch, install (no prompt; a file made absolute), re-read; needs the `userscripts` module (0.11.0) |
 | `title`, `uri`, `text` | `page.*` | the page's title, URI, rendered text |
 | `eval JS` | `page.eval` | run JavaScript; strings print as they are, other values as JSON (refused in kiosk) |
 | `screenshot FILE` | `page.screenshot` | PNG of the visible page (0600), relative to your shell |
@@ -75,6 +76,8 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `config [KEY]` | `config.get` | a value (`browser.homepage`, `control.name`, `modules.wmux.prefix`); no KEY: the core keys |
 | `modules [--names]` | `modules.list` | loaded modules: name, state (`active`/`off`), description |
 | `module NAME [on\|off]` | `modules.toggle` | switch a module for this run (no on/off: flip; not saved) |
+| `site [HOST] [KEY [VALUE\|default]]` | `site.get` / `site.set` | per-site settings (0.11.0) of HOST (default: the active tab's site): every key with value and source; `site HOST javascript off` keeps a choice and reloads the site's tabs; `default` forgets it |
+| `site list` / `site reset [HOST]` | `site.list` / `site.reset` | every site with choices / forget a site's choices |
 | `methods [--names]` | `methods.list` | every socket method |
 | `watch [TOPIC...]` | `events.subscribe` | print events until interrupted: `view`, `uri`, `title`, `load`, `mode`, `layout`, `download`, `lrg`, `keymap` (default all) |
 | `call METHOD [JSON\|K=V...]` | any | raw call; `K=V` values are JSON when they parse (`n=3`, `b=true`), else strings; a `{...}` argument merges in |

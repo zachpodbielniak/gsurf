@@ -1,0 +1,308 @@
+#+TITLE: User scripts
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+Since 0.11.0 the =userscripts= module runs Greasemonkey / Tampermonkey / Violentmonkey style user scripts: a script with a =// ==UserScript== ... // ==/UserScript=== metadata block says where it runs (=@match=, =@include=, =@exclude=), when (=@run-at=), in which frames (=@noframes=), what it needs (=@require=, =@resource=) and what it may do (=@grant=, =@connect=). A script that asks for nothing (=@grant none=) runs in the page's own world, as Greasemonkey runs it; a script that asks for any API runs in an isolated WebKit script world of its own, where it gets the GM API (=GM_getValue=, =GM_xmlhttpRequest=, =GM_registerMenuCommand=, ... and their =GM.*= promise forms) and nothing else can call that API in its name.
+
+Everything the module did before 0.11.0 still works unchanged: the =global= script, every =*.js= of a configured =dir=, the per-site =rules= (URL pattern to file) and =inject_time=. A script without a metadata block still runs, as is, on every page.
+
+- *Install from a link.* Following a link to a =*.user.js= (Greasy Fork, OpenUserJS, a GitHub raw file) does not show its text: gsurf downloads it, with its =@require= and =@resource= files, and asks in the minibuffer — name, version, matches, grants, connects, requires — =Install? (y/n)=.
+- *Manage them in the minibuffer.* =userscripts= lists them (enabled, runs on this page, world); =RET= switches one on or off, =e= opens it in =$EDITOR=, =x x= moves it to the trash, =u= updates it. =userscript-new= starts a script for the current site; =userscript-menu= runs the commands the page's scripts registered.
+- *Edits apply by themselves.* A =GFileMonitor= on the scripts directory reads the scripts again when a file changes; the new version runs from the next page load.
+- *A narrow security model.* Every message from a script world is untrusted input checked in C against the script's grants; =GM_xmlhttpRequest= runs in gsurf (libsoup), only to the hosts the script's =@connect= names (and the page's own host), and never with cookies. See [[*Security model][Security model]].
+- *Control.* =userscripts.list=, =userscripts.set=, =userscripts.install= and =userscripts.reload= on the control socket; =gsurfctl userscripts ...=.
+
+The pieces:
+
+| Piece | Where | What it does |
+|-------+-------+--------------|
+| the module | =modules/userscripts/gsurf-userscripts-module.c= | scripts on disk, injection into views, the GM API's UI side, commands, lists, control |
+| downloads and =GM_xmlhttpRequest= | =modules/userscripts/gsurf-userscripts-net.c= | libsoup sessions (container proxy, no cookie jar), =@connect= on every hop |
+| install and update | =modules/userscripts/gsurf-userscripts-install.c= | fetch, =@require=/=@resource= once, SRI, the y/n prompt, writing |
+| metadata, URL rules, SRI, =@connect= | =modules/userscripts/gsurf-userscripts-meta.{c,h}= | pure C (GLib), unit-tested |
+| values and the state file | =modules/userscripts/gsurf-userscripts-store.{c,h}= | pure C, unit-tested |
+| the page-side wrapper | =modules/userscripts/gsurf-userscripts-wrap.{c,h}= + =js/gm-runtime.js= | the GM API in the page, unit-tested in JavaScriptCore |
+| tagged user scripts | =gsurf_view_add_tagged_user_script()= / =gsurf_view_remove_tagged_user_scripts()= (=src/core/gsurf-view.h=, since 0.11.0) | scripts a module can take back again (a toggle, an edit, an install) |
+| list keys | =gsurf_prompt_request_add_list_key()= (=src/core/gsurf-prompt.h=, since 0.11.0) | =RET=/=e=/=x=/=u= in the =userscripts= list, =y=/=n= in the install prompt |
+| the editor | =gsurf_editor_open_file_async()= (=src/util/gsurf-editor.h=, since 0.11.0) | =edit-in-editor='s editor runner on a file in place |
+
+* Compatibility
+
+gsurf implements the common subset the three big managers share; what one of them adds on top (cookies, downloads, tabs API, sandbox switches) is left out. =✓= supported, =~= partly, =—= not.
+
+| Feature | Greasemonkey 4 | Tampermonkey | Violentmonkey | gsurf |
+|---------+----------------+--------------+---------------+-------|
+| =@name= / =@namespace= identity | ✓ | ✓ | ✓ | ✓ (namespace + name) |
+| =@version=, =@description=, =@author=, =@icon= | ✓ | ✓ | ✓ | ✓ (=@icon= kept, never fetched) |
+| localized =@name:xx= | ✓ | ✓ | ✓ | — (the plain key is used) |
+| =@match= / =@exclude-match= | ✓ | ✓ | ✓ | ✓ |
+| =@include= / =@exclude= globs | ✓ | ✓ | ✓ | ✓ (=*= only; no =.tld= magic) |
+| =@include= =/regex/= | ✓ | ✓ | ✓ | ✓ (=i= flag) |
+| =@run-at document-start/end/idle= | ✓ | ✓ | ✓ | ✓ |
+| =@run-at context-menu= | — | ✓ | — | ~ (listed in =userscript-menu=) |
+| =@noframes= | ✓ | ✓ | ✓ | ✓ |
+| =@require= | ✓ | ✓ | ✓ | ✓ (downloaded at install) |
+| =@resource= | ✓ | ✓ | ✓ | ✓ (downloaded at install) |
+| SRI fragments (=#sha256==) | — | ✓ | ✓ | ✓ (sha256/384/512; md5/sha1 refused) |
+| =@grant none= in the page world | ✓ | ✓ | ✓ | ✓ |
+| per-script sandbox | ✓ | ✓ (one context) | ✓ | ✓ (one isolated world per script) |
+| =@connect= | — | ✓ (asks for unlisted hosts) | ✓ | ✓ (unlisted hosts refused) |
+| =@inject-into page/content/auto= | — | — | ✓ | ✓ |
+| =@updateURL= / =@downloadURL= | ✓ | ✓ | ✓ | ✓ |
+| =unsafeWindow= | page window | page window | page window | the world's own window (see [[*Worlds][Worlds]]) |
+| =GM_getValue= / =setValue= / =deleteValue= / =listValues= | =GM.*= only | ✓ | ✓ | ✓ (both forms) |
+| =GM_addValueChangeListener= | — | ✓ | ✓ | ✓ (other tabs: top frame) |
+| =GM_addStyle=, =GM_addElement= | — | ✓ | ✓ | ✓ |
+| =GM_setClipboard= | ✓ | ✓ | ✓ | ✓ (text) |
+| =GM_openInTab= | ✓ | ✓ | ✓ | ✓ (http/https, 20 per page) |
+| =GM_notification= | ✓ | ✓ | ✓ | ~ (echo area; no click callback) |
+| =GM_registerMenuCommand= | — | ✓ | ✓ | ✓ (=userscript-menu=) |
+| =GM_getResourceText= / =getResourceURL= | URL only | ✓ | ✓ | ✓ (=data:= URL) |
+| =GM_log= | — | ✓ | — | ✓ (=console.log=) |
+| =GM_xmlhttpRequest= | ✓ | ✓ | ✓ | ✓ (no cookies; top frame) |
+| =GM_download=, =GM_cookie=, =GM_getTab=, =GM_webRequest=, =GM_audio= | — | ✓ | some | — |
+| =GM_info= | ✓ | ✓ | ✓ | ✓ (common fields, =scriptHandler: "gsurf"=) |
+
+* Metadata keys
+
+The parser (=gsurf_userscript_meta_parse()=) reads the first block that starts with a =// ==UserScript== line and ends with a =// ==/UserScript== line; anything else of the file is the script. Each line of the block is =// @key value=; lines that do not start with =// @= are comments. A block that never ends is no block (and the script runs as one without metadata). Bounds: lines over 8 KiB, values over 4 KiB, more than 256 values for one key, and lines that are not UTF-8 are skipped with a note in the log; the file itself is at most 5 MiB.
+
+| Key | Meaning in gsurf |
+|-----+------------------|
+| =@name= | the script's name (required for a managed script: a block without =@name= is skipped) |
+| =@namespace= | with =@name=, the script's identity: an install of the same namespace + name is an update |
+| =@version= | compared part by part (=1.10= > =1.9=) by updates |
+| =@description=, =@author=, =@homepage= (=@homepageURL=, =@website=, =@source=) | shown by =userscripts.list= and the install prompt; in =GM_info= |
+| =@icon= (=@iconURL=, =@defaulticon=, =@icon64=) | kept in =GM_info=; never downloaded |
+| =@match=, =@exclude-match= | Chrome match patterns: =scheme://host/path=, =*= or =https=/=http=/=file=/... as scheme (=*= is http and https), =*=, =*.example.org= or a host as host (a host without a port matches any port), =*= anywhere in the path (query included); =<all_urls>= is every http(s), ws(s), ftp and file URL. The fragment is not matched. |
+| =@include=, =@exclude= | a glob over the whole URL (=*= is any text, slashes included; case-insensitive), or =/regex/= (=i= flag allowed) |
+| =@run-at= | =document-start= (before the page's own scripts), =document-end= (the default, as Greasemonkey: the document is parsed), =document-idle= (a task after document end), =context-menu= (never on its own: =userscript-menu= offers it on matching pages) |
+| =@noframes= | the top frame only |
+| =@grant= | =none=, or the APIs it may use: =GM_x= and =GM.x= name the same one; =unsafeWindow=, =window.close=, =window.focus=, =window.onurlchange= are accepted (any grant other than =none= means an isolated world) |
+| =@connect= | the hosts =GM_xmlhttpRequest= may reach: a domain (and its subdomains), an IP address, =localhost=, =self= (the page's host), =*= (any) |
+| =@require= | a script run before this one, in the same world: downloaded once at install (see [[*Install and update][Install and update]]) |
+| =@resource NAME URL= | a file for =GM_getResourceText= / =GM_getResourceURL=, downloaded once at install |
+| =@inject-into= | =auto= (the default: the page's world for =@grant none=, an isolated world otherwise), =page= (always the page's world; no GM functions), =content= (always an isolated world) |
+| =@updateURL=, =@downloadURL= | where =userscripts-update= gets the new version (=@downloadURL= first; a Greasy Fork =*.meta.js= =@updateURL= is swapped for its =*.user.js=) |
+
+Known but ignored: =@license=, =@copyright=, =@supportURL=, =@compatible=, =@incompatible=, =@antifeature=, =@unwrap=, =@sandbox=, =@tag= and a few more. Unknown keys are noted in the log. Localized keys (=@name:de=) are ignored.
+
+The URL rules, in Greasemonkey's order: a URL matches when any =@match= or =@include= matches it — or when there is neither =@match= nor =@include= at all — and no =@exclude-match= or =@exclude= does. A script whose every =@match=/=@include= is invalid runs nowhere (it is not promoted to "every page").
+
+Each rule is compiled once, in C, to a regular expression that both sides use: GRegex for =userscripts.list= and the tests, a JavaScript =RegExp= in the page (the wrapper checks =location.href= before it runs the script). When the script has only =@match= rules, they are also handed to WebKit's allow-list, so WebKit does not inject the script into other pages at all.
+
+* Worlds
+
+| The script | Its world | Its API |
+|------------+-----------+---------|
+| no metadata block (and config =global= / =rules=) | the page's | none (as before 0.11.0) |
+| =@grant none=, or =@inject-into page= | the page's | =GM_info=, =GM.info=, =unsafeWindow= |
+| any other =@grant= (or =@inject-into content=) | =gsurf-us-<hash>=, its own isolated world | =GM_info=, =unsafeWindow= and the granted functions |
+| =gm_api: false= | the page's (=@inject-into content=: isolated) | =GM_info= only |
+
+An isolated world shares the page's DOM but not its JavaScript: the page's globals, prototypes and functions are invisible to the script, and the script's to the page.
+
+*Why one world per script.* WebKit message handlers are registered per world, and a message carries no other proof of who posted it. With one world (and one handler, =gsurfUS<hash>=) per script, a message on that handler can only come from that script and its =@require= files: neither the page nor another script can call =GM_setValue= in its name, read its values, or use its =@connect= hosts. A shared gsurf world with per-script closures would let any script in it post a forged message for another one. The cost is a JavaScript context per granted script per frame, which WebKit creates lazily.
+
+*unsafeWindow.* In the page's world (=@grant none=) =unsafeWindow= is the page's =window=, as everywhere. In an isolated world it is the world's own =window= object: the same DOM (=unsafeWindow.document= is the page's document), but not the page's JavaScript objects — WebKit gives an isolated world no way to reach them. A script that must call the page's functions or read its variables needs =@grant none= (or =@inject-into page=), and then has no GM functions; Violentmonkey's page mode bridges the two, gsurf does not.
+
+*The GM runtime.* WebKit injects, per script, one source: =js/gm-runtime.js= (embedded in the module) called with the script's configuration — its =GM_info=, its stored values, its resources, its URL rules, its handler — and a function whose parameters are the GM names (=GM_info=, =GM=, =unsafeWindow=, =GM_getValue=, ...) holding the =@require= sources and the script. A name the script was not granted is =undefined= to it. The script runs in sloppy mode, as in other managers, with =this= the window. =//# sourceURL=gsurf-userscript:///<id>.user.js= names it in the inspector.
+
+* The GM API
+
+Both spellings exist for every function the script was granted: =GM_x= (synchronous where it can be) and =GM.x= (a promise). =@grant GM_x= and =@grant GM.x= grant both.
+
+| API | Notes |
+|-----+-------|
+| =GM_info= / =GM.info= | always: =script= (=name=, =namespace=, =version=, =description=, =author=, =homepage=, =icon=, =updateURL=, =downloadURL=, =matches=, =excludeMatches=, =includes=, =excludes=, =grant=, =connects=, =requires=, =resources=, =run-at=, =noframes=), =scriptMetaStr=, =uuid= (the id), =scriptHandler= (="gsurf"=), =version= (gsurf's), =injectInto= (=page= or =content=) |
+| =GM_getValue(key, default)= | from a copy of the values the page got when it loaded, updated by this page's own writes and other tabs' (top frame); a deep copy |
+| =GM_setValue(key, value)= | any JSON value; =undefined= deletes. The page's copy changes at once; gsurf stores it (=values.json=, written within half a second) and tells the script's other tabs |
+| =GM_deleteValue(key)=, =GM_listValues()= | as above |
+| =GM_getValues=, =GM_setValues=, =GM_deleteValues= | not provided |
+| =GM_addValueChangeListener(key, fn)=, =GM_removeValueChangeListener(id)= | =fn(key, old, new, remote)=; =remote= is =true= for another tab's change (delivered to that tab's top frame) |
+| =GM_addStyle(css)= | a =<style>= in =document.head= (or the root element at document-start); returns it. Subject to the page's CSP |
+| =GM_addElement([parent,] tag, attributes)= | creates the element (=textContent= as text, the rest as attributes) under =parent=, else =head= (=script=, =style=, =link=, =meta=) or =body=. A =<script>= it adds runs in the page's world, under the page's CSP |
+| =GM_setClipboard(text)= | the text (at most 1 MiB) on the clipboard; the second argument is ignored |
+| =GM_openInTab(url, options)= | a new tab for an http(s) URL (resolved against the page), a child of this tab; =active: true= (or =false= as the boolean argument) focuses it, else it opens in the background. At most 20 per page. Returns ={closed, onclose, close()}= (=close()= does nothing) |
+| =GM_notification(text, title)= / =({text, title, ondone})= | the echo area: =Name: title: text= (1000 characters at most); =onclick= is not supported, =ondone(false)= is called at once |
+| =GM_registerMenuCommand(caption, fn[, options])= | in the top frame: listed by =userscript-menu= until the page goes away; returns the id (=options.id= if given). At most 64 per tab |
+| =GM_unregisterMenuCommand(id)= | removes it |
+| =GM_getResourceText(name)= | the resource's text (invalid UTF-8 replaced) |
+| =GM_getResourceURL(name)= / =GM.getResourceUrl(name)= | a =data:= URL of the resource (its MIME type guessed) |
+| =GM_log(...)= | =console.log= with the script's name |
+| =GM_xmlhttpRequest(details)= / =GM.xmlHttpRequest(details)= | see below |
+
+** GM_xmlhttpRequest
+
+The request is made by gsurf, in the UI process, with libsoup — never by the page — and only when the script's =@connect= allows the host (see [[*Security model][Security model]]).
+
+- *details:* =method= (default =GET=; an HTTP token of at most 16 characters; =CONNECT=, =TRACE= and =TRACK= refused), =url= (resolved against the page), =headers= (at most 64; =Host=, =Content-Length=, =Connection=, =Transfer-Encoding=, =TE=, =Upgrade=, =Keep-Alive=, =Expect=, =Trailer=, =Via=, =Cookie=, =Cookie2=, =Proxy-*= and =Sec-*= are dropped), =data= (a string, an =ArrayBuffer= / typed array, or =URLSearchParams=; =FormData= and =Blob= are refused), =timeout= (ms; only shorter than =xhr_timeout=), =responseType= (=text=, =json=, =document=, =arraybuffer=, =blob=), =overrideMimeType= (its =charset= decodes the text; =x-user-defined= maps bytes to =U+F780=...), =context=, and the callbacks =onload=, =onerror=, =ontimeout=, =onabort=, =onprogress=, =onreadystatechange= (at the end), =onloadend=.
+- *response:* =status=, =statusText=, =responseHeaders= (=name: value\r\n= lines), =finalUrl= (after redirects), =readyState= (3 while loading, 4 at the end), =responseText= (text types), =response= (by =responseType=), =responseXML= (=document=), =loaded=, =total=, =lengthComputable=, =context=, and =error= (a sentence) on failures.
+- *returns* ={abort()}=; =GM.xmlHttpRequest= returns a promise (resolved on load, rejected on error, timeout or abort) that also has =abort()=.
+- *bounds:* the request and response bodies at most =xhr_max_bytes= (default 10 MiB); the whole exchange at most =xhr_timeout= seconds (default 30); 16 at once per tab; 10 redirects, each checked against =@connect= again (a =303=, or a =301=/=302= after a =POST=, becomes a =GET= without a body). =onprogress= comes at most every 250 ms.
+- *top frame only.* gsurf can answer only the top frame of a tab, so in an iframe =GM_xmlhttpRequest= fails at once (=onerror=, =GM_xmlhttpRequest runs in the top frame only in gsurf=). A new document in the tab cancels its requests.
+- *no cookies:* the session has no cookie jar: no cookie is sent (not even the page's own) and none is kept. The =User-Agent= is the tab's container's, else =Mozilla/5.0 (X11; Linux) gsurf/VERSION userscript=; a script may set its own.
+- *proxy:* the tab's container's proxy (=none= connects directly), else =network.proxy= (=custom=: its URI; =none=: direct; =default=: the system's).
+
+* Security model
+
+User scripts are code the user chose to run, but a script is not trusted with more than it asked for, and a web page is not trusted at all.
+
+- *Isolation.* A granted script runs in its own isolated world; its GM message handler is registered in that world only. The page cannot see the script's variables, cannot call its functions, cannot post to its handler (=window.webkit.messageHandlers.gsurfUS…= does not exist in the page's world: the GUI test checks it), and another script cannot either. A =@grant none= script has no handler at all.
+- *Untrusted messages.* Every message a script world posts is treated as hostile: its size is bounded (the larger of the value and request caps plus 64 KiB), it must be a JSON object with a known =op=, every field is type- and length-checked, and each operation needs the matching grant of the script whose handler received it (a script granted only =GM_getValue= cannot =GM_openInTab=). Malformed messages are dropped.
+- *=@connect=.* =GM_xmlhttpRequest= reaches only http(s) URLs whose host is the page's own host, or equal to (or a subdomain of) a =@connect= domain, an equal IP address, =localhost=, =self=, or anything with =*=. Without =@connect= only the page's host is allowed. Every redirect hop is checked again. Unlike Tampermonkey, gsurf never asks at request time: an unlisted host is refused (the install prompt shows the hosts).
+- *No cookies, no credentials.* Requests carry no cookies, no HTTP authentication, and cannot set =Cookie=, =Host= or the transport headers.
+- *Bounds everywhere.* Values (1 MiB per script by default), requests and responses (10 MiB), time (30 s), tabs opened (20 per page), menu entries (64 per tab), notification and caption lengths.
+- *Downloads only at install.* =@require= and =@resource= are downloaded once, by the install or an update — never when a page loads — over https (http only with an integrity hash; =file:= only for a script installed from a local file), and an SRI fragment must match. Local =@require=/=@resource= paths of a script in the scripts directory must stay inside that directory (no =..=, no symlink out). A missing one disables the script with the reason in the list.
+- *The page world caveat.* A =@grant none= script is part of the page: the page can see and change what it does. When its URL rules cannot be expressed as WebKit patterns (globs, regexes), its source is injected into every page and the URL check runs in the page's world, where a hostile page could defeat it. Keep secrets out of =@grant none= scripts.
+- *Values on disk.* =values.json= is written atomically with mode 0600 in a 0700 directory, and refused when its permissions are looser or it is over twice the cap.
+- *Control.* The control socket is the user's own (mode 0600 in =$XDG_RUNTIME_DIR=), so =userscripts.install= installs without asking; anything that can write to the socket can already run JavaScript in any page with =page.eval=.
+
+* Install and update
+
+An install comes from a link (a top-level navigation to a URL whose path ends in =.user.js=, with =install_from_links=), from =userscript-install URL|FILE=, or from =userscripts.install=. The steps:
+
+1. The script is downloaded (http, https, or a local file; at most 5 MiB). Without a metadata block with =@name= it is refused: =... is not a user script=.
+2. Every =@require= and =@resource= is resolved against the script's URL and downloaded, at most 5 MiB each and 20 MiB together; an integrity fragment (=#sha256=…=, =#sha384-…=, several separated by =,= or =;=, base64 or hex) must match one of them.
+3. The minibuffer asks (a list): =Install user script NAME? (y/n)= with the rows =Install NAME= (=y=), =Cancel= (=n=, selected), =Version= (=1.0 -> 1.2= for an update), =Namespace=, =Author=, =Description=, =Matches=, =Excludes=, =Grants= (=none (runs in the page's world)=), =Connects= (=none (only the page's own host)=), =Requires=, =Resources=, =Runs at=, =From=. =y= installs, =n=, =q= and =C-g= cancel; =RET= on =Install= installs, on any other row cancels.
+4. The script is written to the scripts directory (=<id>.user.js=, or over the installed file for an update), the downloads to =$XDG_DATA_HOME/gsurf/userscripts/<id>/require/= and =.../resource/= (0600; files of an older version removed), and every script is read again. The echo area says =Installed NAME VERSION= or =Updated NAME OLD -> NEW=.
+
+A link to a =*.user.js= is not shown (the tab keeps its page); a file served as a download is not intercepted.
+
+=userscripts-update= (all installed scripts, or one id) and =u= in the list re-download each script from its =@downloadURL=, else its =@updateURL= (a Greasy Fork =*.meta.js= becomes its =*.user.js=), else from its own file (which only fetches missing downloads). The update must have the same namespace + name. A version that did not grow, for a script that lacks nothing, is left alone (=NAME is up to date=). An update is written without asking unless it wants a =@grant= or a =@connect= the installed version did not have — then the prompt asks (=Update user script NAME (it asks for more)? (y/n)=).
+
+* Commands and minibuffer keys
+
+| Command | Description |
+|---------+-------------|
+| =userscripts= | List the user scripts: RET toggles, e edits in $EDITOR, x x deletes (to the trash), u updates, d marks |
+| =userscript-install URL\vert{}FILE= | Install a user script from a URL or a file (shows what it asks for, then y/n) |
+| =userscripts-update [ID]= | Update the user scripts from their @downloadURL/@updateURL (an ID: that one); asks when an update wants more grants or hosts |
+| =userscript-new= | Create a user script for the current site (@match https://host/*, @grant none) and open it in $EDITOR |
+| =userscripts-reload= | Read the user scripts again (they apply from the next page load) |
+| =userscript-menu= | The current page's user script commands (GM_registerMenuCommand) and context-menu scripts: RET runs one |
+
+The keymap profiles bind them under a =+userscripts= prefix; the =default= profile binds none (add one with =keybinds:=).
+
+| Command | =doom= | =emacs= (also in =doom=) | =vim= |
+|---------+--------+--------------------------+-------|
+| =userscripts= | =SPC u s= | =C-x u s= | =g U= |
+| =userscript-menu= | =SPC u m= | =C-x u m= | =g M= |
+| =userscript-new= | =SPC u n= | =C-x u n= | |
+| =userscript-install= | =SPC u i= | =C-x u i= | |
+| =userscripts-update= | =SPC u u= | =C-x u u= | |
+| =userscripts-reload= | =SPC u r= | =C-x u r= | |
+
+The =userscripts= list shows one row per script of the scripts directory: the name and version, then =enabled=/=disabled=, =ran N= (how many frames of the active tab's document it ran in, for isolated scripts) or =matches= (it matches the tab's URL), the world (=page world=, =isolated=, =no metadata=) and the file — or why it cannot run (=@require ... was never downloaded (run userscripts-update)=). Disabled scripts are dimmed. Its keys:
+
+| Key | Action |
+|-----+--------|
+| =RET= | switch the script (or the marked ones) on or off; kept in =state.yaml=, applied from the next page load; the list stays open |
+| =e= | open the file in the editor of =edit-in-editor= (=editor.command=, =$VISUAL=, =$EDITOR=; a terminal editor runs in =editor.terminal=); the file monitor applies the save, and the script is read again when the editor exits |
+| =x= | delete: the first =x= asks (=Press x again to delete NAME=), a second within 5 seconds moves the file to =$XDG_DATA_HOME/gsurf/userscripts/trash/<date>-<file>= |
+| =u= | update the script (as =userscripts-update ID=) |
+| =d=, =U=, =j=/=k=, =g=/=G=, =q= | the list's own: mark, unmark all, move, first/last, quit |
+
+=userscript-new= writes =<host>.user.js= (=-2=, =-3=, ... when taken) into the scripts directory with =@name HOST tweaks=, =@match https://HOST/*= (=http= for an http page; =https://example.org/*= without a host) and =@grant none=, reads the scripts again and opens it in the editor.
+
+=userscript-menu= lists the commands the active tab's scripts registered with =GM_registerMenuCommand= (the caption, then the script's name) and, as =Run NAME=, the =@run-at context-menu= scripts that match the page; =RET= runs one (a context-menu script runs once, in the top frame).
+
+* Files on disk
+
+| Path | What |
+|------+------|
+| the scripts directory | =dir=, else =$XDG_CONFIG_HOME/gsurf/scripts= (made 0700 when missing): =*.js= files, read in name order; installs write =<id>.user.js= here |
+| =$XDG_DATA_HOME/gsurf/userscripts/state.yaml= | =scripts: {<id>: {enabled: false}}= — which scripts are switched off (0600) |
+| =$XDG_DATA_HOME/gsurf/userscripts/<id>/values.json= | the script's =GM_setValue= values, a JSON object (0600, directory 0700) |
+| =$XDG_DATA_HOME/gsurf/userscripts/<id>/require/=, =.../resource/= | the downloads, named by the SHA-256 of the URL as written (without its fragment) |
+| =$XDG_DATA_HOME/gsurf/userscripts/trash/= | deleted scripts |
+
+A script's id is its name made file-safe (ASCII letters, digits, =-=, =_=; at most 40), a =-= and the first 12 hex digits of the SHA-256 of =namespace U+001F name=, e.g. =Hide_ads-3fa2b1c4d5e6=. A script without metadata in a configured =dir= gets the id of =file= + its file name.
+
+With =dir= empty the default directory holds managed scripts only: a file there without a metadata block (with =@name=) is skipped. A configured =dir= runs every =*.js= in it, as before 0.11.0.
+
+* Control and gsurfctl
+
+The module is a control provider (see [[file:control.org][control.org]]):
+
+| Method | Params | Result |
+|--------+--------+--------|
+| =userscripts.list= | =view?= | =[{id, name, namespace, version, description, file, enabled, metadata, world, problem, matches, includes, grants, connects, requires, run_at, matches_page, runs}]= for the scripts directory; =matches_page= and =runs= for =view= (default: the active one) |
+| =userscripts.set= | =id=, =enabled= | the script, after the switch (=state.yaml=; from the next page load); -32001 unknown id |
+| =userscripts.install= | =url= or =path= | installs (or updates) WITHOUT asking and answers with the script once written; -32000 with the reason when it fails |
+| =userscripts.reload= | — | reads the scripts again; the number of scripts |
+
+#+begin_src sh
+gsurfctl call userscripts.list
+# [{"id":"Hide_ads-3fa2b1c4d5e6","name":"Hide ads","namespace":"https://example.org",
+#   "version":"1.2","enabled":true,"metadata":true,"world":"isolated","problem":null,
+#   "matches":["https://*.example.org/*"],"grants":["GM_setValue","GM_getValue"],
+#   "connects":["api.example.org"],"run_at":"document-end","matches_page":false,"runs":0,...}]
+gsurfctl call userscripts.set '{"id":"Hide_ads-3fa2b1c4d5e6","enabled":false}'
+gsurfctl call userscripts.install '{"url":"https://greasyfork.org/scripts/1/code/x.user.js"}'
+#+end_src
+
+=gsurfctl userscripts= prints =ID ON|OFF VERSION WORLD NAME [PROBLEM]= per script (=-j= the JSON); =gsurfctl userscripts enable ID= / =disable ID=, =gsurfctl userscripts install URL|FILE= (a file is made absolute first) and =gsurfctl userscripts reload= call the methods above.
+
+* Configuration
+
+#+begin_src yaml
+modules:
+  userscripts:
+    enabled: true
+    global: ~/.config/gsurf/script.js   # every page, as is (no metadata needed)
+    dir: ~/.config/gsurf/scripts        # "" = $XDG_CONFIG_HOME/gsurf/scripts, managed scripts only
+    inject_time: end                    # start | end: scripts WITHOUT metadata
+    rules:                              # URL pattern: file (as is)
+      "https://*.example.org/*": ~/.config/gsurf/example.js
+    gm_api: true                        # the GM API for scripts that @grant it
+    install_from_links: true            # a *.user.js link offers an install
+    xhr_max_bytes: 10485760             # GM_xmlhttpRequest body cap (>= 1024)
+    xhr_timeout: 30                     # seconds (>= 1)
+    values_max_bytes: 1048576           # GM_setValue store cap per script (>= 1024)
+#+end_src
+
+| Key | Default | Meaning |
+|-----+---------+---------|
+| =global= | =""= | a script injected as is into every page |
+| =dir= | =""= | the scripts directory; =""= is =$XDG_CONFIG_HOME/gsurf/scripts= with managed scripts only |
+| =inject_time= | =end= | when scripts without metadata run (=start=, =end=); =@run-at= decides for the others |
+| =rules= | ={}= | URL pattern (WebKit) to file, injected as is |
+| =gm_api= | =true= | =false=: no GM functions at all; scripts with metadata run in the page's world (=@inject-into content= still isolated), =GM_info= only |
+| =install_from_links= | =true= | =false=: a =*.user.js= link shows its text |
+| =xhr_max_bytes= | =10485760= | largest =GM_xmlhttpRequest= request or response body |
+| =xhr_timeout= | =30= | seconds a =GM_xmlhttpRequest= may take |
+| =values_max_bytes= | =1048576= | size cap of one script's values |
+
+From C (=GsurfUserscriptsConfig=, every key a member):
+
+#+begin_src c
+config->modules.userscripts.enabled = TRUE;
+config->modules.userscripts.gm_api = TRUE;
+config->modules.userscripts.install_from_links = TRUE;
+config->modules.userscripts.xhr_timeout = 20;
+config->modules.userscripts.xhr_max_bytes = 4 * 1024 * 1024;
+config->modules.userscripts.values_max_bytes = 512 * 1024;
+GSURF_CONFIG_SET_STRING(config->modules.userscripts.dir, "~/.config/gsurf/scripts");
+#+end_src
+
+Numbers below their minimum are reported and the default used. Changing the configuration reads the scripts again.
+
+* Limitations
+
+- *Isolated worlds cannot reach page JavaScript.* =unsafeWindow= in a granted script is the world's window (see [[*Worlds][Worlds]]).
+- *Replies reach the top frame only.* =GM_xmlhttpRequest= fails in iframes; other tabs' value changes and menu commands reach the top frame; a granted script in an iframe still has its values and the other functions.
+- *No request-time prompts.* An unlisted =@connect= host is refused, never asked for.
+- *No cookies in =GM_xmlhttpRequest=* (by design), so it cannot act as the logged-in user.
+- *CSP.* =GM_addStyle= and =GM_addElement= add elements the page's Content-Security-Policy applies to; Tampermonkey's CSP bypass is not available.
+- *Values in a page are a snapshot.* A page reads the values it loaded with, plus its own writes and (top frame) other tabs' writes; an iframe does not see another tab's later writes until it reloads.
+- *Not supported:* =GM_download=, =GM_cookie=, =GM_getTab=/=saveTab=/=getTabs=, =GM_webRequest=, =GM_audio=, =GM_getValues=/=setValues=/=deleteValues=, =GM_notification= click callbacks, =window.onurlchange=, =@run-at context-menu= as a real context menu (it is in =userscript-menu=), =.tld= in globs, localized metadata, Tampermonkey's =@antifeature= display, the backup/sync features of the managers.
+- *The =--lrg= backend* injects scripts but has no script messages: granted scripts run without a working GM bridge there.
+- *An embedder's prompt provider* (cmacs) may not support list keys: the =userscripts= list's =RET= then answers the list (no toggle) and the install prompt's =Install= row installs.
+
+* Tests
+
+- =tests/test-userscripts.c= (=make test=, headless): the metadata parser (every key, defaults, the first block only, CRLF and odd spacing, localized keys, bounds, a block without end, invalid UTF-8 and NULs, huge lines, too many entries, 64 KiB of random bytes), a table of 47 URL cases (=@match= schemes, hosts, ports, paths, fragments, =<all_urls>=, globs, regexes and flags, exclusions), invalid match patterns, the WebKit pre-filter, the rules JSON, SRI (sha256/384/512 in hex and base64, URL-safe, mismatches, several hashes, weak hashes refused), a table of =@connect= cases (subdomains, look-alikes, schemes, IPs, =self=, =localhost=, =*=), ids, versions and update widening, the values store (re-serialization, invalid keys and values, the cap, 0600/0700 files, reloading, hostile files) and the state file; and the page-side wrapper run in a bare JavaScriptCore context: URL rules, =@noframes=, grants (an ungranted function is =undefined=), values, the messages posted, menu and XHR replies, an XHR in a frame, =@grant none= without a bridge.
+- =tests/test-userscripts-webkit.c= (=make test-gui=, both toolkits): a loopback server and the real module in a private home: =@grant none= in the page's world, a script without metadata, =*://=; a granted script's values across reloads (=values.json= 0600), =GM_addStyle=, the page's globals invisible to it, the page unable to reach its handler (and its own world able to); =GM_xmlhttpRequest= to an =@connect= host and to the page's host without the page's cookie, a non-=@connect= host refused, =GM.xmlHttpRequest='s promise; =@run-at document-start= before the page's scripts; =@noframes=; =@exclude=; =RET= in the =userscripts= list disabling a script (=state.yaml=, the file untouched); a =*.user.js= link: the prompt (name, version, grants), =y=, the file written, the script running; the file monitor (a new file, then an edit); =userscript-menu= running a =GM_registerMenuCommand= entry.
+- =tests/test-prompt.c= =/gsurf/prompt/minibuffer/list-keys= (the list keys) and =tests/test-editor.c= =/gsurf/editor/open-file= (the in-place editor).

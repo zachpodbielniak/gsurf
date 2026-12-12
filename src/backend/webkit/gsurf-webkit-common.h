@@ -47,6 +47,14 @@ gboolean gsurf_webkit_common_handle_tls_error(WebKitWebView *webview,
                                               GTlsCertificate *certificate,
                                               GTlsCertificateFlags errors);
 
+/* The engine settings for @uri applied to @view: the config's, then the
+ * setting-provider modules (uri_params, useragent), then the per-site
+ * settings (gsurf_site_settings_apply_settings()). Called before a load
+ * the host asks for (so the main request already carries the site's user
+ * agent), when a load starts and after a redirect. Without a default
+ * config nothing is applied. */
+void gsurf_webkit_common_apply_uri_settings(GsurfView *view, const gchar *uri);
+
 /* Dispatch a permission request to permission-handler modules. Returns
  * %TRUE when a module allowed or denied it. */
 gboolean gsurf_webkit_common_handle_permission(GsurfView *view,
@@ -120,6 +128,17 @@ void gsurf_webkit_common_track_fullscreen(GsurfView *view, WebKitWebView *webvie
  * (webkit_web_view_set_is_muted()), and WebKit's is-muted /
  * is-playing-audio reports flow back into the view. */
 void gsurf_webkit_common_track_audio(GsurfView *view, WebKitWebView *webview);
+
+/* Tagged user scripts (since 0.11.0; gsurf_view_add_tagged_user_script()):
+ * with @source, add a script under @tag to @ucm; with @source NULL,
+ * remove every script added under @tag. The tag table lives on @ucm.
+ * gsurf_webkit_common_forget_tagged_scripts() drops the table (after
+ * webkit_user_content_manager_remove_all_scripts()). */
+void gsurf_webkit_common_tagged_user_script(WebKitUserContentManager *ucm, const gchar *tag,
+                                            const gchar *source, GsurfUserScriptFlags flags,
+                                            const gchar *const *allow,
+                                            const gchar *const *block, const gchar *world);
+void gsurf_webkit_common_forget_tagged_scripts(WebKitUserContentManager *ucm);
 
 /* The website policies a new web view is constructed with (since
  * 0.9.0): autoplay ALLOW while `modules.media.enabled` is set in the

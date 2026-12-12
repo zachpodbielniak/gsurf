@@ -63,6 +63,7 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =reopen VIEW CONTAINER=                              | =containers.reopen=   | Reopen in a container (an id, =temporary=, =default=); prints the new view |
 | =downloads=                                          | =downloads.list=      | =ID STATE PROGRESS SIZE FILENAME DESTINATION= per download, oldest first; =PROGRESS= is a percentage over a known size, else =-=; needs the downloads module (since 0.9.0) |
 | =download-cancel ID=                                 | =download.cancel=     | Cancel the running download =ID= (an id from =downloads=); prints it, now =cancelled=; exit 1 for an unknown or ended one (since 0.9.0) |
+| =userscripts [list]=, =userscripts enable ID=, =userscripts disable ID=, =userscripts install URL/FILE=, =userscripts reload= | =userscripts.*= | =ID ON/OFF VERSION WORLD NAME [PROBLEM]= per user script; switch one; install one without asking (a file is made absolute); read them again; needs the userscripts module (since 0.11.0, [[file:userscripts.org][userscripts.org]]) |
 | =title=, =uri=, =text=                               | =page.*=              | The page's title, URI, rendered text |
 | =eval JS=                                            | =page.eval=           | Run JavaScript; strings print as they are, other values as JSON |
 | =screenshot FILE=                                    | =page.screenshot=     | A PNG of the visible page (relative to your shell's directory) |
@@ -93,6 +94,9 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =config [KEY]=                                       | =config.get=          | A config value: =browser.homepage=, =control.name=, =modules.wmux.prefix= ...; no KEY: the core keys |
 | =modules [--names]=                                  | =modules.list=        | The loaded modules |
 | =module NAME [on/off]=                               | =modules.toggle=      | Switch a module (no on/off: flip) |
+| =site [HOST] [KEY [VALUE/default]]=                  | =site.get= / =site.set= | A site's per-site settings (default: the active tab's site): every key with value and source; one KEY: =VALUE<TAB>SOURCE=; KEY VALUE sets it, =default= forgets the choice (since 0.11.0, [[file:site-settings.org][site-settings.org]]) |
+| =site list=                                          | =site.list=           | Every site with choices of its own, =HOST<TAB>key=value, ...= |
+| =site reset [HOST]=                                  | =site.reset=          | Forget every choice for the site |
 | =methods [--names]=                                  | =methods.list=        | Every method of the socket |
 | =watch [TOPIC...]=                                   | =events.subscribe=    | Print events (topics =view=, =uri=, =title=, =load=, =mode=, =layout=, =download=, =lrg=, =keymap=; default all) until interrupted: =[topic] event key: value ...=, or JSON lines with =-j=; ends quietly when gsurf quits |
 | =call METHOD [JSON/K=V...]=                          | any                   | A raw call; =K=V= values are JSON when they parse (=n=3=, =b=true=), else strings; a ={...}= argument merges in |
@@ -127,6 +131,8 @@ gsurfctl screenshot page.png
 gsurfctl window-screenshot window.png   # the whole window, minibuffer included
 gsurfctl action zoom-in
 gsurfctl downloads && gsurfctl download-cancel 3
+gsurfctl userscripts && gsurfctl userscripts disable Hide_ads-3fa2b1c4d5e6   # since 0.11.0
+gsurfctl userscripts install https://greasyfork.org/scripts/1/code/x.user.js
 gsurfctl -j downloads | yq -p json '.[] | select(.state == "active") | .id'
 gsurfctl action tab-mute-toggle            # a command runs like a binding
 gsurfctl call page.mute '{"muted":true}'   # since 0.9.0; no muted: flip
@@ -141,6 +147,10 @@ gsurfctl wmux 'split-window -h https://github.com'
 gsurfctl select-window 1 && gsurfctl panes
 gsurfctl config modules.wmux.prefix
 gsurfctl module wmux off
+gsurfctl site                              # the active tab's site settings (0.11.0)
+gsurfctl site example.org javascript off   # kept; the site's tabs reload
+gsurfctl site example.org dark_mode default
+gsurfctl site list && gsurfctl site reset example.org
 gsurfctl watch view uri
 gsurfctl 3d-arrange grid && gsurfctl 3d-env sky
 gsurfctl 3d-focus 7 && gsurfctl 3d-reading on

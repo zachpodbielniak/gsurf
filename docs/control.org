@@ -129,6 +129,10 @@ Views are addressed by =view= (the stable id =gsurf_view_get_id()=, as =views.li
 | =config.get=           | =key?=                                                                     | no key: the core keys as an object (=browser.homepage=, =browser.remember_zoom=, =keymap.profile=, =keymap.which_key_delay=, =window.width=, =tls.strict=, =kiosk=, =control.enabled=, =control.name=, ...); a core key: its value; =modules[.NAME[.KEY...]]=: that part of the YAML as JSON |
 | =modules.list=         | —                                                                          | =[{name, description, enabled, active, priority}]= |
 | =modules.toggle=       | =name=, =enabled?= (none: flip)                                            | the module; the providers are refreshed afterwards. Kiosk: refused |
+| =site.get=             | =host?= (a host or =*.domain=; default: the view's site), =view?/index?=   | ={host, saved, settings: {KEY: {value, source, reload}}}=: every per-site setting with its effective value (booleans as booleans, =zoom= a number, the rest strings, =null= when nothing knows it), where it comes from (=session=, =site=, =config=, =module=, =default=) and whether a change needs a reload (since 0.11.0, [[file:site-settings.org][site-settings.org]]) |
+| =site.set=             | =host?=, =key=, =value= (string, number, boolean; =null= or ="default"=: forget), =view?/index?= | the site as =site.get= plus =reloaded=: the choice is kept (=site-settings.yaml=, or =site-zoom.yaml= for =zoom=) and the site's open tabs follow (reloaded for the keys that need it). A bad key or value: -32602. Kiosk: refused |
+| =site.reset=           | =host?=, =view?/index?=                                                    | the site as =site.get= plus =reloaded=: every choice for the site forgotten (the config's =sites:= stays). Kiosk: refused |
+| =site.list=            | —                                                                          | ={saved, path, sites: [{host, settings: {KEY: value}}]}=: every site with choices of its own |
 
 *Frames.* =frame= names one frame of the page: a frame id from =page.frames=, or the frame's site (="js.stripe.com"=, =host:port=, =*.stripe.com=), matched on the host of the frame's URI and never on text in it. With a =selector= only frames that have it count; several left, the one visible frame among them, else -32001 with their ids. No such frame: -32001; no =frames= module: -32002. The payment forms of providers such as Stripe live in a cross-origin iframe; this is how they are read and filled. See [[file:frames.org][frames.org]].
 
@@ -200,6 +204,24 @@ The downloads module is a provider: while it is active the socket has
 <- {"jsonrpc":"2.0","id":1,"result":[{"id":3,"uri":"https://example.org/big.iso","destination":"/home/me/Downloads/big.iso","filename":"big.iso","state":"active","progress":0.42,"received":3108000,"total":7400000,"started":1765440000}]}
 -> {"jsonrpc":"2.0","id":2,"method":"download.cancel","params":{"id":3}}
 <- {"jsonrpc":"2.0","id":2,"result":{"id":3,...,"state":"cancelled",...}}
+#+end_example
+
+** The userscripts module: =userscripts.*= (since 0.11.0)
+
+While the userscripts module is active the socket has
+
+| Method                | Params                   | Result |
+|-----------------------+--------------------------+--------|
+| =userscripts.list=    | =view?: int=             | =[{id, name, namespace, version, description, file, enabled, metadata, world, problem, matches, includes, grants, connects, requires, run_at, matches_page, runs}]=, the scripts of the scripts directory; =matches_page= and =runs= are for =view= (default: the active view) |
+| =userscripts.set=     | =id: string, enabled: bool= | the script after the switch (kept in =state.yaml=, applied from the next page load); -32001 for an unknown id, -32602 for missing or mistyped params |
+| =userscripts.install= | =url: string= or =path: string= | installs or updates the script and its =@require=/=@resource= downloads WITHOUT a confirmation, then answers with the script; -32000 with the reason when it fails |
+| =userscripts.reload=  | —                        | reads the scripts again; the number of scripts |
+
+=world= is =page= or =isolated=; =metadata= is false for a script without a =// ==UserScript== block; =problem= says why a script cannot run (a missing download), else null. =userscripts.install= does not ask because the socket is the user's own (mode 0600): whatever can call it can already run JavaScript in any page with =page.eval=. See [[file:userscripts.org][userscripts.org]].
+
+#+begin_example
+-> {"jsonrpc":"2.0","id":1,"method":"userscripts.set","params":{"id":"Hide_ads-3fa2b1c4d5e6","enabled":false}}
+<- {"jsonrpc":"2.0","id":1,"result":{"id":"Hide_ads-3fa2b1c4d5e6","name":"Hide ads","namespace":"https://example.org","version":"1.2","enabled":false,"metadata":true,"world":"isolated","problem":null,"matches":["https://*.example.org/*"],"includes":[],"grants":["GM_getValue","GM_setValue"],"connects":[],"requires":[],"run_at":"document-end","matches_page":false,"runs":0,...}}
 #+end_example
 
 * Client API

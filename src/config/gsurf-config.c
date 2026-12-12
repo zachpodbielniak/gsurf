@@ -7,6 +7,7 @@
 
 #include "config/gsurf-config.h"
 #include "config/gsurf-module-configs-private.h"
+#include "core/gsurf-site-settings.h"
 #include "util/gsurf-keys.h"
 #include "util/gsurf-runtime-dir.h"
 
@@ -220,6 +221,98 @@ parse_language_list(YamlMapping *browser, const gchar *key, gchar ***out)
 	*out = (gchar **)g_ptr_array_free(g_steal_pointer(&list), FALSE);
 }
 
+/*
+ * parse_sites:
+ * @self: the config
+ * @sites: the `sites:` mapping
+ *
+ * Each `<pattern>: { key: value, ... }` goes through
+ * gsurf_config_set_site(), which reports what it cannot use. A key set
+ * to null (`javascript: ~`) removes an earlier document's value.
+ */
+static void
+parse_sites(GsurfConfig *self, YamlMapping *sites)
+{
+	guint i, n = yaml_mapping_get_size(sites);
+
+	for (i = 0; i < n; i++) {
+		const gchar *pattern = yaml_mapping_get_key(sites, i);
+		YamlNode *node = yaml_mapping_get_value(sites, i);
+		YamlMapping *keys;
+		guint k, nk;
+
+		if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING) {
+			g_warning("gsurf: config: sites.%s: expected a mapping of settings; ignored",
+				pattern != NULL ? pattern : "");
+			continue;
+		}
+		keys = yaml_node_get_mapping(node);
+		nk = yaml_mapping_get_size(keys);
+		for (k = 0; k < nk; k++) {
+			YamlNode *value = yaml_mapping_get_value(keys, k);
+			const gchar *text = NULL;
+
+			if (value != NULL && yaml_node_get_node_type(value) == YAML_NODE_SCALAR)
+				text = yaml_node_get_scalar(value);
+			else if (value != NULL && yaml_node_get_node_type(value) != YAML_NODE_NULL) {
+				g_warning("gsurf: config: sites.%s.%s: expected a single value; ignored",
+					pattern, yaml_mapping_get_key(keys, k));
+				continue;
+			}
+			gsurf_config_set_site(self, pattern, yaml_mapping_get_key(keys, k), text);
+		}
+	}
+}
+
+gboolean
+gsurf_config_set_site(GsurfConfig *self, const gchar *pattern, const gchar *key,
+                      const gchar *value)
+{
+	g_autofree gchar *site = NULL;
+	g_autofree gchar *normalized = NULL;
+	g_autoptr(GError) error = NULL;
+	GHashTable *keys;
+
+	g_return_val_if_fail(GSURF_IS_CONFIG(self), FALSE);
+
+	/* 1. The pattern and the key. */
+	site = gsurf_site_settings_normalize_pattern(pattern);
+	if (site == NULL) {
+		g_warning("gsurf: config: sites: '%s' is not a host or *.domain; ignored",
+			pattern != NULL ? pattern : "");
+		return FALSE;
+	}
+	if (!gsurf_site_settings_key_is_valid(key)) {
+		g_warning("gsurf: config: sites.%s: unknown setting '%s'; ignored", site,
+			key != NULL ? key : "");
+		return FALSE;
+	}
+
+	/* 2. NULL (or YAML null) removes. */
+	keys = g_hash_table_lookup(self->sites, site);
+	if (value == NULL || *value == '\0') {
+		if (keys != NULL) {
+			g_hash_table_remove(keys, key);
+			if (g_hash_table_size(keys) == 0)
+				g_hash_table_remove(self->sites, site);
+		}
+		return TRUE;
+	}
+
+	/* 3. A usable value. */
+	normalized = gsurf_site_settings_normalize_value(key, value, &error);
+	if (normalized == NULL) {
+		g_warning("gsurf: config: sites.%s: %s; ignored", site, error->message);
+		return FALSE;
+	}
+	if (keys == NULL) {
+		keys = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+		g_hash_table_replace(self->sites, g_strdup(site), keys);
+	}
+	g_hash_table_replace(keys, g_strdup(key), g_steal_pointer(&normalized));
+	return TRUE;
+}
+
 static void
 parse_root(GsurfConfig *self, YamlMapping *root)
 {
@@ -408,6 +501,12 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 			self->editor_terminal = (v != NULL && *v != '\0') ? g_strdup(v) : NULL;
 		}
 	}
+
+	/* sites: per-site settings (since 0.11.0, docs/site-settings.org);
+	 * each pattern's keys merge over what earlier documents set. */
+	m = yaml_mapping_get_mapping_member(root, "sites");
+	if (m != NULL)
+		parse_sites(self, m);
 
 	/* modules: each built-in module's section overlays its typed struct
 	 * (only the keys this document sets change). The raw mapping is
@@ -774,6 +873,7 @@ gsurf_config_finalize(GObject *object)
 	g_clear_pointer(&self->spell_languages, g_strfreev);
 	g_clear_pointer(&self->editor_command, g_free);
 	g_clear_pointer(&self->editor_terminal, g_free);
+	g_clear_pointer(&self->sites, g_hash_table_unref);
 	g_clear_pointer(&self->modules_mapping, yaml_mapping_unref);
 	gsurf_module_configs_clear(&self->modules);
 	g_clear_pointer(&self->keymap_profile, g_free);
@@ -834,6 +934,10 @@ gsurf_config_reload_from(GsurfConfig *self, GsurfConfig *source)
 	/* Read by every edit-in-editor run (since 0.10.0). */
 	take_string(&self->editor_command, source->editor_command);
 	take_string(&self->editor_terminal, source->editor_terminal);
+	/* Per-site settings (since 0.11.0): the store reads them on every
+	 * lookup, so the new section applies from the next one. */
+	g_clear_pointer(&self->sites, g_hash_table_unref);
+	self->sites = g_hash_table_ref(source->sites);
 
 	/* 2. Keys: the flat keybinds and mousebinds, and the keymap. */
 	g_clear_pointer(&self->keybinds, g_hash_table_unref);
@@ -878,6 +982,8 @@ gsurf_config_init(GsurfConfig *self)
 	self->sandbox = TRUE;          /* since 0.10.0 */
 	self->editor_command = NULL;   /* since 0.10.0: $VISUAL, $EDITOR */
 	self->editor_terminal = NULL;  /* $TERMINAL -e, a known terminal */
+	self->sites = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+		(GDestroyNotify)g_hash_table_unref);   /* since 0.11.0 */
 	self->keymap_profile = NULL;
 	self->which_key_delay = 0;
 	self->keymap_profile_nodes = g_ptr_array_new_with_free_func((GDestroyNotify)yaml_node_unref);

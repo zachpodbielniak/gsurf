@@ -17,6 +17,7 @@
 #include "core/gsurf-edit-field.h"
 #include "core/gsurf-prompt.h"
 #include "core/gsurf-spell-check.h"
+#include "core/gsurf-site-commands.h"
 #include "gsurf-enums.h"
 #include "window/gsurf-window.h"
 #include "window/gsurf-window-layout.h"
@@ -1193,4 +1194,6 @@ gsurf_commands_register_core(GsurfModuleManager *manager)
 	gsurf_module_manager_register_command(manager, "edit-in-editor",
 		"Edit the focused text field in $EDITOR",
 		GSURF_COMMAND_NONE, cmd_edit_in_editor, NULL, NULL);
+	/* Per-site settings (since 0.11.0, docs/site-settings.org). */
+	gsurf_site_commands_register(manager);
 }

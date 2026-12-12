@@ -408,6 +408,9 @@ The modal module (on in this profile) provides the Vim motions: =h= =j= =k= =l=,
 | ~g m~ | normal | ~tab-mute-toggle~ | Mute or unmute this tab |
 | ~g r~ | normal | ~reader-toggle~ | Reader mode |
 | ~g s~ | normal | ~view-source~ | View the page source |
+| ~g S~ | normal | ~site-settings~ | This site's settings |
+| ~g U~ | normal | ~userscripts~ | User scripts |
+| ~g M~ | normal | ~userscript-menu~ | User script commands for this page |
 
 ** Profile: =doom=
 
@@ -479,6 +482,15 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~C-x x R~ | global | ~reader-theme-next~ | Next reader theme |
 | ~C-x x v~ | global | ~view-source~ | View the page source |
 | ~C-x x z~ | global | ~tab-discard-others~ | Unload background tabs (free memory) |
+| ~C-x x S~ | global | ~site-settings~ | This site's settings |
+| ~C-x x J~ | global | ~site-toggle-javascript~ | JavaScript on/off for this site (kept) |
+| ~C-x x L~ | global | ~site-settings-list~ | Every site with settings of its own |
+| ~C-x u s~ | global | ~userscripts~ | User scripts (toggle, edit, update) |
+| ~C-x u m~ | global | ~userscript-menu~ | User script commands for this page |
+| ~C-x u n~ | global | ~userscript-new~ | New user script for this site |
+| ~C-x u i~ | global | ~userscript-install~ | Install a user script (URL or file) |
+| ~C-x u u~ | global | ~userscripts-update~ | Update user scripts |
+| ~C-x u r~ | global | ~userscripts-reload~ | Reload user scripts |
 | ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |
 | ~C-g~ | global | ~keyboard-quit~ | Quit: cancel keys, stop loading, leave the field |
 | ~C-c '~ | global | ~edit-in-editor~ | Edit the focused field in $EDITOR (org-edit-special) |
@@ -568,6 +580,9 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC t k~ | leader | ~keymap-profile-next~ | Switch to the next keymap profile |
 | ~SPC t m~ | leader | ~tab-mute-toggle~ | Mute or unmute this tab |
 | ~SPC t s~ | leader | ~spell-check-toggle~ | Toggle spell checking |
+| ~SPC t S~ | leader | ~site-settings~ | This site's settings |
+| ~SPC t J~ | leader | ~site-toggle-javascript~ | JavaScript on/off for this site (kept) |
+| ~SPC t I~ | leader | ~site-toggle-images~ | Images on/off for this site (kept) |
 | ~SPC t r~ | leader | ~reader-toggle~ | Reader mode |
 | ~SPC t R~ | leader | ~reader-theme-next~ | Next reader theme |
 | ~SPC o b~ | leader | ~bookmark-open~ | Open a bookmark |
@@ -576,6 +591,13 @@ The modal module (on in this profile) provides the evil motions (=j=, =k=, =gg=,
 | ~SPC o h~ | leader | ~history-list~ | The history list (delete pages) |
 | ~SPC o d~ | leader | ~downloads~ | The downloads list |
 | ~SPC o D~ | leader | ~downloads-open-dir~ | Open the download directory |
+| ~SPC o S~ | leader | ~site-settings-list~ | Every site with settings of its own |
+| ~SPC u s~ | leader | ~userscripts~ | User scripts (toggle, edit, update) |
+| ~SPC u m~ | leader | ~userscript-menu~ | User script commands for this page |
+| ~SPC u n~ | leader | ~userscript-new~ | New user script for this site |
+| ~SPC u i~ | leader | ~userscript-install~ | Install a user script (URL or file) |
+| ~SPC u u~ | leader | ~userscripts-update~ | Update user scripts |
+| ~SPC u r~ | leader | ~userscripts-reload~ | Reload user scripts |
 | ~SPC i a~ | leader | ~form-autofill~ | Fill the focused form from an autofill profile |
 | ~SPC h k~ | leader | ~show-keybinds~ | Show all keybindings |
 | ~SPC h b b~ | leader | ~describe-bindings~ | Search the key bindings |
@@ -666,6 +688,15 @@ No modes: the modal module's NORMAL keys are off (=normal_keys: false=) but its 
 | ~C-x x R~ | global | ~reader-theme-next~ | Next reader theme |
 | ~C-x x v~ | global | ~view-source~ | View the page source |
 | ~C-x x z~ | global | ~tab-discard-others~ | Unload background tabs (free memory) |
+| ~C-x x S~ | global | ~site-settings~ | This site's settings |
+| ~C-x x J~ | global | ~site-toggle-javascript~ | JavaScript on/off for this site (kept) |
+| ~C-x x L~ | global | ~site-settings-list~ | Every site with settings of its own |
+| ~C-x u s~ | global | ~userscripts~ | User scripts (toggle, edit, update) |
+| ~C-x u m~ | global | ~userscript-menu~ | User script commands for this page |
+| ~C-x u n~ | global | ~userscript-new~ | New user script for this site |
+| ~C-x u i~ | global | ~userscript-install~ | Install a user script (URL or file) |
+| ~C-x u u~ | global | ~userscripts-update~ | Update user scripts |
+| ~C-x u r~ | global | ~userscripts-reload~ | Reload user scripts |
 | ~C-h b~ | global | ~describe-bindings~ | Search the key bindings (describe-bindings) |
 | ~C-h k~ | global | ~show-keybinds~ | Show all keybindings |
 | ~M-x~ | global | ~execute-command~ | Run a command by name (M-x) |

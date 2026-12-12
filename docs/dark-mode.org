@@ -110,9 +110,10 @@ Each element of =sites= is a mapping with a =match= host regex and any of =mode=
 From highest to lowest, for the top-level page's host:
 
 1. The global switch (=dark-mode-toggle=): when off, every page is off.
-2. The per-site override from the state file (=dark-mode-toggle-site=).
-3. The first matching =sites= rule.
-4. The global settings.
+2. The per-site setting =dark_mode= (since 0.11.0, [[file:site-settings.org][site-settings.org]]): the user's choice (=dark-mode-toggle-site=, =site-settings=, =gsurfctl site HOST dark_mode on=), then the config's top-level =sites:= section (=sites: { "*.example.org": { dark_mode: on } }=); the most specific pattern wins.
+3. The legacy per-site override from the old state file (only without a persistent site settings store, see below).
+4. The first matching =sites= rule of this module.
+5. The global settings.
 
 * Toggles
 
@@ -127,11 +128,15 @@ Flips the current page's host between "never dark" and dark:
 - if the host is dark now (by rule, global mode or an earlier override), it becomes off;
 - otherwise it becomes dark, with its rule's mode if that rule darkens anything, else the global mode if that does, else =filter=. Legacy =auto= counts as "not dark" here, so toggling a site on always gives a dark page.
 
-The change applies immediately to every open view showing that host. An override that equals what the config already does is removed instead of stored, so toggling twice leaves no trace. Overrides are keyed by the exact host (=www.example.org= and =example.org= are different sites). Pages without a host (=about:=, =file:=, =data:=) cannot be toggled.
+The change applies immediately to every open view showing that host. An override that equals what the config already does is removed instead of stored, so toggling twice leaves no trace. Overrides are keyed by the exact host (=www.example.org= and =example.org= are different sites). Pages without a host (=about:=, =file:=, =data:=) cannot be toggled. The echo area names the result (=Dark mode on for example.org=).
 
-** The state file
+Since 0.11.0 the toggle writes the site's =dark_mode= per-site setting (=site-settings.yaml=; for the session only in a tab of a temporary container), which the =site-settings= list shows and changes too. "What the config already does" then includes the config's =sites:= section.
 
-Per-site overrides live in =$XDG_DATA_HOME/gsurf/dark_mode/sites.yaml= (usually =~/.local/share/gsurf/dark_mode/sites.yaml=):
+** The state file (before 0.11.0)
+
+Since 0.11.0 the per-site choices are the =dark_mode= key of the per-site settings ([[file:site-settings.org][site-settings.org]]). The first time the module is configured with a persistent site settings store (the gsurf binary always has one, except in an ephemeral session), every host in the old file without a =dark_mode= choice of its own gets the file's value, and the file is renamed to =sites.yaml.migrated= (never deleted), so it is not imported again and nothing is lost. Without a persistent store the old file below is still read as the legacy layer, and without any store (an embedder that sets none) the toggle still writes it.
+
+Before 0.11.0 per-site overrides lived in =$XDG_DATA_HOME/gsurf/dark_mode/sites.yaml= (usually =~/.local/share/gsurf/dark_mode/sites.yaml=):
 
 #+begin_src yaml
 # gsurf dark_mode per-site overrides, written by dark-mode-toggle-site.
@@ -192,6 +197,7 @@ The module exposes read-only GObject properties used by the tests and handy for 
 * Tests
 
 - =tests/test-dark-mode.c= (headless, the real =dark_mode.so=): defaults, the legacy mapping, every key and each validation warning (at load and at configure), the struct set from C, the =sites= JSON round trip, the rules JSON, reconfiguration back to defaults, the state file (load, normalization, bad entries, loose permissions, malformed file kept as =.bad=, unwritable path), both toggles through the action, key and keybind-help hooks, injection into a recording headless view (world, message handler, live updates, on-demand Dark Reader, weak view tracking, a view outliving the module), and the toggles module forwarding its =dark_mode= key.
+- =tests/test-site-settings.c= (headless): the old state file migrated into a persistent store once (kept as =.migrated=, a choice the store already has kept), not migrated without one, the toggle writing the store, =site_rules= in =state-json=, and =query-default=. =tests/test-site-settings-webkit.c= checks a =dark_mode= change darkening an open page at once.
 - =tests/test-dark-mode-webkit.c= (=make test-gui=, both backends): a loopback server under the host names =127.0.0.1= and =localhost=; computed =filter= and =color-scheme= per host rule, the page's own dark theme in native mode, =off= leaving the page untouched, the page world not seeing the engine, =decide()= evaluated in the world, Dark Reader preloaded and on demand, a cross-origin child frame following its top page, and the toggles (per-site flipping every open view of the host and persisting 0600, global, and a navigation in a view created before a toggle).
 
 * Vendored Dark Reader

@@ -67,6 +67,12 @@ gsurf_config_init(void)
 	/* g_free(config->editor_command); config->editor_command = g_strdup("emacsclient -c"); */
 	/* g_free(config->editor_terminal); config->editor_terminal = g_strdup("gst -e"); */
 
+	/* --- Per-site settings (`sites:`, docs/site-settings.org, since
+	 *     0.11.0): a host or "*.domain"; NULL removes one --- */
+	/* gsurf_config_set_site(config, "*.example.org", "javascript", "false"); */
+	/* gsurf_config_set_site(config, "news.example.com", "dark_mode", "on"); */
+	/* gsurf_config_set_site(config, "news.example.com", "zoom", "1.25"); */
+
 	/* --- 3D (--lrg=3d, docs/lrg-3d.org) --- */
 	/* g_free(config->lrg_arrangement); config->lrg_arrangement = g_strdup("grid"); */
 	/* g_free(config->lrg_environment); config->lrg_environment = g_strdup("sky"); */
@@ -108,6 +114,11 @@ gsurf_config_init(void)
 	/* MPRIS (docs/mpris.org): on in the YAML defaults; follow the active tab: */
 	/* GSURF_CONFIG_SET_STRING(config->modules.mpris.follow, GSURF_MPRIS_FOLLOW_ACTIVE); */
 	/* gsurf_config_set_keybind_command(config, "XF86AudioPlay", "media-play-pause"); */
+	/* User scripts (docs/userscripts.org): Greasemonkey-style scripts from
+	 * ~/.config/gsurf/scripts, *.user.js links offer an install: */
+	/* config->modules.userscripts.enabled = TRUE; */
+	/* config->modules.userscripts.xhr_timeout = 20;  (GM_xmlhttpRequest, seconds) */
+	/* config->modules.userscripts.gm_api = FALSE;  (no GM API: GM_info only) */
 	/* Reader mode (docs/reader.org), themed Catppuccin Mocha: */
 	/* config->modules.reader.enabled = TRUE; */
 	/* GSURF_CONFIG_SET_STRING(config->modules.reader.theme, "catppuccin-mocha"); */

@@ -86,17 +86,8 @@ on_load_changed(WebKitWebView *wv, WebKitLoadEvent event, gpointer user_data)
 {
 	GsurfWebkit6View *self = user_data;
 
-	if (event == WEBKIT_LOAD_STARTED) {
-		GsurfConfig *cfg = gsurf_config_get_default();
-		if (cfg != NULL && cfg->settings != NULL) {
-			GsurfSettings *s = gsurf_settings_copy(cfg->settings);
-			gsurf_module_manager_dispatch_apply_settings(
-				gsurf_module_manager_get_default(), GSURF_VIEW(self),
-				s, webkit_web_view_get_uri(wv));
-			gsurf_view_apply_settings(GSURF_VIEW(self), s);
-			g_object_unref(s);
-		}
-	}
+	if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED)
+		gsurf_webkit_common_apply_uri_settings(GSURF_VIEW(self), webkit_web_view_get_uri(wv));
 	gsurf_view_emit_load_changed(GSURF_VIEW(self), (GsurfLoadEvent)event);
 }
 
@@ -172,7 +163,11 @@ on_permission_request(WebKitWebView *wv, WebKitPermissionRequest *req, gpointer 
 /* --- vfuncs --- */
 
 static void gsurf_webkit6_view_load_uri(GsurfView *v, const gchar *uri)
-{ webkit_web_view_load_uri(GSURF_WEBKIT6_VIEW(v)->webview, uri); }
+{
+	/* The site's settings before the request goes out (user agent). */
+	gsurf_webkit_common_apply_uri_settings(v, uri);
+	webkit_web_view_load_uri(GSURF_WEBKIT6_VIEW(v)->webview, uri);
+}
 
 static void gsurf_webkit6_view_load_html(GsurfView *v, const gchar *html, const gchar *base)
 { webkit_web_view_load_html(GSURF_WEBKIT6_VIEW(v)->webview, html, base); }
@@ -298,12 +293,26 @@ gsurf_webkit6_view_add_user_style(GsurfView *v, const gchar *css)
 	webkit_user_style_sheet_unref(ss);
 }
 
+/* Tagged user scripts: the shared WebKit helper on this view's content
+ * manager (since 0.11.0). */
+static void
+gsurf_webkit6_view_tagged_user_script(GsurfView *view, const gchar *tag, const gchar *source,
+                                      GsurfUserScriptFlags flags, const gchar *const *allow,
+                                      const gchar *const *block, const gchar *world)
+{
+	WebKitUserContentManager *ucm =
+		webkit_web_view_get_user_content_manager(GSURF_WEBKIT6_VIEW(view)->webview);
+
+	gsurf_webkit_common_tagged_user_script(ucm, tag, source, flags, allow, block, world);
+}
+
 static void
 gsurf_webkit6_view_clear_user_content(GsurfView *v)
 {
 	WebKitUserContentManager *ucm =
 		webkit_web_view_get_user_content_manager(GSURF_WEBKIT6_VIEW(v)->webview);
 	webkit_user_content_manager_remove_all_scripts(ucm);
+	gsurf_webkit_common_forget_tagged_scripts(ucm);
 	webkit_user_content_manager_remove_all_style_sheets(ucm);
 }
 
@@ -799,6 +808,7 @@ gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 	vc->add_user_style_full = gsurf_webkit6_view_add_user_style_full;
 	vc->add_content_filter = gsurf_webkit6_view_add_content_filter;
 	vc->clear_user_content = gsurf_webkit6_view_clear_user_content;
+	vc->tagged_user_script = gsurf_webkit6_view_tagged_user_script;
 	vc->find = gsurf_webkit6_view_find;
 	vc->find_next = gsurf_webkit6_view_find_next;
 	vc->find_previous = gsurf_webkit6_view_find_previous;

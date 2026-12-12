@@ -136,10 +136,16 @@ static const GsurfConfigField fields[] = {
 	GSURF_CONFIG_FIELD_ROW(GsurfUserscriptsConfig, STRING, "inject_time", inject_time),
 	GSURF_CONFIG_FIELD_CUSTOM_ROW(GsurfUserscriptsConfig, "rules", rules,
 		rules_load, rules_clear, rules_to_json, rules_copy),
+	GSURF_CONFIG_FIELD_ROW(GsurfUserscriptsConfig, BOOL,   "gm_api",             gm_api),
+	GSURF_CONFIG_FIELD_ROW(GsurfUserscriptsConfig, BOOL,   "install_from_links", install_from_links),
+	GSURF_CONFIG_FIELD_ROW(GsurfUserscriptsConfig, INT,    "xhr_max_bytes",      xhr_max_bytes),
+	GSURF_CONFIG_FIELD_ROW(GsurfUserscriptsConfig, INT,    "xhr_timeout",        xhr_timeout),
+	GSURF_CONFIG_FIELD_ROW(GsurfUserscriptsConfig, INT,    "values_max_bytes",   values_max_bytes),
 	GSURF_CONFIG_FIELD_END
 };
 
-/* What the module did for a missing key: no scripts, run at the end. */
+/* What the module did for a missing key: no scripts, run at the end; the
+ * GM API on, link installs on, 10 MiB / 30 s requests, 1 MiB values. */
 static void
 userscripts_config_init(gpointer data)
 {
@@ -150,6 +156,11 @@ userscripts_config_init(gpointer data)
 	config->dir = g_strdup("");
 	config->inject_time = g_strdup("end");
 	config->rules = rules_new();
+	config->gm_api = TRUE;
+	config->install_from_links = TRUE;
+	config->xhr_max_bytes = 10 * 1024 * 1024;
+	config->xhr_timeout = 30;
+	config->values_max_bytes = 1024 * 1024;
 }
 
 const GsurfModuleConfigClass gsurf_userscripts_config_class = {

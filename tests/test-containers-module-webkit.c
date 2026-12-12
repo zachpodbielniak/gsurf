@@ -29,6 +29,8 @@
 #include "test-util.h"
 #include "webkit-test-util.h"
 
+/* Set by main() before any case runs: every case builds its URLs from
+ * it in its declarations, before setup(). */
 static guint16 port;
 static guint   frame_requests;
 
@@ -162,10 +164,6 @@ setup(void)
 	if (done)
 		return TRUE;
 	done = TRUE;
-
-	fx.server = soup_server_new(NULL, NULL);
-	soup_server_add_handler(fx.server, NULL, serve, NULL, NULL);
-	port = gsurf_webkit_test_listen(fx.server);
 
 	/* Media gets localhost; new tabs default to the default container
 	 * so the unassigned host stays put. */
@@ -393,17 +391,35 @@ test_actions(void)
 	clear_window(fx.window);
 }
 
+/* The tabs module, loading it if no earlier case did (cases run in any
+ * order; loading the .so twice would add a second tabs module). */
+static GsurfModule *
+tabs_module(void)
+{
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	g_autofree gchar *so = NULL;
+	g_autoptr(GError) error = NULL;
+	GsurfModule *tabs = gsurf_module_manager_get_module(mgr, "tabs");
+
+	if (tabs != NULL)
+		return tabs;
+	so = gsurf_webkit_test_module_path("tabs");
+	if (!g_file_test(so, G_FILE_TEST_EXISTS))
+		return NULL;
+	tabs = gsurf_module_manager_load_module(mgr, so, &error);
+	g_assert_no_error(error);
+	return tabs;
+}
+
 /* The tabs module opens new and reopened tabs with their URI as the
  * container placement hint, so a tab for an assigned host is created
  * straight in its container: no reassignment, no request from the
- * wrong jar. Loaded last so the earlier cases see no tab tree. */
+ * wrong jar. The tabs cases deactivate the module when they end, so the
+ * other cases see no tab tree whatever the order. */
 static void
 test_tabs_reopen_uses_hint(void)
 {
-	GsurfModuleManager *mgr;
-	g_autofree gchar *so = NULL;
 	g_autofree gchar *page = url("localhost", "/page");
-	g_autoptr(GError) error = NULL;
 	GsurfModule *tabs;
 	GsurfView *base;
 	GsurfView *media;
@@ -411,17 +427,12 @@ test_tabs_reopen_uses_hint(void)
 
 	if (!setup())
 		return;
-	so = gsurf_webkit_test_module_path("tabs");
-	if (!g_file_test(so, G_FILE_TEST_EXISTS)) {
+	tabs = tabs_module();
+	if (tabs == NULL) {
 		g_test_skip("tabs.so not built");
 		return;
 	}
 	clear_window(fx.window);
-
-	mgr = gsurf_module_manager_get_default();
-	tabs = gsurf_module_manager_load_module(mgr, so, &error);
-	g_assert_no_error(error);
-	g_assert_nonnull(tabs);
 	g_assert_true(gsurf_module_activate(tabs));
 
 	base = add_tab(fx.window, GSURF_CONTAINER_DEFAULT, NULL);
@@ -453,25 +464,6 @@ test_tabs_reopen_uses_hint(void)
 }
 
 /* --- Tab context menu --- */
-
-/* The tabs module, loading it if no earlier case did. */
-static GsurfModule *
-tabs_module(void)
-{
-	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
-	g_autofree gchar *so = NULL;
-	g_autoptr(GError) error = NULL;
-	GsurfModule *tabs = gsurf_module_manager_get_module(mgr, "tabs");
-
-	if (tabs != NULL)
-		return tabs;
-	so = gsurf_webkit_test_module_path("tabs");
-	if (!g_file_test(so, G_FILE_TEST_EXISTS))
-		return NULL;
-	tabs = gsurf_module_manager_load_module(mgr, so, &error);
-	g_assert_no_error(error);
-	return tabs;
-}
 
 /* The sidebar row (the widget with the "gsurf-tab-row" class) of the
  * view with @id, searching the widget tree under @root. */
@@ -758,6 +750,12 @@ main(int argc, char *argv[])
 	g_setenv("XDG_DATA_HOME", data, TRUE);
 	g_setenv("XDG_CACHE_HOME", cache, TRUE);
 	g_test_init(&argc, &argv, NULL);
+	/* The loopback server starts before any case, so the port is known
+	 * to the URLs a case builds before its setup() (a case run alone
+	 * with -p would otherwise load port 0). */
+	fx.server = soup_server_new(NULL, NULL);
+	soup_server_add_handler(fx.server, NULL, serve, NULL, NULL);
+	port = gsurf_webkit_test_listen(fx.server);
 	g_test_add_func("/gsurf/containers-module/webkit/typed-address-moves",
 		test_typed_address_moves);
 	g_test_add_func("/gsurf/containers-module/webkit/main-frame-script-moves",
