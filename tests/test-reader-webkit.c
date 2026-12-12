@@ -413,10 +413,11 @@ test_custom_theme(void)
 		"rgb(11, 98, 196)");
 	/* Unset colours come from light. */
 	assert_eval(view, CSS_VAR("--reader-muted"), "#656d76");
-	/* The size is checked as the custom property: a windowless WebKitGTK 6
-	 * view that follows finalized ones can report devicePixelRatio
-	 * Infinity, which makes every computed px font size 1px (the
-	 * original page's too), so a computed size is not reliable here. */
+	/* The size is checked as the custom property: a WebKitGTK 6 view
+	 * after the first in a process reported devicePixelRatio Infinity on
+	 * displays without a font resolution (gsurf_webkit_test_init() now
+	 * sets one), which made every computed px font size 1px, so a
+	 * computed size is not relied on here. */
 	assert_eval(view, CSS_VAR("--reader-font-size"), "24px");
 	assert_eval(view, "getComputedStyle(document.querySelector('.gsurf-reader-content'))"
 		".textAlign", "justify");

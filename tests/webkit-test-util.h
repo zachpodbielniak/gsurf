@@ -89,7 +89,18 @@ gsurf_webkit_test_log_writer(GLogLevelFlags log_level, const GLogField *fields,
  * Returns %FALSE (after marking the test skipped) unless GSURF_TEST_GUI is
  * set; otherwise initializes GTK for the compiled backend. Under GTK 4 it
  * first installs gsurf_webkit_test_log_writer() (once per process: GLib
- * allows a single writer).
+ * allows a single writer), then gives GTK a font resolution if the test
+ * display left it unset.
+ *
+ * The font resolution: xvfb-run keeps GTK away from portals and dconf
+ * (GDK_DEBUG=no-portals, GSETTINGS_BACKEND=memory), so nothing ever sets
+ * GtkSettings:gtk-xft-dpi and it stays -1. WebKitGTK 6 derives a view's
+ * page scale (text scaling) from it, and with -1 every view made after
+ * the first in a process gets an infinite one: devicePixelRatio =
+ * Infinity, a NaN zoom level, no element positions, 1px fonts. This was
+ * long blamed on headless mutter; a headless gowl shows the same, and
+ * any real session sets the value. 96 dpi (GTK's unit is 1/1024 dpi) is
+ * what such a session has at 100 % text scaling.
  */
 static inline gboolean
 gsurf_webkit_test_init(void)
@@ -110,6 +121,14 @@ gsurf_webkit_test_init(void)
 		}
 	}
 	g_assert_true(gtk_init_check());
+	{
+		GtkSettings *settings = gtk_settings_get_default();
+		gint dpi = 0;
+
+		g_object_get(settings, "gtk-xft-dpi", &dpi, NULL);
+		if (dpi <= 0)
+			g_object_set(settings, "gtk-xft-dpi", 96 * 1024, NULL);
+	}
 #endif
 	return TRUE;
 }
@@ -225,12 +244,12 @@ gsurf_webkit_test_eval(WebKitWebView *view, const gchar *expression)
  * @view: a view with a page loaded
  *
  * Whether the test display has left @view without a usable layout: its
- * page sees a devicePixelRatio that is not a finite number. Under the
- * headless mutter of xvfb-run, every WebKitGTK 6 view after the first in
- * a process gets devicePixelRatio = Infinity (no element then has a
- * position, zoom reads NaN); real sessions do not. A test that needs
- * element positions in such a view skips with the reason (see
- * docs/configuration.org) instead of failing on the display.
+ * page sees a devicePixelRatio that is not a finite number. WebKitGTK 6
+ * does that to every view after the first in a process when GTK has no
+ * font resolution (gtk-xft-dpi unset, as under xvfb-run);
+ * gsurf_webkit_test_init() now sets one, so this is a guard for a
+ * display that still breaks the layout: a test that needs element
+ * positions skips with the reason instead of failing on the display.
  *
  * Returns: %TRUE when the layout cannot be measured
  */

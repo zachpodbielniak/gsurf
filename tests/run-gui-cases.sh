@@ -5,15 +5,15 @@
 #
 # run-gui-cases.sh - run every case of a GTest GUI binary in its own process
 #
-# `make test-gui` uses this for the GTK4 build. Under the headless mutter
-# that `xvfb-run` provides, a WebKitGTK 6 view in a *second* toplevel
-# window of one process gets devicePixelRatio = Infinity (a NaN zoom level,
-# 1px fonts): the window apparently never learns its output there. A
-# headless gowl (wlroots) and real sessions do not do this, so it is the
-# test display, not gsurf. Suites that build a fresh window per test case
-# therefore run each case alone, which is also each case's real situation
-# (one browser window). Every case still runs, through the same xvfb-run,
-# and the first failure fails the suite.
+# `make test-gui` uses this for the GTK4 build. It was introduced because
+# under `xvfb-run` a WebKitGTK 6 view after the first in a process got
+# devicePixelRatio = Infinity (a NaN zoom level, 1px fonts); the cause
+# turned out to be GTK's unset font resolution on that display (see
+# gsurf_webkit_test_init() in tests/webkit-test-util.h, which now sets
+# it), not the compositor. Running each case alone stays: it is each
+# case's real situation (one browser window) and it keeps the cases free
+# of order dependencies. Every case still runs, through the same
+# xvfb-run, and the first failure fails the suite.
 
 set -euo pipefail
 

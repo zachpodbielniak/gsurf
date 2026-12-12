@@ -365,14 +365,19 @@ test_engine_policy(void)
 
 	if (!gsurf_webkit_test_init())
 		return;
+
+	/* 1. A default config (media off), as every existing setup has. The
+	 *    gsurf view comes first: gsurf must be the first to touch the
+	 *    default context, whose sandbox it sets up (a plain web view made
+	 *    first starts a subprocess there, and WebKit then refuses the
+	 *    sandbox setup fatally; docs/architecture.org). Alone, this case
+	 *    used to be the first toucher. */
+	gsurf_config_set_default(config);
+	shown_new(&shown, NULL);
 	plain = g_object_ref_sink(WEBKIT_WEB_VIEW(webkit_web_view_new()));
 	g_object_get(plain, "website-policies", &policies, NULL);
 	engine_default = webkit_website_policies_get_autoplay_policy(policies);
 	g_clear_object(&policies);
-
-	/* 1. A default config (media off), as every existing setup has. */
-	gsurf_config_set_default(config);
-	shown_new(&shown, NULL);
 	g_object_get(gsurf_webkit_test_native(shown.view), "website-policies", &policies, NULL);
 	g_assert_cmpint(webkit_website_policies_get_autoplay_policy(policies), ==, engine_default);
 	g_clear_object(&policies);

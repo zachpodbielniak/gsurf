@@ -380,12 +380,13 @@ tests: test
 # Forces GTK onto Xvfb's X display, so running it from a Wayland session
 # never opens test windows on the user's desktop.
 .PHONY: test-gui
-# How test-gui runs the suites that open a fresh window per test case.
-# Under the headless mutter of xvfb-run a WebKitGTK 6 view in a second
-# toplevel window of one process gets an infinite devicePixelRatio (a NaN
-# zoom, 1px fonts) -- a test-display artefact (headless wlroots and real
-# sessions are fine) -- so on GTK4 those suites run each case in its own
-# process (tests/run-gui-cases.sh). Every other suite runs whole.
+# How test-gui runs the suites that open a fresh window per test case:
+# on GTK4 each case in its own process (tests/run-gui-cases.sh), which
+# also keeps the cases free of order dependencies. (It began as a
+# workaround for an infinite devicePixelRatio in a process's later
+# WebKitGTK 6 views; that was GTK's unset font resolution under
+# xvfb-run, which tests/webkit-test-util.h now sets, on any compositor.)
+# Every other suite runs whole.
 ifeq ($(GTK_BACKEND),gtk4)
 GUI_RUN_CASES := tests/run-gui-cases.sh
 else
