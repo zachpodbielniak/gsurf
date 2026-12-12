@@ -188,19 +188,29 @@ config->editor_terminal = g_strdup("gst -e");
 
 * Keys
 
-The core binds no key to =edit-in-editor=; keymap profiles and =keybinds:= can:
+| Profile        | Key     | Notes |
+|----------------+---------+-------|
+| =doom=, =emacs= | =C-c '= | as Emacs's =org-edit-special= and lattice; works while typing (a global chord) |
+| =vim=          | =C-g=   | as lattice's vim profile; a global chord, so it works in INSERT and in a focused field |
+| =default=      | none    | bind one under =keybinds:= |
+
+=C-c= stays Ctrl+C in doom and emacs: it is a /passthrough/ prefix there (since 0.10.0), so its first press also reaches the page and copies the selection, and =C-c '= right after it edits the field. A key that does not continue it goes to the page as usual. See "Passthrough prefixes" in [[file:keymap.org][keymap.org]].
+
+Any profile or the core table can bind it too:
 
 #+begin_src yaml
 keymap:
   profiles:
-    emacs:
-      bindings:
-        "C-c '": edit-in-editor     # as org-edit-special
+    mine:
+      inherit: default
+      global:
+        bindings:
+          "C-c '": edit-in-editor
 keybinds:
   "Ctrl+Alt+e": edit-in-editor
 #+end_src
 
-The key must reach gsurf while the field has the focus: a chord with a modifier (=C-c '=, =Ctrl+Alt+e=) does; in the modal (vim) profiles a key bound only in normal mode is typed into the field instead. See [[file:keymap.org][keymap.org]].
+The key must reach gsurf while the field has the focus: a chord with a modifier (=C-c '=, =C-g=, =Ctrl+Alt+e=) does; in the modal (vim) profiles a key bound only in normal mode is typed into the field instead.
 
 * API (embedders)
 
