@@ -138,14 +138,29 @@
 		delete listeners[id];
 	}
 
-	/* 4. The DOM helpers (no UI process involved). */
+	/* 4. The DOM helpers (no UI process involved). At document-start
+	 *    there may be no root element yet: the element is returned at
+	 *    once and attached as soon as there is one. */
 	function root() {
 		return document.head || document.documentElement;
+	}
+	function attach(el, parent) {
+		if (parent || root()) {
+			(parent || root()).appendChild(el);
+			return;
+		}
+		var mo = new MutationObserver(function () {
+			if (root()) {
+				mo.disconnect();
+				root().appendChild(el);
+			}
+		});
+		mo.observe(document, { childList: true, subtree: true });
 	}
 	function addStyle(css) {
 		var el = document.createElement('style');
 		el.textContent = String(css);
-		(root() || document).appendChild(el);
+		attach(el, null);
 		return el;
 	}
 	function addElement(parent, tag, attrs) {
@@ -161,8 +176,7 @@
 			else
 				el.setAttribute(k, attrs[k]);
 		});
-		(parent || (/^(script|style|link|meta)$/i.test(tag) ? root() :
-			(document.body || root()))).appendChild(el);
+		attach(el, parent || (/^(script|style|link|meta)$/i.test(tag) ? null : document.body));
 		return el;
 	}
 

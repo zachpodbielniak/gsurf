@@ -16,7 +16,8 @@
  *   - GM_xmlhttpRequest: an @connect host and the page's own host
  *     succeed (without the page's cookies), any other host is refused
  *     before the network; GM.xmlHttpRequest's promise resolves;
- *   - @run-at document-start runs before the page's own scripts;
+ *   - @run-at document-start runs before the page's own scripts, and
+ *     GM_addStyle works there before the root element exists;
  *     @noframes keeps a script out of iframes; @exclude wins over @match;
  *   - the `userscripts` list: RET disables a script, which then no longer
  *     runs;
@@ -434,10 +435,16 @@ test_document_start(void)
 		"// ==UserScript==\n// @name Late\n// @match http://127.0.0.1/*\n"
 		"// @grant none\n// ==/UserScript==\n"
 		"document.documentElement.setAttribute('data-late', String(window.__seen));\n");
+	/* GM_addStyle at document-start, before there is a root element. */
+	put_script(h, "early-style.user.js",
+		"// ==UserScript==\n// @name Early style\n// @match http://127.0.0.1/*\n"
+		"// @run-at document-start\n// @grant GM_addStyle\n// ==/UserScript==\n"
+		"GM_addStyle('#p { color: rgb(4, 5, 6) }');\n");
 	run(h, "userscripts-reload");
 	load(h, "/");
 	assert_eval(h, "String(window.__seen)", "script");
 	assert_eval(h, ATTR("data-late"), "script");
+	wait_for(h, "getComputedStyle(document.getElementById('p')).color", "rgb(4, 5, 6)");
 }
 
 /* @noframes: not in the iframe; a script without it runs in both. */
