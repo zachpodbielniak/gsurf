@@ -171,7 +171,7 @@ Read only by =gsurf --lrg=3d= (since 0.5.1), when the window opens. The tokens o
 
 * Session
 
-The =session= module saves the open tabs and restores them at the next start: their order, their tree parents, their containers (persistent and temporary) and, with =wmux=, every tmux window and its panes. Each running gsurf has a session of its own (slots), and kiosk windows (=--kiosk=, the =--pwa= launchers) have none.
+The =session= module saves the open tabs and restores them at the next start: their order, their tree parents, their containers (persistent and temporary), their scroll positions (since 0.10.0) and, with =wmux=, every tmux window and its panes. Each running gsurf has a session of its own (slots), and kiosk windows (=--kiosk=, the =--pwa= launchers) have none.
 
 #+begin_src yaml
 modules:
@@ -182,6 +182,7 @@ modules:
     slots: true                                 # one session file per running gsurf
     autosave_interval: 30                       # seconds; 0 = no timer
     key_save: "Ctrl+Shift+s"                    # save now ("" unbinds)
+    restore_scroll: true                        # save and restore scroll positions (0.10.0)
 #+end_src
 
 | Key            | Default                                  | Meaning |
@@ -192,6 +193,7 @@ modules:
 | =slots=        | =true=                                   | Give every running gsurf its own session file, =<stem>-N.yaml= next to =file= (see "Slots"). =false= keeps the single =file= that every process writes, the last save winning. |
 | =autosave_interval= | =30=                                | Seconds between autosaves, a backstop for what no signal announces (a page changing its URL in place). An unchanged session is not written again, so the timer costs no disk writes while nothing changes. =0= turns the timer off; a value outside 0–86400 is reported and the default is used. |
 | =key_save=     | =Ctrl+Shift+s=                           | Saves the session immediately (always writes). =""= or =null= unbinds it. The default is also =toggles.keys.javascript=; with both modules on, rebind one (e.g. =Ctrl+Alt+s=). |
+| =restore_scroll= | =true=                                 | Save each tab's scroll position (=scroll_x= / =scroll_y=) and scroll the restored tab back there once it has loaded (since 0.10.0; see [[file:tab-memory.org][tab-memory.org]], "Scroll restore"). =false= neither tracks, saves nor restores positions. |
 
 Every =configure()= starts from these defaults.
 
@@ -220,11 +222,12 @@ A process started with =--kiosk= (every =--pwa= launcher is one) does not use th
 ** Format
 
 #+begin_src yaml
-version: 1
+version: 2
 windows:
   - active: 1                      # index of the active tab (optional)
     tabs:
       - uri: https://example.org/
+        scroll_y: 1840             # scroll position in CSS px (optional, since 0.10.0)
       - uri: https://www.youtube.com/watch?v=1
         container: media           # a persistent container id; absent = default
         parent: 0                  # index of the tab that opened it (optional)
@@ -237,9 +240,10 @@ windows:
 #+end_src
 
 - Each window of the host is a list of its tabs, in tab order. Tabs showing nothing or =about:blank= are not saved.
+- =version= is 2 since 0.10.0, which added =scroll_x= / =scroll_y=: the top document's scroll position in whole CSS pixels, written only when not 0 (a discarded tab writes the position it will restore). The version is not checked: a =version: 1= file loads as before (its tabs come back at the top), and gsurf 0.9 and older ignore the two keys. A value that is not a whole number of pixels, 0 or more, is reported and ignored. See [[file:tab-memory.org][tab-memory.org]].
 - =container= is absent for the default container, the id for a persistent container, and =temporary:<n>= for a temporary one: tabs that shared a temporary container share a group number, which is all that survives (temporary data is never saved).
 - =parent= is the index of the tab's opener in the same window — its parent in the tab tree. When the opener itself is not saved (a blank tab), the nearest saved ancestor is used; an opener that was closed leaves the tab without a parent.
-- =layout= is present only when the window has a window layout (=gsurf_window_get_layout()=, the =wmux= module) that can describe its arrangement. It is a single YAML string, opaque to the session module, produced by =gsurf_window_layout_serialize()=: the module hands the layout a function that maps each view to its saved tab index — the same numbering =parent= and =active= use (the position in this window's =tabs= list) — and -1 for a tab that is not saved (blank), which the layout leaves out of its state. A layout that cannot serialize (=NULL=) or returns an empty string writes no field. The format of the string belongs to the layout (=wmux.org= documents wmux's). The file stays =version: 1=: readers that do not know =layout= (gsurf 0.3 and older) ignore it like any unknown key.
+- =layout= is present only when the window has a window layout (=gsurf_window_get_layout()=, the =wmux= module) that can describe its arrangement. It is a single YAML string, opaque to the session module, produced by =gsurf_window_layout_serialize()=: the module hands the layout a function that maps each view to its saved tab index — the same numbering =parent= and =active= use (the position in this window's =tabs= list) — and -1 for a tab that is not saved (blank), which the layout leaves out of its state. A layout that cannot serialize (=NULL=) or returns an empty string writes no field. The format of the string belongs to the layout (=wmux.org= documents wmux's). It needed no new version: readers that do not know =layout= (gsurf 0.3 and older) ignore it like any unknown key.
 
 ** Restore
 
@@ -252,6 +256,7 @@ windows:
 - *Ordering.* The layout must be installed before the session is restored: the =wmux= module activates before =session= (priority -10), so it has installed its layout by the time the tabs are recreated. When the file has a =layout= but the window has none at restore time (wmux disabled, kiosk mode, a backend that cannot host layouts), the module warns once and drops the string rather than keeping it for a layout that may come later: a state only makes sense for the views it was restored with, and the next save writes the arrangement actually on screen, so the warning does not repeat.
 - A =layout= that is not a non-empty string (a mapping, a list, =null=, =''=) is reported and ignored; the window's tabs are restored.
 - A file that is not YAML, not a mapping or has no =windows= list is reported and nothing is restored. Inside, a window without =tabs=, a tab without =uri=, a =parent= that does not name another tab (or a chain of parents that loops) and an =active= index out of range are reported and dropped; everything else is restored.
+- *Scroll.* With =restore_scroll=, a tab saved with =scroll_x= / =scroll_y= is scrolled there when its first load finishes, and once more after the page's =load= event and a short delay; a user who scrolls, clicks or types first keeps the page where it is (=gsurf_view_restore_scroll()=).
 - A restored tab keeps its first load in its saved container even if a =containers= host rule would assign the host elsewhere (see [[file:containers.org][containers.org]], "Limits"); the startup view, when it takes the first tab, is the exception, as it was not created for that URL.
 
 ** Migration

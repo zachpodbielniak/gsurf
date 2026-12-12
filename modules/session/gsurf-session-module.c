@@ -7,11 +7,12 @@
  * Saves the open tabs of every window to a private (0600) YAML file and
  * restores them at startup:
  *
- *   version: 1
+ *   version: 2
  *   windows:
  *     - active: 1                 # index of the active tab (optional)
  *       tabs:
  *         - uri: https://example.org/
+ *           scroll_y: 1840        # scroll position, CSS px (optional, 0.10.0)
  *         - uri: https://www.youtube.com/
  *           container: media      # absent = default container
  *           parent: 0             # index of the opener tab (optional)
@@ -56,12 +57,23 @@
  * Kiosk windows (gsurf --kiosk, the --pwa launchers) neither claim a slot
  * nor restore nor save: a PWA is not part of the browsing session.
  *
+ * Scroll positions (since 0.10.0, `restore_scroll`): a small script in
+ * an isolated world reports the top document's scroll position as the
+ * user scrolls (GsurfScriptInjector + a script message), so every save,
+ * the last one before quitting included, has it at hand without waiting
+ * on the page. A discarded tab (the tab_discard module) saves the
+ * position it will restore. Restoring arms gsurf_view_restore_scroll()
+ * before each tab's load. Version 2 only adds the optional
+ * `scroll_x`/`scroll_y` keys: version 1 files load as before, and older
+ * gsurf ignores the keys (docs/tab-memory.org).
+ *
  * The plain-text format of earlier versions (one URI per line) is
  * migrated once. See docs/configuration.org, "Session".
  */
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
+#include <json-glib/json-glib.h>
 #include <yaml-glib.h>
 #include <string.h>
 #include <errno.h>
@@ -70,13 +82,39 @@
 #include <unistd.h>
 
 #define MODULE_NAME        "session"
-#define SESSION_VERSION    (1)
+#define SESSION_VERSION    (2)    /* 2 (0.10.0): optional scroll_x / scroll_y */
 #define DEFAULT_FILE       "session.yaml"
 #define DEFAULT_KEY_SAVE   "Ctrl+Shift+s"
 #define TEMP_TOKEN_PREFIX  GSURF_CONTAINER_TEMPORARY ":"
 #define DEFAULT_AUTOSAVE   (30)   /* seconds between autosaves; 0 = off */
 #define MAX_AUTOSAVE       (86400)
 #define MAX_SLOTS          (64)   /* gsurf processes with their own session */
+
+/* Scroll tracking (since 0.10.0): the isolated world the reporting
+ * script runs in, its message handler, and the per-view object data
+ * holding the last report. */
+#define SCROLL_WORLD       "gsurf-session"
+#define SCROLL_HANDLER     "gsurfSessionScroll"
+#define SCROLL_DATA_KEY    "gsurf-session-scroll"
+#define SCROLL_TRACKED_KEY "gsurf-session-scroll-tracked"
+#define MAX_SCROLL         (G_MAXINT / 2)  /* a sane upper bound for an offset */
+
+/* Reports the top document's scroll position, at most every 250 ms while
+ * the user scrolls (the last position of a burst is always reported).
+ * Frames and pages without the handler stay silent. */
+static const gchar scroll_tracker_js[] =
+	"(function(){"
+	"if(window!==window.top)return;"
+	"var m=window.webkit&&window.webkit.messageHandlers;"
+	"var h=m&&m." SCROLL_HANDLER ";"
+	"if(!h)return;"
+	"var timer=0;"
+	"var report=function(){timer=0;"
+	"h.postMessage({x:Math.round(window.scrollX),y:Math.round(window.scrollY),"
+	"uri:String(location.href)});};"
+	"window.addEventListener('scroll',function(){"
+	"if(!timer)timer=window.setTimeout(report,250);},{passive:true});"
+	"})();";
 
 #define GSURF_TYPE_SESSION_MODULE (gsurf_session_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfSessionModule, gsurf_session_module,
@@ -91,6 +129,7 @@ struct _GsurfSessionModule
 	gchar    *ext;          /* ".yaml" or ".yml": the suffix slot files use */
 	gchar    *key_save;     /* NULL = unbound */
 	gboolean  auto_restore;
+	gboolean  restore_scroll; /* save and restore scroll positions (0.10.0) */
 	gboolean  slots;        /* one session file per running gsurf */
 	guint     autosave_interval; /* seconds, 0 = no timer */
 	gboolean  restoring;    /* suppress saves while restore builds tabs */
@@ -113,7 +152,16 @@ typedef struct {
 	gchar *container;   /* NULL = default, "temporary:<n>", or an id */
 	gint   parent;      /* index of the opener tab in its window, -1 = none */
 	guint  file_index;  /* position in the file's `tabs` list (layout index) */
+	gint   scroll_x;    /* scroll position in CSS px (0.10.0); 0 = top/left */
+	gint   scroll_y;
 } SessionTab;
+
+/* The last scroll position a page reported (object data on its view). */
+typedef struct {
+	gint   x;
+	gint   y;
+	gchar *uri;         /* the page it was reported for */
+} ViewScroll;
 
 /* One saved window. */
 typedef struct {
@@ -126,12 +174,14 @@ typedef struct {
 static void gsurf_session_nav_init(GsurfNavigationHookInterface *iface);
 static void gsurf_session_input_init(GsurfInputHandlerInterface *iface);
 static void gsurf_session_keybind_init(GsurfKeybindProviderInterface *iface);
+static void gsurf_session_injector_init(GsurfScriptInjectorInterface *iface);
 
 G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfSessionModule, gsurf_session_module,
 	GSURF_TYPE_MODULE,
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_NAVIGATION_HOOK, gsurf_session_nav_init)
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_INPUT_HANDLER, gsurf_session_input_init)
-	G_IMPLEMENT_INTERFACE(GSURF_TYPE_KEYBIND_PROVIDER, gsurf_session_keybind_init))
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_KEYBIND_PROVIDER, gsurf_session_keybind_init)
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_SCRIPT_INJECTOR, gsurf_session_injector_init))
 
 /* ===================================================================
  * Session model
@@ -282,9 +332,51 @@ saved_index(GsurfView *view, gpointer user_data)
 	return (gint)GPOINTER_TO_UINT(index);
 }
 
-/* Append @window's saveable tabs (and its layout, if any) to @session. */
+/* Clamp a reported offset to what the file stores (whole CSS pixels). */
+static gint
+clamp_scroll(gdouble value)
+{
+	if (!(value > 0.0))   /* also NaN */
+		return 0;
+	if (value > (gdouble)MAX_SCROLL)
+		return MAX_SCROLL;
+	return (gint)(value + 0.5);
+}
+
+/*
+ * view_scroll:
+ * @view: a tab being saved
+ * @x: (out): its horizontal scroll offset
+ * @y: (out): its vertical scroll offset
+ *
+ * Where @view is scrolled: a discarded tab's saved position, else the
+ * page's last report, when it was made for the page the tab shows now
+ * (a tab that navigated since starts at the top).
+ */
 static void
-capture_window(GsurfWindow *window, GHashTable *temps, GPtrArray *session)
+view_scroll(GsurfView *view, gint *x, gint *y)
+{
+	ViewScroll *report = g_object_get_data(G_OBJECT(view), SCROLL_DATA_KEY);
+	gdouble dx = 0.0;
+	gdouble dy = 0.0;
+
+	*x = 0;
+	*y = 0;
+	if (gsurf_view_get_discarded_scroll(view, &dx, &dy)) {
+		*x = clamp_scroll(dx);
+		*y = clamp_scroll(dy);
+		return;
+	}
+	if (report != NULL && g_strcmp0(report->uri, gsurf_view_get_uri(view)) == 0) {
+		*x = report->x;
+		*y = report->y;
+	}
+}
+
+/* Append @window's saveable tabs (and its layout, if any) to @session;
+ * with @scroll, each tab's scroll position too. */
+static void
+capture_window(GsurfWindow *window, GHashTable *temps, GPtrArray *session, gboolean scroll)
 {
 	g_autoptr(GHashTable) index_of = g_hash_table_new(g_direct_hash, g_direct_equal);
 	g_autoptr(GPtrArray) saved = g_ptr_array_new();
@@ -302,6 +394,11 @@ capture_window(GsurfWindow *window, GHashTable *temps, GPtrArray *session)
 		g_hash_table_insert(index_of, view, GUINT_TO_POINTER(saved->len));
 		g_ptr_array_add(saved, view);
 		g_ptr_array_add(out->tabs, session_tab_new(uri, NULL, -1));
+		if (scroll) {
+			SessionTab *tab = g_ptr_array_index(out->tabs, out->tabs->len - 1);
+
+			view_scroll(view, &tab->scroll_x, &tab->scroll_y);
+		}
 	}
 
 	/* 2. Containers and parents. A parent is the nearest saved ancestor
@@ -405,6 +502,15 @@ session_to_yaml(GPtrArray *session, GError **error)
 				yaml_builder_set_member_name(builder, "parent");
 				yaml_builder_add_int_value(builder, tab->parent);
 			}
+			/* Scroll (version 2): only a tab away from the top-left. */
+			if (tab->scroll_x > 0) {
+				yaml_builder_set_member_name(builder, "scroll_x");
+				yaml_builder_add_int_value(builder, tab->scroll_x);
+			}
+			if (tab->scroll_y > 0) {
+				yaml_builder_set_member_name(builder, "scroll_y");
+				yaml_builder_add_int_value(builder, tab->scroll_y);
+			}
 			yaml_builder_end_mapping(builder);
 		}
 		yaml_builder_end_sequence(builder);
@@ -453,6 +559,25 @@ member_index(YamlMapping *m, const gchar *key, const gchar *where)
 	return (gint)value;
 }
 
+/* A scroll offset member of @m (CSS px), or 0 (with a warning when the
+ * member is present but not a non-negative integer). */
+static gint
+member_scroll(YamlMapping *m, const gchar *key, const gchar *where)
+{
+	const gchar *text;
+	guint64 value = 0;
+
+	if (!yaml_mapping_has_member(m, key))
+		return 0;
+	text = member_scalar(m, key);
+	if (text == NULL || !g_ascii_string_to_unsigned(text, 10, 0, MAX_SCROLL, &value, NULL)) {
+		g_warning("gsurf: session: %s: `%s` is not a scroll offset (a whole number of "
+			"pixels, 0 or more); ignored", where, key);
+		return 0;
+	}
+	return (gint)value;
+}
+
 /**
  * session_from_yaml:
  * @data: file contents
@@ -463,7 +588,9 @@ member_index(YamlMapping *m, const gchar *key, const gchar *where)
  * (a tab without a URI, a parent that does not name another tab of the
  * window, an active index out of range, a `layout` that is not a
  * non-empty string) is reported and dropped, and the rest is restored.
- * Unknown keys are ignored (older gsurf ignores `layout` that way).
+ * Unknown keys are ignored (older gsurf ignores `layout` and the
+ * version 2 `scroll_x`/`scroll_y` that way); the `version` is not
+ * checked, so a version 1 file loads as it always did (no scroll).
  *
  * Returns: (transfer full) (nullable): the session, or %NULL on error
  */
@@ -547,6 +674,8 @@ session_from_yaml(const gchar *data, GError **error)
 						(container != NULL && *container != '\0') ? container : NULL,
 						-1);
 					tab->file_index = t;
+					tab->scroll_x = member_scroll(tm, "scroll_x", where);
+					tab->scroll_y = member_scroll(tm, "scroll_y", where);
 					g_ptr_array_add(out->tabs, tab);
 				}
 			}
@@ -770,7 +899,7 @@ session_save(GsurfSessionModule *self, gboolean force)
 	session = session_new();
 	temps = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (i = 0; i < windows->len; i++)
-		capture_window(g_ptr_array_index(windows, i), temps, session);
+		capture_window(g_ptr_array_index(windows, i), temps, session, self->restore_scroll);
 
 	/* Unchanged since the last write: nothing to do. */
 	data = session_to_yaml(session, &error);
@@ -786,6 +915,102 @@ session_save(GsurfSessionModule *self, gboolean force)
 	}
 	g_free(self->last_saved);
 	self->last_saved = g_steal_pointer(&data);
+}
+
+/* ===================================================================
+ * Scroll tracking (since 0.10.0)
+ * =================================================================== */
+
+static void
+view_scroll_free(gpointer data)
+{
+	ViewScroll *report = data;
+
+	g_free(report->uri);
+	g_free(report);
+}
+
+/*
+ * on_scroll_message:
+ * @view: the view whose page reported
+ * @name: SCROLL_HANDLER
+ * @json: {x, y, uri} from scroll_tracker_js
+ * @user_data: the module
+ *
+ * Keeps the page's latest scroll position on its view, for the next
+ * save. Only our isolated-world script can post here (the handler
+ * exists in that world alone); a malformed report is dropped.
+ */
+static void
+on_scroll_message(GsurfView *view, const gchar *name, const gchar *json, gpointer user_data)
+{
+	GsurfSessionModule *self = user_data;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	JsonObject *object;
+	JsonNode *x;
+	JsonNode *y;
+	const gchar *uri;
+	ViewScroll *report;
+
+	(void)name;
+	if (!self->restore_scroll || json == NULL ||
+	    !json_parser_load_from_data(parser, json, -1, NULL) ||
+	    !JSON_NODE_HOLDS_OBJECT(json_parser_get_root(parser)))
+		return;
+	object = json_node_get_object(json_parser_get_root(parser));
+	x = json_object_get_member(object, "x");
+	y = json_object_get_member(object, "y");
+	uri = json_object_get_string_member_with_default(object, "uri", NULL);
+	if (x == NULL || y == NULL || !JSON_NODE_HOLDS_VALUE(x) || !JSON_NODE_HOLDS_VALUE(y) ||
+	    (json_node_get_value_type(x) != G_TYPE_INT64 &&
+	     json_node_get_value_type(x) != G_TYPE_DOUBLE) ||
+	    (json_node_get_value_type(y) != G_TYPE_INT64 &&
+	     json_node_get_value_type(y) != G_TYPE_DOUBLE) ||
+	    uri == NULL)
+		return;
+
+	report = g_new0(ViewScroll, 1);
+	report->x = clamp_scroll(json_node_get_double(x));
+	report->y = clamp_scroll(json_node_get_double(y));
+	report->uri = g_strdup(uri);
+	g_object_set_data_full(G_OBJECT(view), SCROLL_DATA_KEY, report, view_scroll_free);
+}
+
+/*
+ * track_view:
+ * @self: the module
+ * @view: a view
+ *
+ * Gives @view the scroll reporting script and listens to it, once per
+ * view (views made before the module was active, the ones session
+ * restore makes during activate(), and every later one through the
+ * script-injector hook all come here).
+ */
+static void
+track_view(GsurfSessionModule *self, GsurfView *view)
+{
+	if (view == NULL || !self->restore_scroll ||
+	    g_object_get_data(G_OBJECT(view), SCROLL_TRACKED_KEY) != NULL)
+		return;
+	g_object_set_data(G_OBJECT(view), SCROLL_TRACKED_KEY, GINT_TO_POINTER(1));
+	gsurf_view_register_script_message(view, SCROLL_HANDLER, SCROLL_WORLD);
+	gsurf_view_add_user_script_in_world(view, scroll_tracker_js, TRUE, NULL, SCROLL_WORLD);
+	g_signal_connect_object(view, "script-message::" SCROLL_HANDLER,
+		G_CALLBACK(on_scroll_message), self, 0);
+}
+
+static void
+gsurf_session_inject(GsurfScriptInjector *injector, GsurfView *view, const gchar *uri)
+{
+	(void)uri;
+	if (!GSURF_SESSION_MODULE(injector)->kiosk)
+		track_view(GSURF_SESSION_MODULE(injector), view);
+}
+
+static void
+gsurf_session_injector_init(GsurfScriptInjectorInterface *iface)
+{
+	iface->inject = gsurf_session_inject;
 }
 
 /* ===================================================================
@@ -1019,6 +1244,11 @@ session_restore(GsurfSessionModule *self, GsurfWindow *window, GPtrArray *sessio
 					g_strdup(gsurf_view_get_container_id(view)));
 
 			views[index] = view;
+			/* The saved scroll position follows the tab's first load. */
+			if (self->restore_scroll) {
+				track_view(self, view);
+				gsurf_view_restore_scroll(view, tab->scroll_x, tab->scroll_y);
+			}
 			gsurf_view_load_uri(view, tab->uri);
 			restored++;
 			if (w == 0 && (gint)index == saved->active)
@@ -1286,10 +1516,23 @@ cancel_save_idle(GsurfSessionModule *self)
 	}
 }
 
+/* A tab joined a window: its page reports its scroll position. */
+static void
+on_view_added(GsurfWindow *window, GsurfView *view, gpointer data)
+{
+	(void)window;
+	track_view(data, view);
+}
+
 static void
 watch_window(GsurfSessionModule *self, GsurfWindow *window)
 {
+	guint i;
+
 	g_signal_handlers_disconnect_by_data(window, self);
+	g_signal_connect_object(window, "view-added", G_CALLBACK(on_view_added), self, 0);
+	for (i = 0; i < gsurf_window_get_n_views(window); i++)
+		track_view(self, gsurf_window_get_nth_view(window, i));
 	g_signal_connect_object(window, "view-removed", G_CALLBACK(on_view_removed), self, 0);
 	g_signal_connect_object(window, "view-moved", G_CALLBACK(on_view_moved), self, 0);
 	g_signal_connect_object(window, "visible-views-changed",
@@ -1372,6 +1615,7 @@ gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
 	/* 1. Every configure() starts from the defaults. */
 	set_file(self, NULL);
 	self->auto_restore = FALSE;
+	self->restore_scroll = TRUE;
 	self->slots = TRUE;
 	self->autosave_interval = DEFAULT_AUTOSAVE;
 	g_free(self->key_save);
@@ -1384,6 +1628,7 @@ gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
 		else if (opts->file != NULL)
 			set_file(self, opts->file);
 		self->auto_restore = opts->auto_restore;
+		self->restore_scroll = opts->restore_scroll;
 		self->slots = opts->slots;
 		if (opts->autosave_interval < 0 || opts->autosave_interval > MAX_AUTOSAVE)
 			g_warning("gsurf: session: autosave_interval %d is out of range "
@@ -1488,6 +1733,7 @@ gsurf_session_module_init(GsurfSessionModule *self)
 	set_file(self, NULL);
 	self->key_save = g_strdup(DEFAULT_KEY_SAVE);
 	self->auto_restore = FALSE;
+	self->restore_scroll = TRUE;
 	self->slots = TRUE;
 	self->autosave_interval = DEFAULT_AUTOSAVE;
 	self->slot = -1;
