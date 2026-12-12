@@ -59,6 +59,10 @@ gsurf_config_init(void)
 	/* config->spell_check = FALSE; */
 	/* g_strfreev(config->spell_languages); config->spell_languages = g_strsplit("en-US,de", ",", -1); */
 
+	/* --- Web-process sandbox (bubblewrap; GTK3 only, GTK4 always
+	 *     sandboxes; since 0.10.0) --- */
+	/* config->sandbox = FALSE; */
+
 	/* --- 3D (--lrg=3d, docs/lrg-3d.org) --- */
 	/* g_free(config->lrg_arrangement); config->lrg_arrangement = g_strdup("grid"); */
 	/* g_free(config->lrg_environment); config->lrg_environment = g_strdup("sky"); */

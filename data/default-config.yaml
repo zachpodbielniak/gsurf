@@ -44,6 +44,11 @@ browser:
   # languages above, else the locale's. M-x spell-check-toggle flips it.
   spell_check: true
   spell_languages: []
+  # Run web processes in WebKit's bubblewrap sandbox (bwrap +
+  # xdg-dbus-proxy): a page exploit sees only system paths, its own
+  # extensions and WebKit's data. GTK3 only; WebKitGTK 6 (GTK4) is always
+  # sandboxed. Read at start (since 0.10.0).
+  sandbox: true
 
 # Default user agent. Empty string = engine default UA.
 user_agent: ""

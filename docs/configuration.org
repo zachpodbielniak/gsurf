@@ -31,6 +31,7 @@ browser:
   languages: []                # [en-US, de]; empty = the locale's
   spell_check: true            # spell-check page fields (below)
   spell_languages: []          # dictionaries; empty = from languages
+  sandbox: true                # web processes in bubblewrap (below)
 
 user_agent: ""                 # "" = engine default
 
@@ -126,6 +127,24 @@ Since 0.9.0 gsurf checks the spelling of what is typed into page fields (=<texta
 - *Embedders.* =gsurf_spell_check_set_enabled()=, =gsurf_spell_check_toggle()= and =gsurf_spell_check_get_languages()= (=core/gsurf-spell-check.h=) work on the default config and push the change into every context through the backend; after changing =spell_check= or =spell_languages= directly, call =gsurf_spell_check_apply()=. =gsurf_languages_to_dictionaries()= and =gsurf_languages_tag_to_dictionary()= (=util/gsurf-languages.h=) are the mapping above.
 
 Tests: =tests/test-languages.c= (the mapping, the YAML keys, a reload, the runtime switch with a counting backend), =tests/test-spell-webkit.c= (=make test-gui=: the default and a container context get the setting and the configured dictionary, the command flips both and back, =spell_check: false= reaches new contexts, the context menu keeps the spelling entries).
+
+* Web-process sandbox (=browser.sandbox=)
+
+#+begin_src yaml
+browser:
+  sandbox: true              # default; false: GTK3 web processes run unconfined
+#+end_src
+
+Since 0.10.0 gsurf runs every web process -- the process that parses pages and runs their scripts -- in WebKit's bubblewrap sandbox on both toolkits. Inside it a page exploit sees the system's read-only paths (=/usr=, fonts, themes), the files WebKit itself hands the process (its website data, the file a page asked to upload through the UI's file chooser), and gsurf's web-process extensions, and nothing else: not =$HOME=, not the cookie store, not the rest of the runtime directory. The network, storage and UI work stays in WebKit's other processes, so downloads, uploads, =file://= pages, the =gopher:= and =gemini:= schemes, MHTML and PDF export, the inspector and media keep working.
+
+- *GTK3 (WebKitGTK 4.1).* WebKit sandboxes nothing unless asked, per web context; gsurf asks for the default context and for each container's (persistent and temporary) when it is made, before any of its processes starts. =sandbox: false= leaves them unconfined, as before 0.10.0; use it to compare behaviour, not as a fix.
+- *GTK4 (WebKitGTK 6).* Always sandboxed; WebKit has no switch. =sandbox: false= is ignored and says so once on stderr (=browser.sandbox: false is ignored=).
+- *Read at start.* A context's sandbox is fixed before its first process, so a change (a =config-reload= included) applies from the next start.
+- *What gsurf exposes.* Only its per-process extension directory, =$XDG_RUNTIME_DIR/gsurf/webext-PID=, read-only, holding copies of the registered extensions (=hardening=, =adblock=, =frames=); see "Web-process extensions and the sandbox" in [[file:architecture.org][architecture.org]].
+- *Runtime packages.* =bubblewrap= (=bwrap=) and =xdg-dbus-proxy=, which WebKitGTK already requires on Fedora; no build dependency changes.
+- *C config.* =config->sandbox = FALSE;=.
+
+Tests: =tests/test-sandbox-webkit.c= (=make test-gui=: the default, a persistent and a temporary container context are sandboxed by default and none with =sandbox: false= (GTK3), the GTK4 notice; a local page with a local image and iframe, an upload through =<input type=file>=, a download, MHTML and PDF export and the inspector with the sandbox on), and every other =test-*-webkit= suite, which runs with the default config and therefore sandboxed: =test-hardening-webkit= and =test-adblock-webkit= prove the extensions load inside it.
 
 * Keymap profiles (=keymap=)
 

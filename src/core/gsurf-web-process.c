@@ -10,6 +10,7 @@
 #include <gio/gio.h>
 #include <errno.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 /* One registered web-process extension. */
 typedef struct {
@@ -188,15 +189,55 @@ gsurf_web_process_extension_get_link_directory(void)
 	return path;
 }
 
+/* Whether @target is already a copy of @source: a regular file (not a
+ * link) of the same size, written no earlier than @source. */
+static gboolean
+copy_is_current(const gchar *source, const gchar *target)
+{
+	GStatBuf from, to;
+
+	if (g_lstat(target, &to) != 0 || !S_ISREG(to.st_mode))
+		return FALSE;
+	if (g_stat(source, &from) != 0)
+		return FALSE;
+	return from.st_size == to.st_size && to.st_mtime >= from.st_mtime;
+}
+
+/* Copy @source to @target atomically: into a temporary file next to it,
+ * then renamed over it. A web process starting at the same moment (the
+ * directory is shared by every context, and each new web process asks
+ * for it again) never finds the file missing or half written, and one
+ * that already mapped the old copy keeps its inode. */
+static gboolean
+copy_atomically(const gchar *source, const gchar *target, GError **error)
+{
+	g_autofree gchar *tmp_path = g_strdup_printf("%s.tmp-%ld", target, (long)getpid());
+	g_autoptr(GFile) from = g_file_new_for_path(source);
+	g_autoptr(GFile) tmp = g_file_new_for_path(tmp_path);
+
+	if (!g_file_copy(from, tmp, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, error))
+		return FALSE;
+	if (g_rename(tmp_path, target) != 0) {
+		gint saved = errno;
+
+		g_unlink(tmp_path);
+		g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(saved),
+			"cannot rename %s to %s: %s", tmp_path, target, g_strerror(saved));
+		return FALSE;
+	}
+	return TRUE;
+}
+
 gchar *
 gsurf_web_process_extension_build_copy_directory(void)
 {
+	g_autofree gchar *parent = g_build_filename(g_get_user_runtime_dir(), "gsurf", NULL);
 	g_autofree gchar *dir_path = NULL;
+	g_autoptr(GHashTable) wanted = NULL;
 	g_autoptr(GDir) dir = NULL;
 	GHashTableIter it;
 	gpointer key, value;
 	const gchar *entry;
-	gboolean ok = TRUE;
 
 	g_mutex_lock(&registry_lock);
 	if (registry == NULL || g_hash_table_size(registry) == 0) {
@@ -208,34 +249,41 @@ gsurf_web_process_extension_build_copy_directory(void)
 		g_mutex_unlock(&registry_lock);
 		return NULL;
 	}
+	prune_stale_link_dirs(parent);
 
-	/* Drop whatever an earlier call (or a link directory) left here. */
-	dir = g_dir_open(dir_path, 0, NULL);
-	while (dir != NULL && (entry = g_dir_read_name(dir)) != NULL) {
-		g_autofree gchar *old = g_build_filename(dir_path, entry, NULL);
-		g_unlink(old);
-	}
-
-	/* A copy of each registered extension, as "NAME-FILE.so". */
+	/* 1. A current copy of each registered extension, as "NAME-FILE.so".
+	 * The directory is asked for again by every new web process (each
+	 * context, each view's process), so an up-to-date copy is kept
+	 * rather than rewritten; a changed one is replaced atomically. */
+	wanted = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	g_hash_table_iter_init(&it, registry);
 	while (g_hash_table_iter_next(&it, &key, &value)) {
 		WebProcessExtension *ext = value;
 		g_autofree gchar *base = g_path_get_basename(ext->path);
-		g_autofree gchar *name = g_strdup_printf("%s-%s", (const gchar *)key, base);
+		gchar *name = g_strdup_printf("%s-%s", (const gchar *)key, base);
 		g_autofree gchar *target = g_build_filename(dir_path, name, NULL);
-		g_autoptr(GFile) from = g_file_new_for_path(ext->path);
-		g_autoptr(GFile) to = g_file_new_for_path(target);
 		g_autoptr(GError) error = NULL;
 
-		if (!g_file_copy(from, to, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, &error)) {
+		g_hash_table_add(wanted, name);
+		if (copy_is_current(ext->path, target))
+			continue;
+		/* A missing copy only loses that extension; the rest still load. */
+		if (!copy_atomically(ext->path, target, &error))
 			g_warning("gsurf: cannot copy web-process extension %s to %s: %s",
 				ext->path, target, error->message);
-			ok = FALSE;
+	}
+
+	/* 2. Drop whatever else is here: extensions unregistered since, the
+	 * links of gsurf_web_process_extension_get_directory(), leftovers. */
+	dir = g_dir_open(dir_path, 0, NULL);
+	while (dir != NULL && (entry = g_dir_read_name(dir)) != NULL) {
+		if (!g_hash_table_contains(wanted, entry)) {
+			g_autofree gchar *old = g_build_filename(dir_path, entry, NULL);
+
+			g_unlink(old);
 		}
 	}
 	g_mutex_unlock(&registry_lock);
-	/* A directory with some of the extensions still loads those. */
-	(void)ok;
 	return g_steal_pointer(&dir_path);
 }
 

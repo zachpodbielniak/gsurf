@@ -185,6 +185,7 @@ gsurf_config_init(void)
 	config->spell_check = TRUE;       /* page fields, via enchant (hunspell-<lang>) */
 	/* g_strfreev(config->spell_languages);
 	 * config->spell_languages = g_strsplit("en-US,de", ",", -1); */
+	config->sandbox = TRUE;           /* web processes in bubblewrap (GTK4: always) */
 
 	/* Empty UA = engine default (the useragent module can override per-site). */
 	gsurf_settings_set_user_agent(s, "");
