@@ -175,7 +175,7 @@ config->modules.session.restore_scroll = TRUE;
 | =tab-discard=        | =[ID]=     | With a view id (=gsurfctl tabs= lists them): discard that tab, or fail with the rule that keeps it (=tab-discard: tab 7 is kept: it is playing audio=); a page that vetoes (rules 10 and 11) is kept without an error, as the answer comes later. Without: every background tab the rules allow. |
 | =tab-discard-others= | none       | Every background tab the rules allow (the same as =tab-discard= without an argument, for a plain key binding). |
 
-Neither has a default key: bind them in a keymap profile (=docs/keymap.org=), run them with =M-x=, or from the shell:
+=tab-discard-others= is on =SPC b z= in doom and =C-x x z= in doom and emacs (since 0.10.0); bind either elsewhere in a keymap profile (=docs/keymap.org=), run them with =M-x=, or from the shell:
 
 #+begin_src sh
 gsurfctl action 'tab-discard 7'      # one tab, by id
