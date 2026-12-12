@@ -28,6 +28,7 @@
 #include <glib/gstdio.h>
 
 #include <yaml-glib.h>
+#include "core/gsurf-site-settings.h"
 
 #ifdef GSURF_HAVE_LRG_BACKEND
 #include "backend/lrg/gsurf-lrg-window.h"
@@ -4366,6 +4367,289 @@ m_page_mute(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
 }
 
+/* --- Per-site settings (since 0.11.0, docs/site-settings.org) --- */
+
+/* The default store, or NULL with @error set. */
+static GsurfSiteSettings *
+site_store(GError **error)
+{
+	GsurfSiteSettings *store = gsurf_site_settings_get_default();
+
+	if (store == NULL)
+		g_set_error_literal(error, GSURF_CONTROL_ERROR, GSURF_CONTROL_ERROR_UNSUPPORTED,
+			"this instance keeps no site settings");
+	return store;
+}
+
+/* The site a site.* method addresses: 'host' (a host or *.domain), else
+ * the site of the target view (view/index, default the active one). */
+static gchar *
+site_target(GsurfControlServer *server, JsonObject *params, gboolean allow_view,
+            GError **error)
+{
+	const gchar *host = NULL;
+	GsurfView *view;
+	gchar *site;
+
+	if (!arg_string(params, "host", &host, error))
+		return NULL;
+	if (host != NULL) {
+		site = gsurf_site_settings_normalize_pattern(host);
+		if (site == NULL)
+			g_set_error(error, GSURF_CONTROL_ERROR, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+				"'%s' is not a host or *.domain", host);
+		return site;
+	}
+	if (!allow_view) {
+		g_set_error_literal(error, GSURF_CONTROL_ERROR, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"missing 'host'");
+		return NULL;
+	}
+	view = target_view(server, params, NULL, error);
+	if (view == NULL)
+		return NULL;
+	site = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+	if (site == NULL)
+		g_set_error_literal(error, GSURF_CONTROL_ERROR, GSURF_CONTROL_ERROR_NOT_FOUND,
+			"the page has no site (about:, file: and data: pages have none)");
+	return site;
+}
+
+/* A stored value as JSON: booleans as booleans, zoom as a number, the
+ * rest as strings, none as null. */
+static void
+add_site_value(JsonBuilder *b, const gchar *key, const gchar *value)
+{
+	if (value == NULL)
+		json_builder_add_null_value(b);
+	else if (gsurf_site_settings_key_is_boolean(key))
+		json_builder_add_boolean_value(b, g_strcmp0(value, "true") == 0);
+	else if (g_strcmp0(key, "zoom") == 0)
+		json_builder_add_double_value(b, g_ascii_strtod(value, NULL));
+	else
+		json_builder_add_string_value(b, value);
+}
+
+/* {host, saved, settings: {key: {value, source, reload}}} for @site. */
+static JsonNode *
+site_json(GsurfSiteSettings *store, const gchar *site)
+{
+	g_autoptr(JsonBuilder) b = json_builder_new();
+	const gchar *const *keys = gsurf_site_settings_list_keys();
+	const gchar *host = g_str_has_prefix(site, "*.") ? site + 2 : site;
+	guint i;
+
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "host");
+	json_builder_add_string_value(b, site);
+	json_builder_set_member_name(b, "saved");
+	json_builder_add_boolean_value(b, gsurf_site_settings_get_path(store) != NULL);
+	json_builder_set_member_name(b, "settings");
+	json_builder_begin_object(b);
+	for (i = 0; keys[i] != NULL; i++) {
+		GsurfSiteSettingSource source;
+		g_autofree gchar *value = gsurf_site_settings_describe(store, host, keys[i], &source);
+
+		json_builder_set_member_name(b, keys[i]);
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "value");
+		add_site_value(b, keys[i], value);
+		json_builder_set_member_name(b, "source");
+		json_builder_add_string_value(b, gsurf_site_setting_source_to_string(source));
+		json_builder_set_member_name(b, "reload");
+		json_builder_add_boolean_value(b, gsurf_site_settings_key_needs_reload(keys[i]));
+		json_builder_end_object(b);
+	}
+	json_builder_end_object(b);
+	json_builder_end_object(b);
+	return json_builder_get_root(b);
+}
+
+/* site.get {host?, view?}: every setting of a site, effective value and
+ * source. */
+static void
+m_site_get(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	GsurfSiteSettings *store = site_store(&error);
+	g_autofree gchar *site = NULL;
+
+	(void)data;
+	if (store == NULL || (site = site_target(server, params, TRUE, &error)) == NULL) {
+		fail(inv, error);
+		return;
+	}
+	gsurf_control_invocation_return_value(inv, site_json(store, site));
+}
+
+/* site.set {host?, key, value}: a choice; value null or "default"
+ * forgets it. Open tabs of the site follow (reloaded when needed). */
+static void
+m_site_set(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	GsurfSiteSettings *store = site_store(&error);
+	g_autofree gchar *site = NULL;
+	g_autofree gchar *value = NULL;
+	const gchar *key = NULL;
+	JsonNode *node;
+	JsonNode *reply;
+	guint reloaded;
+
+	(void)data;
+	/* 1. The arguments: the site, the key, the value as any scalar. */
+	if (store == NULL || kiosk_refuses("changing site settings", &error) ||
+	    !arg_string(params, "key", &key, &error)) {
+		fail(inv, error);
+		return;
+	}
+	if (key == NULL || !gsurf_site_settings_key_is_valid(key)) {
+		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"'key' must be a site setting (%s)",
+			key != NULL ? key : "missing");
+		return;
+	}
+	if (params == NULL || !json_object_has_member(params, "value")) {
+		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"missing 'value' (null or \"default\" forgets the choice)");
+		return;
+	}
+	site = site_target(server, params, TRUE, &error);
+	if (site == NULL) {
+		fail(inv, error);
+		return;
+	}
+	node = json_object_get_member(params, "value");
+	if (node != NULL && JSON_NODE_HOLDS_VALUE(node)) {
+		GType type = json_node_get_value_type(node);
+
+		if (type == G_TYPE_BOOLEAN)
+			value = g_strdup(json_node_get_boolean(node) ? "true" : "false");
+		else if (type == G_TYPE_INT64)
+			value = g_strdup_printf("%" G_GINT64_FORMAT, json_node_get_int(node));
+		else if (type == G_TYPE_DOUBLE) {
+			gchar buf[G_ASCII_DTOSTR_BUF_SIZE];
+
+			value = g_strdup(g_ascii_dtostr(buf, sizeof buf, json_node_get_double(node)));
+		} else if (type == G_TYPE_STRING && g_strcmp0(json_node_get_string(node), "default") != 0)
+			value = g_strdup(json_node_get_string(node));
+	} else if (node != NULL && !JSON_NODE_HOLDS_NULL(node)) {
+		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"'value' must be a string, a number, a boolean or null");
+		return;
+	}
+
+	/* 2. Set it; a refusal is the caller's, a file error is reported
+	 *    but the choice holds for this run. */
+	if (!gsurf_site_settings_set(store, site, key, value, &error)) {
+		gboolean unsupported = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+		gboolean refused = unsupported ||
+			g_error_matches(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+
+		/* A bad value is the caller's; zoom without a zoom store
+		 * (remember_zoom off) is something this instance cannot do. */
+		if (refused) {
+			gsurf_control_invocation_return_error_literal(inv,
+				unsupported ? GSURF_CONTROL_ERROR_UNSUPPORTED
+				            : GSURF_CONTROL_ERROR_INVALID_PARAMS, error->message);
+			g_error_free(error);
+			return;
+		}
+		g_warning("gsurf: site settings: %s", error->message);
+		g_clear_error(&error);
+	}
+
+	/* 3. The open tabs follow; the reply is the site now. */
+	reloaded = gsurf_site_settings_apply_live(store, site, key);
+	reply = site_json(store, site);
+	json_object_set_int_member(json_node_get_object(reply), "reloaded", reloaded);
+	gsurf_control_invocation_return_value(inv, reply);
+}
+
+/* site.reset {host?}: forget every choice for a site. */
+static void
+m_site_reset(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonObject *params = gsurf_control_invocation_get_params(inv);
+	GError *error = NULL;
+	GsurfSiteSettings *store = site_store(&error);
+	g_autofree gchar *site = NULL;
+	JsonNode *reply;
+	guint reloaded;
+
+	(void)data;
+	if (store == NULL || kiosk_refuses("changing site settings", &error) ||
+	    (site = site_target(server, params, TRUE, &error)) == NULL) {
+		fail(inv, error);
+		return;
+	}
+	if (!gsurf_site_settings_reset_site(store, site, &error)) {
+		g_warning("gsurf: site settings: %s", error->message);
+		g_clear_error(&error);
+	}
+	reloaded = gsurf_site_settings_apply_live(store, site, NULL);
+	reply = site_json(store, site);
+	json_object_set_int_member(json_node_get_object(reply), "reloaded", reloaded);
+	gsurf_control_invocation_return_value(inv, reply);
+}
+
+/* site.list: every site with choices of its own and those choices. */
+static void
+m_site_list(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	GError *error = NULL;
+	GsurfSiteSettings *store = site_store(&error);
+	g_autoptr(JsonBuilder) b = NULL;
+	g_autoptr(GPtrArray) sites = NULL;
+	guint i;
+
+	(void)server;
+	(void)data;
+	if (store == NULL) {
+		fail(inv, error);
+		return;
+	}
+	sites = gsurf_site_settings_list_sites(store);
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "saved");
+	json_builder_add_boolean_value(b, gsurf_site_settings_get_path(store) != NULL);
+	json_builder_set_member_name(b, "path");
+	if (gsurf_site_settings_get_path(store) != NULL)
+		json_builder_add_string_value(b, gsurf_site_settings_get_path(store));
+	else
+		json_builder_add_null_value(b);
+	json_builder_set_member_name(b, "sites");
+	json_builder_begin_array(b);
+	for (i = 0; i < sites->len; i++) {
+		const gchar *site = g_ptr_array_index(sites, i);
+		g_autoptr(GHashTable) choices = gsurf_site_settings_dup_choices(store, site);
+		const gchar *const *keys = gsurf_site_settings_list_keys();
+		guint k;
+
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "host");
+		json_builder_add_string_value(b, site);
+		json_builder_set_member_name(b, "settings");
+		json_builder_begin_object(b);
+		for (k = 0; keys[k] != NULL; k++) {
+			const gchar *value = g_hash_table_lookup(choices, keys[k]);
+
+			if (value == NULL)
+				continue;
+			json_builder_set_member_name(b, keys[k]);
+			add_site_value(b, keys[k], value);
+		}
+		json_builder_end_object(b);
+		json_builder_end_object(b);
+	}
+	json_builder_end_array(b);
+	json_builder_end_object(b);
+	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
+}
+
 #define VIEW_DOC "view?: id, index?: int (default: the active view)"
 #define FRAME_DOC "frame?: id | string (a frame id from page.frames, or a site: host, " \
 	"host:port or *.host; default: the main frame)"
@@ -4540,6 +4824,20 @@ static const CoreMethod core_methods[] = {
 	{ "modules.toggle", "Activate or deactivate a loaded module (without 'enabled' it flips); "
 	  "returns it. Refused in kiosk mode", "{name: string, enabled?: bool}",
 	  m_modules_toggle, 0 },
+	{ "site.get", "A site's per-site settings: every key with its effective value, where it "
+	  "comes from (default, module, config, site, session) and whether a change needs a "
+	  "reload. The site is 'host' (a host or *.domain), else the view's",
+	  "{host?: string, " VIEW_DOC "}", m_site_get, 0 },
+	{ "site.set", "Set a per-site setting (kept in site-settings.yaml); value null or "
+	  "\"default\" forgets the choice. The site's open tabs follow (reloaded when the key "
+	  "needs it); returns the site as site.get does, with 'reloaded'. Refused in kiosk mode",
+	  "{host?: string, key: string, value: string | number | bool | null, " VIEW_DOC "}",
+	  m_site_set, 0 },
+	{ "site.reset", "Forget every per-site choice for a site (the config's sites: stays); "
+	  "returns the site as site.get does. Refused in kiosk mode",
+	  "{host?: string, " VIEW_DOC "}", m_site_reset, 0 },
+	{ "site.list", "Every site with per-site choices of its own, and those choices",
+	  "{}", m_site_list, 0 },
 	{ NULL, NULL, NULL, NULL, 0 }
 };
 

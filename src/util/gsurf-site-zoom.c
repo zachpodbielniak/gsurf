@@ -72,6 +72,22 @@ gsurf_site_zoom_get_size(GsurfSiteZoom *self)
 	return g_hash_table_size(self->levels);
 }
 
+GPtrArray *
+gsurf_site_zoom_list_sites(GsurfSiteZoom *self)
+{
+	GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
+	GHashTableIter iter;
+	gpointer key;
+
+	g_return_val_if_fail(GSURF_IS_SITE_ZOOM(self), out);
+
+	g_hash_table_iter_init(&iter, self->levels);
+	while (g_hash_table_iter_next(&iter, &key, NULL))
+		g_ptr_array_add(out, g_strdup(key));
+	g_ptr_array_sort_values(out, (GCompareFunc)g_strcmp0);
+	return out;
+}
+
 gchar *
 gsurf_site_zoom_site_for_uri(const gchar *uri)
 {

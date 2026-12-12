@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Implements #GsurfPermissionHandler for geolocation requests.
+ *
+ * A per-site `geolocation` setting (#GsurfSiteSettings, since 0.11.0) is
+ * answered by the core before this policy; the module only tells the
+ * site-settings list what it would decide.
  */
 
 #include <gsurf/gsurf.h>
@@ -18,6 +22,7 @@ struct _GsurfGeolocationModule
 {
 	GsurfModule parent_instance;
 	GsurfPermissionVerdict default_verdict;
+	GsurfSiteSettings *store;   /* followed for query-default (a ref), or NULL */
 };
 
 static void gsurf_geolocation_perm_init(GsurfPermissionHandlerInterface *iface);
@@ -78,12 +83,59 @@ gsurf_geolocation_configure(GsurfModule *module, gpointer config_ptr)
 			"using deny", def);
 }
 
-static gboolean gsurf_geolocation_activate(GsurfModule *m) { return TRUE; }
+/* The policy's name, for the site-settings list (the per-site
+ * `geolocation` setting is answered by the core before the modules). */
+static gchar *
+on_query_default(GsurfSiteSettings *store, const gchar *host, const gchar *key,
+                 gpointer data)
+{
+	GsurfGeolocationModule *self = data;
+
+	(void)store;
+	(void)host;
+	if (g_strcmp0(key, "geolocation") != 0 || !gsurf_module_is_active(GSURF_MODULE(self)))
+		return NULL;
+	switch (self->default_verdict) {
+	case GSURF_PERMISSION_ALLOW: return g_strdup("allow");
+	case GSURF_PERMISSION_DENY:  return g_strdup("deny");
+	default:                     return g_strdup("ask");
+	}
+}
+
+/* Answer the default site settings store's query-default (since 0.11.0). */
+static gboolean
+gsurf_geolocation_activate(GsurfModule *m)
+{
+	GsurfGeolocationModule *self = GSURF_GEOLOCATION_MODULE(m);
+	GsurfSiteSettings *store = gsurf_site_settings_get_default();
+
+	if (store == self->store)
+		return TRUE;
+	if (self->store != NULL)
+		g_signal_handlers_disconnect_by_data(self->store, self);
+	g_set_object(&self->store, store);
+	if (store != NULL)
+		g_signal_connect(store, "query-default", G_CALLBACK(on_query_default), self);
+	return TRUE;
+}
+
+static void
+gsurf_geolocation_module_finalize(GObject *object)
+{
+	GsurfGeolocationModule *self = GSURF_GEOLOCATION_MODULE(object);
+
+	if (self->store != NULL)
+		g_signal_handlers_disconnect_by_data(self->store, self);
+	g_clear_object(&self->store);
+	G_OBJECT_CLASS(gsurf_geolocation_module_parent_class)->finalize(object);
+}
 
 static void
 gsurf_geolocation_module_class_init(GsurfGeolocationModuleClass *klass)
 {
 	GsurfModuleClass *module_class = GSURF_MODULE_CLASS(klass);
+
+	G_OBJECT_CLASS(klass)->finalize = gsurf_geolocation_module_finalize;
 	module_class->activate = gsurf_geolocation_activate;
 	module_class->get_name = gsurf_geolocation_get_name;
 	module_class->get_description = gsurf_geolocation_get_description;

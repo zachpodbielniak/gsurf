@@ -121,6 +121,7 @@ Tools that change wmux panes or windows return the current wmux window's panes a
 | =get_config= / =set_config= | (=key=, =value=) | Browser configuration |
 | =set_setting= | =key=, =value= | Web-engine setting, applied to the active view |
 | =list_modules= / =toggle_module= | (=name=, =enabled?=) | Modules |
+| =site_settings= | =host?=, =key?=, =value?=, =reset?=, =view?= | A site's per-site settings as JSON (={host, settings: {key: {value, source}}}=; the site is =host=, else the view's); =key= + =value= sets one (="default"= forgets it), =reset= forgets them all (since 0.11.0, see [[file:site-settings.org][site-settings.org]]) |
 
 Content/scripting tools run JavaScript synchronously via a nested main loop so the MCP handler can return the result.
 

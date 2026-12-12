@@ -10,6 +10,7 @@
 #include "boxed/gsurf-menu-item.h"
 #include "module/gsurf-module-manager.h"
 #include "config/gsurf-config.h"
+#include "core/gsurf-site-settings.h"
 
 /* --- focus tracking --- */
 
@@ -600,6 +601,24 @@ gsurf_webkit_common_handle_tls_error(WebKitWebView *wv, const gchar *failing_uri
 #endif
 	webkit_web_view_load_uri(wv, failing_uri);
 	return TRUE;
+}
+
+void
+gsurf_webkit_common_apply_uri_settings(GsurfView *view, const gchar *uri)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+	GsurfSiteSettings *sites = gsurf_site_settings_get_default();
+	g_autoptr(GsurfSettings) s = NULL;
+
+	if (cfg == NULL || cfg->settings == NULL)
+		return;
+	s = gsurf_settings_copy(cfg->settings);
+	gsurf_module_manager_dispatch_apply_settings(gsurf_module_manager_get_default(), view, s,
+		uri);
+	/* Per-site settings win over the modules' rules (since 0.11.0). */
+	if (sites != NULL)
+		gsurf_site_settings_apply_settings(sites, s, uri);
+	gsurf_view_apply_settings(view, s);
 }
 
 gboolean

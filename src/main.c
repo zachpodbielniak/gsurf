@@ -62,63 +62,118 @@ static gchar              *opt_lrg_environment = NULL;
  * off. Created once the config is final; lives for the whole run. */
 static GsurfSiteZoom *site_zoom = NULL;
 
-/* Create the per-site zoom store: <data_dir>/site-zoom.yaml, or memory
- * only for an ephemeral session. A file that cannot be read is reported
- * and the store starts empty (the next change rewrites it). */
-static void
-site_zoom_setup(GsurfConfig *config)
+/* Object data on a view: its zoom came from a `sites:` config entry, so
+ * leaving the site goes back to the default zoom even when remember_zoom
+ * is off (which otherwise leaves the zoom alone). */
+#define CONFIG_ZOOM_KEY "gsurf-config-zoom"
+
+/* The data directory file @name lives in, or NULL for an ephemeral
+ * session (memory only). */
+static gchar *
+data_file(GsurfConfig *config, const gchar *name)
 {
-	g_autofree gchar *path = NULL;
+	if (config->ephemeral)
+		return NULL;
+	return (config->data_dir != NULL && *config->data_dir != '\0')
+		? g_build_filename(config->data_dir, name, NULL)
+		: g_build_filename(g_get_user_data_dir(), "gsurf", name, NULL);
+}
+
+/* Create the per-site stores: the zoom store (<data_dir>/site-zoom.yaml,
+ * with remember_zoom) and the site settings (<data_dir>/site-settings.yaml,
+ * since 0.11.0), both memory only for an ephemeral session. The site
+ * settings surface the zoom store and read the config's `sites:`; they
+ * become the default store before the modules activate. A file that
+ * cannot be read is reported and its store starts empty. */
+static void
+site_stores_setup(GsurfConfig *config)
+{
+	g_autofree gchar *zoom_path = NULL;
+	g_autofree gchar *settings_path = NULL;
+	g_autoptr(GsurfSiteSettings) settings = NULL;
 	g_autoptr(GError) error = NULL;
 
-	if (!config->remember_zoom)
-		return;
-	if (!config->ephemeral)
-		path = (config->data_dir != NULL && *config->data_dir != '\0')
-			? g_build_filename(config->data_dir, GSURF_SITE_ZOOM_FILE_NAME, NULL)
-			: g_build_filename(g_get_user_data_dir(), "gsurf",
-			                   GSURF_SITE_ZOOM_FILE_NAME, NULL);
-	site_zoom = gsurf_site_zoom_new(path);
-	if (!gsurf_site_zoom_load(site_zoom, &error))
-		g_warning("gsurf: site zoom: %s", error->message);
+	if (config->remember_zoom) {
+		zoom_path = data_file(config, GSURF_SITE_ZOOM_FILE_NAME);
+		site_zoom = gsurf_site_zoom_new(zoom_path);
+		if (!gsurf_site_zoom_load(site_zoom, &error))
+			g_warning("gsurf: site zoom: %s", error->message);
+		g_clear_error(&error);
+	}
+
+	settings_path = data_file(config, GSURF_SITE_SETTINGS_FILE_NAME);
+	settings = gsurf_site_settings_new(settings_path);
+	gsurf_site_settings_set_config(settings, config);
+	gsurf_site_settings_set_zoom_store(settings, site_zoom);
+	if (!gsurf_site_settings_load(settings, &error))
+		g_warning("gsurf: site settings: %s", error->message);
+	gsurf_site_settings_set_default(settings);
+}
+
+/* The zoom @view's site has without a remembered level: its `sites:`
+ * config level, else the default zoom. */
+static gdouble
+base_zoom(GsurfView *view)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+	GsurfSiteSettings *store = gsurf_site_settings_get_default();
+	g_autofree gchar *site = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+	g_autofree gchar *level = NULL;
+	GsurfSiteSettingSource source = GSURF_SITE_SETTING_SOURCE_DEFAULT;
+
+	if (store != NULL && site != NULL)
+		level = gsurf_site_settings_lookup(store, site, "zoom", &source);
+	if (level != NULL && source == GSURF_SITE_SETTING_SOURCE_CONFIG)
+		return g_ascii_strtod(level, NULL);
+	return cfg != NULL ? cfg->default_zoom : GSURF_DEFAULT_ZOOM;
 }
 
 /* Set @view's zoom to @level and, with remember_zoom, keep it for the
- * site shown. Every zoom action goes through here. */
+ * site shown (the site's config level counts as "nothing to remember").
+ * Every zoom action goes through here. */
 static void
 set_view_zoom(GsurfView *view, gdouble level)
 {
-	GsurfConfig *cfg = gsurf_config_get_default();
 	g_autoptr(GError) error = NULL;
 
 	gsurf_view_set_zoom_level(view, level);
 	if (site_zoom == NULL)
 		return;
 	if (!gsurf_site_zoom_remember(site_zoom, gsurf_view_get_uri(view),
-	                              gsurf_view_get_zoom_level(view),
-	                              cfg != NULL ? cfg->default_zoom : GSURF_DEFAULT_ZOOM,
-	                              &error))
+	                              gsurf_view_get_zoom_level(view), base_zoom(view), &error))
 		g_warning("gsurf: site zoom: %s", error->message);
 }
 
-/* On a committed load, give the page its site's remembered zoom, or the
- * default zoom when nothing is remembered (so a zoomed site does not pass
- * its level on to the next site in the tab). A page without a host keeps
- * the zoom it has. */
+/* On a committed load, give the page its site's zoom: the remembered
+ * level, else its `sites:` config level, else the default zoom (so a
+ * zoomed site does not pass its level on to the next site in the tab).
+ * Without remember_zoom only a config level is applied, and undone when
+ * the tab leaves the site. A page without a host keeps the zoom it has. */
 static void
 apply_site_zoom(GsurfView *view)
 {
 	GsurfConfig *cfg = gsurf_config_get_default();
+	GsurfSiteSettings *store = gsurf_site_settings_get_default();
 	g_autofree gchar *site = NULL;
-	gdouble level;
+	GsurfSiteSettingSource source = GSURF_SITE_SETTING_SOURCE_DEFAULT;
+	gdouble level = cfg != NULL ? cfg->default_zoom : GSURF_DEFAULT_ZOOM;
+	gboolean found;
 
-	if (site_zoom == NULL)
+	site = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+	if (site == NULL || store == NULL)
 		return;
-	site = gsurf_site_zoom_site_for_uri(gsurf_view_get_uri(view));
-	if (site == NULL)
-		return;
-	if (!gsurf_site_zoom_lookup(site_zoom, gsurf_view_get_uri(view), &level))
+	found = gsurf_site_settings_lookup_zoom(store, site, &level, &source);
+	if (!found)
 		level = cfg != NULL ? cfg->default_zoom : GSURF_DEFAULT_ZOOM;
+
+	/* remember_zoom off: only config levels, and undoing them. */
+	if (site_zoom == NULL) {
+		gboolean was_config = g_object_get_data(G_OBJECT(view), CONFIG_ZOOM_KEY) != NULL;
+
+		g_object_set_data(G_OBJECT(view), CONFIG_ZOOM_KEY, GINT_TO_POINTER(found ? 1 : 0));
+		if (!found && !was_config)
+			return;
+	}
 	if (ABS(gsurf_view_get_zoom_level(view) - level) > 0.001)
 		gsurf_view_set_zoom_level(view, level);
 }
@@ -1498,8 +1553,9 @@ main(int argc, char *argv[])
 	if (opt_kiosk)
 		config->settings->developer_extras = FALSE;
 
-	/* Per-site zoom, from the final config (YAML and C). */
-	site_zoom_setup(config);
+	/* Per-site zoom and site settings, from the final config (YAML and
+	 * C), before the modules activate (they follow the store). */
+	site_stores_setup(config);
 
 	/* Build the application and the module manager. */
 	app = gsurf_application_new(config);
@@ -1631,6 +1687,7 @@ main(int argc, char *argv[])
 	/* The executor borrows the application; drop it first. */
 	gsurf_module_manager_set_action_executor(mgr, NULL, NULL, NULL);
 	g_object_unref(app);
+	gsurf_site_settings_set_default(NULL);
 	g_clear_object(&site_zoom);
 
 	return EXIT_SUCCESS;

@@ -257,14 +257,19 @@ test_script(void)
 	g_assert_nonnull(strstr(script, "HTMLMediaElement.prototype"));
 	g_assert_nonnull(strstr(script, "NotAllowedError"));
 	g_assert_nonnull(strstr(script, "userActivation"));
-	g_assert_true(g_str_has_suffix(script,
-		"({\"autoplay\":\"no-sound\",\"sites\":["
+	/* The options, then the module's token and the script generation
+	 * (0.11.0: a newer script for the view replaces it). */
+	g_assert_nonnull(strstr(script,
+		"({\"autoplay\":\"no-sound\",\"hosts\":[],\"sites\":["
 		"{\"match\":\"^https://a\\\\.example/\",\"autoplay\":\"deny\"},"
-		"{\"match\":\"b\\\\.example\",\"autoplay\":\"allow\"}]});"));
+		"{\"match\":\"b\\\\.example\",\"autoplay\":\"allow\"}]}, \""));
+	g_assert_true(g_str_has_suffix(script, ");"));
 }
 
 /* A second configure() replaces the policy and the sites; views made
- * after it get the new script (or none). */
+ * after it get the new script (or none), and a view that already has a
+ * script gets the newer one too (since 0.11.0: it takes over at the
+ * view's next load). */
 static void
 test_reconfigure(void)
 {
@@ -278,22 +283,31 @@ test_reconfigure(void)
 	if (manager == NULL)
 		return;
 	gsurf_module_manager_dispatch_inject_scripts(manager, first, NULL);
-	g_assert_true(g_str_has_suffix(only_script(first),
-		"({\"autoplay\":\"deny\",\"sites\":[]});"));
+	g_assert_nonnull(strstr(only_script(first),
+		"({\"autoplay\":\"deny\",\"hosts\":[],\"sites\":[]}, \""));
 
 	g_assert_true(gsurf_config_load_from_data(config,
 		"modules:\n  media:\n    autoplay: allow\n    sites:\n"
 		"      - {match: 'x', autoplay: no-sound}\n", -1, NULL));
 	gsurf_module_configure(module_of(manager), config);
 	gsurf_module_manager_dispatch_inject_scripts(manager, second, NULL);
-	g_assert_true(g_str_has_suffix(only_script(second),
-		"({\"autoplay\":\"allow\",\"sites\":[{\"match\":\"x\",\"autoplay\":\"no-sound\"}]});"));
+	g_assert_nonnull(strstr(only_script(second),
+		"({\"autoplay\":\"allow\",\"hosts\":[],"
+		"\"sites\":[{\"match\":\"x\",\"autoplay\":\"no-sound\"}]}, \""));
+	/* The first view got the newer script, after its own. */
+	g_assert_cmpuint(scripts_of(first)->len, ==, 2);
+	g_assert_nonnull(strstr(g_ptr_array_index(scripts_of(first), 1),
+		"\"sites\":[{\"match\":\"x\",\"autoplay\":\"no-sound\"}]}"));
 
 	g_assert_true(gsurf_config_load_from_data(config,
 		"modules:\n  media:\n    sites: []\n", -1, NULL));
 	gsurf_module_configure(module_of(manager), config);
 	gsurf_module_manager_dispatch_inject_scripts(manager, third, NULL);
 	g_assert_cmpuint(scripts_of(third)->len, ==, 0);
+	/* Views with a script get an "allow" one that stands the old down. */
+	g_assert_cmpuint(scripts_of(second)->len, ==, 2);
+	g_assert_nonnull(strstr(g_ptr_array_index(scripts_of(second), 1),
+		"({\"autoplay\":\"allow\",\"hosts\":[],\"sites\":[]}, \""));
 
 	/* No config at all: allowed, nothing muted. */
 	gsurf_module_configure(module_of(manager), NULL);
@@ -333,9 +347,9 @@ test_bad_input(void)
 	/* Left: the default allow, ok.example without a policy (so not in the
 	 * script), and the deny site. */
 	gsurf_module_manager_dispatch_inject_scripts(manager, view, NULL);
-	g_assert_true(g_str_has_suffix(only_script(view),
-		"({\"autoplay\":\"allow\",\"sites\":[{\"match\":\"deny\\\\.example\","
-		"\"autoplay\":\"deny\"}]});"));
+	g_assert_nonnull(strstr(only_script(view),
+		"({\"autoplay\":\"allow\",\"hosts\":[],\"sites\":[{\"match\":\"deny\\\\.example\","
+		"\"autoplay\":\"deny\"}]}, \""));
 }
 
 /* ------------------------------------------------------------------ */

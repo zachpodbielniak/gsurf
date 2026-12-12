@@ -67,6 +67,12 @@ gsurf_config_init(void)
 	/* g_free(config->editor_command); config->editor_command = g_strdup("emacsclient -c"); */
 	/* g_free(config->editor_terminal); config->editor_terminal = g_strdup("gst -e"); */
 
+	/* --- Per-site settings (`sites:`, docs/site-settings.org, since
+	 *     0.11.0): a host or "*.domain"; NULL removes one --- */
+	/* gsurf_config_set_site(config, "*.example.org", "javascript", "false"); */
+	/* gsurf_config_set_site(config, "news.example.com", "dark_mode", "on"); */
+	/* gsurf_config_set_site(config, "news.example.com", "zoom", "1.25"); */
+
 	/* --- 3D (--lrg=3d, docs/lrg-3d.org) --- */
 	/* g_free(config->lrg_arrangement); config->lrg_arrangement = g_strdup("grid"); */
 	/* g_free(config->lrg_environment); config->lrg_environment = g_strdup("sky"); */

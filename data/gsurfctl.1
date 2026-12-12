@@ -143,6 +143,12 @@ Write a PNG of the next 3D frame (scene and chrome, as shown).
 .BR config " [\fIKEY\fR], " modules ", " module " \fINAME\fR [on|off], " methods
 Configuration, modules, the socket's methods.
 .TP
+.BR site " [\fIHOST\fR] [\fIKEY\fR [\fIVALUE\fR|default]] | " "site list" " | " "site reset" " [\fIHOST\fR]"
+Per\-site settings (since 0.11.0): every setting of a site (default: the active
+tab's) with its value and source, one of them, or set one (\fBdefault\fR forgets
+the choice); \fBlist\fR: every site with choices; \fBreset\fR: forget a site's
+choices.
+.TP
 .BR watch " [\fITOPIC\fR...]"
 Print events (view, uri, title, load, mode, layout, download, lrg, keymap) until
 interrupted.
@@ -174,6 +180,8 @@ gsurfctl keymap press 'C\-x b'
 gsurfctl watch view uri
 gsurfctl 3d\-arrange grid
 gsurfctl 3d\-reading on
+gsurfctl site example.org javascript off
+gsurfctl site list
 gsurfctl \-i work open https://mail.example.org
 gsurfctl call open uri=https://example.org background=true
 .fi

@@ -17,6 +17,11 @@
  *                         applied live to every view in reader mode and
  *                         kept for the session (never written to config)
  *
+ * Per-site settings (since 0.11.0, #GsurfSiteSettings): a site with
+ * `reader: true` opens in reader mode by itself once each page has
+ * loaded (until the user leaves reader mode on that site in the tab),
+ * and `reader_theme` picks the theme of that site's reader pages.
+ *
  * Every theme is a set of CSS custom properties (--reader-bg,
  * --reader-fg, ...), so a theme change rewrites one small rule. The
  * built-in themes are light, sepia, dark and the four Catppuccin
@@ -43,6 +48,10 @@
 
 #define GSURF_READER_CMD_TOGGLE          "reader-toggle"
 #define GSURF_READER_CMD_THEME_NEXT      "reader-theme-next"
+
+/* Object data on a view: the site the user left reader mode on, so the
+ * automatic reader mode (`reader: true`) leaves it alone there. */
+#define GSURF_READER_LEFT_SITE           "gsurf-reader-left-site"
 
 /* The theme every unknown or missing name falls back to. */
 #define GSURF_READER_FALLBACK_THEME      "light"
@@ -191,6 +200,9 @@ struct _GsurfReaderModule
 	 * readerable + reader.js (entering), and reader.js alone (applying). */
 	gchar       *engine_js;
 	gchar       *apply_js;
+
+	/* The per-site settings store followed (a ref), or NULL. */
+	GsurfSiteSettings *store;
 };
 
 enum {
@@ -204,7 +216,10 @@ enum {
 
 static GParamSpec *props[N_PROPS];
 
-G_DEFINE_FINAL_TYPE(GsurfReaderModule, gsurf_reader_module, GSURF_TYPE_MODULE)
+static void gsurf_reader_navigation_init(GsurfNavigationHookInterface *iface);
+
+G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfReaderModule, gsurf_reader_module, GSURF_TYPE_MODULE,
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_NAVIGATION_HOOK, gsurf_reader_navigation_init))
 
 /* ------------------------------------------------------------------ */
 /* Validation helpers                                                  */
@@ -465,22 +480,44 @@ current_theme(GsurfReaderModule *self)
 	return g_ptr_array_index(self->themes, at);
 }
 
+/* The theme of @view's reader page: its site's `reader_theme` when that
+ * names a theme, else the theme in force. */
+static const ReaderTheme *
+view_theme(GsurfReaderModule *self, GsurfView *view)
+{
+	g_autofree gchar *host = NULL;
+	g_autofree gchar *name = NULL;
+	gint at;
+
+	if (view == NULL || self->store == NULL)
+		return current_theme(self);
+	host = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+	name = gsurf_site_settings_lookup(self->store, host, "reader_theme", NULL);
+	at = theme_index(self, name);
+	if (name != NULL && at < 0)
+		g_debug("reader: %s: unknown reader_theme '%s'; using %s", host, name,
+			current_theme(self)->name);
+	return at >= 0 ? g_ptr_array_index(self->themes, at) : current_theme(self);
+}
+
 /*
  * build_state_json:
  * @self: the module
+ * @view: (nullable): the view the state is for (its site may pick the
+ *   theme), or %NULL for the theme in force
  *
- * What the page engine receives (see js/reader.js): the current theme
- * with every colour, the typography and the extra CSS.
+ * What the page engine receives (see js/reader.js): the theme with every
+ * colour, the typography and the extra CSS.
  *
  * Returns: (transfer full): the state as a JSON object string
  */
 static gchar *
-build_state_json(GsurfReaderModule *self)
+build_state_json(GsurfReaderModule *self, GsurfView *view)
 {
 	g_autoptr(JsonBuilder) b = json_builder_new();
 	g_autoptr(JsonGenerator) gen = json_generator_new();
 	g_autoptr(JsonNode) root = NULL;
-	const ReaderTheme *theme = current_theme(self);
+	const ReaderTheme *theme = view_theme(self, view);
 	guint i;
 
 	json_builder_begin_object(b);
@@ -666,6 +703,7 @@ typedef struct {
 	GsurfReaderModule *self;
 	GsurfWindow       *window;
 	GsurfView         *view;
+	gboolean           quiet;   /* automatic (reader: true): no "No article" */
 } ToggleCall;
 
 static void
@@ -732,7 +770,8 @@ toggle_done(GObject *source, GAsyncResult *res, gpointer data)
 		view_state(call->self, call->view)->in_reader = TRUE;
 		g_object_notify_by_pspec(G_OBJECT(call->self), props[PROP_ACTIVE_VIEWS]);
 	} else if (g_strcmp0(result, "none") == 0) {
-		gsurf_prompt_message(call->window, "No article found");
+		if (!call->quiet)
+			gsurf_prompt_message(call->window, "No article found");
 	} else {
 		g_autofree gchar *text = g_strdup_printf("Reader mode failed: %s",
 			message != NULL ? message : json);
@@ -755,13 +794,17 @@ push_state(GsurfReaderModule *self)
 
 	if (count_active(self) == 0)
 		return;
-	state = build_state_json(self);
-	script = g_strdup_printf("%s\n__gsurf_reader.apply(%s);", apply_source(self), state);
 	g_hash_table_iter_init(&iter, self->views);
 	while (g_hash_table_iter_next(&iter, &key, &value)) {
-		if (((ViewState *)value)->in_reader)
-			gsurf_view_run_javascript_in_world_async(GSURF_VIEW(key), script,
-				GSURF_READER_WORLD, NULL, NULL, NULL);
+		if (!((ViewState *)value)->in_reader)
+			continue;
+		/* Each view's own state: its site may have a theme of its own. */
+		g_free(state);
+		g_free(script);
+		state = build_state_json(self, GSURF_VIEW(key));
+		script = g_strdup_printf("%s\n__gsurf_reader.apply(%s);", apply_source(self), state);
+		gsurf_view_run_javascript_in_world_async(GSURF_VIEW(key), script,
+			GSURF_READER_WORLD, NULL, NULL, NULL);
 	}
 }
 
@@ -780,14 +823,17 @@ push_state(GsurfReaderModule *self)
  * answer arrives in toggle_done().
  */
 static void
-reader_toggle(GsurfReaderModule *self, GsurfWindow *window, GsurfView *view)
+reader_toggle(GsurfReaderModule *self, GsurfWindow *window, GsurfView *view, gboolean quiet)
 {
 	g_autofree gchar *state = NULL;
 	g_autofree gchar *script = NULL;
 	ToggleCall *call;
 
-	/* 1. Toggling back: a reload restores the page as it was. */
+	/* 1. Toggling back: a reload restores the page as it was. The site
+	 *    is remembered so `reader: true` does not enter again at once. */
 	if (view_in_reader(self, view)) {
+		g_object_set_data_full(G_OBJECT(view), GSURF_READER_LEFT_SITE,
+			gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view)), g_free);
 		view_state(self, view)->in_reader = FALSE;
 		g_object_notify_by_pspec(G_OBJECT(self), props[PROP_ACTIVE_VIEWS]);
 		gsurf_view_reload(view, FALSE);
@@ -795,12 +841,13 @@ reader_toggle(GsurfReaderModule *self, GsurfWindow *window, GsurfView *view)
 	}
 
 	/* 2. Into reader mode. */
-	state = build_state_json(self);
+	state = build_state_json(self, view);
 	script = g_strdup_printf("%s\n__gsurf_reader.enter(%s);", engine_source(self), state);
 	call = g_new0(ToggleCall, 1);
 	call->self = g_object_ref(self);
 	call->window = window != NULL ? g_object_ref(window) : NULL;
 	call->view = g_object_ref(view);
+	call->quiet = quiet;
 	gsurf_view_run_javascript_in_world_async(view, script, GSURF_READER_WORLD, NULL,
 		toggle_done, call);
 }
@@ -842,7 +889,7 @@ cmd_reader_toggle(GsurfWindow *window, GsurfView *view, const gchar *args, gpoin
 			"reader: there is no view");
 		return FALSE;
 	}
-	reader_toggle(GSURF_READER_MODULE(user_data), window, view);
+	reader_toggle(GSURF_READER_MODULE(user_data), window, view, FALSE);
 	return TRUE;
 }
 
@@ -855,6 +902,117 @@ cmd_reader_theme_next(GsurfWindow *window, GsurfView *view, const gchar *args,
 	(void)error;
 	reader_theme_next(GSURF_READER_MODULE(user_data), window);
 	return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-site settings                                                   */
+/* ------------------------------------------------------------------ */
+
+/* Whether @view's site wants reader mode and the user has not left it
+ * there in this tab. */
+static gboolean
+wants_reader(GsurfReaderModule *self, GsurfView *view)
+{
+	g_autofree gchar *host = NULL;
+	gboolean on = FALSE;
+
+	if (self->store == NULL)
+		return FALSE;
+	host = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+	if (host == NULL || !gsurf_site_settings_lookup_boolean(self->store, host, "reader", &on) ||
+	    !on)
+		return FALSE;
+	return g_strcmp0(g_object_get_data(G_OBJECT(view), GSURF_READER_LEFT_SITE), host) != 0;
+}
+
+/* A page committed elsewhere ends "left reader mode here"; a page of a
+ * `reader: true` site that finished loading enters reader mode. */
+static void
+gsurf_reader_load_changed(GsurfNavigationHook *hook, GsurfView *view, GsurfLoadEvent event)
+{
+	GsurfReaderModule *self = GSURF_READER_MODULE(hook);
+
+	if (view == NULL)
+		return;
+	if (event == GSURF_LOAD_COMMITTED) {
+		g_autofree gchar *host = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+
+		if (g_strcmp0(g_object_get_data(G_OBJECT(view), GSURF_READER_LEFT_SITE), host) != 0)
+			g_object_set_data(G_OBJECT(view), GSURF_READER_LEFT_SITE, NULL);
+		return;
+	}
+	if (event == GSURF_LOAD_FINISHED && !view_in_reader(self, view) && wants_reader(self, view))
+		reader_toggle(self, NULL, view, TRUE);
+}
+
+static void
+gsurf_reader_navigation_init(GsurfNavigationHookInterface *iface)
+{
+	iface->load_changed = gsurf_reader_load_changed;
+}
+
+/* reader or reader_theme changed (or a site was reset): reader pages
+ * take the theme at once, and the site's open tabs enter reader mode
+ * when it was switched on. */
+static void
+on_site_changed(GsurfSiteSettings *store, const gchar *pattern, const gchar *key,
+                gpointer data)
+{
+	GsurfReaderModule *self = data;
+	g_autoptr(GPtrArray) views = NULL;
+	guint i;
+
+	(void)store;
+	if (key == NULL || g_strcmp0(key, "reader_theme") == 0)
+		push_state(self);
+	if (key == NULL || g_strcmp0(key, "reader") != 0)
+		return;
+	views = gsurf_site_settings_views_for_site(pattern);
+	for (i = 0; i < views->len; i++) {
+		GsurfView *view = g_ptr_array_index(views, i);
+
+		g_object_set_data(G_OBJECT(view), GSURF_READER_LEFT_SITE, NULL);
+		if (!view_in_reader(self, view) && wants_reader(self, view) &&
+		    gsurf_view_get_estimated_load_progress(view) >= 1.0)
+			reader_toggle(self, NULL, view, TRUE);
+	}
+}
+
+/* What the module gives @host without a per-site setting. */
+static gchar *
+on_query_default(GsurfSiteSettings *store, const gchar *host, const gchar *key,
+                 gpointer data)
+{
+	GsurfReaderModule *self = data;
+
+	(void)store;
+	(void)host;
+	if (!gsurf_module_is_active(GSURF_MODULE(self)))
+		return NULL;
+	if (g_strcmp0(key, "reader") == 0)
+		return g_strdup("false");
+	if (g_strcmp0(key, "reader_theme") == 0)
+		return g_strdup(current_theme(self)->name);
+	return NULL;
+}
+
+/* Follow the default site settings store (connect, or move over). */
+static void
+follow_store(GsurfReaderModule *self)
+{
+	GsurfSiteSettings *store = gsurf_site_settings_get_default();
+
+	if (store == self->store)
+		return;
+	if (self->store != NULL) {
+		g_signal_handlers_disconnect_by_data(self->store, self);
+		g_clear_object(&self->store);
+	}
+	if (store == NULL)
+		return;
+	self->store = g_object_ref(store);
+	g_signal_connect(store, "changed", G_CALLBACK(on_site_changed), self);
+	g_signal_connect(store, "query-default", G_CALLBACK(on_query_default), self);
 }
 
 /* ------------------------------------------------------------------ */
@@ -945,7 +1103,8 @@ gsurf_reader_configure(GsurfModule *module, gpointer config_ptr)
 	    theme_index(self, self->session_theme) < 0)
 		g_clear_pointer(&self->session_theme, g_free);
 
-	/* 6. Open reader pages follow. */
+	/* 6. Open reader pages follow (and the site settings' themes). */
+	follow_store(self);
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_THEME]);
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
 	push_state(self);
@@ -956,6 +1115,7 @@ gsurf_reader_activate(GsurfModule *m)
 {
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 
+	follow_store(GSURF_READER_MODULE(m));
 	gsurf_module_manager_register_command(mgr, GSURF_READER_CMD_TOGGLE,
 		"Show this page's article in reader mode, or the original page again",
 		GSURF_COMMAND_NONE, cmd_reader_toggle, m, NULL);
@@ -1001,7 +1161,7 @@ gsurf_reader_module_get_property(GObject *object, guint prop_id, GValue *value,
 		break;
 	}
 	case PROP_STATE_JSON:
-		g_value_take_string(value, build_state_json(self));
+		g_value_take_string(value, build_state_json(self, NULL));
 		break;
 	case PROP_ACTIVE_VIEWS:
 		g_value_set_uint(value, count_active(self));
@@ -1027,6 +1187,9 @@ gsurf_reader_module_finalize(GObject *object)
 	}
 	g_clear_pointer(&self->views, g_hash_table_unref);
 
+	if (self->store != NULL)
+		g_signal_handlers_disconnect_by_data(self->store, self);
+	g_clear_object(&self->store);
 	g_clear_pointer(&self->themes, g_ptr_array_unref);
 	g_clear_pointer(&self->configured_theme, g_free);
 	g_clear_pointer(&self->font_family, g_free);

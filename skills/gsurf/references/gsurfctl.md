@@ -75,6 +75,8 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `config [KEY]` | `config.get` | a value (`browser.homepage`, `control.name`, `modules.wmux.prefix`); no KEY: the core keys |
 | `modules [--names]` | `modules.list` | loaded modules: name, state (`active`/`off`), description |
 | `module NAME [on\|off]` | `modules.toggle` | switch a module for this run (no on/off: flip; not saved) |
+| `site [HOST] [KEY [VALUE\|default]]` | `site.get` / `site.set` | per-site settings (0.11.0) of HOST (default: the active tab's site): every key with value and source; `site HOST javascript off` keeps a choice and reloads the site's tabs; `default` forgets it |
+| `site list` / `site reset [HOST]` | `site.list` / `site.reset` | every site with choices / forget a site's choices |
 | `methods [--names]` | `methods.list` | every socket method |
 | `watch [TOPIC...]` | `events.subscribe` | print events until interrupted: `view`, `uri`, `title`, `load`, `mode`, `layout`, `download`, `lrg`, `keymap` (default all) |
 | `call METHOD [JSON\|K=V...]` | any | raw call; `K=V` values are JSON when they parse (`n=3`, `b=true`), else strings; a `{...}` argument merges in |

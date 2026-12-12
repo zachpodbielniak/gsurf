@@ -95,6 +95,8 @@ Both draw the key grid from =gsurf_minibuffer_get_hints()= (=hints= in the JSON)
 
 *Live candidates (since 0.9.0).* =gsurf_prompt_request_set_candidates()= emits =GsurfPromptRequest::candidates-changed=; the core minibuffer then matches the input against the new candidates at once and keeps the selected candidate selected by its value (its label may change, as a download's progress does). A prompt whose candidates change while it is open -- the download list, the history list after a deletion -- needs nothing else.
 
+*List keys (since 0.11.0).* =gsurf_prompt_request_set_list_key(request, "RET", "cycle")= gives a key of a buffer list an action of the request's own: the key emits =GsurfPromptRequest::action= with that action and the selected candidate's value, and the list stays open instead of answering (a handler updates the rows with =gsurf_prompt_request_set_candidates()=). Keys without one keep their built-in meaning. The =site-settings= list ([[file:site-settings.org][site-settings.org]]) binds =RET= and =SPC= to "cycle" and =d= to "reset" this way.
+
 0.7.0 on GTK3 drew neither the matches nor the which-key entries (the module's root is no-show-all, so rows packed after it started were never shown); 0.7.1 shows each row, and =tests/test-keymap-webkit.c= (=/gsurf/keymap/webkit/renderer=) checks every drawn part is visible on both toolkits. Every window no renderer claims gets it: the =--lrg= backends (no GTK chrome), a config with the =minibuffer= module off, an embedder that loads no modules.
 
 #+begin_src yaml

@@ -61,6 +61,15 @@ The flag also clears by itself when a new document commits in that view: followi
 
 Reader mode is per view: other tabs and panes are not affected, and a new tab opens pages normally.
 
+* Per-site reader mode (=reader=, =reader_theme=)
+
+Since 0.11.0 two per-site settings ([[file:site-settings.org][site-settings.org]]) belong to this module:
+
+- =reader: true= opens every page of the site in reader mode by itself once the page has finished loading. It is quiet: a page without an article stays as it is, without "No article found". Leaving reader mode with =reader-toggle= turns it off for that site in that tab until the tab goes to another site. Switching =reader= on at run time (=site-settings=, =gsurfctl site HOST reader on=) puts the site's loaded tabs into reader mode at once.
+- =reader_theme: NAME= is the theme of that site's reader pages (a built-in or a theme of yours); it beats =reader-theme-next= and =theme= for that site. An unknown name falls back to the theme in force. Reader pages that are open change at once.
+
+Both are set by the user (=site-settings=, where RET steps through the theme names), or in the config's top-level =sites:= section: =sites: { "*.news.example": { reader: true, reader_theme: sepia } }=. The automatic reader mode needs the =load_changed= hook the gsurf binary dispatches (=gsurf_module_manager_dispatch_load_changed()=).
+
 * Commands
 
 | Command             | Arguments | Description                                                          |

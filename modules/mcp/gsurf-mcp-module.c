@@ -934,6 +934,115 @@ tool_get_config(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 	return text_result(json);
 }
 
+/* A string argument, or NULL. */
+static const gchar *
+string_arg(JsonObject *args, const gchar *key)
+{
+	JsonNode *node = args != NULL && json_object_has_member(args, key)
+		? json_object_get_member(args, key) : NULL;
+
+	if (node == NULL || !JSON_NODE_HOLDS_VALUE(node) ||
+	    json_node_get_value_type(node) != G_TYPE_STRING)
+		return NULL;
+	return json_node_get_string(node);
+}
+
+/*
+ * tool_site_settings (since 0.11.0):
+ *
+ * A site's per-site settings (docs/site-settings.org): with 'key' and
+ * 'value' it sets one ("default" forgets the choice), with 'reset' it
+ * forgets them all; either way it answers with every setting's
+ * effective value and source. The site is 'host', else the view's.
+ */
+static McpToolResult *
+tool_site_settings(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
+{
+	GsurfSiteSettings *store = gsurf_site_settings_get_default();
+	const gchar *host_arg = string_arg(args, "host");
+	const gchar *key = string_arg(args, "key");
+	const gchar *value = string_arg(args, "value");
+	gboolean reset = args != NULL && json_object_has_member(args, "reset") &&
+		json_object_get_boolean_member(args, "reset");
+	g_autoptr(JsonBuilder) b = NULL;
+	g_autoptr(JsonGenerator) gen = NULL;
+	g_autoptr(JsonNode) root = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *site = NULL;
+	g_autofree gchar *json = NULL;
+	const gchar *const *keys = gsurf_site_settings_list_keys();
+	guint i;
+
+	(void)s;
+	(void)name;
+	(void)ud;
+	if (store == NULL)
+		return error_result("this instance keeps no site settings");
+
+	/* 1. The site: 'host', else the target view's. */
+	if (host_arg != NULL) {
+		site = gsurf_site_settings_normalize_pattern(host_arg);
+		if (site == NULL)
+			return error_result("'host' is not a host or *.domain");
+	} else {
+		GsurfView *view = gsurf_mcp_target_view(args, &error);
+
+		if (view == NULL)
+			return gsurf_mcp_gerror(error, "no active view");
+		site = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+		if (site == NULL)
+			return error_result("the page has no site (about:, file:, data:)");
+	}
+
+	/* 2. A change, if asked for; the site's open tabs follow. */
+	if (reset) {
+		if (!gsurf_site_settings_reset_site(store, site, &error))
+			return error_result(error->message);
+		gsurf_site_settings_apply_live(store, site, NULL);
+	} else if (key != NULL && value != NULL) {
+		if (!gsurf_site_settings_set(store, site, key,
+				g_strcmp0(value, "default") == 0 ? NULL : value, &error))
+			return error_result(error->message);
+		gsurf_site_settings_apply_live(store, site, key);
+	} else if (key != NULL && !gsurf_site_settings_key_is_valid(key)) {
+		return error_result("'key' is not a site setting");
+	}
+
+	/* 3. The answer: {host, settings: {key: {value, source}}}. */
+	b = json_builder_new();
+	json_builder_begin_object(b);
+	json_builder_set_member_name(b, "host");
+	json_builder_add_string_value(b, site);
+	json_builder_set_member_name(b, "settings");
+	json_builder_begin_object(b);
+	for (i = 0; keys[i] != NULL; i++) {
+		GsurfSiteSettingSource source;
+		g_autofree gchar *now = NULL;
+
+		if (key != NULL && g_strcmp0(key, keys[i]) != 0)
+			continue;
+		now = gsurf_site_settings_describe(store,
+			g_str_has_prefix(site, "*.") ? site + 2 : site, keys[i], &source);
+		json_builder_set_member_name(b, keys[i]);
+		json_builder_begin_object(b);
+		json_builder_set_member_name(b, "value");
+		if (now != NULL)
+			json_builder_add_string_value(b, now);
+		else
+			json_builder_add_null_value(b);
+		json_builder_set_member_name(b, "source");
+		json_builder_add_string_value(b, gsurf_site_setting_source_to_string(source));
+		json_builder_end_object(b);
+	}
+	json_builder_end_object(b);
+	json_builder_end_object(b);
+	root = json_builder_get_root(b);
+	gen = json_generator_new();
+	json_generator_set_root(gen, root);
+	json = json_generator_to_data(gen, NULL);
+	return text_result(json);
+}
+
 static gboolean
 parse_bool(const gchar *v)
 {
@@ -1160,6 +1269,16 @@ static const GsurfMcpToolDef page_tools[] = {
 	   { "value", "string", "new value", TRUE }}, tool_set_setting },
 	{ "list_modules", "List loaded modules as JSON", {{ NULL, NULL, NULL, FALSE }},
 	  tool_list_modules },
+	{ "site_settings", "A site's per-site settings (javascript, images, zoom, dark_mode, "
+	  "user_agent, autoplay, notifications, ...): every key's effective value and where it "
+	  "comes from. With key and value it sets one (kept; \"default\" forgets the choice); "
+	  "with reset it forgets every choice for the site",
+	  {{ "host", "string", "a host or *.domain (default: the view's site)", FALSE },
+	   { "key", "string", "a setting (only it is shown; with value: set)", FALSE },
+	   { "value", "string", "the new value: true/false, a zoom level, allow/deny/ask, "
+	     "a user agent, ... or \"default\"", FALSE },
+	   { "reset", "boolean", "forget every choice for the site", FALSE },
+	   VIEW_ARG }, tool_site_settings },
 	{ "toggle_module", "Activate or deactivate a module",
 	  {{ "name", "string", "module name", TRUE },
 	   { "enabled", "boolean", "enable (default true)", FALSE }}, tool_toggle_module },
