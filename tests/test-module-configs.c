@@ -477,6 +477,70 @@ test_media(void)
 	g_assert_cmpuint(config->modules.media.sites->len, ==, 0);
 }
 
+/* modules.mpris (since 0.10.0): defaults, YAML -> struct -> JSON, the
+ * same from C, a deep copy, a bad follow reported with its fallback and
+ * empty values back at the defaults. */
+static void
+test_mpris(void)
+{
+	g_autoptr(GsurfConfig) config = config_from(NULL);
+	g_autoptr(GsurfConfig) from_c = config_from(NULL);
+	g_autofree gchar *json = NULL;
+	g_autofree gchar *json_c = NULL;
+	GsurfMprisConfig *copy;
+
+	/* 1. Defaults: off in the library, "gsurf", following the last
+	 *    tab that played. */
+	g_assert_false(config->modules.mpris.enabled);
+	g_assert_cmpstr(config->modules.mpris.identity, ==, GSURF_MPRIS_DEFAULT_IDENTITY);
+	g_assert_cmpstr(config->modules.mpris.follow, ==, GSURF_MPRIS_FOLLOW_LAST_PLAYING);
+	g_assert_true(gsurf_mpris_config_follow_is_valid("active"));
+	g_assert_true(gsurf_mpris_config_follow_is_valid("last-playing"));
+	g_assert_false(gsurf_mpris_config_follow_is_valid("newest"));
+	g_assert_false(gsurf_mpris_config_follow_is_valid(NULL));
+
+	/* 2. YAML -> struct -> JSON. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  mpris:\n    enabled: true\n    identity: 'gsurf (work)'\n"
+		"    follow: active\n", -1, NULL));
+	g_assert_true(config->modules.mpris.enabled);
+	g_assert_cmpstr(config->modules.mpris.identity, ==, "gsurf (work)");
+	g_assert_cmpstr(config->modules.mpris.follow, ==, "active");
+	json = gsurf_config_dup_module_json(config, "mpris");
+	g_assert_cmpstr(json, ==,
+		"{\"enabled\":true,\"identity\":\"gsurf (work)\",\"follow\":\"active\"}");
+
+	/* 3. The same from C. */
+	from_c->modules.mpris.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(from_c->modules.mpris.identity, "gsurf (work)");
+	GSURF_CONFIG_SET_STRING(from_c->modules.mpris.follow, GSURF_MPRIS_FOLLOW_ACTIVE);
+	json_c = gsurf_config_dup_module_json(from_c, "mpris");
+	g_assert_cmpstr(json_c, ==, json);
+
+	/* 4. A deep copy. */
+	copy = gsurf_config_dup_module_config(config, "mpris", NULL);
+	g_assert_nonnull(copy);
+	g_assert_true(copy->identity != config->modules.mpris.identity);
+	g_assert_cmpstr(copy->follow, ==, "active");
+	gsurf_config_free_module_config("mpris", copy);
+
+	/* 5. A follow the module does not know: reported, the default. */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*modules.mpris.colour: unknown option*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING,
+		"*modules.mpris.follow: \"newest\" is not active or last-playing; "
+		"using last-playing*");
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  mpris:\n    follow: newest\n    colour: red\n", -1, NULL));
+	g_test_assert_expected_messages();
+	g_assert_cmpstr(config->modules.mpris.follow, ==, "last-playing");
+
+	/* 6. Empty values are the defaults, quietly. */
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  mpris:\n    identity: ''\n    follow: ''\n", -1, NULL));
+	g_assert_cmpstr(config->modules.mpris.identity, ==, "gsurf");
+	g_assert_cmpstr(config->modules.mpris.follow, ==, "last-playing");
+}
+
 /* ===================================================================
  * modules.reader: the themes map and the typography fields
  * =================================================================== */
@@ -959,6 +1023,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/module-configs/reload", test_reload);
 	g_test_add_func("/gsurf/module-configs/dup-overrides", test_dup_overrides);
 	g_test_add_func("/gsurf/module-configs/media", test_media);
+	g_test_add_func("/gsurf/module-configs/mpris", test_mpris);
 	g_test_add_func("/gsurf/module-configs/shipped-configs", test_shipped_configs);
 	g_test_add_func("/gsurf/module-configs/core-command-keys-unshadowed",
 		test_core_command_keys_unshadowed);

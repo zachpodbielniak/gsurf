@@ -12,6 +12,7 @@
  */
 
 #include "util/gsurf-keyseq.h"
+#include "util/gsurf-keys.h"
 
 #include "gsurf-enums.h"
 
@@ -99,6 +100,7 @@ gsurf_keyseq_key_from_event(guint keyval, guint mods)
 	gboolean alt = (mods & GSURF_MOD_ALT) != 0;
 	gboolean shift = (mods & GSURF_MOD_SHIFT) != 0;
 	gboolean super = (mods & GSURF_MOD_SUPER) != 0;
+	g_autofree gchar *owned = NULL;
 	const gchar *name;
 	GString *out;
 	gunichar uc;
@@ -140,8 +142,9 @@ gsurf_keyseq_key_from_event(guint keyval, guint mods)
 		return g_string_free(out, FALSE);
 	}
 
-	/* 3. Any other key keeps its GDK name, with an explicit Shift. */
-	name = gdk_keyval_name(keyval);
+	/* 3. Any other key keeps its GDK name (XF86 keys with their
+	 *    prefix, see gsurf_keys_keyval_name()), with an explicit Shift. */
+	name = owned = gsurf_keys_keyval_name(keyval);
 	if (name == NULL) {
 		g_string_free(out, TRUE);
 		return NULL;

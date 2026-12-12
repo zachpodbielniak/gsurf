@@ -13,6 +13,7 @@ Since 0.9.0 gsurf knows whether a tab makes sound and can silence it, and can de
 | speaker glyph               | =tabs= module                           | 🔇 before the title of a muted tab, 🔊 before a tab playing audio, in the sidebar and in the strip              |
 | =page.mute=, view JSON      | control socket (=gsurfctl=)             | set or flip a tab's mute; =muted= and =playing_audio= in every view object (=gsurfctl tabs=, =views.list=)     |
 | =media= module              | =modules/media/= (off by default)       | autoplay policy =allow= / =no-sound= / =deny=, per-site rules, per-site muting                                 |
+| =mpris= module (0.10.0)     | =modules/mpris/= (on in the shipped configs) | an MPRIS player on the session bus for the tab that plays, the =media-*= commands and the media keys; see [[file:mpris.org][mpris.org]] |
 
 Nothing changes for an existing configuration: the mute flag starts off, the core binds no key to =tab-mute-toggle=, and the =media= module ships disabled, so WebKit's own autoplay behaviour stays until you turn it on.
 
