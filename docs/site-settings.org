@@ -205,7 +205,17 @@ gsurf_config_set_site(config, "news.example.com", "dark_mode", NULL);   /* remov
 
 * Commands and keys
 
-The commands are core commands (every host has them, =M-x= lists them). No key is bound by default in this release; bind them in a keymap profile or with =keybinds:= (=keybinds: { "Ctrl+Alt+s": site-settings }=).
+The commands are core commands (every host has them, =M-x= lists them). The keymap profiles bind them; the =default= profile binds none (add one with =keybinds:=, e.g. =keybinds: { "Ctrl+Alt+s": site-settings }=).
+
+| Command | =doom= | =emacs= (also in =doom=) | =vim= |
+|---------+--------+--------------------------+-------|
+| =site-settings= | =SPC t S= | =C-x x S= | =g S= |
+| =site-toggle-javascript= | =SPC t J= | =C-x x J= | |
+| =site-toggle-images= | =SPC t I= | | |
+| =site-settings-list= | =SPC o S= | =C-x x L= | |
+| =site-settings-reset= | | | |
+
+=site-settings-reset= has no key on purpose: it forgets every choice for the site, so it goes through =M-x= (and still asks).
 
 | Command                  | What it does                                                                                                                  |
 |--------------------------+-------------------------------------------------------------------------------------------------------------------------------|

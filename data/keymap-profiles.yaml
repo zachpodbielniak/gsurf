@@ -68,6 +68,9 @@ profiles:
         "g m": { command: tab-mute-toggle, label: "Mute or unmute this tab" }
         "g r": { command: reader-toggle, label: "Reader mode" }
         "g s": { command: view-source, label: "View the page source" }
+        "g S": { command: site-settings, label: "This site's settings" }
+        "g U": { command: userscripts, label: "User scripts" }
+        "g M": { command: userscript-menu, label: "User script commands for this page" }
 
   # ---------------------------------------------------------------------
   doom:
@@ -88,6 +91,7 @@ profiles:
         "C-x r": "+bookmark"
         "C-x t": "+tab"
         "C-x x": "+buffer actions"
+        "C-x u": "+userscripts"
       bindings:
         "C-x C-f": find-file
         "C-x C-s": save-page
@@ -153,6 +157,15 @@ profiles:
         "C-x x R": { command: reader-theme-next, label: "Next reader theme" }
         "C-x x v": { command: view-source, label: "View the page source" }
         "C-x x z": { command: tab-discard-others, label: "Unload background tabs (free memory)" }
+        "C-x x S": { command: site-settings, label: "This site's settings" }
+        "C-x x J": { command: site-toggle-javascript, label: "JavaScript on/off for this site (kept)" }
+        "C-x x L": { command: site-settings-list, label: "Every site with settings of its own" }
+        "C-x u s": { command: userscripts, label: "User scripts (toggle, edit, update)" }
+        "C-x u m": { command: userscript-menu, label: "User script commands for this page" }
+        "C-x u n": { command: userscript-new, label: "New user script for this site" }
+        "C-x u i": { command: userscript-install, label: "Install a user script (URL or file)" }
+        "C-x u u": { command: userscripts-update, label: "Update user scripts" }
+        "C-x u r": { command: userscripts-reload, label: "Reload user scripts" }
         "M-x": execute-command
         "C-g": keyboard-quit
         "C-c '": { command: edit-in-editor, label: "Edit the focused field in $EDITOR (org-edit-special)" }
@@ -189,6 +202,7 @@ profiles:
         "TAB": "+workspace"
         "t": "+toggle"
         "o": "+open"
+        "u": "+userscripts"
         "i": "+insert"
         "h": "+help"
         "h b": "+bindings"
@@ -269,6 +283,9 @@ profiles:
         "t k": keymap-profile-next
         "t m": { command: tab-mute-toggle, label: "Mute or unmute this tab" }
         "t s": { command: spell-check-toggle, label: "Toggle spell checking" }
+        "t S": { command: site-settings, label: "This site's settings" }
+        "t J": { command: site-toggle-javascript, label: "JavaScript on/off for this site (kept)" }
+        "t I": { command: site-toggle-images, label: "Images on/off for this site (kept)" }
         "t r": { command: reader-toggle, label: "Reader mode" }
         "t R": { command: reader-theme-next, label: "Next reader theme" }
         "o b": { command: bookmark-open, label: "Open a bookmark" }
@@ -277,6 +294,13 @@ profiles:
         "o h": { command: history-list, label: "The history list (delete pages)" }
         "o d": { command: downloads, label: "The downloads list" }
         "o D": { command: downloads-open-dir, label: "Open the download directory" }
+        "o S": { command: site-settings-list, label: "Every site with settings of its own" }
+        "u s": { command: userscripts, label: "User scripts (toggle, edit, update)" }
+        "u m": { command: userscript-menu, label: "User script commands for this page" }
+        "u n": { command: userscript-new, label: "New user script for this site" }
+        "u i": { command: userscript-install, label: "Install a user script (URL or file)" }
+        "u u": { command: userscripts-update, label: "Update user scripts" }
+        "u r": { command: userscripts-reload, label: "Reload user scripts" }
         "i a": form-autofill
         "h k": show-keybinds
         "h b b": { command: describe-bindings, label: "Search the key bindings" }
@@ -324,6 +348,7 @@ profiles:
         "C-x r": "+bookmark"
         "C-x t": "+tab"
         "C-x x": "+buffer actions"
+        "C-x u": "+userscripts"
         "C-h": "+help"
       bindings:
         "C-x C-f": find-file
@@ -390,6 +415,15 @@ profiles:
         "C-x x R": { command: reader-theme-next, label: "Next reader theme" }
         "C-x x v": { command: view-source, label: "View the page source" }
         "C-x x z": { command: tab-discard-others, label: "Unload background tabs (free memory)" }
+        "C-x x S": { command: site-settings, label: "This site's settings" }
+        "C-x x J": { command: site-toggle-javascript, label: "JavaScript on/off for this site (kept)" }
+        "C-x x L": { command: site-settings-list, label: "Every site with settings of its own" }
+        "C-x u s": { command: userscripts, label: "User scripts (toggle, edit, update)" }
+        "C-x u m": { command: userscript-menu, label: "User script commands for this page" }
+        "C-x u n": { command: userscript-new, label: "New user script for this site" }
+        "C-x u i": { command: userscript-install, label: "Install a user script (URL or file)" }
+        "C-x u u": { command: userscripts-update, label: "Update user scripts" }
+        "C-x u r": { command: userscripts-reload, label: "Reload user scripts" }
         "C-h b": { command: describe-bindings, label: "Search the key bindings (describe-bindings)" }
         "C-h k": show-keybinds
         "M-x": execute-command

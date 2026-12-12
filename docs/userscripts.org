@@ -183,7 +183,16 @@ A link to a =*.user.js= is not shown (the tab keeps its page); a file served as 
 | =userscripts-reload= | Read the user scripts again (they apply from the next page load) |
 | =userscript-menu= | The current page's user script commands (GM_registerMenuCommand) and context-menu scripts: RET runs one |
 
-No key is bound by default; bind them in a keymap profile or =keybinds:= (for example =SPC u s= / =C-x u s= for =userscripts=).
+The keymap profiles bind them under a =+userscripts= prefix; the =default= profile binds none (add one with =keybinds:=).
+
+| Command | =doom= | =emacs= (also in =doom=) | =vim= |
+|---------+--------+--------------------------+-------|
+| =userscripts= | =SPC u s= | =C-x u s= | =g U= |
+| =userscript-menu= | =SPC u m= | =C-x u m= | =g M= |
+| =userscript-new= | =SPC u n= | =C-x u n= | |
+| =userscript-install= | =SPC u i= | =C-x u i= | |
+| =userscripts-update= | =SPC u u= | =C-x u u= | |
+| =userscripts-reload= | =SPC u r= | =C-x u r= | |
 
 The =userscripts= list shows one row per script of the scripts directory: the name and version, then =enabled=/=disabled=, =ran N= (how many frames of the active tab's document it ran in, for isolated scripts) or =matches= (it matches the tab's URL), the world (=page world=, =isolated=, =no metadata=) and the file — or why it cannot run (=@require ... was never downloaded (run userscripts-update)=). Disabled scripts are dimmed. Its keys:
 

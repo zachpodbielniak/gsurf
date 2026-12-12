@@ -117,6 +117,9 @@ stub_command(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer u
 static const gchar *const module_commands[] = { "bookmark-add", "bookmark-open", "play-external",
 	"history", "history-new-tab", "history-list", "downloads", "downloads-open-dir",
 	"reader-toggle", "reader-theme-next", "view-source", "tab-discard", "tab-discard-others",
+	/* Since 0.11.0. */
+	"userscripts", "userscript-menu", "userscript-new", "userscript-install",
+	"userscripts-update", "userscripts-reload",
 	NULL };
 
 /* Install the recorder once: the recorder module on the default module
@@ -974,7 +977,7 @@ test_execute_command(void)
 static void
 test_module_commands(void)
 {
-	static const struct { const gchar *module; const gchar *commands[4]; } cases[] = {
+	static const struct { const gchar *module; const gchar *commands[7]; } cases[] = {
 		{ "bookmarks",    { "bookmark-add", "bookmark-open", NULL, NULL } },
 		{ "playexternal", { "play-external", NULL, NULL, NULL } },
 		/* Since 0.9.0. */
@@ -983,6 +986,10 @@ test_module_commands(void)
 		{ "reader",       { "reader-toggle", "reader-theme-next", NULL, NULL } },
 		{ "view_source",  { "view-source", NULL, NULL, NULL } },
 		{ "tab_discard",  { "tab-discard", "tab-discard-others", NULL, NULL } },
+		/* Since 0.11.0. */
+		{ "userscripts",  { "userscripts", "userscript-menu", "userscript-new",
+		                    "userscript-install", "userscripts-update", "userscripts-reload",
+		                    NULL } },
 	};
 	GsurfModuleManager *def = gsurf_module_manager_get_default();
 	g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
