@@ -674,8 +674,15 @@ on_key_press(GsurfWindow *window, guint keyval, guint keycode, guint state,
 		if (gsurf_keymap_manager_is_pending(keymaps) ||
 		    (!gsurf_window_get_key_grab(window) &&
 		     mode != GSURF_MODE_FOLLOW && mode != GSURF_MODE_FIND)) {
-			if (gsurf_keymap_manager_feed_key(keymaps, window, view, keyval, state,
-					gsurf_module_manager_is_typing(mgr, view)) != GSURF_KEYMAP_FEED_NONE)
+			GsurfKeymapFeed fed = gsurf_keymap_manager_feed_key(keymaps, window, view,
+				keyval, state, gsurf_module_manager_is_typing(mgr, view));
+
+			/* A passthrough prefix (C-c in doom and emacs) waits for the
+			 * rest of its sequence AND goes to the page as itself (Ctrl+C
+			 * copies); nothing else in gsurf handles it. */
+			if (fed == GSURF_KEYMAP_FEED_PENDING_PASS)
+				return FALSE;
+			if (fed != GSURF_KEYMAP_FEED_NONE)
 				return TRUE;
 		}
 	}
