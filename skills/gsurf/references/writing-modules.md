@@ -8,7 +8,7 @@ A `.so` in a module directory exporting `G_MODULE_EXPORT GType gsurf_module_regi
 
 Lifecycle: load (`gsurf_module_register`) → `configure(config)` → the manager reads `modules.<name>.enabled` (default **off**) → `activate()` for enabled modules → hooks while `gsurf_module_is_active()` → `deactivate()` at shutdown. `configure()` can run again (reconfigure): start from the defaults each time so it replaces the old state, and keep a failed parse all-or-nothing (load into a fresh object, swap on success).
 
-`GsurfModuleClass` vfuncs: `get_name` (required: the `modules.<name>` key), `get_description`, `configure(self, gpointer config)` (a `GsurfConfig *`), `activate` (return `TRUE` on success), `deactivate`. Priority: `gsurf_module_set_priority()`; **lower runs first** (`GSURF_PRIORITY_HIGHEST` 0 … `GSURF_PRIORITY_LOWEST` 100; wmux uses -10, modal claims `HIGHEST` in `activate()`).
+`GsurfModuleClass` vfuncs: `get_name` (required: the `modules.<name>` key), `get_description`, `configure(self, gpointer config)` (a `GsurfConfig *`), `activate` (return `TRUE` on success), `deactivate`. Priority: `gsurf_module_set_priority()`; **lower runs first** (`GSURF_PRIORITY_HIGHEST` 0 … `GSURF_PRIORITY_LOWEST` 100; wmux uses -10, modal claims `HIGHEST` in `activate()`, hardening uses 1000 and session 2000 in `init` so they activate last).
 
 ## Hook interfaces (`src/interfaces/`)
 

@@ -109,6 +109,7 @@ modules:
 - **Kiosk / PWA** (`--kiosk`, `--pwa` launchers): no slot, no restore, no save.
 - Per tab: `uri`, `container` (absent = default, an id, or `temporary:<n>` shared by tabs of one temporary container), `parent` (index of the opener), `scroll_x`/`scroll_y` (CSS px, when not 0; `version: 2` since 0.10.0, version 1 files still load). Per window: `active`, and `layout` (wmux state) when `modules.wmux.remember_layout` is on.
 - A URI on the command line joins the restored session as the last and active tab (before 0.7.5 it replaced the session). Blank tabs are not saved. A container no longer defined falls back to default with a warning. Closing the last tab does not overwrite the saved session.
+- session activates last (priority 2000, since 0.11.1), so restored tabs get site styles, user scripts and hardening like new ones; before that they could miss them until reopened in a new tab (a reload did not help). On a key clash the other module wins.
 - wmux activates before session (priority -10), so the layout is restored onto the restored tabs; a layout naming missing tabs is dropped.
 - **Discarded tabs** (0.10.0, `tab_discard` module, on in the shipped config): background tabs unused for `after_minutes` (30) or beyond `max_loaded` are unloaded but stay in the tree with title, history and scroll; switching to one (or a pane showing it, or a gsurfctl page command) loads it again. `gsurfctl tabs` marks them `~`; see modules-catalog.md.
 

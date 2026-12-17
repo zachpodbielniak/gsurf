@@ -37,6 +37,11 @@
  * layout is installed by then; a missing layout, or one that refuses the
  * string, is reported once and the default arrangement stays.
  *
+ * Restoring creates views, and a view gets its user styles, scripts and
+ * content filters from the modules active at that moment. So this module
+ * activates last (GSURF_SESSION_PRIORITY): a restored tab is set up like
+ * any tab opened later.
+ *
  * Implements #GsurfNavigationHook (save after each committed
  * navigation), #GsurfInputHandler + #GsurfKeybindProvider (a manual save
  * key). It also saves when a tab closes or moves, and (coalesced in an
@@ -84,6 +89,9 @@
 #define MODULE_NAME        "session"
 #define SESSION_VERSION    (2)    /* 2 (0.10.0): optional scroll_x / scroll_y */
 #define DEFAULT_FILE       "session.yaml"
+/* After every other module, hardening (1000) included: see the top. */
+#define GSURF_SESSION_PRIORITY 2000
+
 #define DEFAULT_KEY_SAVE   "Ctrl+Shift+s"
 #define TEMP_TOKEN_PREFIX  GSURF_CONTAINER_TEMPORARY ":"
 #define DEFAULT_AUTOSAVE   (30)   /* seconds between autosaves; 0 = off */
@@ -1730,6 +1738,8 @@ gsurf_session_module_class_init(GsurfSessionModuleClass *klass)
 static void
 gsurf_session_module_init(GsurfSessionModule *self)
 {
+	/* Before activate_all() sorts the modules, not in activate(). */
+	gsurf_module_set_priority(GSURF_MODULE(self), GSURF_SESSION_PRIORITY);
 	set_file(self, NULL);
 	self->key_save = g_strdup(DEFAULT_KEY_SAVE);
 	self->auto_restore = FALSE;

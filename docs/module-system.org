@@ -83,6 +83,8 @@ A module that owns a UI a core action refers to should implement =GsurfActionHan
 
 Priority is read when dispatching: the manager sorts its modules before activating them and again afterwards, so a priority set inside =activate()= (=modal= claims =GSURF_PRIORITY_HIGHEST=) takes effect.
 
+The same order decides which modules are active when another one activates. A module that creates views in =activate()= must come after everything that sets views up: =session= (2000) activates last, after =hardening= (1000), so restored tabs get the same user styles, scripts, content filters and settings as tabs opened later. Set such a priority in the instance's =init=; inside =activate()= it is too late for the order of activation. (Before 0.11.1 =session= had the default priority, and restored tabs missed whatever the modules after it in directory order add: =site_styles=, =userscripts=.)
+
 A module that owns keys should implement =GsurfKeybindProvider::list_keybinds=
 and append =GsurfKeybindHelp= rows with its *current* configured keys. The =?=
 overlay calls =gsurf_module_manager_collect_keybinds()= on each press, so

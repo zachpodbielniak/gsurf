@@ -1639,6 +1639,83 @@ test_cli_uri_joins(void)
 	host_free(&host);
 }
 
+/* --- activation order --- */
+
+/* A module that, when it activates, notes whether session.so already did. */
+typedef struct {
+	GsurfModule  parent;
+	GsurfModule *session;         /* borrowed */
+	gboolean     activated;
+	gboolean     session_first;
+} ProbeModule;
+typedef struct { GsurfModuleClass parent; } ProbeModuleClass;
+
+GType probe_module_get_type(void);
+G_DEFINE_TYPE(ProbeModule, probe_module, GSURF_TYPE_MODULE)
+
+static const gchar *probe_get_name(GsurfModule *m) { (void)m; return "probe"; }
+
+static gboolean
+probe_activate(GsurfModule *module)
+{
+	ProbeModule *self = (ProbeModule *)module;
+
+	self->activated = TRUE;
+	self->session_first = gsurf_module_is_active(self->session);
+	return TRUE;
+}
+
+static void
+probe_module_class_init(ProbeModuleClass *klass)
+{
+	GSURF_MODULE_CLASS(klass)->get_name = probe_get_name;
+	GSURF_MODULE_CLASS(klass)->activate = probe_activate;
+}
+
+static void probe_module_init(ProbeModule *self) { (void)self; }
+
+/* The session module activates after modules loaded later than it, at the
+ * default priority (site_styles, userscripts) and at hardening's 1000, so
+ * the tabs it restores get what those add to a new view. */
+static void
+test_activates_last(void)
+{
+	static const gint priorities[] = { GSURF_PRIORITY_DEFAULT, GSURF_PRIORITY_LOWEST, 1000 };
+	g_autofree gchar *so = module_so_path("session");
+	guint i;
+
+	if (!g_file_test(so, G_FILE_TEST_EXISTS)) {
+		g_test_skip("session.so not built");
+		return;
+	}
+	for (i = 0; i < G_N_ELEMENTS(priorities); i++) {
+		g_autofree gchar *yaml = NULL;
+		g_autoptr(GsurfConfig) config = NULL;
+		g_autoptr(GError) error = NULL;
+		ProbeModule *probe = g_object_new(probe_module_get_type(), NULL);
+		Host host;
+
+		host_init(&host, g_object_new(test_window_get_type(), NULL));
+		yaml = section(&host, FALSE, NULL);
+		config = config_from(yaml);
+		host.mgr = gsurf_module_manager_new();
+		gsurf_module_manager_set_config(host.mgr, config);
+		host.module = gsurf_module_manager_load_module(host.mgr, so, &error);
+		g_assert_no_error(error);
+		probe->session = host.module;
+		gsurf_module_set_priority(GSURF_MODULE(probe), priorities[i]);
+		gsurf_module_set_enabled(GSURF_MODULE(probe), TRUE);
+		gsurf_module_manager_add_module(host.mgr, GSURF_MODULE(probe));
+		gsurf_module_manager_activate_all(host.mgr);
+
+		g_assert_true(probe->activated);
+		g_assert_false(probe->session_first);
+		g_assert_true(gsurf_module_is_active(host.module));
+		g_object_unref(probe);
+		host_free(&host);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1666,6 +1743,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/session/active-tab", test_active_tab);
 	g_test_add_func("/gsurf/session/reconfigure", test_reconfigure);
 	g_test_add_func("/gsurf/session/save-layout", test_save_layout);
+	g_test_add_func("/gsurf/session/activates-last", test_activates_last);
 	g_test_add_func("/gsurf/session/layout-field-errors", test_layout_field_errors);
 	g_test_add_func("/gsurf/session/webkit/restore-round-trip", test_restore_round_trip);
 	g_test_add_func("/gsurf/session/webkit/restore-replaces-initial",
