@@ -906,6 +906,33 @@ test_control(void)
 	gsurf_control_server_refresh_providers(server);
 	g_assert_false(gsurf_control_server_has_method(server, "downloads.list"));
 	g_assert_true(gsurf_module_activate(module));
+
+	/* 3b. max_entries: 1, a newer download running: cancelling the older
+	 *     trims its entry away in the notify; the answer still describes
+	 *     it (#544: it was built from the freed entry). */
+	{
+		g_autoptr(GsurfDownload) old = NULL;
+		g_autoptr(GsurfDownload) newer = NULL;
+		g_autoptr(JsonNode) trimmed = NULL;
+		g_autofree gchar *cancel_old = NULL;
+		gint64 id_old;
+
+		restart("    notify: false\n    max_entries: 1\n", FALSE);
+		gsurf_control_server_refresh_providers(server);
+		old = announce("https://example.org/old.bin", "old.bin");
+		newer = announce("https://example.org/newer.bin", "newer.bin");
+		trimmed = call(server, "downloads.list", NULL);
+		array = json_object_get_array_member(json_node_get_object(trimmed), "result");
+		id_old = json_object_get_int_member(json_array_get_object_element(array, 0), "id");
+		g_clear_pointer(&trimmed, json_node_unref);
+		cancel_old = g_strdup_printf("{\"id\":%" G_GINT64_FORMAT "}", id_old);
+		trimmed = call(server, "download.cancel", cancel_old);
+		g_assert_cmpint(error_code(trimmed), ==, 0);
+		o = json_object_get_object_member(json_node_get_object(trimmed), "result");
+		g_assert_cmpint(json_object_get_int_member(o, "id"), ==, id_old);
+		g_assert_cmpstr(json_object_get_string_member(o, "state"), ==, "cancelled");
+		gsurf_download_cancel(newer);
+	}
 }
 
 int

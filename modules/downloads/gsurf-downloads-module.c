@@ -1018,8 +1018,29 @@ method_download_cancel(GsurfControlServer *server, GsurfControlInvocation *inv,
 			state_nick(gsurf_download_get_state(e->download)));
 		return;
 	}
-	gsurf_download_cancel(e->download);
-	gsurf_control_invocation_return_value(inv, entry_json(e));
+	/* Cancelling notifies, and the notify may trim the entry away (a
+	 * finished one beyond max_entries): look it up again afterwards. */
+	{
+		g_autoptr(GsurfDownload) download = g_object_ref(e->download);
+		JsonNode *answer;
+
+		gsurf_download_cancel(download);
+		e = entry_lookup(self, (guint64)id);
+		if (e != NULL) {
+			answer = entry_json(e);
+		} else {
+			g_autoptr(JsonBuilder) b = json_builder_new();
+
+			json_builder_begin_object(b);
+			json_builder_set_member_name(b, "id");
+			json_builder_add_int_value(b, id);
+			json_builder_set_member_name(b, "state");
+			json_builder_add_string_value(b, state_nick(gsurf_download_get_state(download)));
+			json_builder_end_object(b);
+			answer = json_builder_get_root(b);
+		}
+		gsurf_control_invocation_return_value(inv, answer);
+	}
 }
 
 static void
