@@ -99,18 +99,36 @@ compile_to_cache(GsurfConfigCompiler *self, const gchar *source, const gchar *so
 	g_autofree gchar *params = NULL;
 	g_autofree gchar *extra_flags = NULL;
 	g_autofree gchar *tmp = NULL;
+	g_autofree gchar *include_dir = NULL;
+	g_autofree gchar *include_sub = NULL;
+	g_autofree gchar *gsurf_dir = NULL;
+	g_autofree gchar *quoted_source = NULL;
+	g_autofree gchar *quoted_tmp = NULL;
 
 	params = extract_crispy_params(source);
+	/* Crispy pastes its arguments into one command line that is then
+	 * split like a shell's (g_spawn_command_line_sync()): every path
+	 * gsurf gives it is shell-quoted, or one with a space or a quote in
+	 * it breaks the compile. CRISPY_PARAMS is the config's own command
+	 * line text and is passed as written. */
+	include_dir = g_shell_quote("-I" GSURF_DEV_INCLUDE_DIR);
+	gsurf_dir = g_build_filename(GSURF_DEV_INCLUDE_DIR, "gsurf", NULL);
+	{
+		g_autofree gchar *flag = g_strconcat("-I", gsurf_dir, NULL);
+
+		include_sub = g_shell_quote(flag);
+	}
 	/* Resolve <gsurf/gsurf.h> and the headers' internal quote includes
 	 * against the in-tree development headers. */
-	extra_flags = g_strdup_printf("-I%s -I%s/gsurf%s%s",
-		GSURF_DEV_INCLUDE_DIR, GSURF_DEV_INCLUDE_DIR,
+	extra_flags = g_strdup_printf("%s %s%s%s", include_dir, include_sub,
 		params ? " " : "", params ? params : "");
 	/* unique per process and attempt; same directory, so rename() is
 	 * atomic */
 	tmp = g_strdup_printf("%s.%d.%08x.tmp", out_so, (gint)getpid(), g_random_int());
+	quoted_source = g_shell_quote(source_path);
+	quoted_tmp = g_shell_quote(tmp);
 	if (!crispy_compiler_compile_shared(CRISPY_COMPILER(self->compiler),
-			source_path, tmp, extra_flags, error)) {
+			quoted_source, quoted_tmp, extra_flags, error)) {
 		g_unlink(tmp);
 		return FALSE;
 	}

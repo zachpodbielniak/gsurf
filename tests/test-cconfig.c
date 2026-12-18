@@ -159,6 +159,41 @@ test_broken_cache_rebuilt(void)
 	g_object_unref(cc);
 }
 
+/* A config.c whose path (and cache path) has a space and a quote in it
+ * compiles (#527): the paths reach gcc as single arguments. */
+static void
+test_path_with_space(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	GsurfConfigCompiler *cc;
+	g_autofree char *dir = NULL;
+	g_autofree char *path = NULL;
+	g_autofree char *cache = NULL;
+
+	cc = gsurf_config_compiler_new(&error);
+	if (cc == NULL) {
+		g_test_skip("C-config compiler unavailable (no gcc?)");
+		return;
+	}
+	gsurf_config_set_default(config);
+	dir = g_build_filename(g_get_tmp_dir(), "gsurf cfg 'x'", NULL);
+	g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+	path = g_build_filename(dir, "my config.c", NULL);
+	g_assert_true(g_file_set_contents(path, CONFIG_C, -1, NULL));
+	/* the cache under a directory with a space too */
+	cache = g_build_filename(g_get_tmp_dir(), "cache dir", NULL);
+	g_setenv("XDG_CACHE_HOME", cache, TRUE);
+	g_assert_true(gsurf_config_compiler_compile_and_load(cc, path, &error));
+	g_assert_no_error(error);
+	g_assert_cmpstr(config->homepage, ==, "https://from-c-config");
+
+	g_unlink(path);
+	g_rmdir(dir);
+	gsurf_config_set_default(NULL);
+	g_object_unref(cc);
+}
+
 static void
 test_compile_bad_source(void)
 {
@@ -190,6 +225,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/cconfig/cache-key-not-source-only",
 		test_cache_key_not_source_only);
 	g_test_add_func("/gsurf/cconfig/broken-cache-rebuilt", test_broken_cache_rebuilt);
+	g_test_add_func("/gsurf/cconfig/path-with-space", test_path_with_space);
 	g_test_add_func("/gsurf/cconfig/bad-source", test_compile_bad_source);
 	return g_test_run();
 }
