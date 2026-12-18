@@ -606,8 +606,11 @@ gsurf_gtk4_window_show_keybind_help(GsurfWindow *window, GPtrArray *entries)
 	gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
 	gtk_window_set_title(GTK_WINDOW(dialog), "Keybindings (hjkl / q)");
 	gtk_window_set_default_size(GTK_WINDOW(dialog), 760, 520);
+	/* It goes with the browser window (GTK4 keeps a transient window
+	 * otherwise), and its destroy handler with this object. */
+	gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
 	g_object_set_data(G_OBJECT(self->window), "gsurf-keybind-help", dialog);
-	g_signal_connect(dialog, "destroy", G_CALLBACK(on_help4_destroy), self);
+	g_signal_connect_object(dialog, "destroy", G_CALLBACK(on_help4_destroy), self, 0);
 
 	vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_window_set_child(GTK_WINDOW(dialog), vbox);

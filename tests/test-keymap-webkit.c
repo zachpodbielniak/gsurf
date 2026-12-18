@@ -1235,6 +1235,39 @@ test_entry_chord_first(void)
 	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
 }
 
+/* The GTK4 keybind-help dialog goes with its browser window (#549: it
+ * was a transient window nothing destroyed, whose destroy handler then
+ * reached a freed window). GTK3's GtkDialog was destroyed with it
+ * already. */
+static void
+test_help_dialog_with_window(void)
+{
+	GsurfWindow *window;
+	g_autoptr(GPtrArray) entries = g_ptr_array_new_with_free_func(
+		(GDestroyNotify)gsurf_keybind_help_free);
+	GObject *toplevel;
+	gpointer dialog;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	window = gsurf_window_new();
+	gsurf_window_present(window);
+	g_ptr_array_add(entries, gsurf_keybind_help_new("Ctrl+t", "New tab", "core", "tab-new"));
+	gsurf_window_show_keybind_help(window, entries);
+	toplevel = gsurf_window_get_native_widget(window);
+	dialog = g_object_get_data(toplevel, "gsurf-keybind-help");
+	if (dialog == NULL) {
+		/* (a backend without the dialog: the JS overlay) */
+		g_object_unref(window);
+		g_test_skip("no keybind-help dialog on this backend");
+		return;
+	}
+	g_object_add_weak_pointer(G_OBJECT(dialog), &dialog);
+	g_object_unref(window);
+	gsurf_webkit_test_spin(100);
+	g_assert_null(dialog);
+}
+
 /* ================================================================== */
 /* The HTML overlay                                                    */
 /* ================================================================== */
@@ -1448,6 +1481,7 @@ main(int argc, char *argv[])
 #endif
 	g_test_add_func("/gsurf/keymap/webkit/overlay", test_overlay);
 	g_test_add_func("/gsurf/keymap/webkit/entry-chord-first", test_entry_chord_first);
+	g_test_add_func("/gsurf/keymap/webkit/help-dialog-with-window", test_help_dialog_with_window);
 	g_test_add_func("/gsurf/keymap/webkit/wmux", test_wmux);
 
 	return g_test_run();
