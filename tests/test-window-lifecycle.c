@@ -145,6 +145,27 @@ test_active_window_follows_input(void)
 }
 
 static void
+on_shutdown(GsurfApplication *app, gpointer data)
+{
+	(void)app;
+	(*(guint *)data)++;
+}
+
+/* A quit asked for before run() (a module, during activation) ends the
+ * run at once (#578: it was dropped and run() went on for ever). */
+static void
+test_quit_before_run(void)
+{
+	g_autoptr(GsurfApplication) app = gsurf_application_new(NULL);
+	guint shutdowns = 0;
+
+	g_signal_connect(app, "shutdown", G_CALLBACK(on_shutdown), &shutdowns);
+	gsurf_application_quit(app);
+	gsurf_application_run(app);   /* returns at once */
+	g_assert_cmpuint(shutdowns, ==, 1);
+}
+
+static void
 test_remove_active(void)
 {
 	g_autoptr(GsurfWindow) window = g_object_new(test_lifetime_window_get_type(), NULL);
@@ -356,5 +377,6 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/window/wheel", test_wheel);
 	g_test_add_func("/gsurf/window/js-help-text", test_js_help_text);
 	g_test_add_func("/gsurf/window/active-follows-input", test_active_window_follows_input);
+	g_test_add_func("/gsurf/window/quit-before-run", test_quit_before_run);
 	return g_test_run();
 }

@@ -17,6 +17,7 @@ struct _GsurfApplication
 	GsurfWindow *active;    /* the window that last had input (borrowed) */
 	gulong       key_hook;  /* emission hooks noticing that input */
 	gulong       button_hook;
+	gboolean     quit_requested;  /* quit() before run() */
 };
 
 enum {
@@ -136,6 +137,13 @@ gsurf_application_run(GsurfApplication *self)
 	if (self->loop != NULL)
 		return;
 
+	/* A quit asked for before the loop ran (a module, while it was
+	 * activated) ends the run at once instead of being dropped. */
+	if (self->quit_requested) {
+		self->quit_requested = FALSE;
+		g_signal_emit(self, signals[SIG_SHUTDOWN], 0);
+		return;
+	}
 	self->loop = g_main_loop_new(NULL, FALSE);
 	g_main_loop_run(self->loop);
 	g_clear_pointer(&self->loop, g_main_loop_unref);
@@ -150,6 +158,8 @@ gsurf_application_quit(GsurfApplication *self)
 
 	if (self->loop != NULL && g_main_loop_is_running(self->loop))
 		g_main_loop_quit(self->loop);
+	else if (self->loop == NULL)
+		self->quit_requested = TRUE;   /* honoured by run() */
 }
 
 static void
