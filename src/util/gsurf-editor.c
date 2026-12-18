@@ -386,6 +386,8 @@ draft_new(
 	for (done = 0; done < len;) {
 		ssize_t n = write(fd, text + done, len - done);
 
+		if (n < 0 && errno == EINTR)
+			continue;
 		if (n <= 0) {
 			close(fd);
 			g_set_error_literal(error, GSURF_EDITOR_ERROR, GSURF_EDITOR_ERROR_IO,
@@ -394,10 +396,16 @@ draft_new(
 		}
 		done += (gsize)n;
 	}
-	if (fsync(fd) != 0 || close(fd) != 0) {
-		g_set_error_literal(error, GSURF_EDITOR_ERROR, GSURF_EDITOR_ERROR_IO,
-			"cannot write the draft");
-		return NULL;
+	/* Both, always: a failed fsync() must not leave the descriptor open. */
+	{
+		gboolean synced = fsync(fd) == 0;
+		gboolean closed = close(fd) == 0;
+
+		if (!synced || !closed) {
+			g_set_error_literal(error, GSURF_EDITOR_ERROR, GSURF_EDITOR_ERROR_IO,
+				"cannot write the draft");
+			return NULL;
+		}
 	}
 	return (Draft *)g_steal_pointer(&draft);
 }
