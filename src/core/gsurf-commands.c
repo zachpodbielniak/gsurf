@@ -360,7 +360,11 @@ gsurf_commands_complete_file(const gchar *input)
 		typed_dir = g_strdup("~/");
 		base = g_strdup("");
 	} else {
+		/* "~name" with no slash yet (a user's home, not supported)
+		 * has no directory part to list */
 		slash = strrchr(input, '/');
+		if (slash == NULL)
+			return out;
 		typed_dir = g_strndup(input, (gsize)(slash - input) + 1);
 		base = g_strdup(slash + 1);
 	}

@@ -1126,6 +1126,14 @@ test_complete_file(void)
 	g_clear_pointer(&e, g_ptr_array_unref);
 	e = gsurf_commands_complete_file("/no/such/dir/x");
 	g_assert_cmpuint(e->len, ==, 0);
+	g_clear_pointer(&e, g_ptr_array_unref);
+	/* "~" then a non-slash (a "~user" form) has no slash to split
+	 * on: nothing, and no crash (#499). */
+	e = gsurf_commands_complete_file("~x");
+	g_assert_cmpuint(e->len, ==, 0);
+	g_clear_pointer(&e, g_ptr_array_unref);
+	e = gsurf_commands_complete_file("~zach");
+	g_assert_cmpuint(e->len, ==, 0);
 }
 
 static void
