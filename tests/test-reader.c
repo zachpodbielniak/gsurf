@@ -786,6 +786,37 @@ test_lifetimes(void)
 	g_object_unref(survivor);
 }
 
+/* Switched off, the module stops watching the site settings store
+ * (#545): its changed handler entered reader mode on a site switched on
+ * even with the module off. On again, it watches again. */
+static void
+test_store_unwatched(void)
+{
+	g_autofree gchar *dir = g_dir_make_tmp("gsurf-reader-XXXXXX", NULL);
+	g_autofree gchar *path = g_build_filename(dir, "site-settings.yaml", NULL);
+	g_autoptr(GsurfSiteSettings) store = gsurf_site_settings_new(path);
+	GsurfSiteSettings *saved = gsurf_site_settings_get_default();
+	g_autoptr(GsurfModuleManager) mgr = NULL;
+	GsurfModule *module;
+
+	if (saved != NULL)
+		g_object_ref(saved);
+	gsurf_site_settings_set_default(store);
+	mgr = mgr_with(NULL);
+	module = module_of(mgr);
+	g_assert_cmpuint(g_signal_handler_find(store, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL,
+		module), !=, 0);
+	g_assert_true(gsurf_module_manager_set_module_active(mgr, module, FALSE));
+	g_assert_cmpuint(g_signal_handler_find(store, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL,
+		module), ==, 0);
+	g_assert_true(gsurf_module_manager_set_module_active(mgr, module, TRUE));
+	g_assert_cmpuint(g_signal_handler_find(store, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL,
+		module), !=, 0);
+	g_clear_object(&mgr);
+	gsurf_site_settings_set_default(saved);
+	g_clear_object(&saved);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -802,5 +833,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/reader/toggle-no-article", test_toggle_no_article);
 	g_test_add_func("/gsurf/reader/theme-next", test_theme_next);
 	g_test_add_func("/gsurf/reader/lifetimes", test_lifetimes);
+	g_test_add_func("/gsurf/reader/store-unwatched", test_store_unwatched);
 	return g_test_run();
 }

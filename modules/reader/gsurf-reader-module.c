@@ -1103,8 +1103,10 @@ gsurf_reader_configure(GsurfModule *module, gpointer config_ptr)
 	    theme_index(self, self->session_theme) < 0)
 		g_clear_pointer(&self->session_theme, g_free);
 
-	/* 6. Open reader pages follow (and the site settings' themes). */
-	follow_store(self);
+	/* 6. Open reader pages follow (and the site settings' themes); the
+	 *    store is watched only while the module runs (activate()). */
+	if (gsurf_module_is_active(GSURF_MODULE(self)))
+		follow_store(self);
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_THEME]);
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
 	push_state(self);
@@ -1128,11 +1130,17 @@ gsurf_reader_activate(GsurfModule *m)
 static void
 gsurf_reader_deactivate(GsurfModule *m)
 {
+	GsurfReaderModule *self = GSURF_READER_MODULE(m);
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 
-	(void)m;
 	gsurf_module_manager_unregister_command(mgr, GSURF_READER_CMD_TOGGLE);
 	gsurf_module_manager_unregister_command(mgr, GSURF_READER_CMD_THEME_NEXT);
+	/* Switched off: no more reacting to site changes (entering reader
+	 * mode on a site switched on), nor answering its defaults. */
+	if (self->store != NULL) {
+		g_signal_handlers_disconnect_by_data(self->store, self);
+		g_clear_object(&self->store);
+	}
 }
 
 /* ------------------------------------------------------------------ */
