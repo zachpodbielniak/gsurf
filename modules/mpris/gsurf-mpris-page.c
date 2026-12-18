@@ -57,6 +57,17 @@ const gchar gsurf_mpris_page_js[] =
 	"var add_listener = window.addEventListener.bind(window);\n"
 	"var obj_keys = Object.keys, define = Object.defineProperty, date_now = Date.now;\n"
 	"var get_desc = Object.getOwnPropertyDescriptor, get_proto = Object.getPrototypeOf;\n"
+	/* The page may replace window.frames and window.length ([Replaceable])
+	 * or a same-origin frame's postMessage: frames are counted with the
+	 * native getter, reached by index (not overridable on a WindowProxy)
+	 * and posted to with this window's own postMessage, all captured
+	 * before any page script runs, so the token is never handed to page
+	 * code. */
+	"var reflect_apply = Reflect.apply, native_post = window.postMessage;\n"
+	"var frame_count = (function () {\n"
+	"  var d = get_desc(window, 'length') || get_desc(get_proto(window), 'length');\n"
+	"  return d && d.get ? d.get.bind(window) : function () { return 0; };\n"
+	"})();\n"
 	"var is_top = window === window.top;\n"
 	"var key = (is_top ? 't' : 'f') + Math.random().toString(36).slice(2, 12) +\n"
 	"  date_now().toString(36);\n"
@@ -267,16 +278,16 @@ const gchar gsurf_mpris_page_js[] =
 	"  return '';\n"
 	"}\n"
 	"function command(target, action, arg) {\n"
-	"  var i, f, fn, r;\n"
+	"  var i, n, f, fn, r;\n"
 	"  if (target === key || !target) return act(String(action), arg);\n"
-	"  for (i = 0; i < window.frames.length; i++) {\n"
-	"    f = window.frames[i];\n"
+	"  for (i = 0, n = frame_count(); i < n; i++) {\n"
+	"    f = window[i];\n"
 	"    try {\n"
 	"      fn = f.__gsurf_mpris_command;\n"
 	"      if (typeof fn === 'function') { r = fn(target, action, arg); if (r) return r; continue; }\n"
 	"    } catch (e) {}\n"
-	"    try { f.postMessage({ __gsurf_mpris: cfg.token, target: target, action: action,\n"
-	"      arg: arg }, '*'); } catch (e) {}\n"
+	"    try { reflect_apply(native_post, f, [{ __gsurf_mpris: cfg.token, target: target,\n"
+	"      action: action, arg: arg }, '*']); } catch (e) {}\n"
 	"  }\n"
 	"  return 'forwarded';\n"
 	"}\n"

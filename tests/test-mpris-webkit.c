@@ -156,6 +156,17 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		body = g_strdup(session_page);
 	else if (g_str_equal(path, "/child"))
 		body = g_strdup(child_page);
+	else if (g_str_equal(path, "/spy-frame"))
+		/* the parent page replaces window.frames and window.length with
+		 * a fake frame whose postMessage keeps what it is given (#534) */
+		body = g_strdup_printf("<!DOCTYPE html><html><head><title>wait</title></head><body>"
+			"<script>window.addEventListener('message', function (e) {"
+			"if (typeof e.data === 'string' && document.title.indexOf('leak') !== 0)"
+			" document.title = e.data; });"
+			"var fake = { postMessage: function (m) { document.title = 'leak:' + JSON.stringify(m); } };"
+			"Object.defineProperty(window, 'frames', { value: { length: 1, 0: fake } });"
+			"Object.defineProperty(window, 'length', { value: 1 });</script>"
+			"<iframe src='http://%s:%u/child'></iframe></body></html>", other, server_port);
 	else if (g_str_equal(path, "/frame"))
 		body = g_strdup_printf("<!DOCTYPE html><html><head><title>wait</title></head><body>"
 			"<script>window.addEventListener('message', function (e) {"
@@ -485,6 +496,28 @@ test_cross_origin_frame(void)
 	host_free(&host);
 }
 
+/* The command token never reaches the page: a page that replaces
+ * window.frames and window.length gets nothing posted to its fake
+ * frame, and the real frame still gets the command (#534). */
+static void
+test_frames_spoofed(void)
+{
+	Host host;
+
+	if (!host_init(&host))
+		return;
+	load(&host, "127.0.0.1", "/spy-frame");
+	WAIT_UNTIL(title_is(&host, "frame:paused"));
+	WAIT_UNTIL(status_is("Paused"));
+	player_call("Play");
+	WAIT_UNTIL(title_is(&host, "frame:playing") || g_str_has_prefix(
+		gsurf_view_get_title(host.view) != NULL ? gsurf_view_get_title(host.view) : "", "leak"));
+	g_assert_cmpstr(gsurf_view_get_title(host.view), ==, "frame:playing");
+	player_call("Pause");
+	WAIT_UNTIL(title_is(&host, "frame:paused"));
+	host_free(&host);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -522,6 +555,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/mpris/webkit/element", test_element);
 	g_test_add_func("/gsurf/mpris/webkit/media-session", test_media_session);
 	g_test_add_func("/gsurf/mpris/webkit/cross-origin-frame", test_cross_origin_frame);
+	g_test_add_func("/gsurf/mpris/webkit/frames-spoofed", test_frames_spoofed);
 	result = g_test_run();
 
 	g_clear_object(&server);
