@@ -301,6 +301,18 @@
 	/* Strip what must not run or style the reader page: active elements,
 	 * inline event handlers and javascript: URLs (Readability keeps
 	 * attributes it does not know about). */
+	/* Whether @value, as a URL, runs script. The URL parser drops
+	 * leading and trailing C0 controls and spaces and every tab, CR and
+	 * LF inside, so "java\tscript:" and "\x01javascript:" run too
+	 * (#582); the check sees the value as the parser does. */
+	function is_script_url(value) {
+		var plain = String(value)
+			.replace(/[\t\n\r]/g, '')
+			.replace(/^[\u0000-\u0020]+/, '');
+
+		return /^(javascript|vbscript):/i.test(plain);
+	}
+
 	function sanitize(root) {
 		var nodes, i, j, el, attrs, name;
 
@@ -316,7 +328,7 @@
 				if (name.indexOf('on') === 0 || name === 'style' ||
 				    ((name === 'href' || name === 'src' || name === 'action' ||
 				      name === 'formaction' || name === 'xlink:href') &&
-				     /^\s*javascript:/i.test(attrs[j].value)))
+				     is_script_url(attrs[j].value)))
 					el.removeAttribute(attrs[j].name);
 			}
 		}

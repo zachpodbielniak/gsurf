@@ -311,6 +311,15 @@ test_article(void)
 	assert_eval(view, "String(document.querySelector('.gsurf-reader-page')"
 		".getBoundingClientRect().width < 900)", "true");
 
+	/* 5b. Script URLs the URL parser would still run, with a tab, a
+	 *     newline or a control character in or before the scheme, are
+	 *     stripped (#582; an SVG link is not rewritten by Readability). */
+	assert_eval(view, "String(document.getElementById('care-mark') !== null)", "true");
+	assert_eval(view, "String(document.getElementById('care-link')"
+		".hasAttributeNS('http://www.w3.org/1999/xlink', 'href'))", "false");
+	assert_eval(view, "String(document.getElementById('care-link-2').hasAttribute('href'))",
+		"false");
+
 	/* 6. Readability and the engine ran in the isolated world: the page's
 	 *    own world never sees them. */
 	assert_eval(view, "typeof window.__gsurf_reader + typeof window.Readability",
