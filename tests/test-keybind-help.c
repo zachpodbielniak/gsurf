@@ -19,6 +19,7 @@
 typedef struct {
 	GsurfView parent_instance;
 	gchar *script;
+	gchar *world;   /* the world it ran in, NULL for the page's */
 } OverlayView;
 typedef GsurfViewClass OverlayViewClass;
 
@@ -39,10 +40,36 @@ overlay_view_run_async(GsurfView *view, const gchar *script,
 	self->script = g_strdup(script);
 }
 
+/* The overlay runs in gsurf's chrome world (#510), out of the page's
+ * reach: capture that too, with the world's name. */
+static void
+overlay_view_run_in_world_async(GsurfView *view, const gchar *script, const gchar *world,
+                                GCancellable *cancellable, GAsyncReadyCallback callback,
+                                gpointer user_data)
+{
+	OverlayView *self = (OverlayView *)view;
+	g_autoptr(GTask) task = g_task_new(view, cancellable, callback, user_data);
+
+	g_free(self->script);
+	g_free(self->world);
+	self->script = g_strdup(script);
+	self->world = g_strdup(world);
+	/* answered at once, with nothing: the overlay needs no reply */
+	g_task_return_pointer(task, g_strdup(""), g_free);
+}
+
+static gchar *
+overlay_view_run_in_world_finish(GsurfView *view, GAsyncResult *result, GError **error)
+{
+	(void)view;
+	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
 static void
 overlay_view_finalize(GObject *object)
 {
 	g_free(((OverlayView *)object)->script);
+	g_free(((OverlayView *)object)->world);
 	G_OBJECT_CLASS(overlay_view_parent_class)->finalize(object);
 }
 
@@ -50,6 +77,8 @@ static void
 overlay_view_class_init(OverlayViewClass *klass)
 {
 	klass->run_javascript_async = overlay_view_run_async;
+	klass->run_javascript_in_world_async = overlay_view_run_in_world_async;
+	klass->run_javascript_in_world_finish = overlay_view_run_in_world_finish;
 	G_OBJECT_CLASS(klass)->finalize = overlay_view_finalize;
 }
 
@@ -285,6 +314,7 @@ test_overlay_vim_keys(void)
 	gsurf_window_add_view(window, view);
 	gsurf_window_show_keybind_help(window, entries);
 	g_assert_nonnull(captured->script);
+	g_assert_cmpstr(captured->world, ==, GSURF_VIEW_CHROME_WORLD);
 	g_assert_nonnull(strstr(captured->script, "gsurf-keybind-help"));
 	g_assert_nonnull(strstr(captured->script, "hjkl"));
 
