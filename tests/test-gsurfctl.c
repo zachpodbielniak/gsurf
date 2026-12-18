@@ -658,6 +658,11 @@ test_real_gsurf(void)
 	ASSERT_HAS(out, "\"has_tree_provider\":true");
 	g_free(out);
 	ctl(0, NULL, "action", "zoom-in", NULL);
+	/* zoom-reset goes back to default_zoom, not 1.0 (#571) */
+	ctl(0, NULL, "action", "zoom-reset", NULL);
+	ctl(0, &out, "eval", "String(devicePixelRatio)", NULL);
+	g_assert_cmpstr(g_strstrip(out), ==, "1.25");
+	g_free(out);
 	ctl(0, &out, "eval", "6*7", NULL);
 	g_assert_cmpstr(g_strstrip(out), ==, "42");
 	g_free(out);

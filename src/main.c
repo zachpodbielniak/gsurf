@@ -543,7 +543,10 @@ execute_action(GsurfApplication *app, GsurfWindow *window,
 	case GSURF_ACTION_ZOOM_OUT:
 		set_view_zoom(view, MAX(0.2, gsurf_view_get_zoom_level(view) - 0.1));
 		return TRUE;
-	case GSURF_ACTION_ZOOM_RESET:     set_view_zoom(view, 1.0); return TRUE;
+	/* Back to the level the page starts at: its site's sites: level, else
+	 * browser.default_zoom -- not 1.0, which with remember_zoom was then
+	 * kept as the site's own level. */
+	case GSURF_ACTION_ZOOM_RESET:     set_view_zoom(view, base_zoom(view)); return TRUE;
 	case GSURF_ACTION_SCROLL_DOWN:    scroll_js(view, "window.scrollBy(0,60)"); return TRUE;
 	case GSURF_ACTION_SCROLL_UP:      scroll_js(view, "window.scrollBy(0,-60)"); return TRUE;
 	case GSURF_ACTION_SCROLL_LEFT:    scroll_js(view, "window.scrollBy(-60,0)"); return TRUE;
