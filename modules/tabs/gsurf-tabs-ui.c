@@ -376,9 +376,11 @@ menu_close(GsurfTabsModule *self)
 		return;
 	g_object_set_data(G_OBJECT(self), GSURF_TABS_MENU_WIDGET_DATA, NULL);
 #ifdef GSURF_BACKEND_GTK4
-	/* The parent holds the only reference. */
-	gtk_widget_unparent(self->menu);
-	self->menu = NULL;
+	/* We hold our own reference: rebuilding the strip clears its box,
+	 * which unparents the popover too, so it may have no parent left. */
+	if (gtk_widget_get_parent(self->menu) != NULL)
+		gtk_widget_unparent(self->menu);
+	g_clear_object(&self->menu);
 #else
 	gtk_widget_destroy(self->menu);
 	g_clear_object(&self->menu);
@@ -409,7 +411,9 @@ menu_show(GsurfTabsModule *self, GMenuModel *model, GtkWidget *anchor, GtkWidget
 	{
 		graphene_rect_t bounds;
 
-		self->menu = gtk_popover_menu_new_from_model(model);
+		/* our own reference, so a parent that drops it (the strip's
+		 * box cleared by strip_rebuild()) cannot free it under us */
+		self->menu = g_object_ref_sink(gtk_popover_menu_new_from_model(model));
 		gtk_widget_set_name(self->menu, GSURF_TABS_MENU_NAME);
 		gtk_widget_set_parent(self->menu, parent);
 		if (gtk_widget_compute_bounds(anchor, parent, &bounds)) {

@@ -597,6 +597,93 @@ menu_labels(GsurfModule *tabs)
 	return g_string_free(out, FALSE);
 }
 
+/* The strip tab button of the view with @id: a widget carrying its id
+ * under the widget named "gsurf-tab-strip" that has a right-click
+ * handler (the close button next to it has none). */
+static GtkWidget *
+find_strip_tab(GtkWidget *root, guint64 id, gboolean in_strip)
+{
+	guint64 *wid = g_object_get_data(G_OBJECT(root), "gsurf-tab-view-id");
+	GtkWidget *found = NULL;
+
+	if (g_strcmp0(gtk_widget_get_name(root), "gsurf-tab-strip") == 0)
+		in_strip = TRUE;
+#ifdef GSURF_BACKEND_GTK4
+	if (in_strip && wid != NULL && *wid == id) {
+		g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(root);
+		guint i;
+
+		for (i = 0; i < g_list_model_get_n_items(controllers); i++) {
+			g_autoptr(GtkEventController) c = g_list_model_get_item(controllers, i);
+
+			if (g_strcmp0(gtk_event_controller_get_name(c), "gsurf-chrome-click-3") == 0)
+				return root;
+		}
+	}
+	{
+		GtkWidget *child;
+
+		for (child = gtk_widget_get_first_child(root); child != NULL && found == NULL;
+		     child = gtk_widget_get_next_sibling(child))
+			found = find_strip_tab(child, id, in_strip);
+	}
+#else
+	if (in_strip && wid != NULL && *wid == id &&
+	    g_object_get_data(G_OBJECT(root), "gsurf-chrome-click-func-3") != NULL)
+		return root;
+	if (GTK_IS_CONTAINER(root)) {
+		g_autoptr(GList) children = gtk_container_get_children(GTK_CONTAINER(root));
+		GList *l;
+
+		for (l = children; l != NULL && found == NULL; l = l->next)
+			found = find_strip_tab(l->data, id, in_strip);
+	}
+#endif
+	return found;
+}
+
+/* Right-click @view's tab in the strip (once it is on screen). */
+static void
+right_click_strip(GsurfView *view)
+{
+	GtkWidget *toplevel = gsurf_window_get_native_widget(fx.window);
+	GtkWidget *tab = NULL;
+	guint i;
+
+	for (i = 0; i < 200; i++) {
+		tab = find_strip_tab(toplevel, gsurf_view_get_id(view), FALSE);
+		if (tab != NULL && gtk_widget_get_mapped(tab))
+			break;
+		gsurf_webkit_test_spin(25);
+	}
+	g_assert_nonnull(tab);
+	g_assert_true(gtk_widget_get_mapped(tab));
+#ifdef GSURF_BACKEND_GTK4
+	{
+		g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(tab);
+
+		for (i = 0; i < g_list_model_get_n_items(controllers); i++) {
+			g_autoptr(GtkEventController) c = g_list_model_get_item(controllers, i);
+
+			if (g_strcmp0(gtk_event_controller_get_name(c), "gsurf-chrome-click-3") == 0) {
+				g_signal_emit_by_name(c, "pressed", 1, 2.0, 2.0);
+				break;
+			}
+		}
+	}
+#else
+	{
+		GdkEvent *event = gdk_event_new(GDK_BUTTON_PRESS);
+		gboolean handled = FALSE;
+
+		event->button.button = 3;
+		g_signal_emit_by_name(tab, "button-press-event", event, &handled);
+		gdk_event_free(event);
+		g_assert_true(handled);
+	}
+#endif
+}
+
 /* The string state of the menu's "container" action. */
 static gchar *
 menu_container_state(GActionGroup *actions)
@@ -738,6 +825,57 @@ test_tabs_context_menu(void)
 	clear_window(fx.window);
 }
 
+/* The strip's context menu survives the strip being rebuilt under it
+ * (#502): on GTK4 the popover hangs off the strip's box, which
+ * strip_rebuild() clears, so closing a tab from the menu freed the
+ * popover and the next right click unparented freed memory. */
+static void
+test_tabs_strip_menu_rebuild(void)
+{
+	GActionGroup *actions;
+	GsurfModule *tabs;
+	GsurfView *a;
+	GsurfView *b;
+	GsurfView *c;
+
+	if (!setup())
+		return;
+	tabs = tabs_module();
+	if (tabs == NULL) {
+		g_test_skip("tabs.so not built");
+		return;
+	}
+	clear_window(fx.window);
+	g_assert_true(gsurf_module_activate(tabs));
+	actions = g_object_get_data(G_OBJECT(tabs), "gsurf-tabs-menu-actions");
+	g_assert_nonnull(actions);
+
+	a = add_tab(fx.window, GSURF_CONTAINER_DEFAULT, NULL);
+	b = add_tab(fx.window, GSURF_CONTAINER_DEFAULT, NULL);
+	c = add_tab(fx.window, GSURF_CONTAINER_DEFAULT, NULL);
+	gsurf_window_set_active_view(fx.window, a);
+	gsurf_window_present(fx.window);
+
+	/* Close and Reload from the menu both rebuild the strip. */
+	right_click_strip(c);
+	g_assert_nonnull(g_object_get_data(G_OBJECT(tabs), "gsurf-tabs-menu-widget"));
+	g_action_group_activate_action(actions, "close", NULL);
+	g_assert_cmpuint(gsurf_window_get_n_views(fx.window), ==, 2);
+	gsurf_webkit_test_spin(50);
+	right_click_strip(b);
+	g_assert_nonnull(g_object_get_data(G_OBJECT(tabs), "gsurf-tabs-menu-widget"));
+	g_action_group_activate_action(actions, "reload", NULL);
+	gsurf_webkit_test_spin(50);
+	right_click_strip(a);
+	g_assert_nonnull(g_object_get_data(G_OBJECT(tabs), "gsurf-tabs-menu-widget"));
+	right_click_strip(b);
+	g_assert_nonnull(g_object_get_data(G_OBJECT(tabs), "gsurf-tabs-menu-widget"));
+
+	gsurf_module_deactivate(tabs);
+	g_assert_null(g_object_get_data(G_OBJECT(tabs), "gsurf-tabs-menu-widget"));
+	clear_window(fx.window);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -766,6 +904,8 @@ main(int argc, char *argv[])
 		test_tabs_reopen_uses_hint);
 	g_test_add_func("/gsurf/containers-module/webkit/tabs-context-menu",
 		test_tabs_context_menu);
+	g_test_add_func("/gsurf/containers-module/webkit/tabs-strip-menu-rebuild",
+		test_tabs_strip_menu_rebuild);
 	result = g_test_run();
 	/* The window, application and module stay alive until exit: the
 	 * default module manager outlives the test functions. */
