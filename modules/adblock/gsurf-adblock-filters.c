@@ -973,6 +973,11 @@ add_scriptlet(GsurfAdblockCompiler *self, DomainSet *domains, GPtrArray *args,
 		add_exception(self->scriptlet_exceptions, "", domains);
 		return;
 	}
+	/* "##+js()" names no scriptlet: nothing to run */
+	if (args->len == 0) {
+		self->stats.invalid++;
+		return;
+	}
 	name = scriptlet_name(g_ptr_array_index(args, 0));
 	fn = self->scriptlet_aliases != NULL ? g_hash_table_lookup(self->scriptlet_aliases, name) : NULL;
 	if (fn == NULL) {

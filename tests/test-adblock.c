@@ -437,6 +437,9 @@ test_web_process_data(void)
 		"site.example##+js(nostif, adcheck, 1000)\n"
 		"site.example#@#+js(nostif, adcheck, 1000)\n"
 		"site.example##+js(no-such-scriptlet)\n"
+		/* empty scriptlet calls name nothing: skipped, no crash (#500) */
+		"site.example##+js()\n"
+		"site.example##+js(  )\n"
 		"site.example##.box:has-text(Sponsored)\n"
 		"site.example##.panel:style(top: 0 !important)\n"
 		"##.generic:has-text(x)\n", list_yaml);
