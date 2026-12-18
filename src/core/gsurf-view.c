@@ -550,6 +550,9 @@ gsurf_uri_authority_is_host(const gchar *s)
 	len = (gsize)(end - s);
 	if (len == 0)
 		return FALSE;
+	/* An IPv6 literal: "[::1]", "[::1]:8080" (it has no dot) */
+	if (s[0] == '[' && memchr(s, ']', len) != NULL)
+		return TRUE;
 	if (memchr(s, '.', len) != NULL)
 		return TRUE;
 	if (len >= 9 && strncmp(s, "localhost", 9) == 0

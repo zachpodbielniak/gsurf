@@ -261,6 +261,14 @@ test_filesystem_paths(void)
 	got = gsurf_view_normalize_uri("~nosuchuser-gsurf-zz/file");
 	g_assert_cmpstr(got, ==, "~nosuchuser-gsurf-zz/file");
 
+	/* An IPv6 literal with a port is a host, not free text (#576). */
+	g_clear_pointer(&got, g_free);
+	got = gsurf_view_normalize_uri("[::1]:8080");
+	g_assert_cmpstr(got, ==, "https://[::1]:8080");
+	g_clear_pointer(&got, g_free);
+	got = gsurf_view_normalize_uri("[fe80::1]/x");
+	g_assert_cmpstr(got, ==, "https://[fe80::1]/x");
+
 	/* A slash after a dotted authority is still a web address. */
 	g_clear_pointer(&got, g_free);
 	got = gsurf_view_normalize_uri("example.com/path?q=1");
