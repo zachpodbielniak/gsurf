@@ -203,14 +203,29 @@ gsurf_protocol_check_pin(GTlsCertificate *certificate, const gchar *host,
 			"Cannot create Gemini certificate directory: %s", g_strerror(errno));
 		goto out;
 	}
+retry:
 	output = g_file_create(file, G_FILE_CREATE_PRIVATE, NULL, &local_error);
 	if (output != NULL) {
 		success = g_output_stream_write_all(G_OUTPUT_STREAM(output), fingerprint,
 			strlen(fingerprint), NULL, NULL, error) &&
 			g_output_stream_close(G_OUTPUT_STREAM(output), NULL, error);
+		/* A pin that could not be written whole must not stay: an empty
+		 * or cut pin would mismatch every later visit for ever. */
+		if (!success)
+			g_file_delete(file, NULL, NULL);
 	} else if (g_error_matches(local_error, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
 		if (!g_file_get_contents(path, &saved, NULL, error))
 			goto out;
+		/* An empty pin (left by an older gsurf whose write failed) pins
+		 * nothing: this first use pins again. */
+		if (*g_strstrip(saved) == '\0') {
+			g_clear_pointer(&saved, g_free);
+			g_clear_error(&local_error);
+			g_clear_object(&output);
+			if (g_file_delete(file, NULL, error))
+				goto retry;
+			goto out;
+		}
 		success = g_strcmp0(saved, fingerprint) == 0;
 		if (!success)
 			g_set_error(error, G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE,

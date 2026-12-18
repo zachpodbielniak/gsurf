@@ -239,6 +239,38 @@ test_gemini(void)
 	protocol_remove_directory(pins);
 }
 
+/* An empty pin file (a first-use write that failed) is not a pin that
+ * mismatches every certificate for ever: the next visit pins (#550). */
+static void
+test_gemini_empty_pin(void)
+{
+	g_autofree gchar *pins = g_dir_make_tmp("gsurf-protocol-empty-pin-XXXXXX", NULL);
+	ProtocolServer server = { 0 };
+	g_autofree gchar *uri = NULL;
+	g_autofree gchar *identity = NULL;
+	g_autofree gchar *key = NULL;
+	g_autofree gchar *pin = NULL;
+	g_autofree gchar *saved = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GsurfProtocolResponse) response = NULL;
+	const gchar *reply = "20 text/gemini\r\n# Capsule\n";
+
+	protocol_server_start(&server, reply, strlen(reply), "tests/fixtures/gemini-server.pem");
+	identity = g_strdup_printf("127.0.0.1:%u", server.port);
+	key = g_compute_checksum_for_string(G_CHECKSUM_SHA256, identity, -1);
+	pin = g_build_filename(pins, key, NULL);
+	g_assert_true(g_file_set_contents(pin, "", 0, NULL));
+	uri = g_strdup_printf("gemini://127.0.0.1:%u/", server.port);
+	response = fetch_uri(uri, pins, FALSE, &error);
+	protocol_server_stop(&server);
+	g_assert_no_error(error);
+	g_assert_nonnull(response);
+	g_assert_true(g_file_get_contents(pin, &saved, NULL, NULL));
+	g_assert_cmpuint(strlen(saved), ==, 64);   /* a SHA-256 in hex */
+	g_free(server.request);
+	protocol_remove_directory(pins);
+}
+
 /* Headers may terminate without a body; failures must be distinguishable
  * from valid input/redirect/error statuses. No external network is used. */
 static void
@@ -569,6 +601,7 @@ main(int argc, char **argv)
 	g_test_add_func("/protocol/gopher", test_gopher);
 	g_test_add_func("/protocol/binary", test_binary);
 	g_test_add_func("/protocol/gemini", test_gemini);
+	g_test_add_func("/protocol/gemini-empty-pin", test_gemini_empty_pin);
 	g_test_add_func("/protocol/gemini-statuses", test_gemini_statuses);
 	g_test_add_func("/protocol/cancellation", test_cancellation);
 	g_test_add_func("/protocol/gemtext-charset", test_gemtext_charset);
