@@ -64,11 +64,34 @@ on_key_pressed(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
 
 	/* Typing in the address bar / find box: not a keymap command, unless
 	 * a key grab (gsurf_window_set_key_grab(), e.g. after a wmux prefix)
-	 * wants every key; a key it declines then still reaches the entry. */
-	if (focus != NULL && GTK_IS_EDITABLE(focus) && !is_shortcut_key(keyval, mods) &&
+	 * wants every key; a key it declines then still reaches the entry.
+	 * A chord goes to the entry first too (Ctrl+a, Ctrl+c, Ctrl+v and its
+	 * other shortcuts), as on GTK3: on_key_bubbled() hands the keymap
+	 * only the chords the entry declined. */
+	if (focus != NULL && GTK_IS_EDITABLE(focus) &&
 	    !gsurf_window_get_key_grab(GSURF_WINDOW(self)))
 		return FALSE;
 
+	return gsurf_window_emit_key_press(GSURF_WINDOW(self), keyval, keycode, mods);
+}
+
+/* Bubble phase: a key the focused chrome entry did not handle comes back
+ * up to the toplevel. Its chords (Ctrl+t, F11, ...) are keymap commands,
+ * so window-level bindings keep working while typing an address; bare
+ * keys stay text. Keys outside an entry were handled in the capture
+ * phase already. */
+static gboolean
+on_key_bubbled(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+               GdkModifierType state, gpointer user_data)
+{
+	GsurfGtk4Window *self = user_data;
+	GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(self->window));
+	guint mods = translate_modifiers(state);
+
+	(void)ctrl;
+	if (focus == NULL || !GTK_IS_EDITABLE(focus) ||
+	    gsurf_window_get_key_grab(GSURF_WINDOW(self)) || !is_shortcut_key(keyval, mods))
+		return FALSE;
 	return gsurf_window_emit_key_press(GSURF_WINDOW(self), keyval, keycode, mods);
 }
 
@@ -118,6 +141,11 @@ gsurf_gtk4_window_realize(GsurfWindow *window)
 	key = gtk_event_controller_key_new();
 	gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
 	g_signal_connect(key, "key-pressed", G_CALLBACK(on_key_pressed), self);
+	gtk_widget_add_controller(self->window, key);
+	/* the chords a focused chrome entry declined (on_key_bubbled()) */
+	key = gtk_event_controller_key_new();
+	gtk_event_controller_set_propagation_phase(key, GTK_PHASE_BUBBLE);
+	g_signal_connect(key, "key-pressed", G_CALLBACK(on_key_bubbled), self);
 	gtk_widget_add_controller(self->window, key);
 
 	g_signal_connect(self->window, "close-request",

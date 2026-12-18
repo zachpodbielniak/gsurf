@@ -1151,6 +1151,90 @@ test_which_key_grid(void)
 	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
 }
 
+/* "test-count": counts how often it ran. */
+static gboolean
+cmd_count(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
+          GError **error)
+{
+	(void)window;
+	(void)view;
+	(void)args;
+	(void)error;
+	(*(guint *)data)++;
+	return TRUE;
+}
+
+#ifdef GSURF_BACKEND_GTK4
+/* Emits key-pressed for @keyval with Ctrl on the toplevel's key
+ * controller of @phase, as GTK would on the way down or back up. */
+static gboolean
+emit_ctrl_key_in_phase(guint keyval, GtkPropagationPhase phase)
+{
+	g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(h.toplevel);
+	gboolean handled = FALSE;
+	gboolean found = FALSE;
+	guint i;
+
+	for (i = 0; i < g_list_model_get_n_items(controllers) && !found; i++) {
+		g_autoptr(GtkEventController) c = g_list_model_get_item(controllers, i);
+
+		if (GTK_IS_EVENT_CONTROLLER_KEY(c) &&
+		    gtk_event_controller_get_propagation_phase(c) == phase) {
+			g_signal_emit_by_name(c, "key-pressed", keyval, 0u, GDK_CONTROL_MASK, &handled);
+			found = TRUE;
+		}
+	}
+	g_assert_true(found);
+	return handled;
+}
+#endif
+
+/*
+ * A chord typed in a focused chrome entry goes to the entry first
+ * (Ctrl+a selects its text) and reaches the keymap only when the entry
+ * declines it (#521). GTK4 used to hand every chord to the keymap in
+ * the capture phase, before the entry saw it.
+ */
+static void
+test_entry_chord_first(void)
+{
+	GsurfKeymapManager *manager = km();
+	GtkWidget *entry;
+	guint runs = 0;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	harness();
+	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
+	gsurf_module_manager_register_command(mgr(), "test-count", "count", GSURF_COMMAND_NONE,
+		cmd_count, &runs, NULL);
+	g_assert_true(gsurf_keymap_manager_bind(manager, GSURF_KEYMAP_DEFAULT_PROFILE, "global",
+		"C-a", "test-count", NULL));
+	entry = gtk_entry_new();
+	gsurf_window_add_top_widget(h.window, entry);
+	gtk_widget_grab_focus(entry);
+	gsurf_webkit_test_spin(50);
+
+#ifdef GSURF_BACKEND_GTK4
+	/* down: not the keymap's yet; back up (the entry declined it):
+	 * the keymap's */
+	g_assert_false(emit_ctrl_key_in_phase(GDK_KEY_a, GTK_PHASE_CAPTURE));
+	g_assert_cmpuint(runs, ==, 0);
+	g_assert_true(emit_ctrl_key_in_phase(GDK_KEY_a, GTK_PHASE_BUBBLE));
+	g_assert_cmpuint(runs, ==, 1);
+	gtk_box_remove(GTK_BOX(gtk_widget_get_parent(entry)), entry);
+#else
+	/* a real event: the entry selects its text, the keymap never runs */
+	press("C-a");
+	g_assert_cmpuint(runs, ==, 0);
+	gtk_widget_destroy(entry);
+#endif
+	gsurf_keymap_manager_bind(manager, GSURF_KEYMAP_DEFAULT_PROFILE, "global", "C-a", NULL,
+		NULL);
+	gsurf_module_manager_unregister_command(mgr(), "test-count");
+	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
+}
+
 /* ================================================================== */
 /* The HTML overlay                                                    */
 /* ================================================================== */
@@ -1363,6 +1447,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/keymap/webkit/passthrough-copy", test_passthrough_copy);
 #endif
 	g_test_add_func("/gsurf/keymap/webkit/overlay", test_overlay);
+	g_test_add_func("/gsurf/keymap/webkit/entry-chord-first", test_entry_chord_first);
 	g_test_add_func("/gsurf/keymap/webkit/wmux", test_wmux);
 
 	return g_test_run();
