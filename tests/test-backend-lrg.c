@@ -421,6 +421,24 @@ test_scene_live(void)
 	g_assert_true(gsurf_lrg_scene_get_reading(scene));
 	g_assert_true(run_frames(scene, views, a, flat_ready));
 
+	/* A tab closed while reading flat (no 3D frame runs) is released by
+	 * the next flat frame, not kept alive by the scene (#535). */
+	{
+		g_autoptr(GPtrArray) open = g_ptr_array_new();
+		GsurfView *gone = gsurf_view_new_for_backend(GSURF_BACKEND_LRG);
+		gpointer weak = gone;
+
+		g_object_add_weak_pointer(G_OBJECT(gone), &weak);
+		g_ptr_array_add(views, gone);
+		g_assert_true(run_frames(scene, views, a, flat_ready));
+		g_assert_true(g_ptr_array_remove(views, gone));   /* the window drops it */
+		g_ptr_array_add(open, a);
+		g_ptr_array_add(open, b);
+		g_assert_nonnull(weak);                            /* the scene still has it */
+		gsurf_lrg_scene_note_flat_frame(scene, a, open);
+		g_assert_null(weak);
+	}
+
 	/* History depth leaves reading and swaps to the stack; leaving it
 	 * restores the tab arrangement. */
 	gsurf_lrg_scene_set_history(scene, TRUE);

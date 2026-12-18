@@ -1028,7 +1028,8 @@ lrg_window_tick(gpointer user_data)
 #ifdef GSURF_HAVE_LRG_3D
 			/* Reading flat: keep the history thumbnails current. */
 			if (self->scene != NULL)
-				gsurf_lrg_scene_note_flat_frame(self->scene, GSURF_VIEW(view));
+				gsurf_lrg_scene_note_flat_frame(self->scene, GSURF_VIEW(view),
+					gsurf_window_get_views(GSURF_WINDOW(self)));
 #endif
 			if (tex != NULL && tw > 0 && th > 0) {
 				g_autoptr(GrlRectangle) src = grl_rectangle_new(0.0f, 0.0f,

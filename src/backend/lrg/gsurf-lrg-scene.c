@@ -582,9 +582,21 @@ gsurf_lrg_scene_wants_flat(GsurfLrgScene *self)
 }
 
 void
-gsurf_lrg_scene_note_flat_frame(GsurfLrgScene *self, GsurfView *active)
+gsurf_lrg_scene_note_flat_frame(GsurfLrgScene *self, GsurfView *active, GPtrArray *views)
 {
+	guint i;
+
 	g_return_if_fail(GSURF_IS_LRG_SCENE(self));
+
+	/* No 3D frame runs while flat: release the tabs gone from the window
+	 * now (frame_views holds a reference to each), not at the next one. */
+	for (i = self->frame_views->len; i > 0; i--) {
+		GsurfView *v = g_ptr_array_index(self->frame_views, i - 1);
+		guint at;
+
+		if (views == NULL || !g_ptr_array_find(views, v, &at))
+			g_ptr_array_remove_index(self->frame_views, i - 1);
+	}
 
 	if (active == NULL || !GSURF_IS_LRG_VIEW(active))
 		return;

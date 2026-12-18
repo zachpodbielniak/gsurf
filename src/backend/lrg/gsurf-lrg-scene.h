@@ -211,11 +211,15 @@ void gsurf_lrg_scene_note_active(GsurfLrgScene *self, GsurfView *active);
  * gsurf_lrg_scene_note_flat_frame:
  * @self: a #GsurfLrgScene
  * @active: (nullable): the active tab
+ * @views: (nullable) (element-type GsurfView): the window's tabs now
  *
  * Tells the scene the window drew a flat frame of @active itself, so the
- * scene can keep its history thumbnails fresh while it is not rendering.
+ * scene can keep its history thumbnails fresh while it is not rendering,
+ * and lets go of the tabs of its last 3D frame that are no longer in
+ * @views: a tab closed while reading flat is released at once instead of
+ * running on in the background until the next 3D frame.
  */
-void gsurf_lrg_scene_note_flat_frame(GsurfLrgScene *self, GsurfView *active);
+void gsurf_lrg_scene_note_flat_frame(GsurfLrgScene *self, GsurfView *active, GPtrArray *views);
 
 /**
  * gsurf_lrg_scene_pick:
