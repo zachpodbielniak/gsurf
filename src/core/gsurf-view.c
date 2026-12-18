@@ -1961,7 +1961,26 @@ gsurf_view_add_user_style_for(GsurfView *self, const gchar *css, const gchar *co
 void
 gsurf_view_add_content_filter(GsurfView *self, const gchar *identifier, const gchar *json_rules)
 {
-	GSURF_VIEW_VOID_VFUNC(add_content_filter) klass->add_content_filter(self, identifier, json_rules);
+	GsurfViewClass *klass;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+	g_return_if_fail(identifier != NULL && json_rules != NULL);
+	klass = GSURF_VIEW_GET_CLASS(self);
+	if (klass->add_content_filter != NULL)
+		klass->add_content_filter(self, identifier, json_rules);
+}
+
+void
+gsurf_view_remove_content_filter(GsurfView *self, const gchar *identifier)
+{
+	GsurfViewClass *klass;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+	g_return_if_fail(identifier != NULL);
+	klass = GSURF_VIEW_GET_CLASS(self);
+	/* NULL rules mean "remove" to the backend */
+	if (klass->add_content_filter != NULL)
+		klass->add_content_filter(self, identifier, NULL);
 }
 
 void

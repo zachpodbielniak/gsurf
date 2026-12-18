@@ -34,7 +34,11 @@ test_filter_view_add_content_filter(GsurfView *view, const gchar *identifier,
 {
 	TestFilterView *self = (TestFilterView *)view;
 
-	g_hash_table_replace(self->filters, g_strdup(identifier), g_strdup(json_rules));
+	/* NULL rules: gsurf_view_remove_content_filter() */
+	if (json_rules == NULL)
+		g_hash_table_remove(self->filters, identifier);
+	else
+		g_hash_table_replace(self->filters, g_strdup(identifier), g_strdup(json_rules));
 }
 
 static const gchar *
@@ -401,6 +405,56 @@ test_request_filter(void)
 /* Scriptlets and procedural cosmetics are compiled into the data the
  * module registers for its web-process extension, honouring exceptions
  * and the trusted-list gate. */
+/* The runtime toggle (#508): switched off, the open views lose the
+ * module's content filters and new web processes get no extension data;
+ * switched on again, both come back. */
+static void
+test_runtime_toggle(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = NULL;
+	g_autoptr(GVariant) data = NULL;
+	g_autoptr(GVariant) adblock = NULL;
+	g_autofree gchar *yaml = NULL;
+	gboolean had_webext;
+	GsurfModule *module;
+
+	if (!have_module())
+		return;
+	yaml = yaml_with_filters("||ads.example.com^\nexample.com##.ad\n", NULL);
+	manager = load_adblock(yaml);
+	module = gsurf_module_manager_get_module(manager, "adblock");
+	view = test_filter_view_new("https://news.example/");
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	g_assert_cmpuint(g_hash_table_size(view->filters), >, 0);
+	/* the extension data is there when the extension was built */
+	data = gsurf_web_process_extension_get_user_data();
+	adblock = g_variant_lookup_value(data, "adblock", G_VARIANT_TYPE_VARDICT);
+	had_webext = adblock != NULL;
+	g_clear_pointer(&adblock, g_variant_unref);
+	g_clear_pointer(&data, g_variant_unref);
+
+	/* off: no filters on the view, no extension data */
+	g_assert_true(gsurf_module_manager_set_module_active(manager, module, FALSE));
+	g_assert_cmpuint(g_hash_table_size(view->filters), ==, 0);
+	data = gsurf_web_process_extension_get_user_data();
+	adblock = g_variant_lookup_value(data, "adblock", G_VARIANT_TYPE_VARDICT);
+	g_assert_null(adblock);
+	g_clear_pointer(&data, g_variant_unref);
+	/* and nothing new is filtered while off */
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	g_assert_cmpuint(g_hash_table_size(view->filters), ==, 0);
+
+	/* on again: the open view is filtered again */
+	g_assert_true(gsurf_module_manager_set_module_active(manager, module, TRUE));
+	g_assert_cmpuint(g_hash_table_size(view->filters), >, 0);
+	data = gsurf_web_process_extension_get_user_data();
+	adblock = g_variant_lookup_value(data, "adblock", G_VARIANT_TYPE_VARDICT);
+	g_assert_true((adblock != NULL) == had_webext);
+	g_clear_object(&manager);
+	gsurf_web_process_extension_unregister("adblock");
+}
+
 static void
 test_web_process_data(void)
 {
@@ -665,5 +719,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/web-process-registry", test_web_process_registry);
 	g_test_add_func("/gsurf/adblock/c-config", test_c_config);
 	g_test_add_func("/gsurf/adblock/filter-lists-round-trip", test_filter_lists_round_trip);
+	g_test_add_func("/gsurf/adblock/runtime-toggle", test_runtime_toggle);
 	return g_test_run();
 }

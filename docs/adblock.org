@@ -125,8 +125,11 @@ With EasyList, EasyPrivacy and uBO's default lists (about 190k lines) roughly 1%
 
 ** Startup
 1. =configure()= parses every list (about 150 ms for the default set) and compiles three content-blocker rulesets: =gsurf-adblock-net=, =gsurf-adblock-cosmetic-generic=, =gsurf-adblock-cosmetic-specific=. Cosmetic exceptions and =$generichide=-style site switches are applied at compile time; =ignore-previous-rules= gives uBO's precedence inside each ruleset.
-2. It locates =adblock-webext/gsurf-adblock-webext.so= next to itself and registers it with =gsurf_web_process_extension_register()=, passing the redirect/removeparam rules and the per-page scriptlet and cosmetic tables as one =GVariant=.
+2. It locates =adblock-webext/gsurf-adblock-webext.so= next to itself and builds the =GVariant= it is handed: the redirect/removeparam rules and the per-page scriptlet and cosmetic tables. =activate()= registers it with =gsurf_web_process_extension_register()= (a reconfigure while running re-registers it); a module configured but not running registers nothing.
 3. Each view gets the rulesets through the =GsurfScriptInjector= hook. The WebKit backends compile a ruleset once per process (the default lists take WebKit about 5 s the first time) and keep it in =$XDG_CACHE_HOME/gsurf/filters/= keyed by a checksum, so later launches load it from disk and recompile only rulesets whose content changed. Pages that load before the first compilation finishes are not yet filtered.
+
+** Switching it off and on at run time
+Since 0.11.2 the toggle (=module.toggle adblock=, the toggles module) works both ways. Off (=deactivate()=): every view the module gave its rulesets loses them (=gsurf_view_remove_content_filter()=), and the extension data is unregistered, so web processes started from then on run unfiltered. Web processes already running keep the scriptlet and redirect data they started with until they end; WebKit cannot take it back. On again (=activate()=): the views it had filtered get the rulesets back and new web processes get the extension data. Before 0.11.2 the extension was registered in =configure()= even for a disabled module and the toggle changed nothing.
 
 ** In each web process
 - =send-request=: a token-indexed matcher (one literal token per rule, as uBO does) applies =$redirect= (a =data:= stand-in), or =$removeparam= (the URL minus the matching parameters). The request type is inferred from the URL's extension because WebKit does not report it; typed redirect rules never fire on requests of unknown type.

@@ -20,7 +20,9 @@
 
 /* Apply a content-blocker ruleset to @view's user content manager. The
  * compiled form is shared by every view that applies the same identifier
- * and JSON; an identifier whose JSON changes is recompiled. */
+ * and JSON; an identifier whose JSON changes is recompiled. %NULL
+ * @json_rules removes the filter @identifier from @view instead (and
+ * cancels its pending application there). */
 void gsurf_webkit_content_add_filter(WebKitWebView *view, const gchar *identifier,
                                      const gchar *json_rules);
 

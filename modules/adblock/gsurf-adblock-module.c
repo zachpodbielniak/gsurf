@@ -60,8 +60,18 @@ struct _GsurfAdblockModule
 	gboolean             scriptlets;
 	gboolean             redirects;
 	gchar               *webext_path;     /* NULL = locate next to adblock.so */
+	gchar               *webext_file;     /* the extension found by configure() */
+	GVariant            *webext_data;     /* what it is handed, NULL = nothing */
+	GPtrArray           *dressed;         /* GWeakRef*: views given our filters */
 	gboolean             webext_registered;
 };
+
+static void
+weak_ref_free(gpointer data)
+{
+	g_weak_ref_clear(data);
+	g_free(data);
+}
 
 static void
 content_filter_free(gpointer data)
@@ -229,6 +239,13 @@ gsurf_adblock_inject(GsurfScriptInjector *injector, GsurfView *view, const gchar
 	if (g_object_get_data(G_OBJECT(view), "gsurf-adblock-applied") != NULL)
 		return;
 	g_object_set_data(G_OBJECT(view), "gsurf-adblock-applied", GINT_TO_POINTER(1));
+	/* remembered, so a switch off can take the filters back */
+	{
+		GWeakRef *weak = g_new0(GWeakRef, 1);
+
+		g_weak_ref_init(weak, view);
+		g_ptr_array_add(self->dressed, weak);
+	}
 
 	if (self->filter_json != NULL)
 		gsurf_view_add_content_filter(view, "gsurf-adblock", self->filter_json);
@@ -450,6 +467,18 @@ unregister_webext(GsurfAdblockModule *self)
 	self->webext_registered = FALSE;
 }
 
+/* Hand the web-process data configure() built to every web process
+ * started from now on; called only while the module runs (or starts). */
+static void
+register_webext(GsurfAdblockModule *self)
+{
+	if (self->webext_registered || self->webext_file == NULL || self->webext_data == NULL)
+		return;
+	gsurf_web_process_extension_register("adblock", self->webext_file,
+		g_variant_ref(self->webext_data));
+	self->webext_registered = TRUE;
+}
+
 /* --- filter lists --- */
 
 /* `filter_lists:` entries (#GsurfAdblockConfigFilterList): a path, and
@@ -536,8 +565,11 @@ compile_filter_lists(GsurfAdblockModule *self, const GsurfAdblockConfig *opts)
 		g_variant_dict_insert_value(&dict, "matcher", serialized);
 		if (result->page_data != NULL)
 			g_variant_dict_insert_value(&dict, "page", result->page_data);
-		gsurf_web_process_extension_register("adblock", webext, g_variant_dict_end(&dict));
-		self->webext_registered = TRUE;
+		self->webext_file = g_steal_pointer(&webext);
+		self->webext_data = g_variant_ref_sink(g_variant_dict_end(&dict));
+		/* in force now if the module runs, else from activate() */
+		if (gsurf_module_is_active(GSURF_MODULE(self)))
+			register_webext(self);
 	}
 
 	g_message("gsurf adblock: %u network rule(s) + %u exception(s), %u generic + %u specific "
@@ -584,6 +616,8 @@ gsurf_adblock_configure(GsurfModule *module, gpointer config_ptr)
 	g_ptr_array_set_size(self->content_filters, 0);
 	g_clear_pointer(&self->matcher, gsurf_adblock_matcher_free);
 	unregister_webext(self);
+	g_clear_pointer(&self->webext_file, g_free);
+	g_clear_pointer(&self->webext_data, g_variant_unref);
 
 	self->cosmetic = opts->cosmetic;
 	self->scriptlets = opts->scriptlets;
@@ -611,7 +645,86 @@ gsurf_adblock_configure(GsurfModule *module, gpointer config_ptr)
 		g_hash_table_size(self->blocked), self->content_filters->len);
 }
 
-static gboolean gsurf_adblock_activate(GsurfModule *m) { return TRUE; }
+/* Each live view this module gave its filters to, for @func; views
+ * gone since are dropped from the list. */
+static void
+foreach_view(GsurfAdblockModule *self, void (*func)(GsurfAdblockModule *, GsurfView *))
+{
+	g_autoptr(GPtrArray) views = g_ptr_array_new_with_free_func(g_object_unref);
+	guint i = 0;
+
+	/* 1. The live ones (collected first: @func may change the list). */
+	while (i < self->dressed->len) {
+		GsurfView *view = g_weak_ref_get(g_ptr_array_index(self->dressed, i));
+
+		if (view == NULL) {
+			g_ptr_array_remove_index(self->dressed, i);
+			continue;
+		}
+		g_ptr_array_add(views, view);
+		i++;
+	}
+	/* 2. @func on each. */
+	for (i = 0; i < views->len; i++)
+		func(self, g_ptr_array_index(views, i));
+}
+
+/* Take this module's content filters off @view (switched off). */
+static void
+strip_view(GsurfAdblockModule *self, GsurfView *view)
+{
+	guint i;
+
+	if (g_object_get_data(G_OBJECT(view), "gsurf-adblock-applied") == NULL)
+		return;
+	g_object_set_data(G_OBJECT(view), "gsurf-adblock-applied", NULL);
+	gsurf_view_remove_content_filter(view, "gsurf-adblock");
+	for (i = 0; i < self->content_filters->len; i++) {
+		ContentFilter *cf = g_ptr_array_index(self->content_filters, i);
+
+		gsurf_view_remove_content_filter(view, cf->id);
+	}
+}
+
+/* Put them on @view (switched on with views already open). */
+static void
+dress_view(GsurfAdblockModule *self, GsurfView *view)
+{
+	gsurf_adblock_inject(GSURF_SCRIPT_INJECTOR(self), view, NULL);
+}
+
+static gboolean
+gsurf_adblock_activate(GsurfModule *m)
+{
+	GsurfAdblockModule *self = GSURF_ADBLOCK_MODULE(m);
+	g_autoptr(GPtrArray) before = NULL;
+	guint i;
+
+	register_webext(self);
+	/* the views stripped by a switch off get the filters back (each is
+	 * recorded again as it is dressed) */
+	before = g_steal_pointer(&self->dressed);
+	self->dressed = g_ptr_array_new_with_free_func(weak_ref_free);
+	for (i = 0; i < before->len; i++) {
+		g_autoptr(GsurfView) view = g_weak_ref_get(g_ptr_array_index(before, i));
+
+		if (view != NULL)
+			dress_view(self, view);
+	}
+	return TRUE;
+}
+
+/* Switched off at run time: open views lose the content filters, new
+ * web processes get no extension data (running ones keep theirs until
+ * they end: WebKit has no way to take it back). */
+static void
+gsurf_adblock_deactivate(GsurfModule *m)
+{
+	GsurfAdblockModule *self = GSURF_ADBLOCK_MODULE(m);
+
+	unregister_webext(self);
+	foreach_view(self, strip_view);
+}
 
 static void
 gsurf_adblock_module_finalize(GObject *object)
@@ -619,6 +732,9 @@ gsurf_adblock_module_finalize(GObject *object)
 	GsurfAdblockModule *self = GSURF_ADBLOCK_MODULE(object);
 
 	unregister_webext(self);
+	g_clear_pointer(&self->webext_file, g_free);
+	g_clear_pointer(&self->webext_data, g_variant_unref);
+	g_clear_pointer(&self->dressed, g_ptr_array_unref);
 	g_clear_pointer(&self->blocked, g_hash_table_unref);
 	g_clear_pointer(&self->whitelist, g_hash_table_unref);
 	g_clear_pointer(&self->filter_json, g_free);
@@ -637,6 +753,7 @@ gsurf_adblock_module_class_init(GsurfAdblockModuleClass *klass)
 
 	object_class->finalize = gsurf_adblock_module_finalize;
 	module_class->activate = gsurf_adblock_activate;
+	module_class->deactivate = gsurf_adblock_deactivate;
 	module_class->get_name = gsurf_adblock_get_name;
 	module_class->get_description = gsurf_adblock_get_description;
 	module_class->configure = gsurf_adblock_configure;
@@ -648,6 +765,7 @@ gsurf_adblock_module_init(GsurfAdblockModule *self)
 	self->blocked = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	self->whitelist = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	self->content_filters = g_ptr_array_new_with_free_func(content_filter_free);
+	self->dressed = g_ptr_array_new_with_free_func(weak_ref_free);
 	self->cosmetic = TRUE;
 	self->scriptlets = TRUE;
 	self->redirects = TRUE;

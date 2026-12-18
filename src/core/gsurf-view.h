@@ -212,6 +212,7 @@ struct _GsurfViewClass
 	                                             gboolean at_end, const gchar *const *allow);
 	void         (*add_user_style_full)         (GsurfView *self, const gchar *css,
 	                                             const gchar *const *allow);
+	/* @json_rules %NULL removes the filter @identifier (since 0.11.2) */
 	void         (*add_content_filter)          (GsurfView *self, const gchar *identifier,
 	                                             const gchar *json_rules);
 
@@ -1114,6 +1115,19 @@ void gsurf_view_add_user_style_for(GsurfView *self, const gchar *css, const gcha
  * Compiles and applies a content-blocker ruleset (sub-resource blocking).
  */
 void gsurf_view_add_content_filter(GsurfView *self, const gchar *identifier, const gchar *json_rules);
+
+/**
+ * gsurf_view_remove_content_filter:
+ * @self: a #GsurfView
+ * @identifier: the id given to gsurf_view_add_content_filter()
+ *
+ * Takes a content-blocker ruleset off @self again (a module switched
+ * off at run time). The backend's add_content_filter vfunc is called
+ * with %NULL rules, which means "remove".
+ *
+ * Since: 0.11.2
+ */
+void gsurf_view_remove_content_filter(GsurfView *self, const gchar *identifier);
 
 /**
  * gsurf_view_get_hovered_uri:

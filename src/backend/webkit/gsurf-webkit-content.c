@@ -165,9 +165,31 @@ gsurf_webkit_content_add_filter(WebKitWebView *view, const gchar *identifier,
 	GWeakRef *weak;
 
 	g_return_if_fail(WEBKIT_IS_WEB_VIEW(view));
-	g_return_if_fail(identifier != NULL && json_rules != NULL);
+	g_return_if_fail(identifier != NULL);
 
 	ucm = webkit_web_view_get_user_content_manager(view);
+
+	/* NULL rules: take the filter off this view, and off the list of
+	 * views waiting for its compilation. */
+	if (json_rules == NULL) {
+		entry = filter_cache != NULL ? g_hash_table_lookup(filter_cache, identifier) : NULL;
+		if (entry != NULL && entry->pending != NULL) {
+			guint i = 0;
+
+			while (i < entry->pending->len) {
+				g_autoptr(WebKitUserContentManager) waiting =
+					g_weak_ref_get(g_ptr_array_index(entry->pending, i));
+
+				if (waiting == ucm)
+					g_ptr_array_remove_index(entry->pending, i);
+				else
+					i++;
+			}
+		}
+		webkit_user_content_manager_remove_filter_by_id(ucm, identifier);
+		return;
+	}
+
 	if (filter_cache == NULL) {
 		g_autofree gchar *dir = filter_cache_dir();
 
