@@ -424,6 +424,70 @@ gsurf_adblock_pattern_to_regex(const gchar *pattern, gchar **token)
 	return g_string_free(out, FALSE);
 }
 
+/* Whether @re (already in WebKit's character subset) is a pattern
+ * WebKit's parser takes: it compiles as a regular expression, every
+ * group is balanced and non-empty, and every quantifier follows
+ * something it can repeat. */
+static gboolean
+regex_well_formed(const gchar *re)
+{
+	g_autoptr(GRegex) compiled = NULL;
+	gboolean in_class = FALSE;
+	gboolean repeatable = FALSE;   /* the last token can take a quantifier */
+	gint depth = 0;
+	gsize i;
+
+	for (i = 0; re[i] != '\0'; i++) {
+		gchar c = re[i];
+
+		if (c == '\\' && re[i + 1] != '\0') {
+			i++;
+			repeatable = TRUE;
+			continue;
+		}
+		if (in_class) {
+			if (c == ']')
+				in_class = FALSE;
+			continue;
+		}
+		switch (c) {
+		case '[':
+			/* "[]" matches nothing in JavaScript and is refused */
+			if (re[i + 1] == ']')
+				return FALSE;
+			in_class = TRUE;
+			repeatable = TRUE;
+			break;
+		case '(':
+			if (re[i + 1] == ')')
+				return FALSE;
+			depth++;
+			repeatable = FALSE;
+			break;
+		case ')':
+			if (--depth < 0)
+				return FALSE;
+			repeatable = TRUE;
+			break;
+		case '*': case '+': case '?':
+			if (!repeatable)
+				return FALSE;
+			repeatable = FALSE;
+			break;
+		case '^': case '$':
+			repeatable = FALSE;
+			break;
+		default:
+			repeatable = TRUE;
+			break;
+		}
+	}
+	if (depth != 0 || in_class)
+		return FALSE;
+	compiled = g_regex_new(re, G_REGEX_DEFAULT, G_REGEX_MATCH_DEFAULT, NULL);
+	return compiled != NULL;
+}
+
 /* Translate a /regex/ filter into WebKit's subset, or fail. Shorthand
  * classes become explicit ones; alternation, counted repetition, groups
  * with modifiers and backreferences have no equivalent. */
@@ -489,6 +553,12 @@ regex_to_webkit(const gchar *re)
 		g_string_append_c(out, c);
 	}
 	if (in_class)
+		goto fail;
+	/* What the character scan cannot see: unbalanced or empty groups, a
+	 * quantifier with nothing to repeat ("*x", "a**", "(+)"). WebKit
+	 * refuses a whole ruleset over one such pattern, so it is dropped
+	 * here instead. */
+	if (!regex_well_formed(out->str))
 		goto fail;
 	return g_string_free(out, FALSE);
 fail:

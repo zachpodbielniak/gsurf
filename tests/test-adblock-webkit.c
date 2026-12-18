@@ -37,7 +37,12 @@ static const gchar *FILTERS =
 	"##.ad-generic\n"
 	"127.0.0.1###specific\n"
 	"127.0.0.1##.proc:has-text(Sponsored)\n"
-	"127.0.0.1##+js(set, adConfig.enabled, false)\n";
+	"127.0.0.1##+js(set, adConfig.enabled, false)\n"
+	/* /regex/ filters WebKit's parser refuses; one used to make it
+	 * refuse the whole network ruleset (#519) */
+	"/ad(s/\n"
+	"/*lead/\n"
+	"/x**/\n";
 
 typedef struct {
 	SoupServer *server;

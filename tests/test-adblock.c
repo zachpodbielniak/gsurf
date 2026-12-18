@@ -411,6 +411,45 @@ test_request_filter(void)
 /* "!#if" nesting is bounded (#516): a line of 100000 "(" (or "!")
  * used to recurse once per character and overflow the stack while the
  * module configured. Too deep is false; normal nesting still works. */
+/* /regex/ filters WebKit's parser would refuse -- and with them the
+ * whole ruleset -- are dropped; a good one is kept (#519). */
+static void
+test_regex_filters(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *yaml = NULL;
+	JsonArray *rules;
+	guint i;
+	static const gchar *const bad[] = {
+		"ad(s", "ads)x", "()x", "*lead", "x**", "a(+)", "[]x", "a(?:b)", "a{2}", "a|b",
+	};
+
+	if (!have_module())
+		return;
+	yaml = yaml_with_filters(
+		"/ad(s/\n/ads)x/\n/()x/\n/*lead/\n/x**/\n/a(+)/\n/[]x/\n"
+		"/a(?:b)/\n/a{2}/\n/a|b/\n"
+		"/good[0-9]+\\.example/\n", NULL);
+	manager = load_adblock(yaml);
+	view = test_filter_view_new("https://news.example/");
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	rules = ruleset(view, parser, "gsurf-adblock-net");
+	g_assert_cmpint(find_rule(rules, "good[0-9]+\\.example", "block"), >=, 0);
+	for (i = 0; i < G_N_ELEMENTS(bad); i++)
+		g_assert_cmpint(find_rule(rules, bad[i], "block"), <, 0);
+	/* every url-filter left compiles */
+	for (i = 0; i < json_array_get_length(rules); i++) {
+		JsonObject *trigger = json_object_get_object_member(
+			json_array_get_object_element(rules, i), "trigger");
+		g_autoptr(GRegex) re = g_regex_new(json_object_get_string_member(trigger, "url-filter"),
+			G_REGEX_DEFAULT, G_REGEX_MATCH_DEFAULT, NULL);
+
+		g_assert_nonnull(re);
+	}
+}
+
 static void
 test_if_depth(void)
 {
@@ -756,5 +795,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/filter-lists-round-trip", test_filter_lists_round_trip);
 	g_test_add_func("/gsurf/adblock/runtime-toggle", test_runtime_toggle);
 	g_test_add_func("/gsurf/adblock/if-depth", test_if_depth);
+	g_test_add_func("/gsurf/adblock/regex-filters", test_regex_filters);
 	return g_test_run();
 }
