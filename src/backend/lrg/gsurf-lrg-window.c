@@ -369,6 +369,10 @@ lrg_page_dispatch_special(GsurfLrgWindow *self, GsurfLrgView *view,
 	if (kv == 0)
 		return FALSE;
 	if (!gsurf_window_emit_key_press(win, kv, 0, mods)) {
+		/* the handlers may have closed @view all the same */
+		view = lrg_window_active_lrg_view(self);
+		if (view == NULL)
+			return TRUE;
 		gsurf_lrg_view_send_key(view, kv, 0, mods, TRUE);
 		gsurf_lrg_view_send_key(view, kv, 0, mods, FALSE);
 	}
@@ -472,6 +476,11 @@ lrg_window_forward_input(GsurfLrgWindow *self, GsurfLrgView *view,
 			} else {
 				gboolean consumed =
 					gsurf_window_emit_button_press(win, buttons[i].gsurf, mods);
+
+				/* a mousebind may have closed the tab: follow the
+				 * active one, or stop with none left */
+				if ((view = lrg_window_active_lrg_view(self)) == NULL)
+					return;
 				if (lrg_dbg())
 					g_printerr("[lrg-input] BTN%u press win(%d,%d) page(%d,%d) "
 					           "module_consumed=%d -> %s\n", buttons[i].gsurf,
@@ -502,6 +511,8 @@ lrg_window_forward_input(GsurfLrgWindow *self, GsurfLrgView *view,
 	if (in_body && wheel != 0.0f &&
 	    !gsurf_window_emit_wheel(GSURF_WINDOW(self), GSURF_VIEW(view), 0.0, -wheel, mods))
 		gsurf_lrg_view_send_axis(view, px, py, 0.0, -wheel, mods);
+	if ((view = lrg_window_active_lrg_view(self)) == NULL)
+		return;
 
 #ifdef GSURF_HAVE_LRG_3D
 keys:
@@ -519,6 +530,10 @@ keys:
 			continue;
 		}
 		consumed = gsurf_window_emit_key_press(win, (guint)ch, 0, mods);
+		/* a key may have closed the tab (tab-close): the rest of the
+		 * frame goes to the new active tab, or nowhere */
+		if ((view = lrg_window_active_lrg_view(self)) == NULL)
+			return;
 		if (lrg_dbg())
 			g_printerr("[lrg-input] CHAR %d ('%c') module/keybind_consumed=%d "
 			           "-> %s\n", ch, (ch >= 32 && ch < 127) ? ch : '?',
@@ -535,14 +550,20 @@ keys:
 		return;
 
 	/* Non-text keys + Ctrl/Alt-modified keys (no char from GLFW for those). */
-	while ((key = grl_input_get_key_pressed()) != 0)
+	while ((key = grl_input_get_key_pressed()) != 0) {
 		lrg_page_dispatch_special(self, view, key, mods);
+		if ((view = lrg_window_active_lrg_view(self)) == NULL)
+			return;
+	}
 
 	/* Auto-repeat held editing/navigation keys (backspace, arrows, etc.): the
 	 * get_key_pressed() queue only fires on the initial press. */
 	for (i = 0; i < G_N_ELEMENTS(lrg_repeat_keys); i++)
-		if (grl_input_is_key_pressed_repeat(lrg_repeat_keys[i]))
+		if (grl_input_is_key_pressed_repeat(lrg_repeat_keys[i])) {
 			lrg_page_dispatch_special(self, view, lrg_repeat_keys[i], mods);
+			if ((view = lrg_window_active_lrg_view(self)) == NULL)
+				return;
+		}
 
 	/* Auto-repeat held Ctrl/Alt/Super-modified printable keys (e.g. C-e/C-y
 	 * line-scroll keybinds): GLFW emits no char for those, so they arrive via
@@ -551,9 +572,13 @@ keys:
 	 * queue, so they are excluded here.) */
 	if (mods & (GSURF_MOD_CTRL | GSURF_MOD_ALT | GSURF_MOD_SUPER)) {
 		GrlKey k;
-		for (k = GRL_KEY_SPACE; k <= GRL_KEY_GRAVE; k++)
-			if (grl_input_is_key_pressed_repeat(k))
-				lrg_page_dispatch_special(self, view, k, mods);
+		for (k = GRL_KEY_SPACE; k <= GRL_KEY_GRAVE; k++) {
+			if (!grl_input_is_key_pressed_repeat(k))
+				continue;
+			lrg_page_dispatch_special(self, view, k, mods);
+			if ((view = lrg_window_active_lrg_view(self)) == NULL)
+				return;
+		}
 	}
 }
 
@@ -983,8 +1008,12 @@ lrg_window_tick(gpointer user_data)
 		if (view != NULL && body_h > 0)
 			gsurf_lrg_view_resize(view, ww, body_h, 1.0);
 
-		if (view != NULL)
+		if (view != NULL) {
 			lrg_window_forward_input(self, view, FALSE);
+			/* a key or click may have closed @view (tab-close): draw
+			 * whichever tab is active now */
+			view = lrg_window_active_lrg_view(self);
+		}
 
 		grl_window_begin_drawing(self->win);
 		grl_window_clear_background(self->win, bg);
