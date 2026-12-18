@@ -1970,6 +1970,35 @@ gsurf_view_add_content_filter(GsurfView *self, const gchar *identifier, const gc
 		klass->add_content_filter(self, identifier, json_rules);
 }
 
+/* The chrome world refused (no script worlds): the main world, once. */
+static void
+on_chrome_js_done(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+	g_autofree gchar *script = user_data;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *value = NULL;
+
+	value = gsurf_view_run_javascript_in_world_finish(GSURF_VIEW(source), res, &error);
+	if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
+		gsurf_view_run_javascript_async(GSURF_VIEW(source), script, NULL, NULL, NULL);
+}
+
+void
+gsurf_view_run_chrome_javascript(GsurfView *self, const gchar *script)
+{
+	g_return_if_fail(GSURF_IS_VIEW(self));
+	g_return_if_fail(script != NULL);
+	/* WebKit keeps a named world's state between evaluations only once
+	 * the world exists in the user content manager: register it with a
+	 * no-op user script, once per view. */
+	if (g_object_get_data(G_OBJECT(self), "gsurf-chrome-world") == NULL) {
+		g_object_set_data(G_OBJECT(self), "gsurf-chrome-world", GINT_TO_POINTER(1));
+		gsurf_view_add_user_script_in_world(self, ";", TRUE, NULL, GSURF_VIEW_CHROME_WORLD);
+	}
+	gsurf_view_run_javascript_in_world_async(self, script, GSURF_VIEW_CHROME_WORLD, NULL,
+		on_chrome_js_done, g_strdup(script));
+}
+
 void
 gsurf_view_remove_content_filter(GsurfView *self, const gchar *identifier)
 {

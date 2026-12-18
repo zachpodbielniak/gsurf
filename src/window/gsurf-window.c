@@ -190,10 +190,9 @@ gsurf_window_hide_js_help(GsurfWindow *self)
 	priv->help_overlay = FALSE;
 	if (view == NULL)
 		return;
-	gsurf_view_run_javascript_async(view,
+	gsurf_view_run_chrome_javascript(view,
 		"(function(){var e=document.getElementById('gsurf-keybind-help');"
-		"if(e&&e.parentNode)e.parentNode.removeChild(e);})()",
-		NULL, NULL, NULL);
+		"if(e&&e.parentNode)e.parentNode.removeChild(e);})()");
 }
 
 /* Move the in-page overlay cursor (j/k) or scroll the panel (h/l). */
@@ -228,11 +227,11 @@ gsurf_window_move_js_help(GsurfWindow *self, GsurfKeybindHelpKey action)
 	js = g_strdup_printf(
 		"(function(){"
 		"var wrap=document.getElementById('gsurf-keybind-help');"
-		"if(!wrap)return;"
-		"var box=wrap.firstChild;"
+		"if(!wrap||!wrap.__gsurfRoot)return;"
+		"var box=wrap.__gsurfRoot.firstChild;"
 		"if(!box)return;"
 		"var rows=box.querySelectorAll('tr');"
-		"var i=parseInt(wrap.getAttribute('data-idx')||'0',10);"
+		"var i=wrap.__gsurfIdx||0;"
 		"var dir='%s';"
 		"function paint(n){"
 		"if(rows.length===0)return;"
@@ -240,7 +239,7 @@ gsurf_window_move_js_help(GsurfWindow *self, GsurfKeybindHelpKey action)
 		"if(n<0)n=0;"
 		"if(n>=rows.length)n=rows.length-1;"
 		"i=n;"
-		"wrap.setAttribute('data-idx',String(i));"
+		"wrap.__gsurfIdx=i;"
 		"rows[i].style.background='#45475a';"
 		"rows[i].scrollIntoView({block:'nearest'});"
 		"}"
@@ -250,7 +249,7 @@ gsurf_window_move_js_help(GsurfWindow *self, GsurfKeybindHelpKey action)
 		"else if(dir==='l')box.scrollLeft+=80;"
 		"})()",
 		dir);
-	gsurf_view_run_javascript_async(view, js, NULL, NULL, NULL);
+	gsurf_view_run_chrome_javascript(view, js);
 }
 
 /*
@@ -320,14 +319,18 @@ gsurf_window_show_keybind_help_js(GsurfWindow *self, GPtrArray *entries)
 		"tr.appendChild(td(r.description,false));"
 		"tr.appendChild(td(r.source,true));"
 		"table.appendChild(tr);});"
-		"box.appendChild(table);wrap.appendChild(box);"
-		"wrap.setAttribute('data-idx','0');"
+		"box.appendChild(table);"
+		/* a closed shadow root, kept in gsurf's chrome world: the page
+		 * sees an empty element, not the bindings */
+		"wrap.__gsurfRoot=wrap.attachShadow({mode:'closed'});"
+		"wrap.__gsurfRoot.appendChild(box);"
+		"wrap.__gsurfIdx=0;"
 		"if(table.firstChild)table.firstChild.style.background='#45475a';"
 		"wrap.addEventListener('click',function(e){"
-		"if(e.target===wrap&&wrap.parentNode)wrap.parentNode.removeChild(wrap);});"
+		"if(e.composedPath()[0]===wrap&&wrap.parentNode)wrap.parentNode.removeChild(wrap);});"
 		"document.documentElement.appendChild(wrap);})()");
 
-	gsurf_view_run_javascript_async(view, js->str, NULL, NULL, NULL);
+	gsurf_view_run_chrome_javascript(view, js->str);
 	g_string_free(js, TRUE);
 	priv->help_overlay = TRUE;
 }

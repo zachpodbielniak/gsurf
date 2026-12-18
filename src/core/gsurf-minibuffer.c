@@ -1069,7 +1069,10 @@ gsurf_minibuffer_render_json(GsurfMinibuffer *self)
 }
 
 /* The overlay: a host element with a closed shadow root at the bottom of
- * the page, redrawn from the JSON state; removed when hidden. It is laid
+ * the page, redrawn from the JSON state; removed when hidden. It runs in
+ * gsurf's chrome script world (gsurf_view_run_chrome_javascript()), so the
+ * state and the shadow root it keeps on the host element (typed input,
+ * candidates) are out of the page's reach. It is laid
  * out as the minibuffer module's widgets (Emacs with vertico, marginalia
  * and which-key), with the same arithmetic as src/util/gsurf-columns.c:
  *   - the matches in a box above the status line, at most
@@ -1204,7 +1207,7 @@ clear_overlay_in(GsurfView *view)
 {
 	g_autofree gchar *js = g_strdup_printf(overlay_js, "{\"state\":\"hidden\"}");
 
-	gsurf_view_run_javascript_async(view, js, NULL, NULL, NULL);
+	gsurf_view_run_chrome_javascript(view, js);
 }
 
 /* Draw the state into the window's active page (the previous page's
@@ -1232,7 +1235,7 @@ render_overlay(GsurfMinibuffer *self)
 		return;
 	json = gsurf_minibuffer_render_json(self);
 	js = g_strdup_printf(overlay_js, json);
-	gsurf_view_run_javascript_async(view, js, NULL, NULL, NULL);
+	gsurf_view_run_chrome_javascript(view, js);
 	if (self->state == GSURF_MINIBUFFER_HIDDEN) {
 		/* Removed from the page: nothing left to clean up there. */
 		if (self->overlay_view != NULL) {

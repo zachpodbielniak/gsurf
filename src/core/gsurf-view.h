@@ -1331,6 +1331,30 @@ void gsurf_view_run_javascript_in_world_async(GsurfView *self, const gchar *scri
                                               GAsyncReadyCallback callback, gpointer user_data);
 
 /**
+ * GSURF_VIEW_CHROME_WORLD:
+ *
+ * The script world gsurf's own in-page chrome runs in (the fallback
+ * minibuffer, the keybind-help overlay): the page's scripts cannot see
+ * the state it keeps on its elements there.
+ *
+ * Since: 0.11.2
+ */
+#define GSURF_VIEW_CHROME_WORLD "gsurf-chrome"
+
+/**
+ * gsurf_view_run_chrome_javascript:
+ * @self: a #GsurfView
+ * @script: JavaScript drawing gsurf's own in-page UI
+ *
+ * Fire and forget @script in %GSURF_VIEW_CHROME_WORLD, so properties it
+ * sets on page elements stay out of the page's reach. A backend without
+ * script worlds (--lrg) runs it in the main world instead.
+ *
+ * Since: 0.11.2
+ */
+void gsurf_view_run_chrome_javascript(GsurfView *self, const gchar *script);
+
+/**
  * gsurf_view_run_javascript_in_world_finish:
  * @self: a #GsurfView
  * @result: the #GAsyncResult passed to the callback

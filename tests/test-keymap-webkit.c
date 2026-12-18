@@ -1175,8 +1175,8 @@ overlay_is(gpointer data)
 static gboolean
 overlay_hints_have(gpointer data)
 {
-	g_autofree gchar *text = gsurf_webkit_test_eval(gsurf_webkit_test_native(
-		gsurf_window_get_active_view(h.window)),
+	g_autofree gchar *text = gsurf_webkit_test_eval_in(gsurf_webkit_test_native(
+		gsurf_window_get_active_view(h.window)), GSURF_VIEW_CHROME_WORLD,
 		"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
 		"var n=h&&h.__root.querySelector('.hints');return n?n.textContent:'';})()");
 
@@ -1188,8 +1188,8 @@ overlay_hints_have(gpointer data)
 static gboolean
 overlay_highlights_are(gpointer data)
 {
-	g_autofree gchar *text = gsurf_webkit_test_eval(gsurf_webkit_test_native(
-		gsurf_window_get_active_view(h.window)),
+	g_autofree gchar *text = gsurf_webkit_test_eval_in(gsurf_webkit_test_native(
+		gsurf_window_get_active_view(h.window)), GSURF_VIEW_CHROME_WORLD,
 		"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
 		"if(!h)return '';var o='';h.__root.querySelectorAll('.fz')"
 		".forEach(function(n){o+=n.textContent;});return o;})()");
@@ -1216,11 +1216,23 @@ test_overlay(void)
 	press_keys("C-x");
 	spin_until(overlay_is, "true", "the overlay (echo)");
 	spin_until(overlay_hints_have, "C-f : find-file", "the overlay's hint line");
+	/* The page's own scripts see the host element but none of the state
+	 * or the shadow root gsurf keeps on it (#510): they live in gsurf's
+	 * chrome script world. */
+	{
+		g_autofree gchar *seen = gsurf_webkit_test_eval(gsurf_webkit_test_native(
+			gsurf_window_get_active_view(h.window)),
+			"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
+			"return [typeof h.__s,typeof h.__root,typeof h.__draw,String(h.shadowRoot)]"
+			".join(',');})()");
+
+		g_assert_cmpstr(seen, ==, "undefined,undefined,undefined,null");
+	}
 	/* The overlay lays the grid out as the GTK renderer does: one div a
 	 * row, the separators of each column one above the other. */
 	{
-		g_autofree gchar *grid = gsurf_webkit_test_eval(gsurf_webkit_test_native(
-			gsurf_window_get_active_view(h.window)),
+		g_autofree gchar *grid = gsurf_webkit_test_eval_in(gsurf_webkit_test_native(
+			gsurf_window_get_active_view(h.window)), GSURF_VIEW_CHROME_WORLD,
 			"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
 			"var o=[];h.__root.querySelectorAll('.hints > div').forEach(function(d)"
 			"{o.push(d.textContent);});return o.join('\\n');})()");
