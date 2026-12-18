@@ -1151,8 +1151,14 @@ parse_cosmetic_line(GsurfAdblockCompiler *self, const gchar *line, const gchar *
 
 /* --- preprocessor (!#if / !#else / !#endif / !#include) --- */
 
+/* How deep "!" and "(" may nest in one !#if: real lists use two or
+ * three; a hostile line of thousands would overflow the stack. */
+#define COND_MAX_DEPTH (64)
+
 typedef struct {
 	const gchar *p;
+	guint        depth;  /* nesting of cond_factor() */
+	gboolean     bad;    /* nested past COND_MAX_DEPTH */
 } CondParser;
 
 static gboolean cond_expr(CondParser *cp);
@@ -1182,13 +1188,25 @@ cond_factor(CondParser *cp)
 	gboolean value;
 
 	cond_skip_space(cp);
+	/* Nested too deep: the rest of the line is not read, and the whole
+	 * condition counts as false (see cp->bad at the caller). */
+	if (cp->depth >= COND_MAX_DEPTH) {
+		cp->bad = TRUE;
+		cp->p += strlen(cp->p);
+		return FALSE;
+	}
 	if (*cp->p == '!') {
 		cp->p++;
-		return !cond_factor(cp);
+		cp->depth++;
+		value = !cond_factor(cp);
+		cp->depth--;
+		return value;
 	}
 	if (*cp->p == '(') {
 		cp->p++;
+		cp->depth++;
 		value = cond_expr(cp);
+		cp->depth--;
 		cond_skip_space(cp);
 		if (*cp->p == ')')
 			cp->p++;
@@ -1310,9 +1328,9 @@ gsurf_adblock_compiler_add_text(GsurfAdblockCompiler *self, const gchar *text,
 		 * blocks so nesting stays balanced. */
 		if (g_str_has_prefix(line, "!#if ")) {
 			CondFrame frame = { cond_active(stack), FALSE };
-			CondParser cp = { line + 5 };
+			CondParser cp = { line + 5, 0, FALSE };
 
-			frame.condition = cond_expr(&cp);
+			frame.condition = cond_expr(&cp) && !cp.bad;
 			g_array_append_val(stack, frame);
 			continue;
 		}

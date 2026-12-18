@@ -108,7 +108,7 @@ Unknown scriptlet names are skipped and counted.
 Neutered stand-ins served as =data:= URIs: =noop.js=, =noop.txt=/=empty=, =noop.css=, =noop.html=, =noop.json=, =1x1.gif=, =2x2.png=, =3x2.png=, =32x32.png=, silent audio/video placeholders, empty VAST/VMAP documents, and API-compatible surrogates for Google Publisher Tag, Google Analytics, Google Tag Manager, AdSense, Amazon apstag, comScore and (Fuck|Block)AdBlock. Unknown =.js= resources fall back to =noop.js=; any other unknown resource blocks the request.
 
 ** List preprocessor
-=!#if= / =!#else= / =!#endif= with =!=, =&&=, =||= and parentheses (=ext_ublock=, =cap_user_stylesheet= and =true= hold; browser-specific =env_*= tokens do not), and =!#include= of files next to the including list.
+=!#if= / =!#else= / =!#endif= with =!=, =&&=, =||= and parentheses (=ext_ublock=, =cap_user_stylesheet= and =true= hold; browser-specific =env_*= tokens do not), and =!#include= of files next to the including list. A condition may nest =!= and parentheses 64 deep; deeper is false (since 0.11.2; a hostile line of thousands used to overflow the stack while the module configured).
 
 * Not supported
 

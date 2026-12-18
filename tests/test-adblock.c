@@ -408,6 +408,41 @@ test_request_filter(void)
 /* The runtime toggle (#508): switched off, the open views lose the
  * module's content filters and new web processes get no extension data;
  * switched on again, both come back. */
+/* "!#if" nesting is bounded (#516): a line of 100000 "(" (or "!")
+ * used to recurse once per character and overflow the stack while the
+ * module configured. Too deep is false; normal nesting still works. */
+static void
+test_if_depth(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = NULL;
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(GString) filters = g_string_new(NULL);
+	g_autofree gchar *yaml = NULL;
+	JsonArray *rules;
+	guint i;
+
+	if (!have_module())
+		return;
+	g_string_append(filters, "!#if ");
+	for (i = 0; i < 100000; i++)
+		g_string_append_c(filters, '(');
+	g_string_append(filters, "true\n||deep.example^\n!#endif\n!#if ");
+	for (i = 0; i < 100000; i++)
+		g_string_append_c(filters, '!');
+	g_string_append(filters, "false\n||bang.example^\n!#endif\n"
+		"!#if ((!(false) && (ext_ublock)))\n||shallow.example^\n!#endif\n");
+	yaml = yaml_with_filters(filters->str, NULL);
+	manager = load_adblock(yaml);
+	view = test_filter_view_new("https://news.example/");
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	rules = ruleset(view, parser, "gsurf-adblock-net");
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?deep\\.example[:/]", "block"), <, 0);
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?bang\\.example[:/]", "block"), <, 0);
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?shallow\\.example[:/]", "block"),
+		>=, 0);
+}
+
 static void
 test_runtime_toggle(void)
 {
@@ -720,5 +755,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/c-config", test_c_config);
 	g_test_add_func("/gsurf/adblock/filter-lists-round-trip", test_filter_lists_round_trip);
 	g_test_add_func("/gsurf/adblock/runtime-toggle", test_runtime_toggle);
+	g_test_add_func("/gsurf/adblock/if-depth", test_if_depth);
 	return g_test_run();
 }
