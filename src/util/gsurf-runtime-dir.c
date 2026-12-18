@@ -223,16 +223,26 @@ gsurf_runtime_dir_get(GError **error)
 		g_mutex_unlock(&runtime_lock);
 		return NULL;
 	}
+	/* The lock file is made under another name, locked, and only then
+	 * renamed to LOCK_NAME (the lock stays with the file): between
+	 * creating and locking it, another instance's sweep could otherwise
+	 * open the unlocked file, take the lock, and delete this live
+	 * directory. A directory with no lock file yet is young, and the
+	 * sweep leaves it alone (STALE_UNLOCKED_SECONDS). */
 	lock = g_build_filename(template, LOCK_NAME, NULL);
-	fd = g_open(lock, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-	if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0) {
-		g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno),
-			"cannot lock %s: %s", lock, g_strerror(errno));
-		if (fd >= 0)
-			close(fd);
-		gsurf_runtime_dir_remove_tree(template, NULL);
-		g_mutex_unlock(&runtime_lock);
-		return NULL;
+	{
+		g_autofree gchar *fresh = g_strconcat(lock, ".new", NULL);
+
+		fd = g_open(fresh, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+		if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0 || g_rename(fresh, lock) != 0) {
+			g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno),
+				"cannot lock %s: %s", lock, g_strerror(errno));
+			if (fd >= 0)
+				close(fd);
+			gsurf_runtime_dir_remove_tree(template, NULL);
+			g_mutex_unlock(&runtime_lock);
+			return NULL;
+		}
 	}
 	runtime_fd = fd;
 	runtime_dir = g_steal_pointer(&template);

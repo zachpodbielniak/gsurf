@@ -102,8 +102,15 @@ test_sweep(void)
 	fd = g_open(alive_lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	g_assert_cmpint(fd, >=, 0);
 	g_assert_cmpint(flock(fd, LOCK_EX | LOCK_NB), ==, 0);
-	/* young: no lock yet (still being created), old: no lock for ages. */
+	/* young: no lock yet (still being created: its owner makes the lock
+	 * as lock.new and renames it once locked, #529, so an unlocked
+	 * lock.new is a directory mid-creation), old: no lock for ages. */
 	g_assert_cmpint(g_mkdir_with_parents(young, 0700), ==, 0);
+	{
+		g_autofree gchar *making = g_build_filename(young, "lock.new", NULL);
+
+		touch(making);
+	}
 	g_assert_cmpint(g_mkdir_with_parents(old, 0700), ==, 0);
 	g_assert_cmpint(utime(old, &ancient), ==, 0);
 	/* other: not a process directory at all. */
@@ -116,6 +123,13 @@ test_sweep(void)
 	g_assert_true(g_file_test(young, G_FILE_TEST_IS_DIR));
 	g_assert_true(g_file_test(other, G_FILE_TEST_IS_DIR));
 	g_assert_true(g_file_test(own, G_FILE_TEST_IS_DIR));
+	/* our own: the lock in place and held, nothing half-made left */
+	g_assert_true(gsurf_runtime_dir_is_live(own));
+	{
+		g_autofree gchar *making = g_build_filename(own, "lock.new", NULL);
+
+		g_assert_false(g_file_test(making, G_FILE_TEST_EXISTS));
+	}
 
 	/* Once the owner lets go, the next sweep takes it. */
 	close(fd);
