@@ -1311,6 +1311,20 @@ test_secret_hold(void)
 	text = call(&h, "save_screenshot", "{\"path\":\"/nonexistent/x.png\"}", TRUE);
 	ASSERT_HAS(text, "save_screenshot refused");
 	g_free(text);
+	/* run_action is no way round it (#501): the js command and the
+	 * print-pdf action read the page back */
+	text = call(&h, "run_action", "{\"action\":\"js document.title='x'\"}", TRUE);
+	ASSERT_HAS(text, "js refused: a secret was typed into this page");
+	g_free(text);
+	text = call(&h, "run_action", "{\"action\":\"print-pdf\"}", TRUE);
+	ASSERT_HAS(text, "print-pdf refused");
+	g_free(text);
+	/* the gate itself: page readers refused, the rest pass */
+	g_assert_false(gsurf_view_check_secret_hold_run(h.a, "  edit-in-editor", NULL));
+	g_assert_false(gsurf_view_check_secret_hold_run(h.a, "save-page", NULL));
+	g_assert_true(gsurf_view_check_secret_hold_run(h.a, "scroll-down", NULL));
+	g_assert_true(gsurf_view_check_secret_hold_run(h.a, "jsx", NULL));
+	g_assert_true(gsurf_view_check_secret_hold_run(h.b, "js 1", NULL));
 
 	/* the hold belongs to one view */
 	g_assert_false(gsurf_view_get_secret_hold(h.b));

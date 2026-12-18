@@ -2318,6 +2318,30 @@ gsurf_view_check_secret_hold(GsurfView *self, const gchar *what, GError **error)
 	return TRUE;
 }
 
+gboolean
+gsurf_view_check_secret_hold_run(GsurfView *self, const gchar *name, GError **error)
+{
+	/* the commands and actions that hand page content (field values
+	 * included) to whoever asked: a script, an editor, the inspector,
+	 * a saved or printed copy */
+	static const gchar *const reads_page[] = {
+		"js", "edit-in-editor", "inspector", "print-pdf", "save-page", "print", NULL
+	};
+	g_autofree gchar *word = NULL;
+	const gchar *end;
+
+	if (name == NULL)
+		return TRUE;
+	/* the first word of a command line is the command */
+	while (*name == ' ')
+		name++;
+	end = strchr(name, ' ');
+	word = end != NULL ? g_strndup(name, (gsize)(end - name)) : g_strdup(name);
+	if (!g_strv_contains(reads_page, word))
+		return TRUE;
+	return gsurf_view_check_secret_hold(self, word, error);
+}
+
 /* --- Signal emission helpers --- */
 
 /* Forward declaration: the scroll restore follows the load events. */

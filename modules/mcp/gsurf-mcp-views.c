@@ -864,6 +864,7 @@ tool_run_action(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 			return gsurf_mcp_error("unknown action '%s' (list_actions gives the names)", nick);
 		view = gsurf_mcp_resolve_view(window, args, "view", NULL, TRUE, &error);
 		if (view == NULL ||
+		    !gsurf_view_check_secret_hold_run(view, nick, &error) ||
 		    !gsurf_module_manager_execute_command(gsurf_module_manager_get_default(), window,
 				view, nick, &error))
 			return gsurf_mcp_gerror(error, NULL);
@@ -878,6 +879,7 @@ tool_run_action(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 	}
 	view = gsurf_mcp_resolve_view(window, args, "view", NULL, TRUE, &error);
 	if (view == NULL ||
+	    !gsurf_view_check_secret_hold_run(view, gsurf_action_to_string(action), &error) ||
 	    !gsurf_module_manager_execute_action(gsurf_module_manager_get_default(), window, view,
 			action, &error))
 		return gsurf_mcp_gerror(error, NULL);

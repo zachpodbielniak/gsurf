@@ -516,6 +516,27 @@ gboolean gsurf_view_get_secret_hold(GsurfView *self);
  */
 gboolean gsurf_view_check_secret_hold(GsurfView *self, const gchar *what, GError **error);
 
+/**
+ * gsurf_view_check_secret_hold_run:
+ * @self: (nullable): a #GsurfView
+ * @name: an action name ("print-pdf") or a command line ("js document.title")
+ *
+ * The secret-hold gate for a door that runs actions and commands by name
+ * (the control socket's =action.run=, the mcp module's =run_action=).
+ * The ones that read the page back -- the =js=, =edit-in-editor= and
+ * =inspector= commands and the =print-pdf=, =save-page= and =print=
+ * actions -- are refused while @self holds a secret; everything else
+ * passes.
+ *
+ * @error: (out) (optional): return location for a #GError
+ *
+ * Returns: %TRUE when @name may run on @self; %FALSE with
+ *   %G_IO_ERROR_PERMISSION_DENIED otherwise
+ *
+ * Since: 0.11.2
+ */
+gboolean gsurf_view_check_secret_hold_run(GsurfView *self, const gchar *name, GError **error);
+
 /* --- Editing state (DOM focus awareness) --- */
 
 /**

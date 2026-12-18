@@ -384,6 +384,22 @@ hold_refuses(GsurfView *view, const gchar *what, GError **error)
 	return TRUE;
 }
 
+/*
+ * A secret hold on @view refuses the action or command line @name when it
+ * reads the page back (js, print-pdf, ...: gsurf_view_check_secret_hold_run()).
+ */
+static gboolean
+run_hold_refuses(GsurfView *view, const gchar *name, GError **error)
+{
+	g_autoptr(GError) held = NULL;
+
+	if (gsurf_view_check_secret_hold_run(view, name, &held))
+		return FALSE;
+	g_set_error_literal(error, GSURF_CONTROL_ERROR, GSURF_CONTROL_ERROR_PERMISSION_DENIED,
+		held->message);
+	return TRUE;
+}
+
 static GsurfWindowLayout *
 get_layout(GsurfWindow *window, GError **error)
 {
@@ -1413,6 +1429,10 @@ m_action_run(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 			return;
 		}
 		view = target_view(server, params, &window, &error);
+		if (view != NULL && run_hold_refuses(view, name, &error)) {
+			fail(inv, error);
+			return;
+		}
 		if (view == NULL ||
 		    !gsurf_module_manager_execute_command(gsurf_module_manager_get_default(), window,
 				view, name, &error)) {
@@ -1430,6 +1450,10 @@ m_action_run(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer d
 		return;
 	}
 	view = target_view(server, params, &window, &error);
+	if (view != NULL && run_hold_refuses(view, gsurf_action_to_string(action), &error)) {
+		fail(inv, error);
+		return;
+	}
 	if (view == NULL ||
 	    !gsurf_module_manager_execute_action(gsurf_module_manager_get_default(), window, view,
 			action, &error)) {

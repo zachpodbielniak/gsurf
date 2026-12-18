@@ -268,7 +268,7 @@ error: view 7 has no children to collapse
 | =get_mode= | — | the mode object |
 | =set_mode= | =mode= (=normal= / =insert=), =view?= | the mode object |
 | =follow_hints= | =new_view?=, =view?= | the mode object |
-| =run_action= | =action=, =view?= | ={"action": <name>, "performed": true}= |
+| =run_action= | =action=, =view?= | ={"action": <name>, "performed": true}=; refused while the view has a secret hold when it reads the page back (=js=, =edit-in-editor=, =inspector=, =print-pdf=, =save-page=, =print=; since 0.11.2) |
 | =list_actions= | — | array of ={name, allowed}= |
 | =get_keymap= | =profile?= | ={profile, active, profiles: [{name, description, active}], bindings: [{keys, state, command, description}]}= (since 0.7.0) |
 | =set_keymap_profile= | =profile= | =get_keymap='s answer for the new profile; kiosk refuses |

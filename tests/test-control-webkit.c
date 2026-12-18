@@ -1210,6 +1210,16 @@ test_fill_secret(void)
 	g_clear_pointer(&node, json_node_unref);
 	node = rpc(&h, "page.screenshot", "{\"inline\":true}", -32003);
 	g_clear_pointer(&node, json_node_unref);
+	/* action.run is no way round it (#501): js copying the field into
+	 * the title is refused, so is print-pdf; harmless actions run. */
+	node = rpc(&h, "action.run",
+		"{\"name\":\"js document.title=document.getElementById('pw').value\"}", -32003);
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(&h, "action.run", "{\"name\":\"print-pdf\"}", -32003);
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(&h, "action.run", "{\"name\":\"zoom-in\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	g_assert_cmpstr(gsurf_view_get_title(h.first), ==, "filled");
 	node = rpc(&h, "page.secret_hold", NULL, 0);
 	g_assert_true(json_object_get_boolean_member(obj(node), "secret_hold"));
 	g_clear_pointer(&node, json_node_unref);
