@@ -710,8 +710,12 @@ on_eval_done(GObject *source, GAsyncResult *result, gpointer data)
 		g_debug("dark_mode: live update failed: %s", error->message);
 }
 
+/* The tag of the document-start script that carries the state. */
+#define DARK_STATE_TAG "gsurf-dark-mode-state"
+
 /* Deliver the current state to every open view: for documents loaded
- * later (appended document-start script) and for the current one. */
+ * later (a tagged document-start script, replaced on every change) and
+ * for the current one. */
 static void
 push_state(GsurfDarkModeModule *self)
 {
@@ -729,8 +733,11 @@ push_state(GsurfDarkModeModule *self)
 	while (g_hash_table_iter_next(&iter, &key, NULL)) {
 		GsurfView *view = key;
 
-		gsurf_view_add_user_script_in_world(view, script, FALSE, NULL,
-			GSURF_DARK_MODE_WORLD);
+		/* one state script per view, replaced: adding one per change
+		 * piled up scripts that every new document ran in turn */
+		gsurf_view_remove_tagged_user_scripts(view, DARK_STATE_TAG);
+		gsurf_view_add_tagged_user_script(view, DARK_STATE_TAG, script,
+			GSURF_USER_SCRIPT_NONE, NULL, NULL, GSURF_DARK_MODE_WORLD);
 		gsurf_view_run_javascript_in_world_async(view, script, GSURF_DARK_MODE_WORLD,
 			NULL, on_eval_done, NULL);
 	}

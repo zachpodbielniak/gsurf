@@ -33,6 +33,7 @@ typedef struct {
 	GsurfView  parent;
 	gchar     *uri;
 	GPtrArray *scripts;    /* "world|source" added as user scripts */
+	GPtrArray *tags;       /* each script's tag ("" for none) */
 	GPtrArray *evaluated;  /* "world|source" run in the main frame */
 	GPtrArray *messages;   /* "world|name" registered handlers */
 } TestView;
@@ -57,6 +58,30 @@ test_view_add_user_script_in_world(GsurfView *view, const gchar *source, gboolea
 	g_assert_false(at_end);
 	g_assert_null(allow);
 	g_ptr_array_add(self->scripts, g_strconcat(world, "|", source, NULL));
+	g_ptr_array_add(self->tags, g_strdup(""));
+}
+
+/* Tagged scripts are kept in @scripts too, as "world|source" with the
+ * tag in a parallel list, so a removal by tag takes them out again. */
+static void
+test_view_tagged_user_script(GsurfView *view, const gchar *tag, const gchar *source,
+                             GsurfUserScriptFlags flags, const gchar *const *allow,
+                             const gchar *const *block, const gchar *world)
+{
+	TestView *self = (TestView *)view;
+	guint i;
+
+	(void)flags; (void)allow; (void)block;
+	if (source == NULL) {
+		for (i = self->scripts->len; i > 0; i--)
+			if (g_strcmp0(g_ptr_array_index(self->tags, i - 1), tag) == 0) {
+				g_ptr_array_remove_index(self->scripts, i - 1);
+				g_ptr_array_remove_index(self->tags, i - 1);
+			}
+		return;
+	}
+	g_ptr_array_add(self->scripts, g_strconcat(world, "|", source, NULL));
+	g_ptr_array_add(self->tags, g_strdup(tag));
 }
 
 static void
@@ -94,6 +119,7 @@ test_view_finalize(GObject *object)
 
 	g_free(self->uri);
 	g_ptr_array_unref(self->scripts);
+	g_ptr_array_unref(self->tags);
 	g_ptr_array_unref(self->evaluated);
 	g_ptr_array_unref(self->messages);
 	G_OBJECT_CLASS(test_view_parent_class)->finalize(object);
@@ -107,6 +133,7 @@ test_view_class_init(TestViewClass *klass)
 	G_OBJECT_CLASS(klass)->finalize = test_view_finalize;
 	view_class->get_uri = test_view_get_uri;
 	view_class->add_user_script_in_world = test_view_add_user_script_in_world;
+	view_class->tagged_user_script = test_view_tagged_user_script;
 	view_class->register_script_message = test_view_register_script_message;
 	view_class->run_javascript_in_world_async = test_view_run_in_world_async;
 	view_class->run_javascript_in_world_finish = test_view_run_in_world_finish;
@@ -116,6 +143,7 @@ static void
 test_view_init(TestView *self)
 {
 	self->scripts = g_ptr_array_new_with_free_func(g_free);
+	self->tags = g_ptr_array_new_with_free_func(g_free);
 	self->evaluated = g_ptr_array_new_with_free_func(g_free);
 	self->messages = g_ptr_array_new_with_free_func(g_free);
 }
@@ -1023,11 +1051,13 @@ test_inject_and_live_updates(void)
 	g_assert_cmpuint(other->scripts->len, ==, 2);
 	g_assert_cmpuint(other->evaluated->len, ==, 1);
 
-	/* 3. So does a reconfigure. */
+	/* 3. So does a reconfigure, replacing the state script rather than
+	 *    adding one per change (#546: they piled up, every new document
+	 *    running them all). */
 	reconfigure(module, "    mode: native\n");
 	drain();
-	g_assert_cmpuint(view->scripts->len, ==, 3);
-	g_assert_nonnull(strstr(g_ptr_array_index(view->scripts, 2),
+	g_assert_cmpuint(view->scripts->len, ==, 2);
+	g_assert_nonnull(strstr(g_ptr_array_index(view->scripts, 1),
 		"\"global\":{\"mode\":\"native\""));
 
 	/* 4. Dark Reader on demand: only a need-engine message from our
@@ -1055,7 +1085,7 @@ test_inject_and_live_updates(void)
 	g_assert_true(gsurf_action_handler_handle_action(GSURF_ACTION_HANDLER(module), NULL,
 		GSURF_ACTION_DARK_MODE_TOGGLE));
 	drain();
-	g_assert_cmpuint(other->scripts->len, ==, 4);
+	g_assert_cmpuint(other->scripts->len, ==, 2);
 
 	/* 6. And a view may outlive the module. */
 	weak = mgr;
