@@ -32,6 +32,17 @@
 #include <sys/file.h>
 #include <unistd.h>
 
+/* The URI the zoom store keys @host by: http://HOST/, with an IPv6
+ * literal in brackets -- GUri hands hosts back without them, and
+ * "http://::1/" does not parse, so such a site's level was never found. */
+static gchar *
+site_zoom_uri(const gchar *host)
+{
+	if (host != NULL && strchr(host, ':') != NULL && host[0] != '[')
+		return g_strdup_printf("http://[%s]/", host);
+	return g_strdup_printf("http://%s/", host);
+}
+
 /* The longest user agent and theme name accepted (sanity bounds). */
 #define SITE_USER_AGENT_MAX 4096
 #define SITE_THEME_MAX      64
@@ -674,7 +685,7 @@ gsurf_site_settings_lookup_zoom(GsurfSiteSettings *self, const gchar *host, gdou
 		return FALSE;
 
 	/* 1. The remembered level (the zoom store keeps exact hosts). */
-	uri = g_strdup_printf("http://%s/", host);
+	uri = site_zoom_uri(host);
 	if (self->zoom != NULL && gsurf_site_zoom_lookup(self->zoom, uri, &found)) {
 		*level = found;
 		if (source != NULL)
@@ -758,7 +769,8 @@ engine_default(GsurfSiteSettings *self, const gchar *host, gint index, gboolean 
 {
 	GsurfConfig *config = store_config(self);
 	g_autoptr(GsurfSettings) settings = NULL;
-	g_autofree gchar *uri = g_strdup_printf("https://%s/", host);
+	g_autofree gchar *uri = strchr(host, ':') != NULL && host[0] != '['
+		? g_strdup_printf("https://[%s]/", host) : g_strdup_printf("https://%s/", host);
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 
 	*from_module = FALSE;
@@ -1182,7 +1194,7 @@ set_zoom(GsurfSiteSettings *self, const gchar *host, const gchar *value, GError 
 			"zoom: is kept per host; use sites: in the config for a domain");
 		return FALSE;
 	}
-	uri = g_strdup_printf("http://%s/", host);
+	uri = site_zoom_uri(host);
 	had = gsurf_site_zoom_lookup(self->zoom, uri, &before);
 	if (!config_zoom(self, host, &base))
 		base = default_zoom(self);
@@ -1275,7 +1287,7 @@ gsurf_site_settings_reset_site(GsurfSiteSettings *self, const gchar *pattern, GE
 
 	/* 1. The zoom level (exact hosts only). */
 	if (self->zoom != NULL && !g_str_has_prefix(site, "*.")) {
-		g_autofree gchar *uri = g_strdup_printf("http://%s/", site);
+		g_autofree gchar *uri = site_zoom_uri(site);
 
 		if (gsurf_site_zoom_lookup(self->zoom, uri, NULL)) {
 			gdouble base;
@@ -1359,7 +1371,7 @@ gsurf_site_settings_dup_choices(GsurfSiteSettings *self, const gchar *pattern)
 			g_hash_table_replace(out, g_strdup(key), g_strdup(value));
 	}
 	if (self->zoom != NULL && !g_str_has_prefix(site, "*.")) {
-		g_autofree gchar *uri = g_strdup_printf("http://%s/", site);
+		g_autofree gchar *uri = site_zoom_uri(site);
 		gdouble level;
 
 		if (gsurf_site_zoom_lookup(self->zoom, uri, &level)) {
@@ -1438,7 +1450,7 @@ gsurf_site_settings_list_rules(GsurfSiteSettings *self, const gchar *key)
 		guint i;
 
 		for (i = 0; i < zoomed->len; i++) {
-			g_autofree gchar *uri = g_strdup_printf("http://%s/",
+			g_autofree gchar *uri = site_zoom_uri(
 				(const gchar *)g_ptr_array_index(zoomed, i));
 			GsurfSiteSettingsRule *rule;
 			gchar buf[G_ASCII_DTOSTR_BUF_SIZE];

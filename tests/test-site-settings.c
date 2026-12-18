@@ -847,6 +847,23 @@ test_zoom(void)
 		g_assert_cmpuint(sites->len, ==, 1);
 	}
 
+	/* 1b. An IPv6-literal site: stored and found again (#572: the store
+	 *     rebuilt "http://::1/", which does not parse). */
+	{
+		g_autofree gchar *site6 = gsurf_site_settings_site_for_uri("http://[::1]:8080/a");
+
+		g_assert_nonnull(site6);
+		g_assert_true(gsurf_site_settings_set(store, site6, "zoom", "1.75", &error));
+		g_assert_no_error(error);
+		g_assert_true(gsurf_site_settings_lookup_zoom(store, site6, &level, &source));
+		g_assert_cmpfloat_with_epsilon(level, 1.75, 1e-9);
+		g_assert_cmpint(source, ==, GSURF_SITE_SETTING_SOURCE_SITE);
+		g_assert_true(gsurf_site_zoom_lookup(zoom, "http://[::1]:8080/b", &level));
+		g_assert_cmpfloat_with_epsilon(level, 1.75, 1e-9);
+		g_assert_true(gsurf_site_settings_reset_site(store, site6, &error));
+		g_assert_false(gsurf_site_zoom_lookup(zoom, "http://[::1]:8080/b", NULL));
+	}
+
 	/* 2. The config's level again: forgotten, not kept. */
 	g_assert_true(gsurf_site_settings_set(store, "www.big.org", "zoom", "1.5", &error));
 	g_assert_false(gsurf_site_zoom_lookup(zoom, "https://www.big.org/", NULL));
