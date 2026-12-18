@@ -1270,6 +1270,30 @@ test_dispatch_resort(void)
 	g_object_unref(woken);
 }
 
+static gboolean
+cmd_fail_silently(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
+                  GError **error)
+{
+	(void)window; (void)view; (void)args; (void)data; (void)error;
+	return FALSE;
+}
+
+/* A command that fails without a GError still fails with one (#542:
+ * callers print error->message). */
+static void
+test_command_fails_with_error(void)
+{
+	g_autoptr(GsurfModuleManager) mgr = gsurf_module_manager_new();
+	g_autoptr(GError) error = NULL;
+
+	gsurf_module_manager_register_command(mgr, "test-silent", "fails", GSURF_COMMAND_NONE,
+		cmd_fail_silently, NULL, NULL);
+	g_assert_false(gsurf_module_manager_execute_command(mgr, NULL, NULL, "test-silent", &error));
+	g_assert_nonnull(error);
+	g_assert_nonnull(strstr(error->message, "test-silent"));
+	g_assert_false(gsurf_module_manager_execute_command(mgr, NULL, NULL, "test-silent", NULL));
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1280,6 +1304,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/manager/mode", test_mode);
 	g_test_add_func("/gsurf/manager/action-dispatch", test_action_dispatch);
 	g_test_add_func("/gsurf/manager/dispatch-resort", test_dispatch_resort);
+	g_test_add_func("/gsurf/manager/command-fails-with-error", test_command_fails_with_error);
 	g_test_add_func("/gsurf/manager/execute-action", test_execute_action);
 	g_test_add_func("/gsurf/manager/main-response-dispatch", test_main_response_dispatch);
 	g_test_add_func("/gsurf/manager/priority-set-in-activate", test_priority_set_in_activate);

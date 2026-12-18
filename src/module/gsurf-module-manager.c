@@ -936,7 +936,22 @@ gsurf_module_manager_execute_command(GsurfModuleManager *self, GsurfWindow *wind
 				"command '%s' needs an argument", name);
 			return FALSE;
 		}
-		return registered->func(window, view, args, registered->user_data, error);
+		{
+			GError *local = NULL;
+			gboolean ok = registered->func(window, view, args, registered->user_data,
+				&local);
+
+			/* A command that fails without saying why still fails with an
+			 * error: callers print error->message. */
+			if (!ok && local == NULL)
+				local = g_error_new(G_IO_ERROR, G_IO_ERROR_FAILED, "command '%s' failed",
+					name);
+			if (ok)
+				g_clear_error(&local);
+			else
+				g_propagate_error(error, local);
+			return ok;
+		}
 	}
 
 	/* 4. An action takes none. */
