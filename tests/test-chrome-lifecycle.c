@@ -2068,6 +2068,79 @@ test_tabs_kiosk(void)
 }
 #endif
 
+#ifdef GSURF_BACKEND_GTK3
+/* A chrome window whose native widget is its chrome box (the minibuffer
+ * module draws only into a GTK window). */
+typedef struct { TestChromeWindow parent; } NativeChromeWindow;
+typedef struct { TestChromeWindowClass parent; } NativeChromeWindowClass;
+
+GType native_chrome_window_get_type(void);
+G_DEFINE_TYPE(NativeChromeWindow, native_chrome_window, test_chrome_window_get_type())
+
+static gpointer
+native_chrome_window_native(GsurfWindow *window)
+{
+	return ((TestChromeWindow *)window)->box;
+}
+
+static void
+native_chrome_window_class_init(NativeChromeWindowClass *klass)
+{
+	GSURF_WINDOW_CLASS(klass)->get_native_widget = native_chrome_window_native;
+}
+
+static void native_chrome_window_init(NativeChromeWindow *self) { (void)self; }
+
+/* GTK3 destroys every child of a destroyed toplevel, the minibuffer
+ * module's widgets included, though it holds the area: a later change
+ * of the minibuffer must not redraw into them (#536). */
+static void
+test_minibuffer_host_destroyed(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GsurfWindow) window = NULL;
+	g_autoptr(GsurfView) view = NULL;
+	g_autofree gchar *exe = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *path = NULL;
+	g_autoptr(GsurfApplication) app = NULL;
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(GsurfMinibuffer) mb = NULL;
+	GsurfModule *module;
+
+	if (g_getenv("GSURF_TEST_GUI") == NULL) {
+		g_test_skip("set GSURF_TEST_GUI=1 with a display to test chrome lifetimes");
+		return;
+	}
+	g_assert_true(test_gtk_init());
+	app = gsurf_application_new(NULL);
+	window = g_object_new(native_chrome_window_get_type(), NULL);
+	view = g_object_new(test_chrome_view_get_type(), NULL);
+	gsurf_window_add_view(window, view);
+	gsurf_application_add_window(app, window);
+	gsurf_module_manager_set_application(gsurf_module_manager_get_default(), app);
+	exe = g_file_read_link("/proc/self/exe", &error);
+	dir = g_path_get_dirname(exe);
+	path = g_build_filename(dir, "modules", "minibuffer.so", NULL);
+	manager = gsurf_module_manager_new();
+	module = gsurf_module_manager_load_module(manager, path, &error);
+	g_assert_no_error(error);
+	g_assert_true(gsurf_module_activate(module));
+	mb = g_object_ref(gsurf_minibuffer_get_for_window(window));
+	g_assert_true(gsurf_minibuffer_get_claimed(mb));
+	g_assert_cmpuint(box_children(((TestChromeWindow *)window)->box, NULL, NULL), ==, 1);
+
+	/* the host goes, with everything in it; then the minibuffer changes */
+	gtk_widget_destroy(((TestChromeWindow *)window)->box);
+	g_assert_false(gsurf_minibuffer_get_claimed(mb));
+	gsurf_minibuffer_message(mb, "after the window");
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+	gsurf_module_deactivate(module);
+	gsurf_module_manager_set_application(gsurf_module_manager_get_default(), NULL);
+}
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -2088,6 +2161,9 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/chrome/tabs-menu-split", test_tabs_menu_split);
 	g_test_add_func("/gsurf/chrome/tabs-containers", test_tabs_containers);
 	g_test_add_func("/gsurf/chrome/tabs-kiosk", test_tabs_kiosk);
+#ifdef GSURF_BACKEND_GTK3
+	g_test_add_func("/gsurf/chrome/minibuffer-host-destroyed", test_minibuffer_host_destroyed);
+#endif
 #endif
 	return g_test_run();
 }

@@ -436,6 +436,26 @@ static const gchar *gsurf_minibuffer_get_description(GsurfModule *m)
 	       "in aligned columns, the prompt line and a which-key grid of keys";
 }
 
+/* The area was destroyed with the window that holds it (GTK3 destroys
+ * every child of a destroyed toplevel, ours included, whatever we hold):
+ * forget the widgets, which are gone or going, and the minibuffer, whose
+ * next change would otherwise redraw into them. */
+static void
+on_root_destroy(GtkWidget *root, gpointer user_data)
+{
+	GsurfMinibufferModule *self = user_data;
+
+	(void)root;
+	if (self->minibuffer != NULL) {
+		g_clear_signal_handler(&self->changed_id, self->minibuffer);
+		gsurf_minibuffer_set_claimed(self->minibuffer, FALSE);
+		g_clear_object(&self->minibuffer);
+	}
+	g_clear_handle_id(&self->redraw_source, g_source_remove);
+	self->list = self->line = self->hints = NULL;
+	g_clear_object(&self->root);
+}
+
 static gboolean
 gsurf_minibuffer_activate(GsurfModule *module)
 {
@@ -453,6 +473,7 @@ gsurf_minibuffer_activate(GsurfModule *module)
 
 	self->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	g_object_ref_sink(self->root);
+	g_signal_connect(self->root, "destroy", G_CALLBACK(on_root_destroy), self);
 	gsurf_chrome_widget_add_class(self->root, "gsurf-minibuffer");
 	self->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_widget_set_name(self->list, "gsurf-minibuffer-list");
@@ -508,6 +529,7 @@ gsurf_minibuffer_deactivate(GsurfModule *module)
 	g_clear_handle_id(&self->redraw_source, g_source_remove);
 	self->width = 0;
 	if (self->root != NULL) {
+		g_signal_handlers_disconnect_by_func(self->root, on_root_destroy, self);
 		gsurf_chrome_widget_detach(self->root);
 		g_clear_object(&self->root);
 		self->list = self->line = self->hints = NULL;
