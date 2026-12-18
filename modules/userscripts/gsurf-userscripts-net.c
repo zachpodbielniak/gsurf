@@ -866,7 +866,19 @@ gsurf_us_fetch_async(GsurfUserscriptsModule *self, const gchar *uri, gsize max,
 			"%s: only http, https and file URLs are downloaded", uri);
 		return;
 	}
+	/* An http(s) URL with no host ("https:///a.js") is one libsoup
+	 * cannot send: soup_message_new_from_uri() asserts on it. */
+	if (g_uri_get_host(parsed) == NULL || *g_uri_get_host(parsed) == '\0') {
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+			"%s: not a URL that can be downloaded (it names no host)", uri);
+		return;
+	}
 	f->msg = soup_message_new_from_uri("GET", parsed);
+	if (f->msg == NULL) {
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+			"%s: not a URL that can be downloaded", uri);
+		return;
+	}
 	soup_message_headers_replace(soup_message_get_request_headers(f->msg), "User-Agent",
 		"Mozilla/5.0 (X11; Linux) gsurf/" GSURF_VERSION_STRING);
 	soup_session_send_async(gsurf_us_session_for(self, NULL), f->msg, G_PRIORITY_DEFAULT,

@@ -67,6 +67,17 @@ static const gchar new_user_js[] =
 	"// ==/UserScript==\n"
 	"document.documentElement.setAttribute('data-installed', 'yes');\n";
 
+/* What /hostless.user.js serves: a @require with no host (#520). */
+static const gchar hostless_user_js[] =
+	"// ==UserScript==\n"
+	"// @name        Hostless\n"
+	"// @namespace   test\n"
+	"// @match       http://127.0.0.1/*\n"
+	"// @require     https:///a.js\n"
+	"// @grant       none\n"
+	"// ==/UserScript==\n"
+	"document.documentElement.setAttribute('data-hostless', 'yes');\n";
+
 static void
 serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *query,
       gpointer data)
@@ -93,6 +104,9 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		body = frame_html;
 	} else if (g_str_equal(path, "/new.user.js")) {
 		body = new_user_js;
+		type = "text/javascript";
+	} else if (g_str_equal(path, "/hostless.user.js")) {
+		body = hostless_user_js;
 		type = "text/javascript";
 	}
 	soup_message_headers_append(out, "Set-Cookie", "sid=secret; Path=/");
@@ -610,6 +624,40 @@ test_install_link(void)
 	assert_eval(h, ATTR("data-installed"), "yes");
 }
 
+/* A @require naming no host ("https:///a.js") is refused with a message
+ * instead of crashing gsurf while the install prompt is prepared (#520):
+ * libsoup gives no message for such a URL. */
+static void
+test_install_hostless_require(void)
+{
+	H *h = harness();
+	g_autofree gchar *link = NULL;
+	g_autofree gchar *id = NULL;
+	g_autofree gchar *installed = NULL;
+	const gchar *said = NULL;
+	guint i;
+
+	if (h == NULL)
+		return;
+	load(h, "/");
+	link = url(h, "/hostless.user.js");
+	gsurf_view_load_uri(h->view, link);
+	for (i = 0; i < 400; i++) {
+		GsurfPromptRequest *req = gsurf_minibuffer_get_request(minibuffer(h));
+
+		said = gsurf_minibuffer_get_message(minibuffer(h));
+		if (req != NULL || (said != NULL && strstr(said, "https:///a.js") != NULL))
+			break;
+		gsurf_webkit_test_spin(25);
+	}
+	g_assert_null(gsurf_minibuffer_get_request(minibuffer(h)));
+	g_assert_nonnull(said);
+	g_assert_nonnull(strstr(said, "https:///a.js"));
+	id = gsurf_userscript_id_for("test", "Hostless");
+	installed = g_strdup_printf("%s/%s.user.js", h->scripts, id);
+	g_assert_false(g_file_test(installed, G_FILE_TEST_EXISTS));
+}
+
 /* A file written into the scripts directory applies by itself (the file
  * monitor), and so does an edit. */
 static void
@@ -700,6 +748,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts-webkit/exclude", test_exclude);
 	g_test_add_func("/userscripts-webkit/disable", test_disable);
 	g_test_add_func("/userscripts-webkit/install-link", test_install_link);
+	g_test_add_func("/userscripts-webkit/install-hostless-require",
+		test_install_hostless_require);
 	g_test_add_func("/userscripts-webkit/file-monitor", test_file_monitor);
 	g_test_add_func("/userscripts-webkit/menu", test_menu);
 	status = g_test_run();
