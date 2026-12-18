@@ -335,26 +335,103 @@
 	 * nor fields hidden by display/visibility/opacity, collapsed to a
 	 * point or positioned off the page (classic hidden-field autofill
 	 * exfiltration). */
-	function fillable(el) {
-		var r, node, cs;
+	/* Below these a field is not something the user can see: a filled
+	 * value there goes to the page unseen (a honeypot, a tracking
+	 * field). */
+	var MIN_FIELD_PX = 6;
+	var MIN_OPACITY = 0.1;
+	/* How far from the field the user chose another may be and still be
+	 * filled with it: a long checkout form spans a few screens down, not
+	 * a hundred, and is laid out about one screen wide. */
+	var MAX_FAR_DOWN_PX = 4000;
+	var MIN_FAR_SIDE_PX = 1500;
+
+	/* Whether @r lies wholly outside the box of an ancestor of @el that
+	 * clips its overflow (the page scrolls to it, but it is never shown). */
+	function clipped_away(el, r) {
+		var node, cs, box;
+
+		for (node = el.parentElement; node && node !== document.documentElement;
+		     node = node.parentElement) {
+			cs = getComputedStyle(node);
+			if (cs.overflowX === 'visible' && cs.overflowY === 'visible')
+				continue;
+			box = node.getBoundingClientRect();
+			if (r.right <= box.left || r.left >= box.right ||
+			    r.bottom <= box.top || r.top >= box.bottom)
+				return true;
+		}
+		return false;
+	}
+
+	/* Whether @r is far from @near's rect: further than MAX_FAR_DOWN_PX
+	 * above or below it, or further sideways than a screen. */
+	function far_from(r, near) {
+		var n = near.getBoundingClientRect();
+		var side = Math.max(window.innerWidth, MIN_FAR_SIDE_PX);
+		var dx = Math.max(0, n.left - r.right, r.left - n.right);
+		var dy = Math.max(0, n.top - r.bottom, r.top - n.bottom);
+
+		return dx > side || dy > MAX_FAR_DOWN_PX;
+	}
+
+	/* Whether something other than @el (or its labels, or gsurf's own
+	 * UI) sits on top of its centre. Only judged when the centre is in
+	 * the viewport: a field further down the page is checked when it is
+	 * scrolled to, not refused now. */
+	function covered(el, r) {
+		var x = r.left + r.width / 2, y = r.top + r.height / 2;
+		var root, hit, labels, i;
+
+		if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight)
+			return false;
+		root = el.getRootNode ? el.getRootNode() : document;
+		hit = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
+		if (hit === null || hit === el || el.contains(hit) || hit.contains(el))
+			return false;
+		if (hit.closest && hit.closest('[data-gsurf-ui]'))
+			return false;
+		labels = el.labels || [];
+		for (i = 0; i < labels.length; i++)
+			if (labels[i] === hit || labels[i].contains(hit))
+				return false;
+		return true;
+	}
+
+	/* Whether @el is a field the user can see and change: enabled, laid
+	 * out at a usable size, inside the page (not pushed off any edge),
+	 * not (nearly) transparent through any ancestor, visible, and not
+	 * under another element (#583: opacity 0.01, a 2 px field, one far
+	 * right or below the page, or one covered by an overlay were filled
+	 * along with the field the user chose). With @near (the field the
+	 * user chose), a field far from it does not count either. */
+	function fillable(el, near) {
+		var r, node, cs, opacity = 1;
 
 		if (el.disabled || el.readOnly)
 			return false;
 		if (el.getClientRects().length === 0)
 			return false;
 		r = el.getBoundingClientRect();
-		if (r.width < 2 || r.height < 2)
+		if (r.width < MIN_FIELD_PX || r.height < MIN_FIELD_PX)
 			return false;
 		if (r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0)
 			return false;
+		if (near && near !== el && far_from(r, near))
+			return false;
+		if (clipped_away(el, r))
+			return false;
 		for (node = el; node && node.nodeType === 1; node = node.parentElement) {
 			cs = getComputedStyle(node);
-			if (cs.display === 'none' || parseFloat(cs.opacity) === 0)
+			if (cs.display === 'none')
 				return false;
+			opacity *= parseFloat(cs.opacity);
 			if (node === el && cs.visibility !== 'visible')
 				return false;
 		}
-		return true;
+		if (!(opacity >= MIN_OPACITY))
+			return false;
+		return !covered(el, r);
 	}
 
 	/* The fields that share a form with @target (or, for a field outside
@@ -849,7 +926,7 @@
 			/* A tagged section fills itself and untagged fields only. */
 			if (group !== '' && f.info.group !== '' && f.info.group !== group)
 				return false;
-			return fillable(f.el);
+			return fillable(f.el, target);
 		});
 		ctx = {
 			line2: fields.some(function (f) { return f.info.field === 'address_line2'; }),

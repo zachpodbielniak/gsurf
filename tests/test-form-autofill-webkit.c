@@ -56,6 +56,15 @@ static const gchar PAGE[] =
 	"<input id='a-offscreen' autocomplete='tel' style='position:absolute;left:-9999px'>"
 	"<input id='a-invisible' autocomplete='email' style='opacity:0'>"
 	"<div style='display:none'><input id='a-nodisplay' autocomplete='email'></div>"
+	/* near-invisible (#583): faint, tiny, past the right and bottom edges
+	 * of the page, under an overlay */
+	"<input id='a-faint' autocomplete='email' style='opacity:0.01'>"
+	"<div style='opacity:0.05'><input id='a-faint-parent' autocomplete='tel'></div>"
+	"<input id='a-tiny' autocomplete='email' style='width:2px;height:2px;padding:0;border:0'>"
+	"<input id='a-far-right' autocomplete='tel' style='position:absolute;left:100000px;top:0'>"
+	"<input id='a-far-down' autocomplete='email' style='position:absolute;top:100000px;left:0'>"
+	"<div style='overflow:hidden;width:200px;height:30px;position:relative'>"
+	"<input id='a-clipped' autocomplete='email' style='position:absolute;left:400px'></div>"
 	"<input id='a-cc' autocomplete='cc-number'>"
 	"</form>"
 	/* B: heuristics only. */
@@ -368,6 +377,62 @@ assert_page_has_no_profile_data(Fixture *f)
 
 /* ------------------------------------------------------------------ */
 
+/* A field under another element is not filled with the one the user
+ * chose (#583). Covering is judged where the field is on screen, so
+ * this view is shown in a window (the other tests' views have no
+ * viewport). */
+static void
+test_covered_field(void)
+{
+	Fixture f;
+	GtkWidget *window;
+
+	if (!fixture_setup(&f, PROFILES, NULL, FALSE))
+		return;
+	wait_true(&f, WORLD, "__gsurfAutofill.state().armed");
+#ifdef GSURF_BACKEND_GTK4
+	window = gtk_window_new();
+	gtk_window_set_default_size(GTK_WINDOW(window), 800, 600);
+	gtk_window_set_child(GTK_WINDOW(window), GTK_WIDGET(f.native));
+	gtk_window_present(GTK_WINDOW(window));
+#else
+	window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_default_size(GTK_WINDOW(window), 800, 600);
+	gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(f.native));
+	gtk_widget_show_all(window);
+#endif
+	wait_true(&f, NULL, "innerWidth>0&&innerHeight>0");
+	/* a new form at the top of the page: the field to fill, one under an
+	 * overlay, and one with a label on top (labels do not cover) */
+	assert_main(&f, "(function(){var d=document.createElement('div');d.innerHTML="
+		"\"<form id='K' style='position:absolute;top:0;left:0;background:#fff'>"
+		"<input id='k-email' autocomplete='email'>"
+		"<span style='position:relative;display:inline-block'>"
+		"<input id='k-tel' autocomplete='tel'>"
+		"<span style='position:absolute;left:0;top:0;right:0;bottom:0;background:#fff'></span>"
+		"</span>"
+		"<span style='position:relative;display:inline-block'>"
+		"<input id='k-name' autocomplete='name'>"
+		"<label for='k-name' style='position:absolute;left:0;top:0;right:0;bottom:0'>Name</label>"
+		"</span></form>\";document.body.appendChild(d.firstChild);return 'ok';})()", "ok");
+	focus(&f, "k-email");
+	g_assert_true(press_fill_key(&f));
+	wait_true(&f, NULL, "document.getElementById('k-email').value!==''");
+	assert_value(&f, "k-tel", "");
+	assert_main(&f, "String(document.getElementById('k-name').value!=='')", "true");
+#ifdef GSURF_BACKEND_GTK4
+	gtk_window_set_child(GTK_WINDOW(window), NULL);
+	gtk_window_destroy(GTK_WINDOW(window));
+#else
+	g_object_ref(f.native);
+	gtk_container_remove(GTK_CONTAINER(window), GTK_WIDGET(f.native));
+	gtk_widget_destroy(window);
+	g_object_unref(f.native);
+#endif
+	gsurf_webkit_test_spin(50);
+	fixture_teardown(&f);
+}
+
 static void
 test_key_fill_single_profile(void)
 {
@@ -409,6 +474,12 @@ test_key_fill_single_profile(void)
 	assert_value(&f, "a-offscreen", "");
 	assert_value(&f, "a-invisible", "");
 	assert_value(&f, "a-nodisplay", "");
+	assert_value(&f, "a-faint", "");
+	assert_value(&f, "a-faint-parent", "");
+	assert_value(&f, "a-tiny", "");
+	assert_value(&f, "a-far-right", "");
+	assert_value(&f, "a-far-down", "");
+	assert_value(&f, "a-clipped", "");
 	assert_value(&f, "a-cc", "");
 	assert_value(&f, "b-first", "");
 	assert_value(&f, "c-email", "");
@@ -637,5 +708,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/form-autofill/webkit/no-suggest", test_no_suggest);
 	g_test_add_func("/form-autofill/webkit/excluded-host", test_excluded_host);
 	g_test_add_func("/form-autofill/webkit/https-card", test_https_card);
+	g_test_add_func("/form-autofill/webkit/covered-field", test_covered_field);
 	return g_test_run();
 }

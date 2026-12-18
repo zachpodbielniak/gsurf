@@ -179,7 +179,7 @@ The classifier is a pure function over a plain descriptor, =__gsurfAutofillCore.
 
 - *Scope:* only the form that contains the focused field (=field.form.elements=). For a field outside any form, scope is every field of the document that has no form.
 - *Sections:* when the focused field has a section, or =shipping=/=billing=, from its =autocomplete= attribute, fields of *other* sections are skipped. Fields without a section are still filled. When the focused field has no section, every field of the form is filled.
-- *Visibility:* the module fills only fields that you can see. It skips fields that are disabled, read-only, =display:none=, =visibility= not =visible=, opacity 0 (on the field or an ancestor), smaller than 2×2 pixels, or placed above or to the left of the page. This defends against the known attack where a page hides extra fields and lets autofill fill them.
+- *Visibility:* the module fills only fields that you can see. It skips fields that are disabled, read-only, =display:none=, =visibility= not =visible=, below 0.1 opacity (the field's own times its ancestors'), smaller than 6×6 pixels, placed above or to the left of the page, more than a screen (at least 1500 pixels) sideways or 4000 pixels above or below the field you chose, wholly outside an ancestor that clips its overflow, or covered by another element where the field is on screen (a label of the field, and gsurf's own UI, do not count as covering). This defends against the known attack where a page hides extra fields and lets autofill fill them. Before 0.11.2 only opacity exactly 0, fields under 2×2 pixels and fields above or left of the page were skipped, so a field at opacity 0.01, a 2-pixel field, one far to the right or below, or one under an overlay was filled with the one you chose.
 - *Values:*
   - =name= is the given name and family name joined with a space.
   - When the form has no line-2 field, the line-1 field gets all street lines joined with =", "=. A street =textarea= gets the lines joined with newlines.
@@ -268,7 +268,8 @@ The module also has read-only GObject properties for tests and debugging. None o
   A log handler records every message the module logs, at every level including debug, and the suite checks that no profile value appears.
 - =tests/test-form-autofill-webkit.c= (=make test-gui=, both backends; it loads pages from a loopback libsoup server):
   - key fill of a tagged form and the action fill of a heuristic form, with the values and the =input=/=change= events checked;
-  - fields that must stay empty: hidden, off-screen, invisible, other forms, the card field of an address fill;
+  - fields that must stay empty: hidden, off-screen, invisible, faint (0.01 on the field or 0.05 on an ancestor), tiny, far right, far down, clipped away, other forms, the card field of an address fill;
+  - =covered-field= (the view in a window, so it has a viewport): a field under an overlay stays empty, one under its own label is filled;
   - a React-style instance tracker that the module must not call;
   - the suggestion list (labels only, keyboard, Escape, picking) and the picker for several profiles;
   - main-world probes before any fill;
