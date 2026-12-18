@@ -1114,3 +1114,32 @@ gsurf_userscript_version_compare(const gchar *a, const gchar *b)
 	}
 	return 0;
 }
+
+/* Whether @url is an http(s) URL an update may come from. */
+static gboolean
+update_url_ok(const gchar *url)
+{
+	g_autofree gchar *scheme = url != NULL ? g_uri_parse_scheme(url) : NULL;
+
+	return scheme != NULL &&
+	       (g_ascii_strcasecmp(scheme, "https") == 0 || g_ascii_strcasecmp(scheme, "http") == 0);
+}
+
+gchar *
+gsurf_userscript_update_source(const GsurfUserscriptMeta *meta, const gchar *path)
+{
+	const gchar *url;
+
+	/* 1. @downloadURL, an http(s) one only. */
+	url = meta != NULL ? meta->download_url : NULL;
+	if (update_url_ok(url))
+		return g_strdup(url);
+	/* 2. @updateURL, the *.meta.js form swapped for its *.user.js. */
+	url = meta != NULL ? meta->update_url : NULL;
+	if (update_url_ok(url) && g_str_has_suffix(url, ".meta.js"))
+		return g_strdup_printf("%.*s.user.js", (int)(strlen(url) - strlen(".meta.js")), url);
+	if (update_url_ok(url))
+		return g_strdup(url);
+	/* 3. The file itself. */
+	return g_filename_to_uri(path, NULL, NULL);
+}

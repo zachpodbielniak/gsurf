@@ -84,7 +84,7 @@ The parser (=gsurf_userscript_meta_parse()=) reads the first block that starts w
 | =@require= | a script run before this one, in the same world: downloaded once at install (see [[*Install and update][Install and update]]) |
 | =@resource NAME URL= | a file for =GM_getResourceText= / =GM_getResourceURL=, downloaded once at install |
 | =@inject-into= | =auto= (the default: the page's world for =@grant none=, an isolated world otherwise), =page= (always the page's world; no GM functions), =content= (always an isolated world) |
-| =@updateURL=, =@downloadURL= | where =userscripts-update= gets the new version (=@downloadURL= first; a Greasy Fork =*.meta.js= =@updateURL= is swapped for its =*.user.js=) |
+| =@updateURL=, =@downloadURL= | where =userscripts-update= gets the new version (=@downloadURL= first; a Greasy Fork =*.meta.js= =@updateURL= is swapped for its =*.user.js=); http(s) only |
 
 Known but ignored: =@license=, =@copyright=, =@supportURL=, =@compatible=, =@incompatible=, =@antifeature=, =@unwrap=, =@sandbox=, =@tag= and a few more. Unknown keys are noted in the log. Localized keys (=@name:de=) are ignored.
 
@@ -170,7 +170,7 @@ An install comes from a link (a top-level navigation to a URL whose path ends in
 
 A link to a =*.user.js= is not shown (the tab keeps its page); a file served as a download is not intercepted.
 
-=userscripts-update= (all installed scripts, or one id) and =u= in the list re-download each script from its =@downloadURL=, else its =@updateURL= (a Greasy Fork =*.meta.js= becomes its =*.user.js=), else from its own file (which only fetches missing downloads). The update must have the same namespace + name. A version that did not grow, for a script that lacks nothing, is left alone (=NAME is up to date=). An update is written without asking unless it wants a =@grant= or a =@connect= the installed version did not have — then the prompt asks (=Update user script NAME (it asks for more)? (y/n)=).
+=userscripts-update= (all installed scripts, or one id) and =u= in the list re-download each script from its =@downloadURL=, else its =@updateURL= (a Greasy Fork =*.meta.js= becomes its =*.user.js=), else from its own file (which only fetches missing downloads). Only http(s) URLs count there (since 0.11.2): a =file:= (or other) =@downloadURL= / =@updateURL= is ignored, since an update fetched from =file:= would turn a downloaded script into a local one allowed =file:= =@require= and =@resource= without a prompt. The update must have the same namespace + name. A version that did not grow, for a script that lacks nothing, is left alone (=NAME is up to date=). An update is written without asking unless it wants a =@grant= or a =@connect= the installed version did not have — then the prompt asks (=Update user script NAME (it asks for more)? (y/n)=).
 
 * Commands and minibuffer keys
 

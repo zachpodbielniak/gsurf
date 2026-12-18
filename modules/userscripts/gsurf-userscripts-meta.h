@@ -397,6 +397,25 @@ gboolean gsurf_userscript_connect_allowed(const gchar *const *connect, const gch
  */
 gint gsurf_userscript_version_compare(const gchar *a, const gchar *b);
 
+/**
+ * gsurf_userscript_update_source:
+ * @meta: the installed script's metadata
+ * @path: the script's file
+ *
+ * Where an update of the script is fetched from: @meta's @downloadURL,
+ * else its @updateURL (a Greasy Fork style *.meta.js swapped for its
+ * *.user.js), else the file itself (which fetches missing downloads
+ * only). Only http(s) URLs count: a @downloadURL or @updateURL naming a
+ * file: (or any other) URL is ignored, since an update fetched from
+ * file: would turn a downloaded script into a local one, allowed file:
+ * @require and @resource without a prompt.
+ *
+ * Returns: (transfer full): the URL
+ *
+ * Since: 0.11.2
+ */
+gchar *gsurf_userscript_update_source(const GsurfUserscriptMeta *meta, const gchar *path);
+
 G_END_DECLS
 
 #endif /* GSURF_USERSCRIPTS_META_H */

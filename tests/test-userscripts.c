@@ -938,12 +938,44 @@ test_wrap_shape(void)
 	g_assert_cmpuint(g_strv_length((gchar **)names), ==, 20);
 }
 
+/* Where an update comes from (#514): http(s) @downloadURL, else the
+ * @updateURL's *.user.js, else the file; a file: (or other) URL in
+ * either is ignored, so a downloaded script cannot make itself local. */
+static void
+test_update_source(void)
+{
+	static const struct { const gchar *block; const gchar *want; } cases[] = {
+		{ "// @downloadURL https://e.test/a.user.js\n", "https://e.test/a.user.js" },
+		{ "// @updateURL https://e.test/a.meta.js\n", "https://e.test/a.user.js" },
+		{ "// @updateURL http://e.test/a.js\n", "http://e.test/a.js" },
+		{ "// @downloadURL file:///tmp/evil.user.js\n", NULL },
+		{ "// @downloadURL FILE:///tmp/evil.user.js\n"
+		  "// @updateURL https://e.test/a.meta.js\n", "https://e.test/a.user.js" },
+		{ "// @updateURL file:///tmp/evil.meta.js\n", NULL },
+		{ "// @downloadURL data:text/javascript,1\n", NULL },
+		{ "", NULL },
+	};
+	g_autofree gchar *self_uri = g_filename_to_uri("/scripts/a.user.js", NULL, NULL);
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autofree gchar *src = g_strdup_printf(
+			"// ==UserScript==\n// @name a\n%s// ==/UserScript==\n", cases[i].block);
+		g_autoptr(GsurfUserscriptMeta) meta = gsurf_userscript_meta_parse(src, -1);
+		g_autofree gchar *got = gsurf_userscript_update_source(meta, "/scripts/a.user.js");
+
+		g_test_message("case %u: %s", i, cases[i].block);
+		g_assert_cmpstr(got, ==, cases[i].want != NULL ? cases[i].want : self_uri);
+	}
+}
+
 int
 main(int argc, char *argv[])
 {
 	g_test_init(&argc, &argv, NULL);
 
 	g_test_add_func("/userscripts/meta/full", test_meta_full);
+	g_test_add_func("/userscripts/meta/update-source", test_update_source);
 	g_test_add_func("/userscripts/meta/defaults", test_meta_defaults);
 	g_test_add_func("/userscripts/meta/hostile", test_meta_hostile);
 	g_test_add_func("/userscripts/match/table", test_match_table);

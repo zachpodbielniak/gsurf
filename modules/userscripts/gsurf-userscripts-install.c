@@ -712,22 +712,12 @@ update_run_free(UpdateRun *run)
 	g_free(run);
 }
 
-/* Where an update comes from: @downloadURL, else @updateURL (a
- * Greasy Fork style *.meta.js swapped for its *.user.js), else the file
- * itself (that fetches missing downloads only). */
+/* Where an update comes from: gsurf_userscript_update_source() (http(s)
+ * @downloadURL / @updateURL only, else the file itself). */
 static gchar *
 update_source(UsScript *s)
 {
-	const gchar *url = s->meta->download_url;
-
-	if (url != NULL)
-		return g_strdup(url);
-	url = s->meta->update_url;
-	if (url != NULL && g_str_has_suffix(url, ".meta.js"))
-		return g_strdup_printf("%.*s.user.js", (int)(strlen(url) - strlen(".meta.js")), url);
-	if (url != NULL)
-		return g_strdup(url);
-	return g_filename_to_uri(s->path, NULL, NULL);
+	return gsurf_userscript_update_source(s->meta, s->path);
 }
 
 static void update_next(GsurfUserscriptsModule *self, UpdateRun *run);
