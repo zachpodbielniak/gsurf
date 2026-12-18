@@ -2016,6 +2016,8 @@ gsurf_userscripts_deactivate(GsurfModule *m)
 	gsurf_module_manager_unregister_command(mgr, "userscripts-reload");
 	gsurf_module_manager_unregister_command(mgr, "userscript-menu");
 	self->active = FALSE;
+	/* no update run outlives the module, nor an install */
+	gsurf_us_update_stop(self);
 	gsurf_us_install_cancel(self);
 	if (self->list_request != NULL) {
 		GsurfPromptRequest *old = g_steal_pointer(&self->list_request);

@@ -133,6 +133,7 @@ struct _GsurfUserscriptsModule
 	gchar                   *delete_armed;   /* x pressed once on this id */
 	gint64                   delete_armed_at;
 	UsInstallJob            *install;        /* the install waiting for y/n */
+	gpointer                 update_run;     /* the userscripts-update run in progress */
 };
 
 /* gsurf-userscripts-module.c */
@@ -165,6 +166,7 @@ void         gsurf_us_install(GsurfUserscriptsModule *self, GsurfWindow *window,
 void         gsurf_us_update(GsurfUserscriptsModule *self, GsurfWindow *window,
                              const gchar *id, gboolean confirm);
 void         gsurf_us_install_cancel(GsurfUserscriptsModule *self);
+void         gsurf_us_update_stop(GsurfUserscriptsModule *self);
 gboolean     gsurf_us_install_is_user_js(const gchar *uri);
 JsonNode    *gsurf_us_script_json(GsurfUserscriptsModule *self, UsScript *script,
                                   GsurfView *view);

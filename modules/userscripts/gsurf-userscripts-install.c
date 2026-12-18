@@ -665,7 +665,11 @@ job_start(UsInstallJob *job)
 {
 	GsurfUserscriptsModule *self = job->self;
 
-	/* One at a time: a new one replaces one that waits. */
+	/* One at a time: a new one replaces one that waits. An install the
+	 * user started also ends an update run in progress -- otherwise the
+	 * run's next update would cancel this install in turn. */
+	if (!job->update)
+		gsurf_us_update_stop(self);
 	gsurf_us_install_cancel(self);
 	if (job->source == NULL) {
 		job_fail(job, "not a URL or a file");
@@ -704,6 +708,7 @@ typedef struct {
 	guint        next;
 	gboolean     confirm;
 	guint        failed;
+	gboolean     stopped;   /* gsurf_us_update_stop(): no next update */
 } UpdateRun;
 
 static void
@@ -738,6 +743,12 @@ on_update_done(GsurfUserscriptsModule *self, gboolean ok, gpointer user_data)
 static void
 update_next(GsurfUserscriptsModule *self, UpdateRun *run)
 {
+	/* Stopped (an install, another run, the module switched off): the
+	 * job that just ended was the last. */
+	if (run->stopped) {
+		update_run_free(run);
+		return;
+	}
 	while (run->next < run->ids->len) {
 		const gchar *id = g_ptr_array_index(run->ids, run->next++);
 		UsScript *s = gsurf_us_find_script(self, id);
@@ -759,7 +770,31 @@ update_next(GsurfUserscriptsModule *self, UpdateRun *run)
 		show(run->window, "Updated the user scripts; %u failed (see the log)", run->failed);
 	else if (run->ids->len > 1)
 		show(run->window, "Checked %u user scripts for updates", run->ids->len);
+	if (self->update_run == run)
+		self->update_run = NULL;
 	update_run_free(run);
+}
+
+/*
+ * gsurf_us_update_stop:
+ * @self: the module
+ *
+ * Ends the userscripts-update run in progress, if any: the update being
+ * fetched is cancelled and no further one starts.
+ */
+void
+gsurf_us_update_stop(GsurfUserscriptsModule *self)
+{
+	UpdateRun *run = self->update_run;
+	UsInstallJob *job = self->install;
+
+	if (run == NULL)
+		return;
+	self->update_run = NULL;
+	run->stopped = TRUE;
+	/* the run's current job: its end frees the run (update_next()) */
+	if (job != NULL && job->update && job->done_data == run)
+		gsurf_us_install_cancel(self);
 }
 
 /*
@@ -776,9 +811,12 @@ void
 gsurf_us_update(GsurfUserscriptsModule *self, GsurfWindow *window, const gchar *id,
                 gboolean confirm)
 {
-	UpdateRun *run = g_new0(UpdateRun, 1);
+	UpdateRun *run;
 	guint i;
 
+	/* one run at a time: a new one replaces the old */
+	gsurf_us_update_stop(self);
+	run = g_new0(UpdateRun, 1);
 	run->window = window;
 	if (window != NULL)
 		g_object_add_weak_pointer(G_OBJECT(window), (gpointer *)&run->window);
@@ -796,5 +834,6 @@ gsurf_us_update(GsurfUserscriptsModule *self, GsurfWindow *window, const gchar *
 		update_run_free(run);
 		return;
 	}
+	self->update_run = run;
 	update_next(self, run);
 }
