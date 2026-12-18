@@ -1136,6 +1136,35 @@ test_complete_file(void)
 	g_assert_cmpuint(e->len, ==, 0);
 }
 
+/* The save-page / print-pdf file name: a long title is cut at a
+ * character boundary, never inside one (#526). */
+static void
+test_default_file(void)
+{
+	g_autoptr(GString) title = g_string_new("a");
+	g_autofree gchar *path = NULL;
+	g_autofree gchar *name = NULL;
+	guint i;
+
+	/* "a" then 3-byte euro signs: byte 80 falls inside the 27th one
+	 * (bytes 79-81), so the cut must stop at 79 */
+	for (i = 0; i < 40; i++)
+		g_string_append(title, "\xe2\x82\xac");
+	path = gsurf_commands_default_file(title->str, "pdf");
+	g_assert_true(g_utf8_validate(path, -1, NULL));
+	name = g_path_get_basename(path);
+	g_assert_true(g_str_has_suffix(name, ".pdf"));
+	g_assert_cmpuint(strlen(name) - strlen(".pdf"), ==, 79);
+	g_clear_pointer(&path, g_free);
+	g_clear_pointer(&name, g_free);
+	/* unsafe characters replaced; no title is "page" */
+	path = gsurf_commands_default_file("a/b:c", "mhtml");
+	g_assert_true(g_str_has_suffix(path, "/a_b_c.mhtml"));
+	g_clear_pointer(&path, g_free);
+	path = gsurf_commands_default_file(NULL, "pdf");
+	g_assert_true(g_str_has_suffix(path, "/page.pdf"));
+}
+
 static void
 test_is_path(void)
 {
@@ -1210,6 +1239,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/prompt/minibuffer/echo", test_minibuffer_echo);
 	g_test_add_func("/gsurf/prompt/minibuffer/list-keys", test_minibuffer_list_keys);
 	g_test_add_func("/gsurf/prompt/commands/complete-file", test_complete_file);
+	g_test_add_func("/gsurf/prompt/commands/default-file", test_default_file);
 	g_test_add_func("/gsurf/prompt/commands/is-path", test_is_path);
 	g_test_add_func("/gsurf/prompt/commands/history", test_history);
 

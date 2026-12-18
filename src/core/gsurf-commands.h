@@ -115,6 +115,22 @@ GPtrArray *gsurf_commands_complete_file(const gchar *input);
  */
 gboolean gsurf_commands_is_path(const gchar *input);
 
+/**
+ * gsurf_commands_default_file: (skip)
+ * @title: (nullable): the page's title
+ * @extension: the file name extension ("pdf", "mhtml")
+ *
+ * The file save-page and print-pdf offer: the title (or "page") made
+ * safe for a file name and cut to at most 80 bytes at a character
+ * boundary, in the Downloads directory (written with "~" when it is
+ * under the home directory).
+ *
+ * Returns: (transfer full): the path
+ *
+ * Since: 0.11.2
+ */
+gchar *gsurf_commands_default_file(const gchar *title, const gchar *extension);
+
 G_END_DECLS
 
 #endif /* GSURF_COMMANDS_H */

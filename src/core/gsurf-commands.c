@@ -901,15 +901,26 @@ file_complete(const gchar *input, gpointer user_data)
 static gchar *
 default_file(GsurfView *view, const gchar *extension)
 {
+	return gsurf_commands_default_file(gsurf_view_get_title(view), extension);
+}
+
+gchar *
+gsurf_commands_default_file(const gchar *title, const gchar *extension)
+{
 	const gchar *downloads = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
-	const gchar *title = gsurf_view_get_title(view);
 	const gchar *home = g_get_home_dir();
-	g_autofree gchar *name = g_strdup(title != NULL && *title != '\0' ? title : "page");
+	g_autofree gchar *name = g_utf8_make_valid(
+		title != NULL && *title != '\0' ? title : "page", -1);
 	g_autofree gchar *dir = NULL;
+	const gchar *end = NULL;
 
 	g_strdelimit(name, "/\\:*?\"<>|\n\r\t", '_');
-	if (strlen(name) > 80)
-		name[80] = '\0';
+	/* at most 80 bytes, cut at a character boundary: a cut inside a
+	 * multi-byte character left an invalid file name */
+	if (strlen(name) > 80) {
+		g_utf8_validate(name, 80, &end);
+		name[end - name] = '\0';
+	}
 	dir = g_strdup(downloads != NULL ? downloads : home);
 	if (g_str_has_prefix(dir, home))
 		return g_strdup_printf("~%s/%s.%s", dir + strlen(home), name, extension);
