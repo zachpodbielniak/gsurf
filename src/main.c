@@ -1674,7 +1674,7 @@ main(int argc, char *argv[])
 	if (argc > 1) {
 		load_uri_rewritten(view, argv[1]);
 	} else if (g_object_get_data(G_OBJECT(app), "gsurf-startup-handled") == NULL) {
-		target_uri = config->homepage;
+		target_uri = config->homepage != NULL ? config->homepage : "about:blank";
 		load_uri_rewritten(view, target_uri);
 	}
 

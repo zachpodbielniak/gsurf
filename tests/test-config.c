@@ -381,6 +381,24 @@ test_reload_from(void)
 	g_assert_true(live->control_enabled);
 }
 
+/* `homepage: ~` (YAML null) and an empty one mean about:blank, never a
+ * NULL homepage (#569: it reached load_uri_rewritten(view, NULL)). */
+static void
+test_null_homepage(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfConfig) empty = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+
+	g_assert_true(gsurf_config_load_from_data(config,
+		"browser:\n  homepage: ~\n  new_view_uri: ~\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_cmpstr(config->homepage, ==, "about:blank");
+	g_assert_cmpstr(config->new_view_uri, ==, "about:blank");
+	g_assert_true(gsurf_config_load_from_data(empty, "browser:\n  homepage: ''\n", -1, &error));
+	g_assert_cmpstr(empty->homepage, ==, "about:blank");
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -401,5 +419,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/config/default-wheel-zoom", test_default_wheel_zoom);
 	g_test_add_func("/gsurf/config/non-mapping-root", test_non_mapping_root);
 	g_test_add_func("/gsurf/config/default-singleton", test_default_singleton);
+	g_test_add_func("/gsurf/config/null-homepage", test_null_homepage);
 	return g_test_run();
 }

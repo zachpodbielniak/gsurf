@@ -328,13 +328,19 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 	/* browser: */
 	m = yaml_mapping_get_mapping_member(root, "browser");
 	if (m != NULL) {
+		/* `~` or "" means no page: about:blank, never a NULL URI (which
+		 * reached load_uri_rewritten() and every URI handler at start). */
 		if (yaml_mapping_has_member(m, "homepage")) {
+			const gchar *v = yaml_mapping_get_string_member(m, "homepage");
+
 			g_free(self->homepage);
-			self->homepage = g_strdup(yaml_mapping_get_string_member(m, "homepage"));
+			self->homepage = g_strdup(v != NULL && *v != '\0' ? v : "about:blank");
 		}
 		if (yaml_mapping_has_member(m, "new_view_uri")) {
+			const gchar *v = yaml_mapping_get_string_member(m, "new_view_uri");
+
 			g_free(self->new_view_uri);
-			self->new_view_uri = g_strdup(yaml_mapping_get_string_member(m, "new_view_uri"));
+			self->new_view_uri = g_strdup(v != NULL && *v != '\0' ? v : "about:blank");
 		}
 		if (yaml_mapping_has_member(m, "default_zoom"))
 			self->default_zoom = yaml_mapping_get_double_member(m, "default_zoom");
