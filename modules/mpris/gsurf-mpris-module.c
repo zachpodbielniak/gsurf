@@ -391,6 +391,21 @@ track_id(GsurfView *view)
 	return g_strdup_printf(MPRIS_TRACK_PREFIX "%" G_GUINT64_FORMAT, gsurf_view_get_id(view));
 }
 
+/* Seconds from a page (any double: NaN, 1e308) as MPRIS microseconds:
+ * clamped to 0 .. G_MAXINT64, since converting an out-of-range double
+ * to gint64 is undefined behaviour. */
+static gint64
+seconds_to_usec(gdouble seconds)
+{
+	gdouble usec = seconds * G_USEC_PER_SEC;
+
+	if (isnan(usec) || usec <= 0)
+		return 0;
+	if (usec >= 9223372036854775807.0)   /* +inf included */
+		return G_MAXINT64;
+	return (gint64)usec;
+}
+
 /* The extrapolated position of @frame in microseconds. */
 static gint64
 frame_position_us(const Frame *frame)
@@ -406,7 +421,7 @@ frame_position_us(const Frame *frame)
 		seconds = frame->duration;
 	if (seconds < 0)
 		seconds = 0;
-	return (gint64)(seconds * G_USEC_PER_SEC);
+	return seconds_to_usec(seconds);
 }
 
 static GVariant *
@@ -447,7 +462,7 @@ build_metadata(GsurfView *view, Frame *frame)
 		g_variant_builder_add(&b, "{sv}", "mpris:artUrl", g_variant_new_string(frame->art));
 	if (frame->duration > 0)
 		g_variant_builder_add(&b, "{sv}", "mpris:length",
-			g_variant_new_int64((gint64)(frame->duration * G_USEC_PER_SEC)));
+			g_variant_new_int64(seconds_to_usec(frame->duration)));
 	if (uri != NULL && g_utf8_validate(uri, -1, NULL))
 		g_variant_builder_add(&b, "{sv}", "xesam:url", g_variant_new_string(uri));
 	return g_variant_builder_end(&b);
@@ -927,7 +942,7 @@ handle_method_call(GDBusConnection *connection, const gchar *sender,
 
 		g_variant_get(parameters, "(&ox)", &track, &position);
 		if (frame != NULL && position >= 0 &&
-		    (frame->duration <= 0 || position <= (gint64)(frame->duration * G_USEC_PER_SEC))) {
+		    (frame->duration <= 0 || position <= seconds_to_usec(frame->duration))) {
 			g_autofree gchar *id = track_id(view);
 
 			if (g_strcmp0(id, track) == 0)

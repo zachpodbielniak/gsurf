@@ -805,6 +805,21 @@ test_metadata(void)
 	g_assert_false(prop_bool("CanGoPrevious"));
 	g_assert_true(prop_bool("CanSeek"));   /* an element of known length */
 
+	/* 2b. A page's absurd length (1e308 s) is clamped, not cast out of
+	 *     range (#557: undefined behaviour). */
+	report(view, "{\"key\":\"t1\",\"top\":true,\"state\":\"playing\",\"element\":true,"
+		"\"title\":\"Song\",\"duration\":1e308,\"position\":1e308,\"rate\":1,"
+		"\"actions\":[],\"seeked\":false}");
+	{
+		g_autoptr(GVariant) huge = get_prop(PLAYER_IFACE, "Metadata");
+		g_autoptr(GVariant) position = get_prop(PLAYER_IFACE, "Position");
+		gint64 len = 0;
+
+		g_assert_true(g_variant_lookup(huge, "mpris:length", "x", &len));
+		g_assert_cmpint(len, ==, G_MAXINT64);
+		g_assert_cmpint(g_variant_get_int64(position), ==, G_MAXINT64);
+	}
+
 	/* 3. No mediaSession title: the page's; a data: cover is not one;
 	 *    an unknown length is left out. */
 	report(view, "{\"key\":\"t1\",\"state\":\"paused\",\"element\":false,"
