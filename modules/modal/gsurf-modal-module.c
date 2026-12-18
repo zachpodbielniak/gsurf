@@ -96,16 +96,28 @@ static void unwatch_hints(GsurfModalModule *self);
  * and the mode itself (gsurf_module_manager_set_mode()). Leaving FOLLOW
  * also stops watching its page. */
 static void
-set_mode(GsurfModalModule *self, GsurfModePolicy mode)
+publish_mode(GsurfModalModule *self)
 {
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 
+	gsurf_module_manager_set_input_passthrough(mgr, self->mode == GSURF_MODE_INSERT);
+	/* Publish it for mode indicators (chromebar, the wmux status line). */
+	gsurf_module_manager_set_mode(mgr, self->mode);
+}
+
+static void
+set_mode(GsurfModalModule *self, GsurfModePolicy mode)
+{
 	if (mode != GSURF_MODE_FOLLOW)
 		unwatch_hints(self);
 	self->mode = mode;
-	gsurf_module_manager_set_input_passthrough(mgr, mode == GSURF_MODE_INSERT);
-	/* Publish it for mode indicators (chromebar, the wmux status line). */
-	gsurf_module_manager_set_mode(mgr, mode);
+	/* A disabled module owns no modes: configure() of one
+	 * (modal: {enabled: false, start_mode: insert}) must not switch the
+	 * whole browser to INSERT passthrough. activate() publishes the mode
+	 * recorded until then. */
+	if (gsurf_module_is_active(GSURF_MODULE(self)) ||
+	    gsurf_module_get_enabled(GSURF_MODULE(self)))
+		publish_mode(self);
 }
 
 /* End a FOLLOW session that the user left some other way than a hint
@@ -719,6 +731,7 @@ gsurf_modal_activate(GsurfModule *module)
 		"read-or-hints", "3D: read the tab full-frame (again: back out); else link hints",
 		GSURF_COMMAND_NONE, cmd_read_or_hints, self, NULL);
 	sync_sequences(self, TRUE);   /* not yet "active" while activate() runs */
+	publish_mode(self);           /* the start_mode configure() recorded */
 	return TRUE;
 }
 
@@ -736,6 +749,7 @@ gsurf_modal_deactivate(GsurfModule *module)
 	gsurf_module_manager_unregister_command(gsurf_module_manager_get_default(),
 		"read-or-hints");
 	set_mode(self, GSURF_MODE_NORMAL);
+	publish_mode(self);   /* also when it is no longer counted active */
 }
 
 /* A key option: "" or NULL unbinds it. */

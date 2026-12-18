@@ -113,7 +113,14 @@ new_modal(void)
 		module_type = register_type();
 		g_module_close(library);
 	}
-	return g_object_new(module_type, NULL);
+	{
+		GsurfModule *module = g_object_new(module_type, NULL);
+
+		/* enabled, as the module manager marks a module it runs
+		 * before configuring it (a disabled one publishes no mode) */
+		gsurf_module_set_enabled(module, TRUE);
+		return module;
+	}
 }
 
 /* Dispatch both actual keys and inspect the backend's resulting CSS. */
@@ -325,6 +332,18 @@ test_mode_published(void)
 	g_assert_cmpint(gsurf_module_manager_get_mode(mgr), ==, GSURF_MODE_INSERT);
 	g_assert_true(key(module, view, KEY_ESCAPE));
 	g_assert_cmpint(gsurf_module_manager_get_mode(mgr), ==, GSURF_MODE_NORMAL);
+	/* ... but not for a disabled module (#525): nothing would ever turn
+	 * the passthrough off again, and every bare-key binding would be
+	 * dead. Enabled and started, it takes effect. */
+	gsurf_module_set_enabled(module, FALSE);
+	configure_yaml(module, "modules:\n  modal:\n    enabled: false\n    start_mode: insert\n");
+	g_assert_cmpint(gsurf_module_manager_get_mode(mgr), ==, GSURF_MODE_NORMAL);
+	g_assert_false(inserting());
+	gsurf_module_set_enabled(module, TRUE);
+	g_assert_true(gsurf_module_activate(module));
+	g_assert_true(inserting());
+	gsurf_module_deactivate(module);
+	g_assert_false(inserting());
 }
 
 /* With a page field focused (NORMAL), bare keys are typing, never
