@@ -20,7 +20,7 @@ In this order:
 3. The only running instance.
 4. Of several, the most recently focused one (=instance.info= =focused_at=: the last time one of its windows gained focus or saw a key or button press).
 
-=-a, --all= sends the command to every running instance; the output is prefixed (=[NAME]= lines, or one ={"instance":..,"result":..}= JSON line each), and the exit status is the last failure.
+=-a, --all= sends the command to every running instance; the output is prefixed (=[NAME]= lines, or one ={"instance":..,"result":..}= JSON line each), and the exit status is the last failure. =watch= follows one instance and is refused with =-a= (exit 2; since 0.11.2). A =--= after the command word ends the command's own flags too (=gsurfctl config -- --key= asks for the key =--key=; since 0.11.2).
 
 Name an instance in its config (=control.name: work=) to address it as =gsurfctl -i work=. =gsurfctl list= shows the running instances.
 

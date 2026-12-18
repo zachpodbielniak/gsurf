@@ -1955,6 +1955,10 @@ split_arguments(gint argc, gchar **argv, GPtrArray **out_options, GPtrArray **ou
 	for (i = 1; i < argc; i++) {
 		if (!ended && strcmp(argv[i], "--") == 0) {
 			ended = TRUE;
+			/* After the command word it is the command's too: its own
+			 * --flags end there as well (parse_words()). */
+			if (have_command)
+				g_ptr_array_add(words, argv[i]);
 			continue;
 		}
 		if (!ended && is_global_option(argv[i])) {
@@ -2086,7 +2090,13 @@ main(int argc, char **argv)
 		return status;
 	}
 
-	/* 2. Every instance. */
+	/* 2. Every instance. watch follows one instance until it is stopped,
+	 *    so with -a it would never reach the second: refused. */
+	if (opt_all && g_strcmp0(cmd->name, "watch") == 0) {
+		g_printerr("gsurfctl: watch follows one instance; pick it with -i NAME\n");
+		words_clear(&w);
+		return EXIT_USAGE;
+	}
 	if (opt_all) {
 		g_autoptr(GPtrArray) list = gsurf_control_list_instances(NULL);
 		guint i;

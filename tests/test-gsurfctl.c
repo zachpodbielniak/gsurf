@@ -341,6 +341,13 @@ test_servers(void)
 	ctl(2, NULL, "call", "config.get", "plain", NULL);
 	ctl(1, NULL, "call", "no.such", NULL);
 	ctl(1, NULL, "config", "no.such.key", NULL);
+	/* "--" after the command ends its flags too (#551): "--no-such" is
+	 * the key asked for (unknown: 1), not an unknown flag (usage: 2) */
+	ctl(1, &out, "-j", "config", "--", "--no-such", NULL);
+	ASSERT_HAS(out, "--no-such");
+	g_free(out);
+	/* watch follows one instance: refused with -a */
+	ctl(2, NULL, "-a", "watch", NULL);
 	ctl(0, &out, "-j", "mode", NULL);
 	ASSERT_HAS(out, "\"mode\":\"normal\"");
 	g_free(out);

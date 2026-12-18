@@ -398,8 +398,14 @@ take_result(JsonObject *object, GError **error)
 		if (JSON_NODE_HOLDS_OBJECT(err)) {
 			JsonObject *e = json_node_get_object(err);
 
+			JsonNode *text = json_object_get_member(e, "message");
+
 			code = json_object_get_int_member_with_default(e, "code", -32000);
-			message = json_object_get_string_member_with_default(e, "message", "error");
+			/* only a string is a message (a number or null is not) */
+			if (text != NULL && JSON_NODE_HOLDS_VALUE(text) &&
+			    json_node_get_value_type(text) == G_TYPE_STRING &&
+			    json_node_get_string(text) != NULL)
+				message = json_node_get_string(text);
 		}
 		g_set_error_literal(error, GSURF_CONTROL_ERROR,
 			gsurf_control_error_from_code((gint)code), message);
