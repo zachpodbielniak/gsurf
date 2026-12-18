@@ -1561,6 +1561,48 @@ test_control(void)
 	gsurf_config_set_default(NULL);
 }
 
+/* Two gsurf on one data directory (session slots): each write is laid
+ * over what the file holds, so neither loses the other's choices
+ * (#567: the file was written from one process's memory). */
+static void
+test_two_instances(void)
+{
+	g_autofree gchar *dir = g_dir_make_tmp("gsurf-site-settings-XXXXXX", NULL);
+	g_autofree gchar *path = g_build_filename(dir, GSURF_SITE_SETTINGS_FILE_NAME, NULL);
+	g_autoptr(GsurfSiteSettings) a = gsurf_site_settings_new(path);
+	g_autoptr(GsurfSiteSettings) b = gsurf_site_settings_new(path);
+	g_autoptr(GsurfSiteSettings) later = NULL;
+	g_autoptr(GError) error = NULL;
+	gchar *v;
+
+	g_assert_true(gsurf_site_settings_load(a, &error));
+	g_assert_true(gsurf_site_settings_load(b, &error));
+	/* A turns JavaScript off for one site; B, which never saw that, then
+	 * changes another site, and resets a third */
+	g_assert_true(gsurf_site_settings_set(a, "one.example", "javascript", "off", &error));
+	g_assert_true(gsurf_site_settings_set(b, "two.example", "images", "off", &error));
+	g_assert_true(gsurf_site_settings_reset_site(b, "three.example", &error));
+	g_assert_true(gsurf_site_settings_set(a, "three.example", "autoplay", "deny", &error));
+	g_assert_true(gsurf_site_settings_reset_site(b, "two.example", &error));
+	g_assert_no_error(error);
+
+	later = gsurf_site_settings_new(path);
+	g_assert_true(gsurf_site_settings_load(later, &error));
+	v = gsurf_site_settings_lookup(later, "one.example", "javascript", NULL);
+	g_assert_cmpstr(v, ==, "false");
+	g_free(v);
+	v = gsurf_site_settings_lookup(later, "three.example", "autoplay", NULL);
+	g_assert_cmpstr(v, ==, "deny");
+	g_free(v);
+	v = gsurf_site_settings_lookup(later, "two.example", "images", NULL);
+	g_assert_null(v);   /* reset by B: nothing chosen any more */
+	g_free(v);
+	/* B's memory follows the file it merged into */
+	v = gsurf_site_settings_lookup(b, "one.example", "javascript", NULL);
+	g_assert_cmpstr(v, ==, "false");
+	g_free(v);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1584,6 +1626,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/site-settings/config-section", test_config_section);
 	g_test_add_func("/gsurf/site-settings/file", test_file);
 	g_test_add_func("/gsurf/site-settings/file-bad", test_file_bad);
+	g_test_add_func("/gsurf/site-settings/two-instances", test_two_instances);
 	g_test_add_func("/gsurf/site-settings/memory-only", test_memory_only);
 	g_test_add_func("/gsurf/site-settings/changed-signal", test_changed_signal);
 	g_test_add_func("/gsurf/site-settings/zoom", test_zoom);

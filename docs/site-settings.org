@@ -146,7 +146,7 @@ Nothing of the requested set was dropped. The other =uri_params= switches (=plug
 
 * The file
 
-The user's choices live in =<data_dir>/site-settings.yaml= (=storage.data_dir=, default =~/.local/share/gsurf=). It is written owner-only (0600, its directory 0700) and atomically after every change, and read when gsurf starts. It is plain YAML and may be edited while gsurf is not running (gsurf rewrites it on the next change).
+The user's choices live in =<data_dir>/site-settings.yaml= (=storage.data_dir=, default =~/.local/share/gsurf=). It is written owner-only (0600, its directory 0700) and atomically after every change, and read when gsurf starts. It is plain YAML and may be edited while gsurf is not running (gsurf rewrites it on the next change). Since 0.11.2 each change re-reads the file under a lock on its directory and lays that one change over what it holds, so several gsurf processes on one data directory (session slots) keep each other's choices; before, each wrote the file from its own memory and the last writer won.
 
 #+begin_src yaml
 # gsurf per-site settings: the choices made with the site-settings

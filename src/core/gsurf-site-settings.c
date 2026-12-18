@@ -27,6 +27,10 @@
 #include <glib/gstdio.h>
 #include <math.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 /* The longest user agent and theme name accepted (sanity bounds). */
 #define SITE_USER_AGENT_MAX 4096
@@ -418,6 +422,7 @@ struct _GsurfSiteSettings
 
 	gchar         *path;      /* site-settings.yaml, or NULL: memory only */
 	gboolean       file_bad;  /* unreadable: set aside on the next write */
+	gboolean       merging;   /* save_change() reads the file again */
 	GHashTable    *site;      /* pattern -> (key -> value), persisted */
 	GHashTable    *session;   /* pattern -> (key -> value), memory only */
 	GsurfConfig   *config;    /* the `sites:` layer, or NULL: the default */
@@ -829,6 +834,13 @@ gsurf_site_settings_describe(GsurfSiteSettings *self, const gchar *host, const g
 /* The file                                                            */
 /* ------------------------------------------------------------------ */
 
+/* A warning about the file's contents, given once: not again when
+ * save_change() reads the same file to merge a change. */
+#define load_warning(self, ...) G_STMT_START { \
+	if (!(self)->merging) \
+		g_warning(__VA_ARGS__); \
+} G_STMT_END
+
 /*
  * load_site:
  * @self: the store
@@ -847,12 +859,12 @@ load_site(GsurfSiteSettings *self, const gchar *pattern_text, YamlNode *node)
 	guint i, n;
 
 	if (pattern == NULL) {
-		g_warning("gsurf: %s: '%s' is not a host or *.domain; skipped", self->path,
+		load_warning(self, "gsurf: %s: '%s' is not a host or *.domain; skipped", self->path,
 			pattern_text != NULL ? pattern_text : "");
 		return;
 	}
 	if (node == NULL || yaml_node_get_node_type(node) != YAML_NODE_MAPPING) {
-		g_warning("gsurf: %s: %s: expected a mapping of settings; skipped", self->path,
+		load_warning(self, "gsurf: %s: %s: expected a mapping of settings; skipped", self->path,
 			pattern);
 		return;
 	}
@@ -870,13 +882,13 @@ load_site(GsurfSiteSettings *self, const gchar *pattern_text, YamlNode *node)
 			text = yaml_node_get_scalar(value_node);
 		/* zoom lives in site-zoom.yaml; anything else must be known. */
 		if (g_strcmp0(key, "zoom") == 0) {
-			g_warning("gsurf: %s: %s: zoom is kept in %s; ignored", self->path, pattern,
+			load_warning(self, "gsurf: %s: %s: zoom is kept in %s; ignored", self->path, pattern,
 				GSURF_SITE_ZOOM_FILE_NAME);
 			continue;
 		}
 		value = gsurf_site_settings_normalize_value(key, text, &error);
 		if (value == NULL) {
-			g_warning("gsurf: %s: %s: %s; skipped", self->path, pattern, error->message);
+			load_warning(self, "gsurf: %s: %s: %s; skipped", self->path, pattern, error->message);
 			continue;
 		}
 		g_hash_table_replace(keys, g_strdup(key), value);
@@ -912,7 +924,7 @@ gsurf_site_settings_load(GsurfSiteSettings *self, GError **error)
 
 	/* 2. Permissions: report, but still use the data (the file lists
 	 *    the sites the user visits; the next write makes it 0600). */
-	if (!gsurf_private_file_is_private(self->path, &local)) {
+	if (!self->merging && !gsurf_private_file_is_private(self->path, &local)) {
 		g_warning("gsurf: %s: %s; it is rewritten with mode 0600 on the next change",
 			self->path, local->message);
 		g_clear_error(&local);
@@ -1051,6 +1063,72 @@ save(GsurfSiteSettings *self, GError **error)
 /* Changes                                                             */
 /* ------------------------------------------------------------------ */
 
+static gboolean layer_set(GHashTable *layer, const gchar *pattern, const gchar *key,
+                          const gchar *value);
+
+/*
+ * save_change:
+ * @self: the store
+ * @site: the site changed
+ * @key: (nullable): the key changed, or %NULL for the whole site removed
+ * @value: (nullable): its new value, %NULL to remove it
+ * @error: return location for a #GError
+ *
+ * Writes one change of this process without losing those of another
+ * gsurf on the same data directory (session slots allow several): under
+ * an exclusive lock on its directory, the file is read again, this
+ * change is laid over what it holds now, and the result is written and
+ * kept in memory. A file that cannot be read keeps the memory as it
+ * was (and is set aside as .bad by save()).
+ */
+static gboolean
+save_change(GsurfSiteSettings *self, const gchar *site, const gchar *key, const gchar *value,
+            GError **error)
+{
+	g_autofree gchar *dir = NULL;
+	g_autoptr(GError) local = NULL;
+	GHashTable *mine;
+	gboolean ok;
+	gint fd;
+
+	if (self->path == NULL)
+		return TRUE;
+
+	/* 1. One writer at a time, across processes: a lock on the
+	 *    directory (the file itself is replaced by every write, and a
+	 *    lock file would be one more file there). */
+	dir = g_path_get_dirname(self->path);
+	g_mkdir_with_parents(dir, 0700);
+	fd = g_open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+	if (fd >= 0)
+		while (flock(fd, LOCK_EX) != 0 && errno == EINTR)
+			;
+
+	/* 2. What the file holds now, with this change over it. */
+	mine = self->site;
+	self->site = g_hash_table_new_similar(mine);
+	self->merging = TRUE;   /* load()'s mode warning was given already */
+	ok = gsurf_site_settings_load(self, &local);
+	self->merging = FALSE;
+	if (ok) {
+		g_hash_table_unref(mine);
+		if (key == NULL)
+			g_hash_table_remove(self->site, site);
+		else
+			layer_set(self->site, site, key, value);
+	} else {
+		/* unreadable: our memory as it was (load() marked the file bad) */
+		g_hash_table_unref(self->site);
+		self->site = mine;
+	}
+
+	/* 3. Written while still locked. */
+	ok = save(self, error);
+	if (fd >= 0)
+		close(fd);
+	return ok;
+}
+
 /* Set or remove @key of @pattern in @layer; TRUE when it changed. */
 static gboolean
 layer_set(GHashTable *layer, const gchar *pattern, const gchar *key, const gchar *value)
@@ -1168,7 +1246,7 @@ gsurf_site_settings_set_full(GsurfSiteSettings *self, const gchar *pattern, cons
 	 *    cannot be written. */
 	g_signal_emit(self, signals[SIG_CHANGED], 0, site, key);
 	if (changed_site)
-		return save(self, error);
+		return save_change(self, site, key, temporary ? NULL : normalized, error);
 	return TRUE;
 }
 
@@ -1216,7 +1294,7 @@ gsurf_site_settings_reset_site(GsurfSiteSettings *self, const gchar *pattern, GE
 		return ok;
 	g_signal_emit(self, signals[SIG_CHANGED], 0, site, NULL);
 	if (changed_site && ok)
-		return save(self, error);
+		return save_change(self, site, NULL, NULL, error);
 	return ok;
 }
 
