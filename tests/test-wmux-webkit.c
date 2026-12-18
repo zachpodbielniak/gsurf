@@ -3301,6 +3301,47 @@ test_group_rename(void)
 	h_free(&h);
 }
 
+/*
+ * A drop on a pane's edge that the minimum pane size refuses leaves the
+ * dragged tab where it was (#506). Before, the tab left its old pane
+ * first and the split was refused afterwards, so the tab ended hidden.
+ * A 50 | B 25 | C 25 with min_pane_pct 25: taking A out gives its
+ * space to B (75 | 25), and C's 25 cannot split.
+ */
+static void
+test_refused_split_keeps_view(void)
+{
+	H h;
+	GsurfView *a, *b, *c;
+	g_autofree gchar *before = NULL;
+	g_autofree gchar *after = NULL;
+
+	if (!gsurf_webkit_test_init() ||
+	    !h_init(&h, "    confirm_kill: false\n    min_pane_pct: 25\n", NULL, NULL))
+		return;
+	a = h.first;
+	cmd(&h, GDK_KEY_percent, SHIFT);
+	b = active_view(&h);
+	cmd(&h, GDK_KEY_percent, SHIFT);
+	c = active_view(&h);
+	settle();
+	g_assert_cmpuint(n_panes(&h), ==, 3);
+	g_assert_true(a != b && b != c && a != c);
+	before = gsurf_wmux_layout_serialize(cur(&h)->layout, TRUE);
+
+	g_assert_false(gsurf_window_layout_show_view_at(GSURF_WINDOW_LAYOUT(h.module), h.window,
+		a, c, GSURF_LAYOUT_DROP_RIGHT));
+	settle();
+	/* nothing moved: three panes, A still in one and on screen */
+	after = gsurf_wmux_layout_serialize(cur(&h)->layout, TRUE);
+	g_assert_cmpstr(after, ==, before);
+	g_assert_cmpuint(gsurf_wmux_layout_find_payload(cur(&h)->layout, gsurf_view_get_id(a)),
+		!=, GSURF_WMUX_PANE_NONE);
+	g_assert_true(gsurf_window_get_view_visible(h.window, a));
+	check_invariants(&h);
+	h_free(&h);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -3328,6 +3369,8 @@ main(int argc, char *argv[])
 		test_session_containers_slots);
 	g_test_add_func("/gsurf/wmux/webkit/stress", test_stress);
 	g_test_add_func("/gsurf/wmux/webkit/drag-into-pane", test_drag_into_pane);
+	g_test_add_func("/gsurf/wmux/webkit/refused-split-keeps-view",
+		test_refused_split_keeps_view);
 	g_test_add_func("/gsurf/wmux/webkit/grouped-tree", test_grouped_tree);
 	g_test_add_func("/gsurf/wmux/webkit/opened-children", test_opened_children);
 	g_test_add_func("/gsurf/wmux/webkit/mode-indicator", test_mode_indicator);

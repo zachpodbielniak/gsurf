@@ -419,9 +419,28 @@ gsurf_wmux_split(GsurfWmuxModule *self, guint pane, GsurfWmuxSplit split, gboole
 	if (from_solo && !gsurf_wmux_layout_has_pane(win->layout, pane))
 		pane = gsurf_wmux_layout_get_active(win->layout);
 
-	/* 1. A view shown elsewhere leaves its old pane first. */
-	if (existing != NULL)
+	/* 1. A view shown elsewhere leaves its old pane first -- but only
+	 *    once the split is known to fit: try it on a copy of this
+	 *    window's layout with the view's pane gone (as release_view()
+	 *    will leave it), so a refused split moves nothing. */
+	if (existing != NULL) {
+		GsurfWmuxLayout *trial = gsurf_wmux_layout_copy(win->layout);
+		guint old_pane = gsurf_wmux_layout_find_payload(trial, gsurf_view_get_id(existing));
+		guint fits;
+
+		if (old_pane != GSURF_WMUX_PANE_NONE && gsurf_wmux_layout_get_n_panes(trial) > 1)
+			gsurf_wmux_layout_remove(trial, old_pane, NULL);
+		fits = gsurf_wmux_layout_split(trial, pane, split, before,
+			pct > 0 ? pct : (guint)self->split_ratio, &local);
+		gsurf_wmux_layout_free(trial);
+		if (fits == GSURF_WMUX_PANE_NONE) {
+			gsurf_wmux_ui_message(self, local->message);
+			gsurf_wmux_ui_sync(self);
+			g_propagate_error(error, g_steal_pointer(&local));
+			return FALSE;
+		}
 		release_view(self, gsurf_view_get_id(existing));
+	}
 
 	/* 2. The new pane, refused when either side would get too small. */
 	new_pane = gsurf_wmux_layout_split(win->layout, pane, split, before,
