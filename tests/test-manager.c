@@ -1161,6 +1161,115 @@ test_proxy_switch_presets_json(void)
 	g_assert_cmpuint(config->modules.proxy_switch.presets->len, ==, 3);
 }
 
+/* ---- a hook that switches a module during dispatch (#537) ---- */
+
+typedef struct {
+	GsurfModule  parent;
+	guint        calls;
+	GsurfModule *wake;      /* activated by this module's first key */
+	GsurfModuleManager *mgr;
+	gint         priority;  /* set by activate() */
+} CountModule;
+typedef struct { GsurfModuleClass parent; } CountModuleClass;
+
+static void count_module_input_init(GsurfInputHandlerInterface *iface);
+GType count_module_get_type(void);
+G_DEFINE_TYPE_WITH_CODE(CountModule, count_module, GSURF_TYPE_MODULE,
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_INPUT_HANDLER, count_module_input_init))
+
+static gboolean
+count_module_key(GsurfInputHandler *handler, GsurfView *view, guint keyval, guint keycode,
+                 guint state, GsurfModePolicy mode)
+{
+	CountModule *self = (CountModule *)handler;
+
+	(void)view; (void)keyval; (void)keycode; (void)state; (void)mode;
+	self->calls++;
+	if (self->wake != NULL)
+		gsurf_module_manager_set_module_active(self->mgr, g_steal_pointer(&self->wake), TRUE);
+	return FALSE;
+}
+
+static void
+count_module_input_init(GsurfInputHandlerInterface *iface)
+{
+	iface->handle_key_event = count_module_key;
+}
+
+static gboolean
+count_module_activate(GsurfModule *module)
+{
+	gsurf_module_set_priority(module, ((CountModule *)module)->priority);
+	return TRUE;
+}
+
+static const gchar *count_module_name(GsurfModule *m) { (void)m; return "count"; }
+
+static void
+count_module_class_init(CountModuleClass *klass)
+{
+	GSURF_MODULE_CLASS(klass)->activate = count_module_activate;
+	GSURF_MODULE_CLASS(klass)->get_name = count_module_name;
+}
+
+static void count_module_init(CountModule *self) { (void)self; }
+
+/* @priority until activate(), @active_priority after (as modal moves
+ * itself to the highest priority when it starts) */
+static CountModule *
+count_module_new(GsurfModuleManager *mgr, gint priority, gint active_priority)
+{
+	CountModule *m = g_object_new(count_module_get_type(), NULL);
+
+	m->priority = active_priority;
+	m->mgr = mgr;
+	gsurf_module_set_priority(GSURF_MODULE(m), priority);
+	gsurf_module_set_enabled(GSURF_MODULE(m), TRUE);
+	gsurf_module_manager_add_module(mgr, GSURF_MODULE(m));
+	return m;
+}
+
+/* A key hook that switches on a module of higher priority re-sorted the
+ * list the dispatch loop was walking: a handler ran twice (or one was
+ * skipped). The loop now walks the list as it was when it began, so
+ * every handler runs once. */
+static void
+test_dispatch_resort(void)
+{
+	g_autoptr(GsurfModuleManager) mgr = gsurf_module_manager_new();
+	CountModule *a, *b, *c, *woken;
+
+	a = count_module_new(mgr, 10, 10);
+	b = count_module_new(mgr, 20, 20);
+	c = count_module_new(mgr, 30, 30);
+	/* last until it starts, then first: the list is re-sorted */
+	woken = count_module_new(mgr, 100, -100);
+	g_assert_true(gsurf_module_manager_set_module_active(mgr, GSURF_MODULE(a), TRUE));
+	g_assert_true(gsurf_module_manager_set_module_active(mgr, GSURF_MODULE(b), TRUE));
+	g_assert_true(gsurf_module_manager_set_module_active(mgr, GSURF_MODULE(c), TRUE));
+	a->wake = GSURF_MODULE(woken);
+
+	g_assert_false(gsurf_module_manager_dispatch_key_event(mgr, NULL, 'x', 0, 0,
+		GSURF_MODE_NORMAL));
+	g_assert_cmpuint(a->calls, ==, 1);
+	g_assert_cmpuint(b->calls, ==, 1);
+	g_assert_cmpuint(c->calls, ==, 1);
+	/* (it sat last in the list the loop walks, and runs by then) */
+	g_assert_cmpuint(woken->calls, ==, 1);
+	g_assert_true(gsurf_module_is_active(GSURF_MODULE(woken)));
+	/* the next dispatch walks the new order, each once */
+	g_assert_false(gsurf_module_manager_dispatch_key_event(mgr, NULL, 'x', 0, 0,
+		GSURF_MODE_NORMAL));
+	g_assert_cmpuint(woken->calls, ==, 2);
+	g_assert_cmpuint(a->calls, ==, 2);
+	g_assert_cmpuint(c->calls, ==, 2);
+
+	g_object_unref(a);
+	g_object_unref(b);
+	g_object_unref(c);
+	g_object_unref(woken);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1170,6 +1279,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/manager/passthrough-flag", test_passthrough_flag);
 	g_test_add_func("/gsurf/manager/mode", test_mode);
 	g_test_add_func("/gsurf/manager/action-dispatch", test_action_dispatch);
+	g_test_add_func("/gsurf/manager/dispatch-resort", test_dispatch_resort);
 	g_test_add_func("/gsurf/manager/execute-action", test_execute_action);
 	g_test_add_func("/gsurf/manager/main-response-dispatch", test_main_response_dispatch);
 	g_test_add_func("/gsurf/manager/priority-set-in-activate", test_priority_set_in_activate);

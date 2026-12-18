@@ -305,6 +305,27 @@ gsurf_module_manager_is_typing(GsurfModuleManager *self, GsurfView *view)
 	       view != NULL && gsurf_view_get_editing(view);
 }
 
+/* Sorts the module list by priority into a new array, never in place: a
+ * dispatch loop walking the old one (a hook that switches a module, as a
+ * toggle key does) keeps a stable order and sees every module once. */
+static gpointer
+module_ref_copy(gconstpointer module, gpointer data)
+{
+	(void)data;
+	return g_object_ref((gpointer)module);
+}
+
+static void
+modules_resort(GsurfModuleManager *self)
+{
+	GPtrArray *sorted = g_ptr_array_copy(self->modules, module_ref_copy, NULL);
+
+	g_ptr_array_set_free_func(sorted, g_object_unref);
+	g_ptr_array_sort(sorted, compare_priority);
+	g_ptr_array_unref(self->modules);
+	self->modules = sorted;
+}
+
 /* --- Loading / registration --- */
 
 void
@@ -342,7 +363,7 @@ gsurf_module_manager_add_module(GsurfModuleManager *self, GsurfModule *module)
 		gsurf_module_configure(module, self->config);
 	}
 
-	g_ptr_array_sort(self->modules, compare_priority);
+	modules_resort(self);
 }
 
 GsurfModule *
@@ -565,9 +586,13 @@ gsurf_module_manager_activate_all(GsurfModuleManager *self)
 	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
 
 	self->started = TRUE;
-	g_ptr_array_sort(self->modules, compare_priority);
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	modules_resort(self);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (!module_wants_active(m))
 			continue;
 		if (!gsurf_module_activate(m))
@@ -577,7 +602,7 @@ gsurf_module_manager_activate_all(GsurfModuleManager *self)
 	/* activate() may set a module's priority (modal claims the highest
 	 * so its keymap sees keys first); sort again so dispatch honours it
 	 * rather than the directory order the modules loaded in. */
-	g_ptr_array_sort(self->modules, compare_priority);
+	modules_resort(self);
 }
 
 gboolean
@@ -595,7 +620,7 @@ gsurf_module_manager_set_module_active(GsurfModuleManager *self, GsurfModule *mo
 		gsurf_module_deactivate(module);
 	}
 	/* activate() may have set the priority (modal: the highest). */
-	g_ptr_array_sort(self->modules, compare_priority);
+	modules_resort(self);
 	return gsurf_module_is_active(module) == active;
 }
 
@@ -644,8 +669,12 @@ gsurf_module_manager_dispatch_key_event(GsurfModuleManager *self, GsurfView *vie
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), FALSE);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (!gsurf_module_is_active(m) || !GSURF_IS_INPUT_HANDLER(m))
 			continue;
 		if (gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(m),
@@ -663,8 +692,12 @@ gsurf_module_manager_dispatch_action(GsurfModuleManager *self, GsurfView *view,
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), FALSE);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (!gsurf_module_is_active(m) || !GSURF_IS_ACTION_HANDLER(m))
 			continue;
 		if (gsurf_action_handler_handle_action(GSURF_ACTION_HANDLER(m), view, action))
@@ -929,8 +962,12 @@ gsurf_module_manager_dispatch_mouse_event(GsurfModuleManager *self, GsurfView *v
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), FALSE);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (!gsurf_module_is_active(m) || !GSURF_IS_INPUT_HANDLER(m))
 			continue;
 		if (gsurf_input_handler_handle_mouse_event(GSURF_INPUT_HANDLER(m),
@@ -947,8 +984,12 @@ gsurf_module_manager_dispatch_rewrite_uri(GsurfModuleManager *self, const gchar 
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), NULL);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		gchar *out;
 
 		if (!gsurf_module_is_active(m) || !GSURF_IS_URI_HANDLER(m))
@@ -967,8 +1008,12 @@ gsurf_module_manager_dispatch_before_navigate(GsurfModuleManager *self, GsurfVie
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), GSURF_POLICY_USE);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		GsurfPolicyDecision d;
 
 		if (!gsurf_module_is_active(m) || !GSURF_IS_NAVIGATION_HOOK(m))
@@ -987,8 +1032,12 @@ gsurf_module_manager_dispatch_main_response(GsurfModuleManager *self, GsurfView 
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), GSURF_POLICY_USE);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		GsurfPolicyDecision d;
 
 		if (!gsurf_module_is_active(m) || !GSURF_IS_NAVIGATION_HOOK(m))
@@ -1007,8 +1056,12 @@ gsurf_module_manager_dispatch_after_navigate(GsurfModuleManager *self, GsurfView
 
 	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (gsurf_module_is_active(m) && GSURF_IS_NAVIGATION_HOOK(m))
 			gsurf_navigation_hook_after_navigate(GSURF_NAVIGATION_HOOK(m), view, uri);
 	}
@@ -1021,8 +1074,12 @@ gsurf_module_manager_dispatch_load_changed(GsurfModuleManager *self, GsurfView *
 
 	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (gsurf_module_is_active(m) && GSURF_IS_NAVIGATION_HOOK(m))
 			gsurf_navigation_hook_load_changed(GSURF_NAVIGATION_HOOK(m), view, event);
 	}
@@ -1035,8 +1092,12 @@ gsurf_module_manager_dispatch_inject_scripts(GsurfModuleManager *self, GsurfView
 
 	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (gsurf_module_is_active(m) && GSURF_IS_SCRIPT_INJECTOR(m))
 			gsurf_script_injector_inject(GSURF_SCRIPT_INJECTOR(m), view, uri);
 	}
@@ -1050,8 +1111,12 @@ gsurf_module_manager_dispatch_apply_settings(GsurfModuleManager *self, GsurfView
 
 	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (gsurf_module_is_active(m) && GSURF_IS_SETTING_PROVIDER(m))
 			gsurf_setting_provider_apply_settings(GSURF_SETTING_PROVIDER(m),
 				view, settings, uri);
@@ -1085,8 +1150,12 @@ gsurf_module_manager_dispatch_permission(GsurfModuleManager *self, GsurfView *vi
 	}
 
 	/* 2. The permission-handler modules, first answer wins. */
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		GsurfPermissionVerdict v;
 
 		if (!gsurf_module_is_active(m) || !GSURF_IS_PERMISSION_HANDLER(m))
@@ -1106,8 +1175,12 @@ gsurf_module_manager_dispatch_decide_destination(GsurfModuleManager *self,
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), NULL);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		gchar *path;
 
 		if (!gsurf_module_is_active(m) || !GSURF_IS_DOWNLOAD_HANDLER(m))
@@ -1140,8 +1213,12 @@ gsurf_module_manager_dispatch_verify_cert(GsurfModuleManager *self,
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), GSURF_TLS_PROMPT);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		GsurfTlsDecision d;
 
 		if (!gsurf_module_is_active(m) || !GSURF_IS_CERT_HANDLER(m))
@@ -1161,8 +1238,12 @@ gsurf_module_manager_dispatch_filter_request(GsurfModuleManager *self, GsurfView
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), GSURF_FILTER_ALLOW);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		GsurfFilterVerdict v;
 
 		if (!gsurf_module_is_active(m) || !GSURF_IS_REQUEST_FILTER(m))
@@ -1182,8 +1263,12 @@ gsurf_module_manager_dispatch_populate_menu(GsurfModuleManager *self, GsurfHitTe
 
 	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (gsurf_module_is_active(m) && GSURF_IS_CONTEXT_MENU_PROVIDER(m))
 			gsurf_context_menu_provider_populate(GSURF_CONTEXT_MENU_PROVIDER(m), hit, items);
 	}
@@ -1196,8 +1281,12 @@ gsurf_module_manager_dispatch_status_text(GsurfModuleManager *self, GsurfView *v
 
 	g_return_val_if_fail(GSURF_IS_MODULE_MANAGER(self), NULL);
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		gchar *text;
 
 		if (!gsurf_module_is_active(m) || !GSURF_IS_STATUS_PROVIDER(m))
@@ -1306,8 +1395,12 @@ gsurf_module_manager_collect_keybinds(GsurfModuleManager *self)
 	}
 
 	/* Active modules report their *current* keys (post-configure). */
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 
 		if (gsurf_module_is_active(m) && GSURF_IS_KEYBIND_PROVIDER(m))
 			gsurf_keybind_provider_list_keybinds(GSURF_KEYBIND_PROVIDER(m), entries);
@@ -1325,8 +1418,12 @@ gsurf_module_manager_dispatch_render_overlay(GsurfModuleManager *self, GsurfView
 
 	g_return_if_fail(GSURF_IS_MODULE_MANAGER(self));
 
-	for (i = 0; i < self->modules->len; i++) {
-		GsurfModule *m = g_ptr_array_index(self->modules, i);
+	/* a reference to the list of the moment: a hook that switches a
+	 * module re-sorts the manager's list into a new array */
+	g_autoptr(GPtrArray) mods = g_ptr_array_ref(self->modules);
+
+	for (i = 0; i < mods->len; i++) {
+		GsurfModule *m = g_ptr_array_index(mods, i);
 		if (gsurf_module_is_active(m) && GSURF_IS_RENDER_OVERLAY(m))
 			gsurf_render_overlay_render(GSURF_RENDER_OVERLAY(m), view, draw_target);
 	}
