@@ -780,7 +780,10 @@ function setAttr(selector, attr, value) {
 	gsurfOnDom(function () {
 		document.querySelectorAll(selector).forEach(function (el) {
 			const v = copy === null ? value : el.getAttribute(copy);
-			if (v !== null) {
+			// Only a real change: setting the value an attribute already
+			// has still queues a mutation record, which (with 'stay')
+			// would run this again, for ever.
+			if (v !== null && el.getAttribute(attr) !== v) {
 				el.setAttribute(attr, v);
 			}
 		});
@@ -893,7 +896,12 @@ function hrefSanitizer(selector, source) {
 			const v = extract(el);
 			if (v && /^https?:\/\//.test(v)) {
 				try {
-					el.setAttribute('href', new URL(v).href);
+					const href = new URL(v).href;
+
+					// only a change (see set-attr)
+					if (el.getAttribute('href') !== href) {
+						el.setAttribute('href', href);
+					}
 				} catch (e) {
 				}
 			}

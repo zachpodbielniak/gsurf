@@ -38,6 +38,7 @@ static const gchar *FILTERS =
 	"127.0.0.1###specific\n"
 	"127.0.0.1##.proc:has-text(Sponsored)\n"
 	"127.0.0.1##+js(set, adConfig.enabled, false)\n"
+	"127.0.0.1##+js(set-attr, #specific, data-checked, 1)\n"
 	/* /regex/ filters WebKit's parser refuses; one used to make it
 	 * refuse the whole network ruleset (#519) */
 	"/ad(s/\n"
@@ -267,6 +268,22 @@ test_filters_enforced(void)
 		spin(250);
 	}
 	g_assert_cmpstr(result, ==, expected);
+	g_free(result);
+
+	/* set-attr set its attribute once and then stays quiet: it used to
+	 * set the same value again on every mutation it caused, for the
+	 * life of the page (#565). Count the attribute mutations over half
+	 * a second. */
+	result = evaluate(native, "document.getElementById('specific').getAttribute('data-checked')");
+	g_assert_cmpstr(result, ==, "1");
+	g_free(result);
+	result = evaluate(native, "window.__muts=0;new MutationObserver(function(r){"
+		"window.__muts+=r.length;}).observe(document.getElementById('specific'),"
+		"{attributes:true});'ok'");
+	g_free(result);
+	spin(500);
+	result = evaluate(native, "String(window.__muts)");
+	g_assert_cmpstr(result, ==, "0");
 	g_free(result);
 
 	/* $redirect replaced the request: the server never saw it. */
