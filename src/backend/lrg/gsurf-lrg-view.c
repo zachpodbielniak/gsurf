@@ -992,8 +992,17 @@ gsurf_lrg_view_dispose(GObject *object)
 
 	g_clear_object(&self->texture);
 	if (self->engine != NULL) {
-		if (self->webview != NULL)
+		if (self->webview != NULL) {
+			/* the content manager can outlive this view (WebKit keeps
+			 * it while the web process winds down): its focus reports
+			 * must not reach a disposed view */
+			WebKitUserContentManager *ucm =
+				webkit_web_view_get_user_content_manager(self->webview);
+
+			if (ucm != NULL)
+				g_signal_handlers_disconnect_by_data(ucm, self);
 			g_signal_handlers_disconnect_by_data(self->webview, self);
+		}
 		self->webview = NULL;
 		g_clear_pointer(&self->engine, gsurf_lrg_engine_free);
 	}
