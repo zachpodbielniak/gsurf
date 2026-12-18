@@ -484,6 +484,14 @@ test_suggest_and_pick(void)
 		"return !!h&&h.shadowRoot===null&&h.childNodes.length===0;})()", "true");
 	assert_page_has_no_profile_data(&f);
 	assert_main(&f, "String(document.documentElement.innerText.indexOf('work'))", "-1");
+	/* A page element added over it (same z-index, later in the tree)
+	 * does not stay on top: the list moves back to the end (#568). */
+	assert_main(&f, "(function(){var c=document.createElement('div');c.id='cover';"
+		"c.style.cssText='position:fixed;inset:0;z-index:2147483647;pointer-events:none';"
+		"document.documentElement.appendChild(c);return 'ok';})()", "ok");
+	wait_true(&f, NULL, "document.documentElement.lastElementChild"
+		".hasAttribute('data-gsurf-autofill')");
+	assert_main(&f, "String(!!document.getElementById('cover'))", "true");
 
 	/* Keyboard: Down, Down, Up moves; Escape closes. */
 	g_free(eval_world(&f, "__gsurfAutofill.key('ArrowDown')"));

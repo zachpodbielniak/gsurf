@@ -255,6 +255,8 @@
 		list: [],        /* labels shown in the open dropdown */
 		sel: -1,
 		host_el: null,   /* dropdown host element (closed shadow root) */
+		shown_at: 0,     /* when it appeared (Date.now()) */
+		top_watch: null, /* MutationObserver keeping it last in <html> */
 		items: [],
 		dismissed: null, /* field whose dropdown the user dismissed */
 		pending: null,   /* { target, kind } awaiting fill() */
@@ -557,7 +559,45 @@
 		host.style.setProperty('top', (r.bottom + 2) + 'px', 'important');
 	}
 
+	/* The list is an element in the page's DOM: a page could paint its own
+	 * element over it (same z-index, later in the tree; or the top layer)
+	 * with pointer-events: none and have a real click land on an entry it
+	 * hides. So the list moves back to the end of <html> whenever the
+	 * page adds something there, and a click is refused while the page has
+	 * something in the top layer or in the first moments after the list
+	 * appeared (the keyboard always works). */
+	var CLICK_GUARD_MS = 400;
+
+	function keepOnTop(host) {
+		var root = document.documentElement;
+
+		if (S.top_watch)
+			S.top_watch.disconnect();
+		S.top_watch = new MutationObserver(function () {
+			if (host.isConnected && root.lastElementChild !== host)
+				root.appendChild(host);
+		});
+		S.top_watch.observe(root, { childList: true });
+	}
+
+	function topLayerTaken() {
+		try {
+			return document.querySelector('dialog[open], :popover-open, :fullscreen') !== null;
+		} catch (e) {
+			return document.querySelector('dialog[open]') !== null ||
+				!!document.fullscreenElement;
+		}
+	}
+
+	function clickAllowed() {
+		return Date.now() - S.shown_at >= CLICK_GUARD_MS && !topLayerTaken();
+	}
+
 	function hideDropdown() {
+		if (S.top_watch) {
+			S.top_watch.disconnect();
+			S.top_watch = null;
+		}
 		if (S.host_el && S.host_el.parentNode)
 			S.host_el.parentNode.removeChild(S.host_el);
 		S.host_el = null;
@@ -599,7 +639,7 @@
 			it.textContent = label;
 			it.addEventListener('mousemove', function () { highlight(i); });
 			it.addEventListener('click', function (e) {
-				if (e.isTrusted)
+				if (e.isTrusted && clickAllowed())
 					choose(i);
 			});
 			ui.box.appendChild(it);
@@ -610,6 +650,8 @@
 		place(ui.host, target);
 		document.documentElement.appendChild(ui.host);
 		S.host_el = ui.host;
+		S.shown_at = Date.now();
+		keepOnTop(ui.host);
 		highlight(preselect ? 0 : -1);
 		return true;
 	}
