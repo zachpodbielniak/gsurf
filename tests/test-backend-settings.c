@@ -97,11 +97,36 @@ test_webrtc_settings(void)
 	}
 }
 
+/* settings.js_can_access_clipboard reaches WebKit, both ways (#524:
+ * the GTK4 and LRG views never applied it). */
+static void
+test_clipboard_setting(void)
+{
+	g_autoptr(GsurfView) view = NULL;
+	g_autoptr(GsurfSettings) settings = NULL;
+	WebKitSettings *native;
+	guint i;
+
+	if (!settings_display_available())
+		return;
+	view = gsurf_view_new();
+	settings = gsurf_settings_new();
+	native = webkit_web_view_get_settings(
+		WEBKIT_WEB_VIEW(gsurf_view_get_native_widget(view)));
+	for (i = 0; i < 3; i++) {
+		settings->js_can_access_clipboard = (i % 2) == 0;
+		gsurf_view_apply_settings(view, settings);
+		g_assert_cmpint(webkit_settings_get_javascript_can_access_clipboard(native), ==,
+			settings->js_can_access_clipboard);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/gsurf/backend/settings/user-agent-reset", test_user_agent_reset);
 	g_test_add_func("/gsurf/backend/settings/webrtc", test_webrtc_settings);
+	g_test_add_func("/gsurf/backend/settings/clipboard", test_clipboard_setting);
 	return g_test_run();
 }

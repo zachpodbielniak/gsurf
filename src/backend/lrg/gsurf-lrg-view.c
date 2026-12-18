@@ -481,6 +481,7 @@ lrg_view_apply_settings(GsurfView *view, GsurfSettings *s)
 		s->developer_extras && !gsurf_kiosk_is_enabled());
 	webkit_settings_set_javascript_can_open_windows_automatically(ws, s->js_can_open_windows);
 	webkit_settings_set_javascript_can_access_clipboard(ws, s->js_can_access_clipboard);
+	webkit_settings_set_javascript_can_access_clipboard(ws, s->js_can_access_clipboard);
 	webkit_settings_set_default_font_size(ws, s->default_font_size);
 	webkit_settings_set_default_monospace_font_size(ws, s->default_monospace_font_size);
 
