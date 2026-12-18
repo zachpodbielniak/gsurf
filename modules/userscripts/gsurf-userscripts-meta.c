@@ -568,6 +568,11 @@ gsurf_userscript_meta_parse(const gchar *source, gssize length)
 	if (source == NULL)
 		return meta;
 	end = source + (length < 0 ? (gssize)strlen(source) : length);
+	/* A UTF-8 byte order mark (editors on some systems write one) is not
+	 * part of the first line: with it, "// ==UserScript==" was not found
+	 * and the script ran on every page as one without a block. */
+	if (end - source >= 3 && memcmp(source, "\xef\xbb\xbf", 3) == 0)
+		source += 3;
 
 	/* 1. Line by line up to the end of the first block. */
 	for (p = source; p < end && !closed;) {

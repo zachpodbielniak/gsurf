@@ -989,12 +989,26 @@ test_sri_has_hash(void)
 	g_assert_false(gsurf_userscript_sri_has_hash("http://cdn.test/a.js"));
 }
 
+/* A UTF-8 byte order mark before the block does not hide it (#532). */
+static void
+test_meta_bom(void)
+{
+	g_autoptr(GsurfUserscriptMeta) meta = gsurf_userscript_meta_parse(
+		"\xef\xbb\xbf// ==UserScript==\n// @name Bommed\n"
+		"// @match https://only.test/*\n// ==/UserScript==\nx();\n", -1);
+
+	g_assert_true(meta->has_block);
+	g_assert_cmpstr(meta->name, ==, "Bommed");
+	g_assert_cmpuint(meta->match->len, ==, 1);
+}
+
 int
 main(int argc, char *argv[])
 {
 	g_test_init(&argc, &argv, NULL);
 
 	g_test_add_func("/userscripts/meta/full", test_meta_full);
+	g_test_add_func("/userscripts/meta/bom", test_meta_bom);
 	g_test_add_func("/userscripts/meta/update-source", test_update_source);
 	g_test_add_func("/userscripts/meta/defaults", test_meta_defaults);
 	g_test_add_func("/userscripts/meta/hostile", test_meta_hostile);
