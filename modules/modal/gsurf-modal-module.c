@@ -32,6 +32,7 @@
  */
 
 #include <gsurf/gsurf.h>
+#include "modules/include/gsurf-sync-wait.h"
 #include <gmodule.h>
 #include <yaml-glib.h>
 #include <stdlib.h>
@@ -240,25 +241,26 @@ static const gchar FOCUS_FIRST_INPUT_JS[] =
 	"return 'ok';})()";
 
 /* --- synchronous JS (nested main loop) for the hint round-trips --- */
-typedef struct { GMainLoop *loop; GsurfView *view; gchar *result; } JsCtx;
+typedef struct { GsurfSyncWait w; gchar *result; } JsCtx;
 
 static void
 js_done(GObject *src, GAsyncResult *res, gpointer data)
 {
 	JsCtx *c = data;
-	c->result = gsurf_view_run_javascript_finish(c->view, res, NULL);
-	g_main_loop_quit(c->loop);
+	c->result = gsurf_view_run_javascript_finish(c->w.view, res, NULL);
+	gsurf_sync_wait_quit(&c->w);
 }
 
 static gchar *
 run_js_sync(GsurfView *view, const gchar *script)
 {
 	JsCtx c = { 0 };
-	c.view = view;
-	c.loop = g_main_loop_new(NULL, FALSE);
-	gsurf_view_run_javascript_async(view, script, NULL, js_done, &c);
-	g_main_loop_run(c.loop);
-	g_main_loop_unref(c.loop);
+
+	/* the view kept alive, the wait bounded (gsurf-sync-wait.h) */
+	gsurf_sync_wait_begin(&c.w, view);
+	gsurf_view_run_javascript_async(c.w.view, script, c.w.cancellable, js_done, &c);
+	gsurf_sync_wait_run(&c.w, GSURF_SYNC_WAIT_SECONDS);
+	gsurf_sync_wait_end(&c.w);
 	return c.result;
 }
 

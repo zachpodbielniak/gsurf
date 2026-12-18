@@ -31,6 +31,7 @@
 #include <json-glib/json-glib.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include "../modules/include/gsurf-sync-wait.h"
 
 /* The module's in-process entry points (G_MODULE_EXPORT in mcp.so). */
 typedef gchar *(*CallToolFunc) (GsurfModule *module, const gchar *name, const gchar *args,
@@ -93,6 +94,86 @@ test_window_class_init(TestWindowClass *klass)
 }
 
 static void test_window_init(TestWindow *self) { (void)self; }
+
+/* A view whose page answers a script late (after 300 ms): long enough
+ * for another source in a nested main loop to close its tab first. */
+typedef struct { GsurfView parent; } SlowView;
+typedef struct { GsurfViewClass parent; } SlowViewClass;
+
+GType slow_view_get_type(void);
+G_DEFINE_TYPE(SlowView, slow_view, GSURF_TYPE_VIEW)
+
+static gboolean
+slow_view_answer(gpointer data)
+{
+	GTask *task = data;
+
+	g_task_return_pointer(task, g_strdup("late"), g_free);
+	g_object_unref(task);
+	return G_SOURCE_REMOVE;
+}
+
+static void
+slow_view_run_javascript_async(GsurfView *view, const gchar *script, GCancellable *cancellable,
+                               GAsyncReadyCallback callback, gpointer user_data)
+{
+	(void)script;
+	g_timeout_add(300, slow_view_answer, g_task_new(view, cancellable, callback, user_data));
+}
+
+static gchar *
+slow_view_run_javascript_finish(GsurfView *view, GAsyncResult *result, GError **error)
+{
+	(void)view;
+	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+static void
+slow_view_class_init(SlowViewClass *klass)
+{
+	GSURF_VIEW_CLASS(klass)->run_javascript_async = slow_view_run_javascript_async;
+	GSURF_VIEW_CLASS(klass)->run_javascript_finish = slow_view_run_javascript_finish;
+}
+
+static void slow_view_init(SlowView *self) { (void)self; }
+
+/* A view whose page never answers a script (a page stuck in a loop),
+ * until the call is cancelled. */
+typedef struct { GsurfView parent; } SilentView;
+typedef struct { GsurfViewClass parent; } SilentViewClass;
+
+GType silent_view_get_type(void);
+G_DEFINE_TYPE(SilentView, silent_view, GSURF_TYPE_VIEW)
+
+static void
+silent_cancelled(GCancellable *cancellable, gpointer data)
+{
+	GTask *task = data;
+
+	(void)cancellable;
+	g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "no answer");
+}
+
+static void
+silent_view_run_javascript_async(GsurfView *view, const gchar *script, GCancellable *cancellable,
+                                 GAsyncReadyCallback callback, gpointer user_data)
+{
+	GTask *task = g_task_new(view, cancellable, callback, user_data);
+
+	(void)script;
+	/* answered only by a cancellation; the task lives until then */
+	if (cancellable != NULL)
+		g_cancellable_connect(cancellable, G_CALLBACK(silent_cancelled), task, g_object_unref);
+}
+
+static void
+silent_view_class_init(SilentViewClass *klass)
+{
+	GSURF_VIEW_CLASS(klass)->run_javascript_async = silent_view_run_javascript_async;
+	GSURF_VIEW_CLASS(klass)->run_javascript_finish = slow_view_run_javascript_finish;
+}
+
+static void silent_view_init(SilentView *self) { (void)self; }
 
 /* A view opened from @opener (NULL for none). */
 static GsurfView *
@@ -1398,6 +1479,91 @@ test_press_keys_close(void)
 	h_free(&h);
 }
 
+/* Closes @data's view (the window holds its only reference). */
+static gboolean
+close_slow(gpointer data)
+{
+	gpointer *pair = data;
+
+	gsurf_window_remove_view(pair[0], pair[1]);
+	return G_SOURCE_REMOVE;
+}
+
+/*
+ * A tool waiting on a page in a nested main loop keeps the view alive
+ * (#518): the tab is closed while execute_javascript waits, and the
+ * late answer still finds a valid view instead of a freed one.
+ */
+static void
+test_nested_wait_view_closed(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	g_autofree gchar *args = NULL;
+	GsurfView *slow;
+	gpointer weak;
+	gpointer pair[2];
+	gchar *text;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	slow = g_object_new(slow_view_get_type(), NULL);
+	gsurf_window_add_view(h.window, slow);
+	g_object_unref(slow);
+	weak = slow;
+	g_object_add_weak_pointer(G_OBJECT(slow), &weak);
+
+	pair[0] = h.window;
+	pair[1] = slow;
+	g_timeout_add(50, close_slow, pair);
+	args = g_strdup_printf("{\"code\":\"1\",\"view\":%" G_GUINT64_FORMAT "}",
+		gsurf_view_get_id(slow));
+	text = call(&h, "execute_javascript", args, FALSE);
+	ASSERT_HAS(text, "late");
+	g_free(text);
+	/* closed during the wait, freed once the wait let it go */
+	g_assert_null(weak);
+	h_free(&h);
+}
+
+typedef struct { GsurfSyncWait w; gboolean called; GError *error; } SilentCtx;
+
+static void
+silent_done(GObject *source, GAsyncResult *res, gpointer data)
+{
+	SilentCtx *c = data;
+	g_autofree gchar *value = gsurf_view_run_javascript_finish(c->w.view, res, &c->error);
+
+	(void)source;
+	c->called = TRUE;
+	gsurf_sync_wait_quit(&c->w);
+}
+
+/*
+ * The modules' nested waits are bounded (#518, gsurf-sync-wait.h): a
+ * page that never answers ends the wait with a cancellation after the
+ * timeout instead of keeping the caller (an MCP tool, a hint key) stuck
+ * for ever. One second here; GSURF_SYNC_WAIT_SECONDS in the modules.
+ */
+static void
+test_nested_wait_bounded(void)
+{
+	g_autoptr(GsurfView) view = g_object_new(silent_view_get_type(), NULL);
+	SilentCtx c = { 0 };
+	gint64 start = g_get_monotonic_time();
+
+	gsurf_sync_wait_begin(&c.w, view);
+	gsurf_view_run_javascript_async(c.w.view, "for(;;);", c.w.cancellable, silent_done, &c);
+	gsurf_sync_wait_run(&c.w, 1);
+	gsurf_sync_wait_end(&c.w);
+	g_assert_true(c.called);
+	g_assert_error(c.error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+	g_clear_error(&c.error);
+	g_assert_cmpint(g_get_monotonic_time() - start, <, 3 * G_USEC_PER_SEC);
+	g_assert_null(c.w.view);
+}
+
 /* Frames on a view that has no web processes: the tools say what is
  * missing, and a 'frame' of the wrong kind is refused before anything
  * runs.  The real thing is in test-mcp-webkit.c. */
@@ -1679,6 +1845,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/mcp/cookies", test_cookies);
 	g_test_add_func("/mcp/secret-hold", test_secret_hold);
 	g_test_add_func("/mcp/press-keys-close", test_press_keys_close);
+	g_test_add_func("/mcp/nested-wait-view-closed", test_nested_wait_view_closed);
+	g_test_add_func("/mcp/nested-wait-bounded", test_nested_wait_bounded);
 	g_test_add_func("/mcp/frames", test_frames);
 	g_test_add_func("/mcp/c-config", test_c_config);
 	g_test_add_func("/mcp/site-settings", test_site_settings);

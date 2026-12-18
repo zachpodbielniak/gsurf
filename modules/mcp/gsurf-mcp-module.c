@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "gsurf-mcp-private.h"
+#include "modules/include/gsurf-sync-wait.h"
 
 #define GSURF_TYPE_MCP_MODULE (gsurf_mcp_module_get_type())
 G_DECLARE_FINAL_TYPE(GsurfMcpModule, gsurf_mcp_module, GSURF, MCP_MODULE, GsurfModule)
@@ -62,8 +63,7 @@ error_result(const gchar *text)
 }
 
 typedef struct {
-	GMainLoop *loop;
-	GsurfView *view;
+	GsurfSyncWait w;     /* the loop, the view and the bound */
 	gchar     *result;
 	GError    *error;
 	gdouble    frame_x;   /* the frame's origin in the view */
@@ -76,9 +76,9 @@ static void
 js_done(GObject *source, GAsyncResult *res, gpointer data)
 {
 	JsCtx *c = data;
-	c->result = gsurf_view_run_javascript_in_frame_finish(c->view, res, &c->frame_x,
+	c->result = gsurf_view_run_javascript_in_frame_finish(c->w.view, res, &c->frame_x,
 		&c->frame_y, &c->frame_id, &c->error);
-	g_main_loop_quit(c->loop);
+	gsurf_sync_wait_quit(&c->w);
 }
 
 /*
@@ -93,11 +93,11 @@ run_js_in_frame_sync(GsurfView *view, const gchar *frame, const gchar *require,
 {
 	JsCtx c = { 0 };
 
-	c.view = view;
-	c.loop = g_main_loop_new(NULL, FALSE);
-	gsurf_view_run_javascript_in_frame_async(view, frame, require, script, NULL, js_done, &c);
-	g_main_loop_run(c.loop);
-	g_main_loop_unref(c.loop);
+	gsurf_sync_wait_begin(&c.w, view);
+	gsurf_view_run_javascript_in_frame_async(c.w.view, frame, require, script,
+		c.w.cancellable, js_done, &c);
+	gsurf_sync_wait_run(&c.w, GSURF_SYNC_WAIT_SECONDS);
+	gsurf_sync_wait_end(&c.w);
 	if (out != NULL) {
 		out->frame_x = c.frame_x;
 		out->frame_y = c.frame_y;
@@ -184,8 +184,8 @@ frames_listed(GObject *source, GAsyncResult *res, gpointer data)
 {
 	JsCtx *c = data;
 
-	c->result = gsurf_view_list_frames_finish(c->view, res, &c->error);
-	g_main_loop_quit(c->loop);
+	c->result = gsurf_view_list_frames_finish(c->w.view, res, &c->error);
+	gsurf_sync_wait_quit(&c->w);
 }
 
 /* ===== tool handlers ===== */
@@ -366,11 +366,10 @@ tool_list_frames(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 
 	if (view == NULL)
 		return gsurf_mcp_gerror(verr, "no active view");
-	c.view = view;
-	c.loop = g_main_loop_new(NULL, FALSE);
-	gsurf_view_list_frames_async(view, NULL, frames_listed, &c);
-	g_main_loop_run(c.loop);
-	g_main_loop_unref(c.loop);
+	gsurf_sync_wait_begin(&c.w, view);
+	gsurf_view_list_frames_async(c.w.view, c.w.cancellable, frames_listed, &c);
+	gsurf_sync_wait_run(&c.w, GSURF_SYNC_WAIT_SECONDS);
+	gsurf_sync_wait_end(&c.w);
 	if (c.result == NULL) {
 		g_autoptr(GError) error = c.error;
 
@@ -519,8 +518,8 @@ typed_in_frame(GObject *source, GAsyncResult *res, gpointer data)
 {
 	JsCtx *c = data;
 
-	c->typed = gsurf_view_type_in_frame_finish(c->view, res, &c->error);
-	g_main_loop_quit(c->loop);
+	c->typed = gsurf_view_type_in_frame_finish(c->w.view, res, &c->error);
+	gsurf_sync_wait_quit(&c->w);
 }
 
 static McpToolResult *
@@ -601,12 +600,11 @@ tool_type_text(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 	if (frame != NULL && selector != NULL && *selector != '\0') {
 		g_autofree gchar *id = g_strdup_printf("%" G_GUINT64_FORMAT, at.frame_id);
 
-		at.view = view;
-		at.loop = g_main_loop_new(NULL, FALSE);
-		gsurf_view_type_in_frame_async(view, at.frame_id != 0 ? id : frame, selector, x, y,
-			at.frame_x, at.frame_y, text, NULL, typed_in_frame, &at);
-		g_main_loop_run(at.loop);
-		g_main_loop_unref(at.loop);
+		gsurf_sync_wait_begin(&at.w, view);
+		gsurf_view_type_in_frame_async(at.w.view, at.frame_id != 0 ? id : frame, selector, x, y,
+			at.frame_x, at.frame_y, text, at.w.cancellable, typed_in_frame, &at);
+		gsurf_sync_wait_run(&at.w, GSURF_SYNC_WAIT_SECONDS);
+		gsurf_sync_wait_end(&at.w);
 		if (!at.typed) {
 			g_autoptr(GError) failed = at.error;
 
@@ -670,8 +668,7 @@ tool_press_key(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 /* ----- capture ----- */
 
 typedef struct {
-	GMainLoop *loop;
-	GsurfView *view;
+	GsurfSyncWait w;     /* the loop, the view and the bound */
 	GBytes    *bytes;
 	GError    *error;
 } SnapCtx;
@@ -680,8 +677,8 @@ static void
 snap_done(GObject *source, GAsyncResult *res, gpointer data)
 {
 	SnapCtx *c = data;
-	c->bytes = gsurf_view_get_snapshot_finish(c->view, res, &c->error);
-	g_main_loop_quit(c->loop);
+	c->bytes = gsurf_view_get_snapshot_finish(c->w.view, res, &c->error);
+	gsurf_sync_wait_quit(&c->w);
 }
 
 static GBytes *
@@ -689,11 +686,10 @@ snapshot_sync(GsurfView *view, GError **error)
 {
 	SnapCtx c = { 0 };
 
-	c.view = view;
-	c.loop = g_main_loop_new(NULL, FALSE);
-	gsurf_view_get_snapshot_async(view, NULL, snap_done, &c);
-	g_main_loop_run(c.loop);
-	g_main_loop_unref(c.loop);
+	gsurf_sync_wait_begin(&c.w, view);
+	gsurf_view_get_snapshot_async(c.w.view, c.w.cancellable, snap_done, &c);
+	gsurf_sync_wait_run(&c.w, GSURF_SYNC_WAIT_SECONDS);
+	gsurf_sync_wait_end(&c.w);
 
 	if (c.error != NULL) {
 		g_propagate_error(error, c.error);
@@ -811,8 +807,7 @@ tool_get_cookies(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 }
 
 typedef struct {
-	GMainLoop *loop;
-	GsurfView *view;
+	GsurfSyncWait w;     /* the loop, the view and the bound */
 	gboolean   done;
 	GError    *error;
 } CookieCtx;
@@ -822,8 +817,8 @@ cookie_done(GObject *source, GAsyncResult *res, gpointer data)
 {
 	CookieCtx *c = data;
 
-	c->done = gsurf_view_add_cookie_finish(c->view, res, &c->error);
-	g_main_loop_quit(c->loop);
+	c->done = gsurf_view_add_cookie_finish(c->w.view, res, &c->error);
+	gsurf_sync_wait_quit(&c->w);
 }
 
 /* set_cookie: put one cookie into the view's session cookie store, HttpOnly
@@ -866,11 +861,10 @@ tool_set_cookie(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 	else
 		return gsurf_mcp_error("'same_site' must be none, lax or strict, not '%s'", same);
 
-	c.view = view;
-	c.loop = g_main_loop_new(NULL, FALSE);
-	gsurf_view_add_cookie_async(view, &cookie, NULL, cookie_done, &c);
-	g_main_loop_run(c.loop);
-	g_main_loop_unref(c.loop);
+	gsurf_sync_wait_begin(&c.w, view);
+	gsurf_view_add_cookie_async(c.w.view, &cookie, c.w.cancellable, cookie_done, &c);
+	gsurf_sync_wait_run(&c.w, GSURF_SYNC_WAIT_SECONDS);
+	gsurf_sync_wait_end(&c.w);
 	if (!c.done) {
 		McpToolResult *r = gsurf_mcp_gerror(c.error, "cookie not stored");
 		g_clear_error(&c.error);
