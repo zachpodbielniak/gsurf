@@ -460,7 +460,9 @@ void gsurf_container_registry_set_policy(GsurfContainerRegistry *self,
  * gsurf_container_registry_get_data_dir:
  * @id: a persistent container id
  *
- * Returns: (transfer full) (type filename): $XDG_DATA_HOME/gsurf/containers/@id
+ * Returns: (transfer full) (type filename): <storage.data_dir>/containers/@id
+ *   (since 0.11.2; before, and without a data_dir,
+ *   $XDG_DATA_HOME/gsurf/containers/@id)
  */
 gchar *gsurf_container_registry_get_data_dir(const gchar *id);
 

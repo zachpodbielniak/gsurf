@@ -10,7 +10,7 @@ There are three kinds:
 | Kind       | Id               | Data                                                     | Lifetime                                       |
 |------------+------------------+----------------------------------------------------------+------------------------------------------------|
 | default    | none (=NULL=)    | the engine's default session and the =cookie_jar:= file  | the whole run; what gsurf used before containers |
-| persistent | e.g. =media=     | =$XDG_DATA_HOME/gsurf/containers/<id>/= (0700), cache in =$XDG_CACHE_HOME/gsurf/containers/<id>/= | defined by the config, kept on disk between runs |
+| persistent | e.g. =media=     | =<storage.data_dir>/containers/<id>/= (0700; =$XDG_DATA_HOME/gsurf/containers/<id>/= without a =data_dir=), cache in =$XDG_CACHE_HOME/gsurf/containers/<id>/=; with =config->ephemeral= (a C config) in the runtime directory instead, gone at exit (since 0.11.2) | defined by the config, kept on disk between runs (not when ephemeral) |
 | temporary  | =tmp-1=, =tmp-2=, … | private runtime dir (tmpfs), deleted with the container | removed =temp_cleanup_delay= seconds after its last tab closes |
 
 The mechanism (sessions, isolation, the registry) is core: =GsurfContainerRegistry= in =src/core/= (see [[file:architecture.org][architecture.org]], "Containers"). The *policy* — which container a tab uses — is the =containers= module described here. With the module disabled every tab uses the default container, exactly as before, unless something asks for a container explicitly (the MCP =open_view= tool, session restore, an embedding host).
@@ -199,7 +199,7 @@ To pick a specific container for a tab instead of cycling, right-click the tab i
 
 | What                         | Where |
 |------------------------------+-------|
-| persistent container profile | =$XDG_DATA_HOME/gsurf/containers/<id>/= (0700): cookies in =cookies.sqlite=, local storage, IndexedDB, … |
+| persistent container profile | =<storage.data_dir>/containers/<id>/= (0700; before 0.11.2 always =$XDG_DATA_HOME/gsurf/containers/<id>/=): cookies in =cookies.sqlite=, local storage, IndexedDB, …; nothing on disk with =config->ephemeral= |
 | persistent container cache   | =$XDG_CACHE_HOME/gsurf/containers/<id>/= (0700) |
 | default container            | the engine default, with cookies in the =cookie_jar:= file |
 | temporary containers         | =$XDG_RUNTIME_DIR/gsurf/<pid>-XXXXXX/temp/<id>/= (0700), deleted with the container and at exit |

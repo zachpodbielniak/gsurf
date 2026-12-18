@@ -794,6 +794,52 @@ test_window_order(void)
 		g_object_unref(v[i]);
 }
 
+/* A named container's session follows storage.data_dir, and in an
+ * ephemeral (private) browser keeps nothing there: it lives in the
+ * runtime directory like a temporary one (#566). */
+static void
+test_storage_config(void)
+{
+	GsurfContainerRegistry *registry = registry_for_test();
+	g_autofree gchar *home = g_dir_make_tmp("gsurf-containers-XXXXXX", NULL);
+	g_autofree gchar *data = g_build_filename(home, "elsewhere", NULL);
+	g_autofree gchar *expected = g_build_filename(data, "containers", "st-shop", NULL);
+	g_autofree gchar *runtime = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+
+	gsurf_container_registry_set_session_backend(registry, &fake_backend);
+	g_assert_nonnull(gsurf_container_registry_define(registry, "st-shop", NULL, NULL, NULL));
+	g_assert_nonnull(gsurf_container_registry_define(registry, "st-priv", NULL, NULL, NULL));
+
+	/* 1. data_dir: <data_dir>/containers/<id> */
+	g_free(config->data_dir);
+	config->data_dir = g_strdup(data);
+	gsurf_config_set_default(config);
+	{
+		g_autofree gchar *dir = gsurf_container_registry_get_data_dir("st-shop");
+		g_autoptr(GsurfView) v = new_view(NULL, "st-shop", NULL, FALSE);
+
+		g_assert_cmpstr(dir, ==, expected);
+		g_assert_cmpstr(fake.last_data_dir, ==, expected);
+	}
+
+	/* 2. ephemeral: the runtime directory, not data_dir */
+	config->ephemeral = TRUE;
+	runtime = g_strdup(gsurf_runtime_dir_get(NULL));
+	{
+		g_autoptr(GsurfView) v = new_view(NULL, "st-priv", NULL, FALSE);
+
+		g_assert_nonnull(fake.last_data_dir);
+		g_assert_true(g_str_has_prefix(fake.last_data_dir, runtime));
+		g_assert_false(g_str_has_prefix(fake.last_data_dir, data));
+	}
+
+	gsurf_config_set_default(NULL);
+	gsurf_container_registry_set_session_backend(registry, NULL);
+	g_assert_true(gsurf_container_registry_undefine(registry, "st-shop", NULL));
+	g_assert_true(gsurf_container_registry_undefine(registry, "st-priv", NULL));
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -805,6 +851,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/containers/resolve", test_resolve);
 	g_test_add_func("/gsurf/containers/sessions-and-policy", test_sessions_and_policy);
 	g_test_add_func("/gsurf/containers/network", test_network);
+	g_test_add_func("/gsurf/containers/storage-config", test_storage_config);
 	g_test_add_func("/gsurf/view/identity-and-opener", test_view_identity);
 	g_test_add_func("/gsurf/view/script-messages", test_script_messages);
 	g_test_add_func("/gsurf/window/order", test_window_order);

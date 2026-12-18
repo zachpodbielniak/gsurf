@@ -8,6 +8,7 @@
 #include "core/gsurf-container-registry.h"
 #include "util/gsurf-private-file.h"
 #include "util/gsurf-runtime-dir.h"
+#include "config/gsurf-config.h"
 
 #include <string.h>
 
@@ -711,6 +712,11 @@ gsurf_container_registry_set_session_backend(GsurfContainerRegistry *self,
 gchar *
 gsurf_container_registry_get_data_dir(const gchar *id)
 {
+	GsurfConfig *config = gsurf_config_get_default();
+
+	/* storage.data_dir, as every other per-user store follows it */
+	if (config != NULL && config->data_dir != NULL && *config->data_dir != '\0')
+		return g_build_filename(config->data_dir, "containers", id, NULL);
 	return g_build_filename(g_get_user_data_dir(), "gsurf", "containers", id, NULL);
 }
 
@@ -746,7 +752,12 @@ gsurf_container_registry_acquire(GsurfContainerRegistry *self, const gchar *id)
 		g_autofree gchar *data_dir = NULL;
 		g_autofree gchar *cache_dir = NULL;
 
-		if (container->temporary) {
+		GsurfConfig *config = gsurf_config_get_default();
+
+		/* An ephemeral (private) browser keeps nothing on disk: a named
+		 * container then lives in the runtime directory like a
+		 * temporary one, gone at exit. */
+		if (container->temporary || (config != NULL && config->ephemeral)) {
 			container_make_temp_dirs(container, &data_dir, &cache_dir);
 		} else {
 			g_autoptr(GError) error = NULL;
