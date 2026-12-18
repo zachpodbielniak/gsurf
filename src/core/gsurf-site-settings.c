@@ -930,6 +930,9 @@ gsurf_site_settings_load(GsurfSiteSettings *self, GError **error)
 	if (!g_file_get_contents(self->path, &data, NULL, &local)) {
 		if (g_error_matches(local, G_FILE_ERROR, G_FILE_ERROR_NOENT))
 			return TRUE;
+		/* There but unreadable (EACCES, EIO): kept as .bad before the
+		 * next change replaces it, as a file that does not parse is. */
+		self->file_bad = TRUE;
 		g_propagate_error(error, g_steal_pointer(&local));
 		return FALSE;
 	}

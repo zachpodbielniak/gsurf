@@ -1658,6 +1658,40 @@ test_reset_zoom_write_fails(void)
 	g_assert_null(v);
 }
 
+/* A file that is there but cannot be read (no permission) is kept as
+ * .bad before the next change writes a new one (#574: it was replaced
+ * outright). */
+static void
+test_unreadable_kept(void)
+{
+	g_autofree gchar *dir = fresh_dir("unreadable");
+	g_autofree gchar *path = g_build_filename(dir, GSURF_SITE_SETTINGS_FILE_NAME, NULL);
+	g_autofree gchar *bad = g_strconcat(path, ".bad", NULL);
+	g_autoptr(GsurfSiteSettings) store = gsurf_site_settings_new(path);
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *kept = NULL;
+
+	if (getuid() == 0) {
+		g_test_skip("root reads mode 000 files");
+		return;
+	}
+	g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+	g_assert_true(g_file_set_contents(path, "version: 1\nsites:\n  \"a.example\":\n"
+		"    images: false\n", -1, NULL));
+	g_assert_cmpint(g_chmod(path, 0000), ==, 0);
+	g_assert_false(gsurf_site_settings_load(store, &error));
+	g_clear_error(&error);
+	/* still unreadable when the change is written: set aside, not lost
+	 * (a file readable again by then is merged instead, see
+	 * save_change()) */
+	g_assert_true(gsurf_site_settings_set(store, "b.example", "javascript", "off", &error));
+	g_assert_no_error(error);
+	g_assert_true(g_file_test(bad, G_FILE_TEST_EXISTS));
+	g_assert_cmpint(g_chmod(bad, 0600), ==, 0);
+	g_assert_true(g_file_get_contents(bad, &kept, NULL, NULL));
+	g_assert_nonnull(strstr(kept, "a.example"));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1683,6 +1717,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/site-settings/file-bad", test_file_bad);
 	g_test_add_func("/gsurf/site-settings/two-instances", test_two_instances);
 	g_test_add_func("/gsurf/site-settings/reset-zoom-write-fails", test_reset_zoom_write_fails);
+	g_test_add_func("/gsurf/site-settings/unreadable-kept", test_unreadable_kept);
 	g_test_add_func("/gsurf/site-settings/memory-only", test_memory_only);
 	g_test_add_func("/gsurf/site-settings/changed-signal", test_changed_signal);
 	g_test_add_func("/gsurf/site-settings/zoom", test_zoom);
