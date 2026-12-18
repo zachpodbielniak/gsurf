@@ -315,19 +315,21 @@ test_split(void)
 	}
 	/* Ids exhausted: the largest id is in use. */
 	{
-		g_autoptr(GsurfWmuxLayout) full = parse_ok("p4294967294");
+		/* (4294967294 is the grid's parked tag and 4294967295 no pane,
+		 * so 4294967293 is the largest: #554) */
+		g_autoptr(GsurfWmuxLayout) full = parse_ok("p4294967293");
 
-		g_assert_cmpuint(gsurf_wmux_layout_split(full, 4294967294u, GSURF_WMUX_SPLIT_H, FALSE,
+		g_assert_cmpuint(gsurf_wmux_layout_split(full, 4294967293u, GSURF_WMUX_SPLIT_H, FALSE,
 			50, &error), ==, NONE);
 		g_assert_error(error, GSURF_WMUX_LAYOUT_ERROR, GSURF_WMUX_LAYOUT_ERROR_IDS_EXHAUSTED);
 		g_clear_error(&error);
 	}
 	{
-		g_autoptr(GsurfWmuxLayout) almost = parse_ok("p4294967293");
+		g_autoptr(GsurfWmuxLayout) almost = parse_ok("p4294967292");
 
-		g_assert_cmpuint(gsurf_wmux_layout_split(almost, 4294967293u, GSURF_WMUX_SPLIT_H,
-			FALSE, 50, NULL), ==, 4294967294u);
-		g_assert_cmpuint(gsurf_wmux_layout_split(almost, 4294967293u, GSURF_WMUX_SPLIT_H,
+		g_assert_cmpuint(gsurf_wmux_layout_split(almost, 4294967292u, GSURF_WMUX_SPLIT_H,
+			FALSE, 50, NULL), ==, 4294967293u);
+		g_assert_cmpuint(gsurf_wmux_layout_split(almost, 4294967292u, GSURF_WMUX_SPLIT_H,
 			FALSE, 50, &error), ==, NONE);
 		g_assert_error(error, GSURF_WMUX_LAYOUT_ERROR, GSURF_WMUX_LAYOUT_ERROR_IDS_EXHAUSTED);
 		g_clear_error(&error);
@@ -1221,6 +1223,9 @@ test_state_errors(void)
 	assert_state_fail("wmux1 [layout=h(50:p0,50:p1) last=0]", 29);
 	assert_state_fail("wmux1 [layout=p0 last=4]", 17);
 	assert_state_fail("wmux1 [layout=p0 zoom=9]", 17);
+	/* #554: zoom only on the active pane; no pane may take the parked tag */
+	assert_state_fail("wmux1 [active=0 zoom=1 layout=h(50:p0,50:p1)]", 16);
+	assert_state_fail("wmux1 [layout=p4294967294]", 15);
 	assert_state_fail("wmux1 [layout=p0 active=0 active=0]", 26);
 	assert_state_fail("wmux1 [layout=p0 renamed=2]", 25);
 	assert_state_fail("wmux1 [layout=p0 renamed=1 renamed=1]", 27);

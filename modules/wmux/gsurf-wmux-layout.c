@@ -21,6 +21,11 @@
 
 #include <string.h>
 
+/* The largest pane id: GSURF_WMUX_PANE_NONE (G_MAXUINT) means "no pane",
+ * and the grid tags a parked child with G_MAXUINT - 1
+ * (GSURF_WMUX_GRID_PARKED), so a pane may not have that id either. */
+#define PANE_ID_MAX (GSURF_WMUX_PANE_NONE - 2)
+
 G_DEFINE_QUARK(gsurf-wmux-layout-error-quark, gsurf_wmux_layout_error)
 
 /* The virtual square that neighbor() measures on: large enough that
@@ -679,7 +684,7 @@ gsurf_wmux_layout_split(GsurfWmuxLayout *layout, guint pane, GsurfWmuxSplit spli
 	}
 
 	fresh = leaf_new(layout->next_id);
-	layout->next_id = layout->next_id >= GSURF_WMUX_PANE_NONE - 1
+	layout->next_id = layout->next_id >= PANE_ID_MAX
 		? GSURF_WMUX_PANE_NONE : layout->next_id + 1;
 
 	if (parent != NULL && parent->dir == split) {
@@ -1702,7 +1707,7 @@ parse_cell(Parser *ps, guint depth)
 		guint64 payload = 0;
 		Cell *leaf;
 
-		if (!read_digits(ps, 10, (guint64)GSURF_WMUX_PANE_NONE - 1, &id, "a pane id"))
+		if (!read_digits(ps, 10, (guint64)PANE_ID_MAX, &id, "a pane id"))
 			return NULL;
 		if (g_hash_table_contains(ps->seen, GUINT_TO_POINTER((guint)id))) {
 			parse_fail(ps, at, GSURF_WMUX_LAYOUT_ERROR_PARSE,
@@ -1755,7 +1760,7 @@ parse_layout_at(const gchar *text, const gchar *start, const gchar **end,
 	layout->root = root;
 	root->weight = GSURF_WMUX_LAYOUT_SCALE;
 	reindex(layout);
-	layout->next_id = ps.max_id >= GSURF_WMUX_PANE_NONE - 1
+	layout->next_id = ps.max_id >= PANE_ID_MAX
 		? GSURF_WMUX_PANE_NONE : ps.max_id + 1;
 	layout->active = first_leaf(root)->pane;
 	touch(layout, layout->active);
@@ -2150,7 +2155,7 @@ parse_window(Parser *ps)
 				return NULL;
 			}
 			field_at[slot] = at;
-			if (!read_digits(ps, 10, (guint64)GSURF_WMUX_PANE_NONE - 1,
+			if (!read_digits(ps, 10, (guint64)PANE_ID_MAX,
 					&field_val[slot], "a pane id"))
 				return NULL;
 		}
@@ -2180,6 +2185,14 @@ parse_window(Parser *ps)
 	    !gsurf_wmux_layout_set_zoomed(layout, (guint)field_val[2])) {
 		parse_fail(ps, field_at[2], GSURF_WMUX_LAYOUT_ERROR_PARSE,
 			"zoom=%u is not a pane of the layout", (guint)field_val[2]);
+		return NULL;
+	}
+	/* As in tmux, only the active pane is ever zoomed: a hand-edited
+	 * zoom of another pane would show one pane and drive another. */
+	if (field_at[2] != NULL &&
+	    (guint)field_val[2] != gsurf_wmux_layout_get_active(layout)) {
+		parse_fail(ps, field_at[2], GSURF_WMUX_LAYOUT_ERROR_PARSE,
+			"zoom=%u is not the active pane", (guint)field_val[2]);
 		return NULL;
 	}
 
