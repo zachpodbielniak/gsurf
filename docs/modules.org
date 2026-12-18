@@ -153,6 +153,8 @@ g_ptr_array_add(config->modules.uri_params.rules, params);
 
 * Cookie policy (=cookie_policy=)
 
+The policy is the browser's: the configured one, and each switch of =key_toggle=, reaches every open view (every window, and the network session of every container) and every view opened later (since 0.11.2; before, only the active view's session changed).
+
 #+begin_src yaml
 modules:
   cookie_policy:
@@ -191,6 +193,8 @@ g_hash_table_replace(config->modules.cert_manager.pins, g_strdup("self-signed.la
 #+end_src
 
 * Proxy switch (=proxy_switch=)
+
+The preset the key picks reaches every open view and every view opened later (since 0.11.2; before, only the active view's session). A view in a container with its own =proxy= keeps that proxy.
 
 #+begin_src yaml
 modules:

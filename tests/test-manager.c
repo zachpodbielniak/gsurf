@@ -934,6 +934,51 @@ test_cert_manager_c_config(void)
 	g_object_unref(mgr);
 }
 
+/* A window for the "every view" checks: inserting views needs nothing. */
+typedef struct { GsurfWindow parent; } AllWindow;
+typedef struct { GsurfWindowClass parent; } AllWindowClass;
+
+GType all_window_get_type(void);
+G_DEFINE_TYPE(AllWindow, all_window, GSURF_TYPE_WINDOW)
+
+static void all_noop(GsurfWindow *w, GsurfView *v) { (void)w; (void)v; }
+static void all_content(GsurfWindow *w, gpointer widget) { (void)w; (void)widget; }
+
+static void
+all_window_class_init(AllWindowClass *klass)
+{
+	GsurfWindowClass *wc = GSURF_WINDOW_CLASS(klass);
+
+	wc->insert_view = all_noop;
+	wc->remove_view = all_noop;
+	wc->set_active_view = all_noop;
+	wc->set_content = all_content;
+}
+
+static void all_window_init(AllWindow *self) { (void)self; }
+
+/* An application on the default manager with one window holding
+ * @a and @b (the modules walk the default manager's windows). */
+static GsurfApplication *
+app_with_views(GsurfConfig *config, GsurfView *a, GsurfView *b)
+{
+	GsurfApplication *app = gsurf_application_new(config);
+	g_autoptr(GsurfWindow) window = g_object_new(all_window_get_type(), NULL);
+
+	gsurf_window_add_view(window, a);
+	gsurf_window_add_view(window, b);
+	gsurf_application_add_window(app, window);
+	gsurf_module_manager_set_application(gsurf_module_manager_get_default(), app);
+	return app;
+}
+
+static void
+app_done(GsurfApplication *app)
+{
+	gsurf_module_manager_set_application(gsurf_module_manager_get_default(), NULL);
+	g_object_unref(app);
+}
+
 static void
 test_cookie_policy_c_config(void)
 {
@@ -1011,6 +1056,67 @@ test_proxy_switch_c_config(void)
 	g_object_unref(mgr);
 }
 
+/* The cookie policy and the proxy preset are the browser's, not one
+ * tab's (#533): a switch reaches every open view (other windows, other
+ * containers' sessions) and every view opened later. */
+static void
+test_switches_reach_every_view(void)
+{
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfView) a = g_object_new(rec_view_get_type(), NULL);
+	g_autoptr(GsurfView) b = g_object_new(rec_view_get_type(), NULL);
+	g_autoptr(GsurfView) later = g_object_new(rec_view_get_type(), NULL);
+	GsurfApplication *app;
+	GsurfModuleManager *mgr;
+
+	config->modules.cookie_policy.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.policy, "never");
+	GSURF_CONFIG_SET_STRING(config->modules.cookie_policy.key_toggle, "Ctrl+k");
+	config->modules.proxy_switch.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(config->modules.proxy_switch.key_cycle, "Ctrl+y");
+	g_ptr_array_add(config->modules.proxy_switch.presets,
+		gsurf_proxy_switch_config_preset_new("direct", ""));
+	g_ptr_array_add(config->modules.proxy_switch.presets,
+		gsurf_proxy_switch_config_preset_new("tor", "socks5://127.0.0.1:9050"));
+	app = app_with_views(config, a, b);
+	mgr = mgr_with_config("cookie_policy", config);
+	if (mgr == NULL) {
+		app_done(app);
+		g_test_skip("cookie_policy.so not built");
+		return;
+	}
+	{
+		g_autofree char *so = module_so_path("proxy_switch");
+		g_autoptr(GError) error = NULL;
+
+		if (!g_file_test(so, G_FILE_TEST_EXISTS)) {
+			g_object_unref(mgr);
+			app_done(app);
+			g_test_skip("proxy_switch.so not built");
+			return;
+		}
+		g_assert_nonnull(gsurf_module_manager_load_module(mgr, so, &error));
+		g_assert_no_error(error);
+		gsurf_module_manager_activate_all(mgr);
+	}
+
+	/* the key on a: b (same window, could be another container) too */
+	g_assert_true(press_ctrl(mgr, a, GDK_KEY_k));
+	g_assert_cmpint(((RecView *)a)->cookie_policy, ==, 2);
+	g_assert_cmpint(((RecView *)b)->cookie_policy, ==, 2);
+	g_assert_true(press_ctrl(mgr, a, GDK_KEY_y));
+	g_assert_cmpstr(((RecView *)a)->proxy, ==, "socks5://127.0.0.1:9050");
+	g_assert_cmpstr(((RecView *)b)->proxy, ==, "socks5://127.0.0.1:9050");
+	/* a view opened later gets both at its first navigation */
+	g_assert_cmpint(((RecView *)later)->cookie_policy, ==, -1);
+	gsurf_module_manager_dispatch_inject_scripts(mgr, later, NULL);
+	g_assert_cmpint(((RecView *)later)->cookie_policy, ==, 2);
+	g_assert_cmpstr(((RecView *)later)->proxy, ==, "socks5://127.0.0.1:9050");
+
+	g_object_unref(mgr);
+	app_done(app);
+}
+
 /* `presets` round-trips YAML -> list (in order) -> JSON object. */
 static void
 test_proxy_switch_presets_json(void)
@@ -1082,6 +1188,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/manager/cert-manager-c-config", test_cert_manager_c_config);
 	g_test_add_func("/gsurf/manager/cookie-policy-c-config", test_cookie_policy_c_config);
 	g_test_add_func("/gsurf/manager/proxy-switch-c-config", test_proxy_switch_c_config);
+	g_test_add_func("/gsurf/manager/switches-reach-every-view", test_switches_reach_every_view);
 	g_test_add_func("/gsurf/manager/proxy-switch-presets-json", test_proxy_switch_presets_json);
 	g_test_add_func("/gsurf/manager/geolocation", test_geolocation);
 	g_test_add_func("/gsurf/manager/notifications", test_notifications);

@@ -5,7 +5,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Implements #GsurfInputHandler: a key cycles through configured proxy
- * presets and applies the selected one to the active view's context.
+ * presets and applies the selected one to every open view (each view's
+ * network session) and, through #GsurfScriptInjector, to views opened
+ * later. A view in a container with its own proxy keeps that one.
  */
 
 #include <gsurf/gsurf.h>
@@ -23,15 +25,75 @@ struct _GsurfProxySwitchModule
 	GPtrArray *uris;   /* gchar* proxy URIs ("" = none) */
 	gchar     *key;
 	guint      current;
+	guint      generation;   /* bumped by every switch; 0: none yet */
 };
 
 static void gsurf_proxy_switch_input_init(GsurfInputHandlerInterface *iface);
 static void gsurf_proxy_switch_keybind_init(GsurfKeybindProviderInterface *iface);
+static void gsurf_proxy_switch_injector_init(GsurfScriptInjectorInterface *iface);
+
+/* Object data on a view: the switch generation it was given. */
+#define APPLIED_KEY "gsurf-proxy-switch-applied"
 
 G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfProxySwitchModule, gsurf_proxy_switch_module,
 	GSURF_TYPE_MODULE,
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_INPUT_HANDLER, gsurf_proxy_switch_input_init)
-	G_IMPLEMENT_INTERFACE(GSURF_TYPE_KEYBIND_PROVIDER, gsurf_proxy_switch_keybind_init))
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_KEYBIND_PROVIDER, gsurf_proxy_switch_keybind_init)
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_SCRIPT_INJECTOR, gsurf_proxy_switch_injector_init))
+
+
+/* Every view of every window of the application, for @func. */
+static void
+foreach_view(gpointer self, void (*func)(gpointer, GsurfView *))
+{
+	GsurfApplication *app = gsurf_module_manager_get_application(
+		gsurf_module_manager_get_default());
+	GPtrArray *windows = app != NULL ? gsurf_application_get_windows(app) : NULL;
+	guint w;
+	guint v;
+
+	for (w = 0; windows != NULL && w < windows->len; w++) {
+		GsurfWindow *window = g_ptr_array_index(windows, w);
+
+		for (v = 0; v < gsurf_window_get_n_views(window); v++)
+			func(self, gsurf_window_get_nth_view(window, v));
+	}
+}
+
+/* The chosen preset to @view, unless it has it already, or its container
+ * has a proxy of its own (which wins, as it does over network.proxy). */
+static void
+apply_view(gpointer data, GsurfView *view)
+{
+	GsurfProxySwitchModule *self = data;
+	const gchar *container_id = gsurf_view_get_container_id(view);
+	GsurfContainer *container = container_id != NULL
+		? gsurf_container_registry_lookup(gsurf_container_registry_get_default(), container_id)
+		: NULL;
+
+	if (self->generation == 0 ||
+	    GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(view), APPLIED_KEY)) == self->generation)
+		return;
+	g_object_set_data(G_OBJECT(view), APPLIED_KEY, GUINT_TO_POINTER(self->generation));
+	if (container != NULL && gsurf_container_get_proxy(container) != NULL)
+		return;
+	gsurf_view_set_proxy(view, g_ptr_array_index(self->uris, self->current));
+}
+
+/* A view that navigates (a new one included) gets the preset in force. */
+static void
+gsurf_proxy_switch_inject(GsurfScriptInjector *injector, GsurfView *view, const gchar *uri)
+{
+	(void)uri;
+	if (view != NULL)
+		apply_view(GSURF_PROXY_SWITCH_MODULE(injector), view);
+}
+
+static void
+gsurf_proxy_switch_injector_init(GsurfScriptInjectorInterface *iface)
+{
+	iface->inject = gsurf_proxy_switch_inject;
+}
 
 static gboolean
 gsurf_proxy_switch_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
@@ -47,7 +109,11 @@ gsurf_proxy_switch_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 
 	self->current = (self->current + 1) % self->uris->len;
 	uri = g_ptr_array_index(self->uris, self->current);
-	gsurf_view_set_proxy(view, uri);
+	/* every open view, not only this one */
+	if (++self->generation == 0)
+		self->generation = 1;
+	apply_view(self, view);
+	foreach_view(self, apply_view);
 	g_message("gsurf proxy: %s", (uri && *uri) ? uri : "none");
 	return TRUE;
 }

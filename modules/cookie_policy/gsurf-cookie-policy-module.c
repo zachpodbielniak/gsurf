@@ -6,7 +6,9 @@
  *
  * Implements #GsurfInputHandler: applies the configured cookie accept
  * policy and cycles it with a key (surf's @Aa toggle). 0=always,
- * 1=never, 2=no-third-party.
+ * 1=never, 2=no-third-party. The policy is the browser's: it goes to
+ * every open view (each view's network session, containers included)
+ * and, through #GsurfScriptInjector, to every view opened later.
  */
 
 #include <gsurf/gsurf.h>
@@ -25,11 +27,17 @@ struct _GsurfCookiePolicyModule
 
 static void gsurf_cookie_policy_input_init(GsurfInputHandlerInterface *iface);
 static void gsurf_cookie_policy_keybind_init(GsurfKeybindProviderInterface *iface);
+static void gsurf_cookie_policy_injector_init(GsurfScriptInjectorInterface *iface);
 
 G_DEFINE_FINAL_TYPE_WITH_CODE(GsurfCookiePolicyModule, gsurf_cookie_policy_module,
 	GSURF_TYPE_MODULE,
 	G_IMPLEMENT_INTERFACE(GSURF_TYPE_INPUT_HANDLER, gsurf_cookie_policy_input_init)
-	G_IMPLEMENT_INTERFACE(GSURF_TYPE_KEYBIND_PROVIDER, gsurf_cookie_policy_keybind_init))
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_KEYBIND_PROVIDER, gsurf_cookie_policy_keybind_init)
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_SCRIPT_INJECTOR, gsurf_cookie_policy_injector_init))
+
+/* Object data on a view: the policy it was given, plus one (0: none). */
+#define APPLIED_KEY "gsurf-cookie-policy-applied"
+
 
 #define DEFAULT_POLICY      (2)   /* no-third-party */
 #define DEFAULT_KEY_TOGGLE  "Ctrl+Shift+at"
@@ -45,6 +53,52 @@ parse_policy(const gchar *p)
 	return -1;
 }
 
+
+/* Every view of every window of the application, for @func. */
+static void
+foreach_view(gpointer self, void (*func)(gpointer, GsurfView *))
+{
+	GsurfApplication *app = gsurf_module_manager_get_application(
+		gsurf_module_manager_get_default());
+	GPtrArray *windows = app != NULL ? gsurf_application_get_windows(app) : NULL;
+	guint w;
+	guint v;
+
+	for (w = 0; windows != NULL && w < windows->len; w++) {
+		GsurfWindow *window = g_ptr_array_index(windows, w);
+
+		for (v = 0; v < gsurf_window_get_n_views(window); v++)
+			func(self, gsurf_window_get_nth_view(window, v));
+	}
+}
+
+/* The policy to @view, unless it has it already. */
+static void
+apply_view(gpointer data, GsurfView *view)
+{
+	GsurfCookiePolicyModule *self = data;
+
+	if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(view), APPLIED_KEY)) == self->policy + 1)
+		return;
+	g_object_set_data(G_OBJECT(view), APPLIED_KEY, GINT_TO_POINTER(self->policy + 1));
+	gsurf_view_set_cookie_accept_policy(view, self->policy);
+}
+
+/* A view that navigates (a new one included) gets the policy in force. */
+static void
+gsurf_cookie_policy_inject(GsurfScriptInjector *injector, GsurfView *view, const gchar *uri)
+{
+	(void)uri;
+	if (view != NULL)
+		apply_view(GSURF_COOKIE_POLICY_MODULE(injector), view);
+}
+
+static void
+gsurf_cookie_policy_injector_init(GsurfScriptInjectorInterface *iface)
+{
+	iface->inject = gsurf_cookie_policy_inject;
+}
+
 static gboolean
 gsurf_cookie_policy_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
                                      guint keyval, guint keycode, guint state, GsurfModePolicy mode)
@@ -57,7 +111,10 @@ gsurf_cookie_policy_handle_key_event(GsurfInputHandler *handler, GsurfView *view
 		return FALSE;
 
 	self->policy = (self->policy + 1) % 3;
-	gsurf_view_set_cookie_accept_policy(view, self->policy);
+	/* every open view, not only this one: other windows, other
+	 * containers (their own sessions) */
+	apply_view(self, view);
+	foreach_view(self, apply_view);
 	g_message("gsurf cookie policy: %s",
 		self->policy == 1 ? "never" : self->policy == 2 ? "no-third-party" : "always");
 	return TRUE;
@@ -136,7 +193,8 @@ gsurf_cookie_policy_activate(GsurfModule *module)
 	GsurfView *view = gsurf_module_manager_get_active_view(gsurf_module_manager_get_default());
 
 	if (view != NULL)
-		gsurf_view_set_cookie_accept_policy(view, self->policy);
+		apply_view(self, view);
+	foreach_view(self, apply_view);
 	return TRUE;
 }
 

@@ -164,7 +164,7 @@ The JavaScript =document.referrer= of the target page is computed by WebKit and 
 
 ** Third-party cookies and ITP
 
-=third_party_cookies= and =itp= become the container registry's session policy (=gsurf_container_registry_set_policy()=): it is applied to the default session immediately and to every container session (persistent or temporary) as it is created, so all containers are covered. When the module is disabled or reconfigured, or exits, WebKit's own defaults are restored (ITP off, third-party cookies blocked). The =cookie_policy= module changes the cookie policy of the current session interactively; whichever acts last wins for that session.
+=third_party_cookies= and =itp= become the container registry's session policy (=gsurf_container_registry_set_policy()=): it is applied to the default session immediately and to every container session (persistent or temporary) as it is created, so all containers are covered. When the module is disabled or reconfigured, or exits, WebKit's own defaults are restored (ITP off, third-party cookies blocked). The =cookie_policy= module changes the cookie policy of every session interactively; whichever acts last wins.
 
 ** WebRTC
 
