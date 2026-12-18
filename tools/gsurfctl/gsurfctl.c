@@ -694,6 +694,18 @@ print_for(const gchar *name, JsonNode *result)
 	print_human(result, 0, NULL);
 }
 
+/* @text as a JSON string literal, quotes included. g_strescape() is no
+ * JSON escaper: it writes non-ASCII as octal escapes ("\\303"), which
+ * JSON does not have. */
+static gchar *
+json_string_literal(const gchar *text)
+{
+	g_autoptr(JsonNode) node = json_node_new(JSON_NODE_VALUE);
+
+	json_node_set_string(node, text != NULL ? text : "");
+	return json_to_string(node, FALSE);
+}
+
 /* Prints @result of command @name from @instance. */
 static void
 print_result(const gchar *name, const gchar *instance, JsonNode *result)
@@ -704,9 +716,9 @@ print_result(const gchar *name, const gchar *instance, JsonNode *result)
 		g_autofree gchar *text = json_text(result);
 
 		if (opt_all) {
-			g_autofree gchar *quoted = g_strescape(instance, NULL);
+			g_autofree gchar *quoted = json_string_literal(instance);
 
-			g_print("{\"instance\":\"%s\",\"result\":%s}\n", quoted, text);
+			g_print("{\"instance\":%s,\"result\":%s}\n", quoted, text);
 		} else {
 			g_print("%s\n", text);
 		}
@@ -1509,9 +1521,9 @@ static gint
 report(const gchar *instance, const GError *error)
 {
 	if (opt_json && !opt_quiet) {
-		g_autofree gchar *escaped = g_strescape(error->message, NULL);
+		g_autofree gchar *escaped = json_string_literal(error->message);
 
-		g_print("{\"error\":{\"code\":%d,\"message\":\"%s\"}}\n",
+		g_print("{\"error\":{\"code\":%d,\"message\":%s}}\n",
 			error->domain == GSURF_CONTROL_ERROR ? gsurf_control_error_to_code(error) : -32005,
 			escaped);
 	}

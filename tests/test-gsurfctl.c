@@ -350,6 +350,14 @@ test_servers(void)
 	ASSERT_HAS(out, "\"error\"");
 	ASSERT_HAS(out, "no window");
 	g_free(out);
+	/* -j output is JSON also with non-ASCII text in it (#528: it used
+	 * g_strescape(), which writes octal escapes) */
+	ctl(1, &out, "-j", "call", "no.such.caf\xc3\xa9", NULL);
+	node = parse(out);
+	g_assert_nonnull(strstr(json_object_get_string_member(json_object_get_object_member(
+		json_node_get_object(node), "error"), "message"), "caf\xc3\xa9"));
+	g_clear_pointer(&node, json_node_unref);
+	g_free(out);
 	ctl(2, NULL, "move", "3", NULL);
 	ctl(2, NULL, "tab", "x", NULL);
 	ctl(2, NULL, "collapse", "3", "sideways", NULL);
