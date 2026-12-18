@@ -3727,7 +3727,11 @@ reply_when_typed(GsurfControlInvocation *inv, GsurfView *view, const gchar *fram
 {
 	Settle *settle;
 
-	if (baseline < 0 || keys == 0) {
+	/* Only native input (a backend's send_input, GTK3) queues keys for
+	 * the page one at a time and counts keyups. The JavaScript fallback
+	 * (GTK4, LRG) inserts the text in the script itself and fires no
+	 * keyup: it is in once that script ran, ahead of any later one. */
+	if (baseline < 0 || keys == 0 || GSURF_VIEW_GET_CLASS(view)->send_input == NULL) {
 		gsurf_control_invocation_return_value(inv, reply);
 		return;
 	}

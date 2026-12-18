@@ -1048,8 +1048,15 @@ test_input(void)
 	node = rpc(&h, "mode.set", "{\"mode\":\"insert\"}", 0);
 	g_clear_pointer(&node, json_node_unref);
 
-	/* 1. Type into a field named by selector (focused first). */
-	node = rpc(&h, "page.type", "{\"selector\":\"#name\",\"text\":\"Hello zz\"}", 0);
+	/* 1. Type into a field named by selector (focused first). The reply
+	 *    comes once the text is in, not after the 5 s settle limit: the
+	 *    JS fallback (GTK4, LRG) fires no keyup to count (#512). */
+	{
+		gint64 start = g_get_monotonic_time();
+
+		node = rpc(&h, "page.type", "{\"selector\":\"#name\",\"text\":\"Hello zz\"}", 0);
+		g_assert_cmpint(g_get_monotonic_time() - start, <, 3 * G_USEC_PER_SEC);
+	}
 	g_assert_true(json_object_get_boolean_member(obj(node), "done"));
 	g_clear_pointer(&node, json_node_unref);
 	{
