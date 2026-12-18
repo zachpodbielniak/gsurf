@@ -10,6 +10,10 @@
  */
 
 #include <gsurf/gsurf.h>
+#include <glib/gstdio.h>
+#include <string.h>
+#include <fcntl.h>
+#include <errno.h>
 #include "modules/include/gsurf-sync-wait.h"
 #include <gmodule.h>
 #include <gio/gio.h>
@@ -69,21 +73,48 @@ pipe_to_command(const gchar *command, const gchar *data)
 	g_autofree gchar *cmd = NULL;
 	gchar *argv[] = { "sh", "-c", NULL, NULL };
 
-	fd = g_mkstemp(tmpl);
-	if (fd < 0)
+	const gchar *text = data != NULL ? data : "";
+	gsize len = strlen(text);
+	gsize done = 0;
+
+	/* The page's text goes into the file g_mkstemp() made, through its
+	 * descriptor: it stays 0600 (g_file_set_contents() replaced it with a
+	 * new file of the default mode, readable by others), and any failure
+	 * removes it again. */
+	fd = g_mkstemp_full(tmpl, O_RDWR | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		g_warning("gsurf externalpipe: cannot create a temporary file: %s",
+			g_strerror(errno));
 		return;
-	close(fd);
-	if (!g_file_set_contents(tmpl, data ? data : "", -1, &error)) {
-		g_warning("gsurf externalpipe: %s", error->message);
+	}
+	while (done < len) {
+		ssize_t n = write(fd, text + done, len - done);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0) {
+			g_warning("gsurf externalpipe: cannot write %s: %s", tmpl,
+				n < 0 ? g_strerror(errno) : "short write");
+			close(fd);
+			g_unlink(tmpl);
+			return;
+		}
+		done += (gsize)n;
+	}
+	if (close(fd) != 0) {
+		g_warning("gsurf externalpipe: cannot write %s: %s", tmpl, g_strerror(errno));
+		g_unlink(tmpl);
 		return;
 	}
 
+	/* The command removes the file once it has read it. */
 	quoted = g_shell_quote(tmpl);
 	cmd = g_strdup_printf("%s < %s; rm -f %s", command, quoted, quoted);
 	argv[2] = cmd;
-	g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error);
-	if (error != NULL)
+	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
 		g_warning("gsurf externalpipe: %s", error->message);
+		g_unlink(tmpl);
+	}
 }
 
 static gboolean
