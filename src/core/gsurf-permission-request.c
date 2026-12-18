@@ -52,6 +52,11 @@ gsurf_permission_request_allow(GsurfPermissionRequest *self)
 {
 	g_return_if_fail(GSURF_IS_PERMISSION_REQUEST(self));
 
+	/* A request is decided once: a second answer (a module and the
+	 * prompt both answering) would reach the engine's request again,
+	 * after it was already allowed or denied and possibly freed. */
+	if (self->handled)
+		return;
 	self->handled = TRUE;
 	g_signal_emit(self, signals[SIG_DECIDED], 0, TRUE);
 }
@@ -61,6 +66,11 @@ gsurf_permission_request_deny(GsurfPermissionRequest *self)
 {
 	g_return_if_fail(GSURF_IS_PERMISSION_REQUEST(self));
 
+	/* A request is decided once: a second answer (a module and the
+	 * prompt both answering) would reach the engine's request again,
+	 * after it was already allowed or denied and possibly freed. */
+	if (self->handled)
+		return;
 	self->handled = TRUE;
 	g_signal_emit(self, signals[SIG_DECIDED], 0, FALSE);
 }

@@ -81,7 +81,9 @@ gboolean gsurf_permission_request_get_handled(GsurfPermissionRequest *self);
  * @self: a #GsurfPermissionRequest
  *
  * Marks the request as handled and emits #GsurfPermissionRequest::decided
- * with %TRUE.
+ * with %TRUE. A request is decided once: on one already allowed or
+ * denied (see gsurf_permission_request_get_handled()) this does nothing
+ * (since 0.11.2; before, it emitted ::decided again).
  */
 void gsurf_permission_request_allow(GsurfPermissionRequest *self);
 
@@ -90,7 +92,9 @@ void gsurf_permission_request_allow(GsurfPermissionRequest *self);
  * @self: a #GsurfPermissionRequest
  *
  * Marks the request as handled and emits #GsurfPermissionRequest::decided
- * with %FALSE.
+ * with %FALSE. A request is decided once: on one already allowed or
+ * denied (see gsurf_permission_request_get_handled()) this does nothing
+ * (since 0.11.2; before, it emitted ::decided again).
  */
 void gsurf_permission_request_deny(GsurfPermissionRequest *self);
 
