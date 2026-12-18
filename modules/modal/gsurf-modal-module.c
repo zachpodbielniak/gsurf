@@ -309,7 +309,7 @@ build_show_js(GsurfModalModule *self, gboolean newview)
 		"var els=[].slice.call(document.querySelectorAll(sel)).filter(vis);"
 		"var L=gen(els.length);var ar=[];"
 		"for(var i=0;i<els.length;i++){var e=els[i],r=e.getBoundingClientRect();"
-		"var t=document.createElement('div');t.textContent=L[i];"
+		"var t=document.createElement('div');t.textContent=L[i];t.setAttribute('data-gsurf-ui','hint');"
 		"t.style.cssText='position:fixed;z-index:2147483647;left:'+Math.max(0,r.left)+'px;top:'+Math.max(0,r.top)+'px;"
 		"background:'+BG+';color:'+FG+';font:bold %dpx monospace;padding:0 3px;border-radius:3px;box-shadow:0 1px 2px rgba(0,0,0,.5);';"
 		"document.documentElement.appendChild(t);ar.push({l:L[i],e:e,t:t});}"

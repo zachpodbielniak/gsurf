@@ -304,8 +304,10 @@
 			engine.style = null;
 			return;
 		}
-		if (engine.style === null)
+		if (engine.style === null) {
 			engine.style = document.createElement('style');
+			engine.style.setAttribute('data-gsurf-ui', 'dark-mode');
+		}
 		if (engine.style.textContent !== css)
 			engine.style.textContent = css;
 		attach_style();

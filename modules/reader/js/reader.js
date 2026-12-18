@@ -320,7 +320,9 @@
 
 	/* Keep page scripts that are still running from putting their
 	 * overlays back: nodes added straight under <html> or <body> that
-	 * are not ours are removed. */
+	 * are not ours are removed. gsurf's own in-page UI (link hints, the
+	 * fallback minibuffer, autofill, keybind help, dark mode's style)
+	 * carries data-gsurf-ui and stays. */
 	function guard(page) {
 		if (typeof MutationObserver === 'undefined')
 			return;
@@ -332,6 +334,7 @@
 					node = records[i].addedNodes[j];
 					if (node !== page && node.nodeType === 1 &&
 					    node !== document.head && node !== document.body &&
+					    !node.hasAttribute('data-gsurf-ui') &&
 					    node.parentNode !== null)
 						node.parentNode.removeChild(node);
 				}

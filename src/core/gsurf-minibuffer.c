@@ -1093,7 +1093,7 @@ static const gchar overlay_js[] =
 	"var id='__gsurf_minibuffer__';"
 	"var host=document.getElementById(id);"
 	"if(s.state==='hidden'){if(host)host.remove();return;}"
-	"if(!host){host=document.createElement('div');host.id=id;"
+	"if(!host){host=document.createElement('div');host.id=id;host.setAttribute('data-gsurf-ui','minibuffer');"
 	"host.style.cssText='all:initial;position:fixed;left:0;right:0;bottom:0;"
 	"z-index:2147483647;';"
 	"host.__root=host.attachShadow({mode:'closed'});"

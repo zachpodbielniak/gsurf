@@ -295,7 +295,7 @@ gsurf_window_show_keybind_help_js(GsurfWindow *self, GPtrArray *entries)
 	g_string_append(js,
 		"];"
 		"var wrap=document.createElement('div');"
-		"wrap.id='gsurf-keybind-help';"
+		"wrap.id='gsurf-keybind-help';wrap.setAttribute('data-gsurf-ui','keybind-help');"
 		"wrap.style.cssText='position:fixed;inset:0;z-index:2147483647;"
 		"background:rgba(17,17,27,.72);display:flex;align-items:center;"
 		"justify-content:center;';"

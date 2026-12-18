@@ -316,6 +316,16 @@ test_article(void)
 	assert_eval(view, "typeof window.__gsurf_reader + typeof window.Readability",
 		"undefinedundefined");
 
+	/* 7. The guard removes the page's late overlays but not gsurf's own
+	 *    UI (link hints, autofill, the fallback minibuffer: #564). */
+	assert_eval(view, "var o=document.createElement('div');o.id='page-overlay';"
+		"document.documentElement.appendChild(o);"
+		"var g=document.createElement('div');g.id='gsurf-hint';"
+		"g.setAttribute('data-gsurf-ui','hint');document.documentElement.appendChild(g);'ok'",
+		"ok");
+	wait_for(view, "String(!!document.getElementById('page-overlay'))", "false");
+	assert_eval(view, "String(!!document.getElementById('gsurf-hint'))", "true");
+
 	drop_view(view);
 }
 

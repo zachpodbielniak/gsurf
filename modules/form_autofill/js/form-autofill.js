@@ -538,6 +538,7 @@
 		var box = document.createElement('div');
 
 		host.setAttribute('data-gsurf-autofill', tag);
+		host.setAttribute('data-gsurf-ui', 'autofill');
 		host.style.setProperty('all', 'initial', 'important');
 		host.style.setProperty('position', 'fixed', 'important');
 		host.style.setProperty('z-index', '2147483647', 'important');

@@ -300,7 +300,7 @@ The reader page sizes everything in =em= from =font_size=, so the usual zoom key
 
 * Notes and limits
 
-- Scripts of the original page keep running in the background until the toggle back (their timers, listeners on =window=). They cannot see the engine, and the guard removes what they add to the top of the page, but a script that rewrites the article nodes themselves can. Toggling back (a reload) stops them.
+- Scripts of the original page keep running in the background until the toggle back (their timers, listeners on =window=). They cannot see the engine, and the guard removes what they add to the top of the page (except gsurf's own UI -- link hints, autofill, the fallback minibuffer, keybind help, dark mode's style -- which carries =data-gsurf-ui= and stays, since 0.11.2), but a script that rewrites the article nodes themselves can. Toggling back (a reload) stops them.
 - Only the main frame is extracted; articles inside iframes are not found.
 - Pagination is not followed: a multi-page article shows its current page.
 - Kiosk mode refuses registered commands, so reader mode is not available there.
