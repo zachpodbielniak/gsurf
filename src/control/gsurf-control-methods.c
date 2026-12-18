@@ -1753,6 +1753,8 @@ m_keymap_press(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer
 	for (i = 0; keys[i] != NULL; i++) {
 		guint keyval, mods;
 
+		/* per key: an earlier key may have closed or switched the tab */
+		view = gsurf_window_get_active_view(window);
 		gsurf_keyseq_key_to_event(keys[i], &keyval, &mods);
 		/* As from the keyboard: an open minibuffer prompt first. */
 		if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, mods)) {

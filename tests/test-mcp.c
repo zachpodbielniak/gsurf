@@ -1337,6 +1337,67 @@ test_secret_hold(void)
 	h_free(&h);
 }
 
+/* "test-close": closes the view it is given, logging its id. */
+static gboolean
+cmd_test_close(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
+               GError **error)
+{
+	GString *log = data;
+
+	(void)args;
+	(void)error;
+	g_assert_true(GSURF_IS_VIEW(view));
+	g_string_append_printf(log, "%" G_GUINT64_FORMAT ";", gsurf_view_get_id(view));
+	gsurf_window_remove_view(window, view);
+	return TRUE;
+}
+
+/*
+ * press_keys reads the active view per key (#505): "M-q M-q" with M-q
+ * closing the active tab closes two different tabs, the second one
+ * given the view that is active after the first closed, never the
+ * closed one.
+ */
+static void
+test_press_keys_close(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	g_autoptr(GString) log = g_string_new(NULL);
+	g_autofree gchar *want = NULL;
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	g_autoptr(GError) error = NULL;
+	guint64 first;
+	gchar *text;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	gsurf_module_manager_register_command(mgr, "test-close", "close the view",
+		GSURF_COMMAND_NONE, cmd_test_close, log, NULL);
+	g_assert_true(gsurf_keymap_manager_bind(km, "default", "global", "M-q", "test-close", &error));
+	g_assert_no_error(error);
+
+	first = gsurf_view_get_id(h.a);
+	text = call(&h, "press_keys", "{\"keys\":\"M-q M-q\"}", FALSE);
+	g_assert_cmpstr(text, ==, "{\"result\":\"done\",\"pending\":null}");
+	g_free(text);
+	g_assert_cmpuint(gsurf_window_get_n_views(h.window), ==, 1);
+	/* two closes, two different views, the first the one active then */
+	{
+		g_auto(GStrv) ids = g_strsplit(log->str, ";", -1);
+
+		g_assert_cmpuint(g_strv_length(ids), ==, 3);
+		g_assert_cmpuint(g_ascii_strtoull(ids[0], NULL, 10), ==, first);
+		g_assert_cmpstr(ids[0], !=, ids[1]);
+	}
+
+	gsurf_keymap_manager_bind(km, "default", "global", "M-q", NULL, NULL);
+	gsurf_module_manager_unregister_command(mgr, "test-close");
+	h_free(&h);
+}
+
 /* Frames on a view that has no web processes: the tools say what is
  * missing, and a 'frame' of the wrong kind is refused before anything
  * runs.  The real thing is in test-mcp-webkit.c. */
@@ -1617,6 +1678,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/mcp/containers", test_containers);
 	g_test_add_func("/mcp/cookies", test_cookies);
 	g_test_add_func("/mcp/secret-hold", test_secret_hold);
+	g_test_add_func("/mcp/press-keys-close", test_press_keys_close);
 	g_test_add_func("/mcp/frames", test_frames);
 	g_test_add_func("/mcp/c-config", test_c_config);
 	g_test_add_func("/mcp/site-settings", test_site_settings);
