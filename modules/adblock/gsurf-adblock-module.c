@@ -400,11 +400,19 @@ load_content_filter(GsurfAdblockModule *self, const gchar *path)
 	if (json == NULL || *json == '\0')
 		return;
 
-	/* Stable identifier from the file's basename. */
+	/* Stable identifier from the file's basename and its full path: two
+	 * files of one name in different directories, or a user's net.json
+	 * next to the compiled "net" ruleset, must not share an id (the
+	 * second replaced the first). */
 	base = g_path_get_basename(expanded);
 	if ((p = strrchr(base, '.')) != NULL)
 		*p = '\0';
-	add_content_filter(self, filter_id(base), g_steal_pointer(&json));
+	{
+		g_autofree gchar *sum = g_compute_checksum_for_string(G_CHECKSUM_SHA256, expanded, -1);
+		g_autofree gchar *suffix = g_strdup_printf("file-%s-%.12s", base, sum);
+
+		add_content_filter(self, filter_id(suffix), g_steal_pointer(&json));
+	}
 }
 
 /* Call @fn for every path of a string-list option (NULL: none). */

@@ -457,6 +457,48 @@ test_regex_filters(void)
 	}
 }
 
+/* Content-filter files get distinct ids (#561): two files of one name in
+ * different directories, and a user's net.json next to the compiled
+ * "net" ruleset, all apply. */
+static void
+test_content_filter_ids(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = NULL;
+	g_autofree gchar *dir = g_dir_make_tmp("gsurf-adblock-cf-XXXXXX", NULL);
+	g_autofree gchar *a = g_build_filename(dir, "a", NULL);
+	g_autofree gchar *b = g_build_filename(dir, "b", NULL);
+	g_autofree gchar *fa = g_build_filename(a, "list.json", NULL);
+	g_autofree gchar *fb = g_build_filename(b, "list.json", NULL);
+	g_autofree gchar *fn = g_build_filename(dir, "net.json", NULL);
+	g_autofree gchar *extra = NULL;
+	g_autofree gchar *yaml = NULL;
+	const gchar *rules = "[{\"trigger\":{\"url-filter\":\"x\"},\"action\":{\"type\":\"block\"}}]";
+
+	if (!have_module())
+		return;
+	g_assert_cmpint(g_mkdir_with_parents(a, 0700), ==, 0);
+	g_assert_cmpint(g_mkdir_with_parents(b, 0700), ==, 0);
+	g_assert_true(g_file_set_contents(fa, rules, -1, NULL));
+	g_assert_true(g_file_set_contents(fb, rules, -1, NULL));
+	g_assert_true(g_file_set_contents(fn, rules, -1, NULL));
+	extra = g_strdup_printf("    content_filters:\n      - \"%s\"\n      - \"%s\"\n"
+		"      - \"%s\"\n", fa, fb, fn);
+	yaml = yaml_with_filters("||ads.example^\n", extra);
+	manager = load_adblock(yaml);
+	view = test_filter_view_new("https://news.example/");
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	/* three files and the compiled network ruleset, four ids */
+	g_assert_true(g_hash_table_contains(view->filters, "gsurf-adblock-net"));
+	g_assert_cmpuint(g_hash_table_size(view->filters), >=, 4);
+	g_unlink(fa);
+	g_unlink(fb);
+	g_unlink(fn);
+	g_rmdir(a);
+	g_rmdir(b);
+	g_rmdir(dir);
+}
+
 static void
 test_if_depth(void)
 {
@@ -802,6 +844,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/filter-lists-round-trip", test_filter_lists_round_trip);
 	g_test_add_func("/gsurf/adblock/runtime-toggle", test_runtime_toggle);
 	g_test_add_func("/gsurf/adblock/if-depth", test_if_depth);
+	g_test_add_func("/gsurf/adblock/content-filter-ids", test_content_filter_ids);
 	g_test_add_func("/gsurf/adblock/regex-filters", test_regex_filters);
 	return g_test_run();
 }
