@@ -761,7 +761,9 @@ static const gchar probe_script[] =
 	"  GM_registerMenuCommand('Do it', function () { window.menuRan = true; });\n"
 	"if (typeof GM_xmlhttpRequest === 'function')\n"
 	"  GM_xmlhttpRequest({url: '/api', onload: function (x) { window.loaded = x.responseText "
-	"+ ':' + x.status; }, onerror: function (x) { window.failed = x.error; }});\n"
+	"+ ':' + x.status; }, onerror: function (x) { window.failed = x.error; },\n"
+	"  onreadystatechange: function (x) { (window.states = window.states || [])"
+	".push(x.readyState); }});\n"
 	"window.result = r; // a trailing comment";
 
 /* A bare window: location, top, the handler, console, timers, URL. */
@@ -817,7 +819,8 @@ run_wrapper(const gchar *meta_lines, const gchar *handler, const gchar *href, gb
 	g_clear_object(&value);
 	value = jsc_context_evaluate(ctx, "JSON.stringify({result: window.result, posts: posts, "
 		"menuRan: !!window.menuRan, loaded: window.loaded || null, "
-		"failed: window.failed || null})", -1);
+		"failed: window.failed || null,"
+		"states: window.states ? window.states.join() : undefined})", -1);
 	return jsc_value_to_string(value);
 }
 
@@ -830,8 +833,10 @@ test_wrap_granted(void)
 		"@grant GM_registerMenuCommand\n@grant GM_xmlhttpRequest",
 		"gsurfUStest", "https://ok.test/page", TRUE,
 		"window.__deliver({t: 'menu', cid: '1'});"
-		"window.__deliver({t: 'xhr', rid: posts.filter(function (p) {"
-		" return p.op === 'xhr'; })[0].rid, ev: 'load', r: {status: 200, text: 'hi'}});");
+		"var xrid = posts.filter(function (p) { return p.op === 'xhr'; })[0].rid;"
+		"window.__deliver({t: 'xhr', rid: xrid, ev: 'progress', r: {readyState: 3}});"
+		"window.__deliver({t: 'xhr', rid: xrid, ev: 'progress', r: {readyState: 3}});"
+		"window.__deliver({t: 'xhr', rid: xrid, ev: 'load', r: {status: 200, text: 'hi'}});");
 	g_autoptr(JsonNode) node = json_from_string(json, NULL);
 	JsonObject *o = json_node_get_object(node);
 	JsonObject *r = json_object_get_object_member(o, "result");
@@ -870,6 +875,8 @@ test_wrap_granted(void)
 	/* The replies reached the script. */
 	g_assert_true(json_object_get_boolean_member(o, "menuRan"));
 	g_assert_cmpstr(json_object_get_string_member(o, "loaded"), ==, "hi:200");
+	/* onreadystatechange saw every state once, in order (#587) */
+	g_assert_cmpstr(json_object_get_string_member(o, "states"), ==, "2,3,4");
 }
 
 /* An @exclude regex PCRE takes but JavaScript does not ((?i), a

@@ -357,19 +357,37 @@
 		}
 		return control;
 	}
+	/* onreadystatechange for each state from the request's last one up
+	 * to @to, as XMLHttpRequest does: 2 (headers), 3 (loading), 4 (done).
+	 * The module reports only progress (3) and the end (4), and a small
+	 * response may have no progress at all, so the states between are
+	 * filled in (#587: it was called once, at load, with 4). */
+	function readyTo(req, to, resp) {
+		var state;
+
+		for (state = (req.state || 1) + 1; state <= to; state++) {
+			req.state = state;
+			resp.readyState = state;
+			call(req.d, 'onreadystatechange', resp);
+		}
+		resp.readyState = to;
+	}
 	function onXhr(m) {
 		var req = pending[m.rid];
 		if (!req)
 			return;
 		var resp = xhrResponse(req, m.r || {});
 		if (m.ev === 'progress') {
+			readyTo(req, 3, resp);
 			call(req.d, 'onprogress', resp);
 			return;
 		}
 		delete pending[m.rid];
 		req.done = true;
+		/* the end: state 4 first (an error, a timeout and an abort end
+		 * the request too) */
+		readyTo(req, 4, resp);
 		if (m.ev === 'load') {
-			call(req.d, 'onreadystatechange', resp);
 			call(req.d, 'onload', resp);
 			req.resolve(resp);
 		} else {
