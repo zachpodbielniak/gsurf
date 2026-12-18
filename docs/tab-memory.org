@@ -129,7 +129,7 @@ In the order they are checked:
 
 Then the page itself is asked, in one script in its main world, which also reads its scroll position:
 
-10. a page with a form control whose value differs from the one the page shipped (typed text, a changed checkbox, radio button or selection, a picked file): discarding would lose that input;
+10. a page with a form control whose value differs from the one the page shipped (typed text, a changed checkbox, radio button or selection, a picked file), or with rich text the user edited (a =contenteditable= composer, a =designMode= document; a small document-start script in every frame notes the =input= events there, since rich text has no shipped value to compare with): discarding would lose that input. Since 0.11.2 the check also looks into the page's frames of its own origin; a cross-origin frame cannot be read by the page's script and is not checked;
 11. a page with a =beforeunload= handler: a page asks before it is left when it has something to lose (an unsaved draft, an upload in progress), so it is not left behind the user's back. The check finds =window.onbeforeunload= and listeners added with =window.addEventListener('beforeunload', ...)=, which a small document-start script counts (a page's own listeners are otherwise invisible to a script). That counter replaces =window.addEventListener= and =removeEventListener= on the top window with wrappers that call the originals; a page that inspects those functions can tell. Listeners added to the document or through =EventTarget.prototype= directly are not seen: the check is best effort.
 
 A page that does not answer (its scripts fail) is kept. The rules are checked again when the page's answer arrives, since the tab may have become active in between.

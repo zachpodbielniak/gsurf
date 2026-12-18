@@ -121,6 +121,10 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		body = tall_page("Clean", NULL);
 	else if (g_str_equal(path, "/form"))
 		body = tall_page("Form", "<input id=f value='initial'>");
+	else if (g_str_equal(path, "/editor"))
+		body = tall_page("Editor", "<div id=ed contenteditable>draft: </div>");
+	else if (g_str_equal(path, "/framed"))
+		body = tall_page("Framed", "<iframe id=fr src='/form'></iframe>");
 	else if (g_str_equal(path, "/unload"))
 		body = tall_page("Unload", "<script>window.addEventListener('beforeunload',"
 			"function (e) { e.preventDefault(); });</script>");
@@ -130,6 +134,16 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		body = g_strdup("<!DOCTYPE html><html><head><title>blank</title></head></html>");
 	soup_server_message_set_response(msg, "text/html", SOUP_MEMORY_COPY, body, strlen(body));
 }
+
+/* Whether @expression evaluates to @want in @view's page. */
+static gboolean
+eval_is(GsurfView *view, const gchar *expression, const gchar *want)
+{
+	g_autofree gchar *got = gsurf_webkit_test_eval(gsurf_webkit_test_native(view), expression);
+
+	return g_strcmp0(got, want) == 0;
+}
+#define WAIT_UNTIL_EVAL(view, expression, want) WAIT_UNTIL(eval_is((view), (expression), (want)))
 
 static gchar *
 url(const gchar *path)
@@ -369,8 +383,10 @@ test_kept(void)
 {
 	static const gchar *const modules[] = { "media", "tab_discard", NULL };
 	g_autoptr(GError) error = NULL;
-	GsurfView *audio, *form, *unload, *clean, *front;
+	GsurfView *audio, *form, *unload, *clean, *front, *editor, *framed;
 	g_autofree gchar *typed = NULL;
+	g_autofree gchar *drafted = NULL;
+	g_autofree gchar *framed_typed = NULL;
 	Host host;
 
 	if (!gsurf_webkit_test_init())
@@ -390,6 +406,21 @@ test_kept(void)
 	typed = gsurf_webkit_test_eval(gsurf_webkit_test_native(form),
 		"document.getElementById('f').value = 'typed, not sent'; 'ok'");
 	unload = open_tab(&host, "/unload");
+	/* rich text typed into a contenteditable, a field typed into in a
+	 * frame of the page's own origin (#517) */
+	editor = open_tab(&host, "/editor");
+	drafted = gsurf_webkit_test_eval(gsurf_webkit_test_native(editor),
+		"var d=document.getElementById('ed');d.focus();"
+		"document.getSelection().selectAllChildren(d);document.getSelection().collapseToEnd();"
+		"document.execCommand('insertText',false,'unsent');d.blur();d.textContent");
+	g_assert_true(g_str_has_suffix(drafted, "unsent"));
+	/* left the composer: only the probe can tell it holds a draft */
+	WAIT_UNTIL(!gsurf_view_get_editing(editor));
+	framed = open_tab(&host, "/framed");
+	WAIT_UNTIL_EVAL(framed, "String(!!(document.getElementById('fr').contentDocument&&"
+		"document.getElementById('fr').contentDocument.getElementById('f')))", "true");
+	framed_typed = gsurf_webkit_test_eval(gsurf_webkit_test_native(framed),
+		"document.getElementById('fr').contentDocument.getElementById('f').value='typed';'ok'");
 	clean = open_tab(&host, "/clean");
 	front = open_tab(&host, "/one");
 	g_assert_true(gsurf_window_get_active_view(host.window) == front);
@@ -402,9 +433,13 @@ test_kept(void)
 	/* 3. The page vetoes: unsaved input, a beforeunload listener. */
 	g_assert_true(discard_by_id(&host, form, NULL));
 	g_assert_true(discard_by_id(&host, unload, NULL));
+	g_assert_true(discard_by_id(&host, editor, NULL));
+	g_assert_true(discard_by_id(&host, framed, NULL));
 	gsurf_webkit_test_spin(1000);
 	g_assert_false(gsurf_view_get_discarded(form));
 	g_assert_false(gsurf_view_get_discarded(unload));
+	g_assert_false(gsurf_view_get_discarded(editor));
+	g_assert_false(gsurf_view_get_discarded(framed));
 
 	/* 4. `tab-discard`: every background tab the rules allow, which is
 	 *    only the clean one. */
@@ -415,6 +450,8 @@ test_kept(void)
 	g_assert_false(gsurf_view_get_discarded(audio));
 	g_assert_false(gsurf_view_get_discarded(form));
 	g_assert_false(gsurf_view_get_discarded(unload));
+	g_assert_false(gsurf_view_get_discarded(editor));
+	g_assert_false(gsurf_view_get_discarded(framed));
 	g_assert_false(gsurf_view_get_discarded(front));
 	host_free(&host);
 }

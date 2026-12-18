@@ -66,26 +66,51 @@ static const gchar beforeunload_counter_js[] =
 	"}catch(e){}"
 	"})();";
 
+/* Notes, in every frame, that the user edited rich text there (a
+ * contenteditable composer, a designMode document): form controls are
+ * compared with the values they shipped, but rich text has no shipped
+ * value to compare with. Read by the probe through a non-enumerable
+ * property the page cannot redefine. */
+static const gchar edit_tracker_js[] =
+	"(function(){"
+	"try{"
+	"var edited=false;"
+	"Object.defineProperty(window,'__gsurfEdited',"
+	"{get:function(){return edited;},configurable:false,enumerable:false});"
+	"document.addEventListener('input',function(ev){"
+	"var t=ev.target;"
+	"if((t&&t.isContentEditable)||document.designMode==='on')edited=true;},true);"
+	"}catch(e){}"
+	"})();";
+
 /* Asks the page what discarding it would lose, and where it is
  * scrolled: {x, y, dirty, beforeunload}. `dirty`: a form control whose
  * value differs from the one the page shipped (typed text, a changed
- * choice, a picked file). */
+ * choice, a picked file), or rich text the user edited -- in the page or
+ * in any frame of its own origin (a cross-origin frame cannot be read). */
 static const gchar probe_js[] =
 	"(function(){"
-	"var d=document,dirty=false;"
+	"function scan(w,depth){"
+	"var d;"
+	"try{d=w.document;}catch(err){return false;}"
+	"if(!d)return false;"
 	"try{"
+	"if(w.__gsurfEdited===true)return true;"
 	"var els=d.querySelectorAll('input,textarea,select');"
-	"for(var i=0;i<els.length&&!dirty;i++){"
+	"for(var i=0;i<els.length;i++){"
 	"var e=els[i],t=String(e.type||'').toLowerCase();"
 	"if(e.tagName==='SELECT'){"
 	"for(var j=0;j<e.options.length;j++)"
-	"if(e.options[j].selected!==e.options[j].defaultSelected){dirty=true;break;}"
-	"}else if(t==='checkbox'||t==='radio'){if(e.checked!==e.defaultChecked)dirty=true;}"
-	"else if(t==='file'){if(e.value!=='')dirty=true;}"
+	"if(e.options[j].selected!==e.options[j].defaultSelected)return true;"
+	"}else if(t==='checkbox'||t==='radio'){if(e.checked!==e.defaultChecked)return true;}"
+	"else if(t==='file'){if(e.value!=='')return true;}"
 	"else if(t!=='hidden'&&t!=='submit'&&t!=='button'&&t!=='reset'&&t!=='image'){"
-	"if(e.value!==e.defaultValue)dirty=true;}"
+	"if(e.value!==e.defaultValue)return true;}"
 	"}"
+	"if(depth<8)for(var k=0;k<w.frames.length;k++)if(scan(w.frames[k],depth+1))return true;"
 	"}catch(err){}"
+	"return false;}"
+	"var dirty=scan(window,0);"
 	"var bu=typeof window.onbeforeunload==='function'||window.__gsurfBeforeUnload===true;"
 	"return JSON.stringify({x:window.scrollX,y:window.scrollY,dirty:dirty,beforeunload:bu});"
 	"})()";
@@ -606,7 +631,8 @@ on_visible_views_changed(GsurfWindow *window, gpointer data)
 	schedule_sweep(self);
 }
 
-/* The beforeunload counter, once per view (see the file comment). */
+/* The beforeunload counter and the edit tracker, once per view (see
+ * the file comment). */
 static void
 track_view(GsurfTabDiscardModule *self, GsurfView *view)
 {
@@ -614,6 +640,7 @@ track_view(GsurfTabDiscardModule *self, GsurfView *view)
 		return;
 	g_object_set_data(G_OBJECT(view), TRACKED_KEY, GINT_TO_POINTER(1));
 	gsurf_view_add_user_script(view, beforeunload_counter_js, FALSE);
+	gsurf_view_add_user_script(view, edit_tracker_js, FALSE);
 	(void)self;
 }
 
