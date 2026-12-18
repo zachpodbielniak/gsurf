@@ -872,6 +872,29 @@ test_wrap_granted(void)
 	g_assert_cmpstr(json_object_get_string_member(o, "loaded"), ==, "hi:200");
 }
 
+/* An @exclude regex PCRE takes but JavaScript does not ((?i), a
+ * possessive quantifier) excludes every page instead of none (#548);
+ * such an @include includes none. */
+static void
+test_wrap_js_incompatible_regex(void)
+{
+	g_autofree gchar *excluded = run_wrapper("@match https://ok.test/*\n"
+		"@exclude /(?i)NEVER/\n@grant GM_getValue", NULL, "https://ok.test/page", TRUE, NULL);
+	g_autofree gchar *included = run_wrapper("@include /^https://ok\\.test/pa++ge$/\n"
+		"@grant GM_getValue", NULL, "https://ok.test/page", TRUE, NULL);
+	g_autofree gchar *plain = run_wrapper("@match https://ok.test/*\n"
+		"@exclude /NEVER/\n@grant GM_getValue", NULL, "https://ok.test/page", TRUE, NULL);
+	g_autoptr(GsurfUserscriptMeta) meta = meta_with("@exclude /(?i)NEVER/");
+
+	/* PCRE took it, so it reached the page */
+	g_assert_cmpuint(meta->exclude->len, ==, 1);
+	g_test_message("%s | %s | %s", excluded, included, plain);
+	/* (a script that did not run left window.result unset) */
+	g_assert_null(strstr(excluded, "\"result\""));
+	g_assert_null(strstr(included, "\"result\""));
+	g_assert_nonnull(strstr(plain, "\"result\""));
+}
+
 /* Where it does not run: another site, an exclusion, @noframes in a
  * frame; GM_xmlhttpRequest in a frame fails at once. */
 static void
@@ -1025,6 +1048,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts/wrap/shape", test_wrap_shape);
 	g_test_add_func("/userscripts/wrap/granted", test_wrap_granted);
 	g_test_add_func("/userscripts/wrap/where", test_wrap_where);
+	g_test_add_func("/userscripts/wrap/js-incompatible-regex", test_wrap_js_incompatible_regex);
 	g_test_add_func("/userscripts/wrap/grant-none", test_wrap_grant_none);
 	return g_test_run();
 }

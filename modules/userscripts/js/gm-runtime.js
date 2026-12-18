@@ -46,16 +46,20 @@
 		return;
 	var href = String(win.location.href);
 	var bare = href.split('#')[0];
-	function test(rule) {
+	/* An expression PCRE took (where gsurf checked it) but JavaScript
+	 * does not ((?i), possessive quantifiers, \A ...) cannot be tested
+	 * here: it never includes a page, and it excludes every page -- an
+	 * @exclude must not stop working because it failed to compile. */
+	function test(rule, failed) {
 		try {
 			return new RegExp(rule[0], rule[1]).test(rule[2] ? bare : href);
 		} catch (e) {
-			return false;
+			return failed;
 		}
 	}
-	if (!cfg.p.all && !cfg.p.i.some(test))
+	if (!cfg.p.all && !cfg.p.i.some(function (r) { return test(r, false); }))
 		return;
-	if (cfg.p.e.some(test))
+	if (cfg.p.e.some(function (r) { return test(r, true); }))
 		return;
 
 	/* 2. The bridge to the UI process (isolated world only). */
