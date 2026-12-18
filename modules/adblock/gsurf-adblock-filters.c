@@ -667,6 +667,7 @@ parse_network(GsurfAdblockCompiler *self, const gchar *line)
 	g_autofree gchar *pattern = NULL;
 	g_autoptr(GPtrArray) options = NULL;
 	g_autoptr(GString) key = g_string_new(NULL);
+	g_autoptr(GPtrArray) key_options = NULL;   /* borrowed from @options */
 	NetRule *rule;
 	const gchar *opts;
 	gboolean exception = FALSE, badfilter = FALSE, unsupported = FALSE;
@@ -690,6 +691,7 @@ parse_network(GsurfAdblockCompiler *self, const gchar *line)
 	/* --- options --- */
 	g_string_append(key, exception ? "@@" : "");
 	g_string_append(key, pattern);
+	key_options = g_ptr_array_new();
 	for (i = 0; i < options->len; i++) {
 		gchar *opt = g_ptr_array_index(options, i);
 		gboolean negated = (*opt == '~');
@@ -706,8 +708,7 @@ parse_network(GsurfAdblockCompiler *self, const gchar *line)
 			badfilter = TRUE;
 			continue;
 		}
-		g_string_append_c(key, i == 0 ? '$' : ',');
-		g_string_append(key, opt);
+		g_ptr_array_add(key_options, opt);
 
 		if ((type = type_from_option(bare)) != 0 && value == NULL) {
 			any_type_option = TRUE;
@@ -772,6 +773,15 @@ parse_network(GsurfAdblockCompiler *self, const gchar *line)
 			 * method, denyallow, ipaddress, cname, inline-script, ... */
 			unsupported = TRUE;
 		}
+	}
+	/* The key: the pattern and its options other than badfilter, in
+	 * sorted order -- not by their place in the line, so
+	 * "||x^$badfilter,image" names "||x^$image" (with "badfilter" first,
+	 * the options used to start with ',' and never matched). */
+	g_ptr_array_sort_values(key_options, (GCompareFunc)g_strcmp0);
+	for (i = 0; i < key_options->len; i++) {
+		g_string_append_c(key, i == 0 ? '$' : ',');
+		g_string_append(key, g_ptr_array_index(key_options, i));
 	}
 	if (badfilter) {
 		g_hash_table_add(self->badfilters, g_string_free(g_steal_pointer(&key), FALSE));

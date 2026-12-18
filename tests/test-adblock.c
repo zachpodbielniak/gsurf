@@ -225,6 +225,11 @@ test_network_rules(void)
 		"||tracker.example^$important\n"
 		"||gone.example^\n"
 		"||gone.example^$badfilter\n"
+		/* $badfilter first, or options in another order (#547) */
+		"||img.example^$image\n"
+		"||img.example^$badfilter,image\n"
+		"||order.example^$image,third-party\n"
+		"||order.example^$third-party,badfilter,image\n"
 		"||csp.example^$csp=script-src 'none'\n"
 		"0.0.0.0 hostsfile.example\n"
 		"plainhost.example\n"
@@ -279,6 +284,8 @@ test_network_rules(void)
 
 	/* $badfilter, unsupported options and inactive !#if branches drop out. */
 	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?gone\\.example[:/]", "block"), ==, -1);
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?img\\.example[:/]", "block"), ==, -1);
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?order\\.example[:/]", "block"), ==, -1);
 	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?csp\\.example[:/]", "block"), ==, -1);
 	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?firefox-only\\.example[:/]", "block"), ==, -1);
 	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?not-firefox\\.example[:/]", "block"), >=, 0);
