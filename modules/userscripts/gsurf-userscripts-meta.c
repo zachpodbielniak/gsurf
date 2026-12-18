@@ -980,6 +980,43 @@ gsurf_userscript_sri_verify(const gchar *url, GBytes *data, GError **error)
 	return FALSE;
 }
 
+gboolean
+gsurf_userscript_sri_has_hash(const gchar *url)
+{
+	g_auto(GStrv) items = NULL;
+	const gchar *fragment;
+	guint i;
+
+	if (url == NULL || (fragment = strchr(url, '#')) == NULL)
+		return FALSE;
+	items = g_strsplit_set(fragment + 1, ",;", -1);
+	for (i = 0; items[i] != NULL; i++) {
+		gchar *item = g_strstrip(items[i]);
+		const gchar *cut = strpbrk(item, "=-");
+		g_autofree gchar *algo = NULL;
+		g_autofree guint8 *digest = NULL;
+		gsize want = 0;
+		gsize have = 0;
+
+		/* the same reading as gsurf_userscript_sri_verify() */
+		if (cut == NULL)
+			continue;
+		algo = g_ascii_strdown(item, cut - item);
+		if (strcmp(algo, "sha256") == 0)
+			want = 32;
+		else if (strcmp(algo, "sha384") == 0)
+			want = 48;
+		else if (strcmp(algo, "sha512") == 0)
+			want = 64;
+		else
+			continue;
+		digest = decode_digest(cut + 1, want, &have);
+		if (digest != NULL)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 /* ================================================================== */
 /* @connect                                                            */
 /* ================================================================== */

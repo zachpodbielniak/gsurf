@@ -969,6 +969,26 @@ test_update_source(void)
 	}
 }
 
+/* An http @require needs a hash that will really be checked (#530):
+ * "sha" somewhere in the fragment is not one. */
+static void
+test_sri_has_hash(void)
+{
+	const gchar *b64 = "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU";
+	g_autofree gchar *good = g_strdup_printf("http://cdn.test/a.js#sha256=%s", b64);
+	g_autofree gchar *several = g_strdup_printf("http://cdn.test/a.js#x=1,sha256-%s", b64);
+	g_autofree gchar *weak = g_strdup_printf("http://cdn.test/a.js#sha512=%s", b64);
+
+	g_assert_true(gsurf_userscript_sri_has_hash(good));
+	g_assert_true(gsurf_userscript_sri_has_hash(several));
+	g_assert_false(gsurf_userscript_sri_has_hash(weak));            /* wrong size */
+	g_assert_false(gsurf_userscript_sri_has_hash("http://cdn.test/a.js#sharp"));
+	g_assert_false(gsurf_userscript_sri_has_hash("http://cdn.test/a.js#sha256"));
+	g_assert_false(gsurf_userscript_sri_has_hash("http://cdn.test/a.js#sha256=nothex!"));
+	g_assert_false(gsurf_userscript_sri_has_hash("http://cdn.test/a.js#md5=00"));
+	g_assert_false(gsurf_userscript_sri_has_hash("http://cdn.test/a.js"));
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -983,6 +1003,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts/match/webkit-allow", test_webkit_allow);
 	g_test_add_func("/userscripts/match/patterns-json", test_patterns_json);
 	g_test_add_func("/userscripts/sri", test_sri);
+	g_test_add_func("/userscripts/sri-has-hash", test_sri_has_hash);
 	g_test_add_func("/userscripts/connect", test_connect);
 	g_test_add_func("/userscripts/ids-versions", test_ids_versions);
 	g_test_add_func("/userscripts/values", test_values);

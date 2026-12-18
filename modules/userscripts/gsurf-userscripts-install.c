@@ -513,7 +513,10 @@ resolve_dep(UsInstallJob *job, const gchar *written, GError **error)
 	scheme = g_uri_get_scheme(parsed);
 	if (g_ascii_strcasecmp(scheme, "https") == 0)
 		return g_steal_pointer(&url);
-	if (g_ascii_strcasecmp(scheme, "http") == 0 && hash != NULL && strstr(hash, "sha") != NULL)
+	/* http only with a hash the download will really be checked against
+	 * (not any fragment containing "sha") */
+	if (g_ascii_strcasecmp(scheme, "http") == 0 && hash != NULL &&
+	    gsurf_userscript_sri_has_hash(written))
 		return g_steal_pointer(&url);
 	if (g_ascii_strcasecmp(scheme, "file") == 0 && local_script)
 		return g_steal_pointer(&url);

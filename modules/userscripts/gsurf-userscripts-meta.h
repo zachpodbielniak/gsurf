@@ -362,6 +362,22 @@ gboolean gsurf_userscript_meta_widens(const GsurfUserscriptMeta *old_meta,
 gboolean gsurf_userscript_sri_verify(const gchar *url, GBytes *data, GError **error);
 
 /**
+ * gsurf_userscript_sri_has_hash:
+ * @url: a @require/@resource URL
+ *
+ * Whether @url's fragment names a digest gsurf_userscript_sri_verify()
+ * will check: a `sha256`, `sha384` or `sha512` item whose value decodes
+ * to a digest of that size. An http (not https) download is allowed
+ * only with one; a fragment that merely contains "sha" ("#sharp") is
+ * not one, and verifying it would check nothing.
+ *
+ * Returns: %TRUE when the download will be checked against a hash
+ *
+ * Since: 0.11.2
+ */
+gboolean gsurf_userscript_sri_has_hash(const gchar *url);
+
+/**
  * gsurf_userscript_connect_allowed:
  * @connect: (nullable) (array zero-terminated=1): the script's @connect
  *   values
