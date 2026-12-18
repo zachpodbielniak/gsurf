@@ -702,10 +702,16 @@ gsurf_uri_is_filesystem_path(const gchar *s)
 		return TRUE;
 	if (g_str_has_prefix(s, "./") || g_str_has_prefix(s, "../"))
 		return TRUE;
+	/* An existing file. A bare word (no '.' or '/') counts only as a
+	 * regular file ("Makefile"): every caller, the address bar too, comes
+	 * through here, and typing "Documents" or "news" from a launch
+	 * directory that holds such a directory is a search, not a listing
+	 * of it. */
 	{
 		g_autofree gchar *resolved = gsurf_resolve_path(s);
+		gboolean bare = strchr(s, '.') == NULL && strchr(s, '/') == NULL;
 
-		if (g_file_test(resolved, G_FILE_TEST_EXISTS))
+		if (g_file_test(resolved, bare ? G_FILE_TEST_IS_REGULAR : G_FILE_TEST_EXISTS))
 			return TRUE;
 	}
 	if (strchr(s, '/') != NULL && strchr(s, ' ') == NULL && strchr(s, '\t') == NULL

@@ -201,6 +201,13 @@ test_filesystem_paths(void)
 	dot = uri_for_path(makefile_path);
 	g_assert_cmpstr(got, ==, dot);
 
+	/* a bare word naming a directory there is a search (#575), not the
+	 * directory: "docs" exists here */
+	g_assert_cmpint(g_mkdir_with_parents("docs", 0700), ==, 0);
+	g_clear_pointer(&got, g_free);
+	got = gsurf_view_normalize_uri("docs");
+	g_assert_cmpstr(got, ==, "docs");
+
 	g_clear_pointer(&got, g_free);
 	got = gsurf_view_normalize_uri(".");
 	dotdot = uri_for_path(dir);
