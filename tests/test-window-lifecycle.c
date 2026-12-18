@@ -121,6 +121,29 @@ test_js_help_text(void)
 	g_assert_null(strstr(scripts->str, "\\303"));
 }
 
+/* The active window is the one that last had input, not the last one
+ * added (#577); before any input, the last one added. */
+static void
+test_active_window_follows_input(void)
+{
+	g_autoptr(GsurfApplication) app = gsurf_application_new(NULL);
+	GsurfWindow *one = g_object_new(test_lifetime_window_get_type(), NULL);
+	GsurfWindow *two = g_object_new(test_lifetime_window_get_type(), NULL);
+
+	gsurf_application_add_window(app, one);
+	gsurf_application_add_window(app, two);
+	g_assert_true(gsurf_application_get_active_window(app) == two);
+	gsurf_window_emit_key_press(one, 'x', 0, 0);
+	g_assert_true(gsurf_application_get_active_window(app) == one);
+	gsurf_window_emit_button_press(two, 1, 0);
+	g_assert_true(gsurf_application_get_active_window(app) == two);
+	gsurf_window_emit_key_press(one, 'x', 0, 0);
+	gsurf_application_remove_window(app, one);
+	g_assert_true(gsurf_application_get_active_window(app) == two);
+	g_object_unref(one);
+	g_object_unref(two);
+}
+
 static void
 test_remove_active(void)
 {
@@ -332,5 +355,6 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/window/foreign-active-view", test_foreign_active_view);
 	g_test_add_func("/gsurf/window/wheel", test_wheel);
 	g_test_add_func("/gsurf/window/js-help-text", test_js_help_text);
+	g_test_add_func("/gsurf/window/active-follows-input", test_active_window_follows_input);
 	return g_test_run();
 }

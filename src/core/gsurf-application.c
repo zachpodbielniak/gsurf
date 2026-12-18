@@ -14,6 +14,9 @@ struct _GsurfApplication
 	GsurfConfig *config;
 	GPtrArray   *windows;   /* owned refs to GsurfWindow */
 	GMainLoop   *loop;
+	GsurfWindow *active;    /* the window that last had input (borrowed) */
+	gulong       key_hook;  /* emission hooks noticing that input */
+	gulong       button_hook;
 };
 
 enum {
@@ -76,6 +79,8 @@ gsurf_application_remove_window(GsurfApplication *self, GsurfWindow *window)
 	g_object_ref(window);
 	g_signal_handlers_disconnect_by_data(window, self);
 	g_ptr_array_remove_index(self->windows, idx);
+	if (self->active == window)
+		self->active = NULL;
 	g_signal_emit(self, signals[SIG_WINDOW_REMOVED], 0, window);
 	g_object_unref(window);
 
@@ -97,7 +102,30 @@ gsurf_application_get_active_window(GsurfApplication *self)
 
 	if (self->windows->len == 0)
 		return NULL;
+	/* The window the user last typed or clicked in; before any input,
+	 * the last one added. */
+	if (self->active != NULL)
+		return self->active;
 	return g_ptr_array_index(self->windows, self->windows->len - 1);
+}
+
+/* A key or a button in one of our windows makes it the active one. An
+ * emission hook runs before the handlers, so it sees the input even when
+ * a handler consumes it. */
+static gboolean
+on_window_input(GSignalInvocationHint *hint, guint n_params, const GValue *params,
+                gpointer user_data)
+{
+	GsurfApplication *self = user_data;
+	GObject *window;
+
+	(void)hint;
+	if (n_params < 1 || !G_VALUE_HOLDS_OBJECT(&params[0]))
+		return TRUE;
+	window = g_value_get_object(&params[0]);
+	if (GSURF_IS_WINDOW(window) && g_ptr_array_find(self->windows, window, NULL))
+		self->active = GSURF_WINDOW(window);
+	return TRUE;   /* stay installed */
 }
 
 void
@@ -129,6 +157,12 @@ gsurf_application_finalize(GObject *object)
 {
 	GsurfApplication *self = GSURF_APPLICATION(object);
 
+	if (self->key_hook != 0)
+		g_signal_remove_emission_hook(g_signal_lookup("key-press", GSURF_TYPE_WINDOW),
+			self->key_hook);
+	if (self->button_hook != 0)
+		g_signal_remove_emission_hook(g_signal_lookup("button-press", GSURF_TYPE_WINDOW),
+			self->button_hook);
 	g_clear_pointer(&self->windows, g_ptr_array_unref);
 	g_clear_object(&self->config);
 	g_clear_pointer(&self->loop, g_main_loop_unref);
@@ -162,9 +196,16 @@ gsurf_application_class_init(GsurfApplicationClass *klass)
 static void
 gsurf_application_init(GsurfApplication *self)
 {
+	gpointer window_class = g_type_class_ref(GSURF_TYPE_WINDOW);   /* its signals exist */
+
 	self->windows = g_ptr_array_new_with_free_func(g_object_unref);
 	self->config = NULL;
 	self->loop = NULL;
+	self->key_hook = g_signal_add_emission_hook(g_signal_lookup("key-press", GSURF_TYPE_WINDOW),
+		0, on_window_input, self, NULL);
+	self->button_hook = g_signal_add_emission_hook(
+		g_signal_lookup("button-press", GSURF_TYPE_WINDOW), 0, on_window_input, self, NULL);
+	g_type_class_unref(window_class);
 }
 
 GsurfApplication *
