@@ -805,6 +805,51 @@ test_module_reconfigure(void)
 	mgr_free(mgr);
 }
 
+/* The runtime toggle (#507): deactivating puts WebKit's session
+ * defaults back, unregisters the extension data and stops the setting
+ * provider; activating again puts all of it back. */
+static void
+test_module_runtime_toggle(void)
+{
+	GsurfModuleManager *mgr = mgr_with(
+		"modules:\n  hardening:\n    enabled: true\n    itp: true\n"
+		"    third_party_cookies: block_all\n");
+	g_autoptr(GsurfHardeningPolicy) policy = NULL;
+	g_autoptr(GsurfSettings) s = NULL;
+	GsurfModule *module;
+
+	if (mgr == NULL)
+		return;
+	module = gsurf_module_manager_get_module(mgr, "hardening");
+	policy = registered_policy();
+	g_assert_nonnull(policy);
+	g_clear_pointer(&policy, gsurf_hardening_policy_free);
+	g_assert_true(fake.itp);
+	g_assert_cmpint(fake.cookie_policy, ==, 1);
+	s = settings_for(mgr, "https://example.com/");
+	g_assert_false(s->webrtc);
+	g_clear_object(&s);
+
+	/* off */
+	g_assert_true(gsurf_module_manager_set_module_active(mgr, module, FALSE));
+	g_assert_null(registered_policy());
+	g_assert_false(fake.itp);
+	g_assert_cmpint(fake.cookie_policy, ==, 2);
+	s = settings_for(mgr, "https://example.com/");
+	g_assert_true(s->webrtc);
+	g_clear_object(&s);
+
+	/* on again */
+	g_assert_true(gsurf_module_manager_set_module_active(mgr, module, TRUE));
+	policy = registered_policy();
+	g_assert_nonnull(policy);
+	g_assert_true(fake.itp);
+	g_assert_cmpint(fake.cookie_policy, ==, 1);
+	s = settings_for(mgr, "https://example.com/");
+	g_assert_false(s->webrtc);
+	mgr_free(mgr);
+}
+
 /* Bad input is reported and replaced by safe values. */
 static void
 test_module_bad_input(void)
@@ -1066,6 +1111,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/hardening/module/disabled", test_module_disabled);
 	g_test_add_func("/gsurf/hardening/module/dnt-from-core", test_module_dnt_from_core);
 	g_test_add_func("/gsurf/hardening/module/reconfigure", test_module_reconfigure);
+	g_test_add_func("/gsurf/hardening/module/runtime-toggle", test_module_runtime_toggle);
 	g_test_add_func("/gsurf/hardening/module/bad-input", test_module_bad_input);
 	g_test_add_func("/gsurf/hardening/module/cookie-values", test_module_cookie_values);
 	g_test_add_func("/gsurf/hardening/module/missing-webext", test_module_missing_webext);

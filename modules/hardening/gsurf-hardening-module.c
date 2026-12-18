@@ -85,7 +85,7 @@ gsurf_hardening_apply_settings(GsurfSettingProvider *provider, GsurfView *view,
 	g_autofree gchar *host = NULL;
 	guint features;
 
-	if (!self->enabled || settings == NULL)
+	if (!self->enabled || !gsurf_module_is_active(GSURF_MODULE(self)) || settings == NULL)
 		return;
 	host = gsurf_host_from_uri(uri);
 	features = gsurf_hardening_policy_features_for_host(self->policy, host);
@@ -154,6 +154,8 @@ release_effects(GsurfHardeningModule *self)
 }
 
 /* --- configuration --- */
+
+static void apply_effects(GsurfHardeningModule *self);
 
 static gchar *
 expand_path(const gchar *path)
@@ -331,7 +333,6 @@ gsurf_hardening_configure(GsurfModule *module, gpointer config_ptr)
 	GsurfConfig *config = config_ptr;
 	g_autoptr(GsurfConfig) defaults = NULL;
 	g_autoptr(GVariant) exemptions = NULL;
-	g_autofree gchar *webext = NULL;
 	const GsurfHardeningConfig *opts;
 	GsurfHardeningPolicy *policy;
 
@@ -376,7 +377,23 @@ gsurf_hardening_configure(GsurfModule *module, gpointer config_ptr)
 	self->cookie_policy = parse_cookie_policy(opts->third_party_cookies);
 	self->webext_path = expand_path(opts->web_process_extension);
 
-	if (!self->enabled)
+	/* In force now if the module runs; otherwise activate() puts it in
+	 * force (a module toggled on at run time included). */
+	if (gsurf_module_is_active(module))
+		apply_effects(self);
+}
+
+/*
+ * apply_effects:
+ * Puts the configured session policy and the web-process extension in
+ * force; release_effects() undoes both. Nothing when disabled.
+ */
+static void
+apply_effects(GsurfHardeningModule *self)
+{
+	g_autofree gchar *webext = NULL;
+
+	if (!self->enabled || self->policy_applied || self->webext_registered)
 		return;
 
 	/* The session policy reaches existing and future sessions. */
@@ -397,7 +414,20 @@ gsurf_hardening_configure(GsurfModule *module, gpointer config_ptr)
 	self->webext_registered = TRUE;
 }
 
-static gboolean gsurf_hardening_activate(GsurfModule *m) { return TRUE; }
+static gboolean
+gsurf_hardening_activate(GsurfModule *m)
+{
+	apply_effects(GSURF_HARDENING_MODULE(m));
+	return TRUE;
+}
+
+/* Toggled off at run time: WebKit's session defaults back, and no
+ * extension in web processes started from now on. */
+static void
+gsurf_hardening_deactivate(GsurfModule *m)
+{
+	release_effects(GSURF_HARDENING_MODULE(m));
+}
 
 static const gchar *gsurf_hardening_get_name(GsurfModule *m) { return "hardening"; }
 static const gchar *gsurf_hardening_get_description(GsurfModule *m)
@@ -425,6 +455,7 @@ gsurf_hardening_module_class_init(GsurfHardeningModuleClass *klass)
 
 	object_class->finalize = gsurf_hardening_module_finalize;
 	module_class->activate = gsurf_hardening_activate;
+	module_class->deactivate = gsurf_hardening_deactivate;
 	module_class->get_name = gsurf_hardening_get_name;
 	module_class->get_description = gsurf_hardening_get_description;
 	module_class->configure = gsurf_hardening_configure;
