@@ -174,12 +174,31 @@ test_shifted_punctuation(void)
 		"Ctrl+Shift+period"));
 }
 
+/* The plus key itself: "Ctrl++" is Ctrl and "+", not a bare Ctrl (#539:
+ * the split on '+' dropped the empty tokens and lost the key). */
+static void
+test_plus_key(void)
+{
+	g_autofree char *a = gsurf_keys_normalize("Ctrl++");
+	g_autofree char *b = gsurf_keys_normalize("Ctrl+plus");
+	g_autofree char *c = gsurf_keys_normalize("+");
+	g_autofree char *d = gsurf_keys_normalize("plus");
+	g_autofree char *e = gsurf_keys_normalize("Ctrl+");
+
+	g_assert_cmpstr(a, ==, b);
+	g_assert_cmpstr(c, ==, d);
+	g_assert_cmpstr(a, !=, e);
+	g_assert_true(gsurf_keys_match(GDK_KEY_plus, GSURF_MOD_CTRL, "Ctrl++"));
+	g_assert_false(gsurf_keys_match(GDK_KEY_plus, GSURF_MOD_CTRL, "Ctrl+"));
+}
+
 int
 main(int argc, char *argv[])
 {
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/gsurf/keys/to-string", test_to_string);
 	g_test_add_func("/gsurf/keys/normalize", test_normalize);
+	g_test_add_func("/gsurf/keys/plus-key", test_plus_key);
 	g_test_add_func("/gsurf/keys/normalize-matches-to-string", test_normalize_matches_to_string);
 	g_test_add_func("/gsurf/keys/match", test_match);
 	g_test_add_func("/gsurf/keys/shift-letters", test_shift_letters);

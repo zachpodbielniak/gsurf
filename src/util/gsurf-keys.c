@@ -212,6 +212,12 @@ gsurf_keys_normalize(const gchar *keystring)
 			key = tok;
 	}
 
+	/* "Ctrl++" or "+": the key is the plus sign itself, which the split
+	 * on '+' left as empty tokens. */
+	if (key == NULL && g_str_has_suffix(keystring, "+") &&
+	    (strlen(keystring) == 1 || g_str_has_suffix(keystring, "++")))
+		key = "plus";
+
 	/* An XF86 key in either spelling is spelled as events are. */
 	xf86 = xf86_name(key);
 	if (xf86 != NULL)
