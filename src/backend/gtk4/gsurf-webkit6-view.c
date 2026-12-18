@@ -464,6 +464,17 @@ typedef struct {
 	gchar     *text;
 } ClipboardRead;
 
+/* How long a clipboard read may take: an owner that never answers (a
+ * hung application holding the selection) must not stall gsurf. */
+#define CLIPBOARD_READ_TIMEOUT_SECONDS (5)
+
+static gboolean
+on_clipboard_timeout(gpointer data)
+{
+	g_cancellable_cancel(G_CANCELLABLE(data));
+	return G_SOURCE_REMOVE;
+}
+
 static void
 on_clipboard_text(GObject *source, GAsyncResult *result, gpointer user_data)
 {
@@ -480,12 +491,20 @@ static gchar *
 gsurf_webkit6_view_read_clipboard_text(GsurfView *v)
 {
 	GtkWidget *widget = GTK_WIDGET(GSURF_WEBKIT6_VIEW(v)->webview);
+	g_autoptr(GdkClipboard) clipboard = g_object_ref(gtk_widget_get_clipboard(widget));
+	g_autoptr(GCancellable) cancellable = g_cancellable_new();
 	ClipboardRead read = { NULL, NULL };
+	guint timer;
 
+	/* The read is cancelled after the timeout; its callback (which ends
+	 * the loop) runs either way. The clipboard is kept alive meanwhile. */
 	read.loop = g_main_loop_new(NULL, FALSE);
-	gdk_clipboard_read_text_async(gtk_widget_get_clipboard(widget), NULL,
-		on_clipboard_text, &read);
+	timer = g_timeout_add_seconds(CLIPBOARD_READ_TIMEOUT_SECONDS, on_clipboard_timeout,
+		cancellable);
+	gdk_clipboard_read_text_async(clipboard, cancellable, on_clipboard_text, &read);
 	g_main_loop_run(read.loop);
+	if (!g_cancellable_is_cancelled(cancellable))
+		g_source_remove(timer);
 	g_main_loop_unref(read.loop);
 	return read.text;
 }
