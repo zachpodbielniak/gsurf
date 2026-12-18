@@ -193,6 +193,10 @@ struct _GsurfReaderModule
 	/* Session state (never written anywhere). */
 	gchar       *session_theme;    /* reader-theme-next's choice, or NULL */
 
+	/* The data-gsurf-reader value of our reader pages: random, made once
+	 * per process, so a page cannot fake the marker (state.mark). */
+	gchar       *mark;
+
 	/* Views we have put into reader mode: GsurfView* (weak) -> ViewState*. */
 	GHashTable  *views;
 
@@ -553,6 +557,9 @@ build_state_json(GsurfReaderModule *self, GsurfView *view)
 	json_builder_set_member_name(b, "css");
 	json_builder_add_string_value(b, self->css != NULL ? self->css : "");
 
+	/* Last: the marker value of our reader pages. */
+	json_builder_set_member_name(b, "mark");
+	json_builder_add_string_value(b, self->mark);
 	json_builder_end_object(b);
 	root = json_builder_get_root(b);
 	json_generator_set_root(gen, root);
@@ -1208,6 +1215,7 @@ gsurf_reader_module_finalize(GObject *object)
 	g_clear_pointer(&self->session_theme, g_free);
 	g_clear_pointer(&self->engine_js, g_free);
 	g_clear_pointer(&self->apply_js, g_free);
+	g_clear_pointer(&self->mark, g_free);
 	G_OBJECT_CLASS(gsurf_reader_module_parent_class)->finalize(object);
 }
 
@@ -1265,6 +1273,8 @@ gsurf_reader_module_class_init(GsurfReaderModuleClass *klass)
 static void
 gsurf_reader_module_init(GsurfReaderModule *self)
 {
+	self->mark = g_strdup_printf("%08x%08x%08x%08x", (guint)g_random_int(),
+		(guint)g_random_int(), (guint)g_random_int(), (guint)g_random_int());
 	/* Usable before configure(): the built-ins, light, the defaults. */
 	self->themes = g_ptr_array_new_with_free_func(reader_theme_free);
 	build_themes(self, NULL);

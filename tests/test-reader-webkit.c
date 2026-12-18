@@ -474,6 +474,32 @@ test_toggle_back(void)
 	drop_view(view);
 }
 
+/* A page that sets data-gsurf-reader itself (#581) is not taken for the
+ * reader page: reader-toggle still builds the real one, whose marker is
+ * the module's random token, not the page's value. */
+static void
+test_faked_marker(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autofree gchar *mark = NULL;
+	GsurfView *view;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	manager = manager_with("    theme: light\n");
+	view = gsurf_view_new();
+	load(view, "/article");
+	assert_eval(view, "document.documentElement.setAttribute('data-gsurf-reader', '1'), "
+		"'set'", "set");
+	run(view, "reader-toggle");
+	wait_for(view, "String(document.querySelector('.gsurf-reader-page') !== null)", "true");
+	mark = eval(view, "document.documentElement.getAttribute('data-gsurf-reader')");
+	g_assert_nonnull(mark);
+	g_assert_cmpstr(mark, !=, "1");
+	g_assert_cmpuint(strlen(mark), ==, 32);
+	drop_view(view);
+}
+
 /* A page with no article: the message, and not one byte changed. */
 static void
 test_no_article(void)
@@ -531,6 +557,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/reader/webkit/custom-theme", test_custom_theme);
 	g_test_add_func("/gsurf/reader/webkit/toggle-back", test_toggle_back);
 	g_test_add_func("/gsurf/reader/webkit/no-article", test_no_article);
+	g_test_add_func("/gsurf/reader/webkit/faked-marker", test_faked_marker);
 	result = g_test_run();
 	gsurf_test_rmtree(home);
 	return result;

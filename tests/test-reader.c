@@ -636,6 +636,8 @@ test_toggle(void)
 	g_assert_nonnull(strstr(script, "function Readability(doc, options)"));
 	g_assert_nonnull(strstr(script, "function isProbablyReaderable(doc"));
 	g_assert_nonnull(strstr(script, "__gsurf_reader.enter({\"theme\":{\"name\":\"catppuccin-mocha\""));
+	/* the reader page's marker token (#581) */
+	g_assert_nonnull(strstr(script, "\"mark\":\""));
 	g_assert_cmpuint(active_views(module), ==, 1);
 	g_assert_cmpuint(view->reloads, ==, 0);
 	g_assert_null(last_message(prompt));

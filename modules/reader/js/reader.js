@@ -25,7 +25,7 @@
  *   { "result": "error", "message": "..." }
  *
  * State (built by the module, see docs/reader.org):
- *   { theme: { name, background, foreground, muted, accent, link,
+ *   { mark (the data-gsurf-reader value), theme: { name, background, foreground, muted, accent, link,
  *              code_background, selection, heading, quote,
  *              code_foreground, border },
  *     font_family, heading_font, mono_font,
@@ -43,8 +43,20 @@
 	 * whether this document is the reader page is read from the DOM
 	 * (the MARK attribute), and each call carries the whole state. */
 
-	/* Marks the reader document (visible to the page world too). */
+	/* Marks the reader document (visible to the page world too). Its
+	 * value is the module's state.mark, a random token made once per
+	 * gsurf process: a page that sets the attribute itself (#581) does
+	 * not know it, so it neither passes for the reader page ("already")
+	 * nor gets themes applied to it. */
 	var MARK = 'data-gsurf-reader';
+
+	/* Whether this document is the reader page made with @state. */
+	function is_reader_page(state) {
+		var mark = state && typeof state.mark === 'string' ? state.mark : '';
+
+		return mark !== '' &&
+			document.documentElement.getAttribute(MARK) === mark;
+	}
 	/* Average adult silent reading speed, words per minute. */
 	var WORDS_PER_MINUTE = 230;
 	/* Readability's own success threshold: below this many characters
@@ -364,7 +376,7 @@
 	 * Builds the new <html> in an inert document (nothing loads or runs
 	 * there) and returns it, to be imported over the live one.
 	 */
-	function build(article, time) {
+	function build(article, time, mark) {
 		var doc = document.implementation.createHTMLDocument('');
 		var html = doc.documentElement;
 		var host = location.hostname.replace(/^www\./, '');
@@ -384,7 +396,7 @@
 		style.textContent = BASE_CSS;
 		doc.head.appendChild(style);
 
-		html.setAttribute(MARK, '1');
+		html.setAttribute(MARK, mark);
 		if (article.lang)
 			html.lang = article.lang;
 		if (article.dir)
@@ -441,7 +453,7 @@
 		var clone, article, readerable, time, html, page;
 
 		try {
-			if (document.documentElement.hasAttribute(MARK)) {
+			if (is_reader_page(state)) {
 				apply_state(state);
 				return result({ result: 'already' });
 			}
@@ -461,7 +473,7 @@
 			/* 2. Swap in the reader page: the old root goes (with its
 			 *    stylesheets), constructed stylesheets are dropped. */
 			time = reading_time(article.textContent || '');
-			html = document.importNode(build(article, time), true);
+			html = document.importNode(build(article, time, String(state.mark || '')), true);
 			if (document.adoptedStyleSheets !== undefined)
 				document.adoptedStyleSheets = [];
 			document.replaceChild(html, document.documentElement);
@@ -490,7 +502,7 @@
 	 */
 	engine.apply = function (state) {
 		try {
-			if (!document.documentElement.hasAttribute(MARK))
+			if (!is_reader_page(state))
 				return result({ result: 'inactive' });
 			apply_state(state);
 			return result({ result: 'applied' });
