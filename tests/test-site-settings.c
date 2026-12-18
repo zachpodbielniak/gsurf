@@ -31,6 +31,7 @@
  */
 
 #include <gsurf.h>
+#include <unistd.h>
 #include <control/gsurf-control.h>
 #include <gdk/gdk.h>
 #include <glib/gstdio.h>
@@ -1620,6 +1621,43 @@ test_two_instances(void)
 	g_free(v);
 }
 
+/* reset_site() saves the other choices even when forgetting the zoom
+ * fails (#573: they were dropped in memory only, back at the next
+ * start). */
+static void
+test_reset_zoom_write_fails(void)
+{
+	g_autofree gchar *dir = fresh_dir("reset-zoom-fails");
+	g_autofree gchar *zoom_dir = g_build_filename(dir, "zoom", NULL);
+	g_autofree gchar *zoom_path = g_build_filename(zoom_dir, GSURF_SITE_ZOOM_FILE_NAME, NULL);
+	g_autofree gchar *path = g_build_filename(dir, GSURF_SITE_SETTINGS_FILE_NAME, NULL);
+	g_autoptr(GsurfSiteZoom) zoom = gsurf_site_zoom_new(zoom_path);
+	g_autoptr(GsurfSiteSettings) store = gsurf_site_settings_new(path);
+	g_autoptr(GsurfSiteSettings) later = NULL;
+	g_autoptr(GError) error = NULL;
+	gchar *v;
+
+	if (getuid() == 0) {
+		g_test_skip("root writes into read-only directories");
+		return;
+	}
+	gsurf_site_settings_set_zoom_store(store, zoom);
+	g_assert_cmpint(g_mkdir_with_parents(zoom_dir, 0700), ==, 0);
+	g_assert_true(gsurf_site_settings_set(store, "r.example", "zoom", "2", &error));
+	g_assert_true(gsurf_site_settings_set(store, "r.example", "javascript", "off", &error));
+	g_assert_no_error(error);
+	/* the zoom store's directory turns read-only */
+	g_assert_cmpint(g_chmod(zoom_dir, 0500), ==, 0);
+	gsurf_site_settings_reset_site(store, "r.example", &error);
+	g_clear_error(&error);
+	g_assert_cmpint(g_chmod(zoom_dir, 0700), ==, 0);
+
+	later = gsurf_site_settings_new(path);
+	g_assert_true(gsurf_site_settings_load(later, &error));
+	v = gsurf_site_settings_lookup(later, "r.example", "javascript", NULL);
+	g_assert_null(v);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1644,6 +1682,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/site-settings/file", test_file);
 	g_test_add_func("/gsurf/site-settings/file-bad", test_file_bad);
 	g_test_add_func("/gsurf/site-settings/two-instances", test_two_instances);
+	g_test_add_func("/gsurf/site-settings/reset-zoom-write-fails", test_reset_zoom_write_fails);
 	g_test_add_func("/gsurf/site-settings/memory-only", test_memory_only);
 	g_test_add_func("/gsurf/site-settings/changed-signal", test_changed_signal);
 	g_test_add_func("/gsurf/site-settings/zoom", test_zoom);

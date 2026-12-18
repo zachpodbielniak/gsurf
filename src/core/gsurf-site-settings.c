@@ -1305,8 +1305,13 @@ gsurf_site_settings_reset_site(GsurfSiteSettings *self, const gchar *pattern, GE
 	if (!changed && !changed_site)
 		return ok;
 	g_signal_emit(self, signals[SIG_CHANGED], 0, site, NULL);
+	/* The other choices are saved even when the zoom could not be
+	 * forgotten on disk: they are gone from memory already, and would
+	 * otherwise come back at the next start. The zoom's error stands. */
 	if (changed_site && ok)
 		return save_change(self, site, NULL, NULL, error);
+	if (changed_site)
+		save_change(self, site, NULL, NULL, NULL);
 	return ok;
 }
 
