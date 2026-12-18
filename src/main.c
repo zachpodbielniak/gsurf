@@ -1633,6 +1633,12 @@ main(int argc, char *argv[])
 
 		view = gsurf_view_new_full(NULL, container, (argc > 1) ? argv[1] : NULL, FALSE);
 	}
+	/* make_tab_full() checks this too: a build with no usable view
+	 * backend gets no view, and nothing below works without one. */
+	if (view == NULL) {
+		g_printerr("gsurf: cannot create a view (no usable backend)\n");
+		return EXIT_FAILURE;
+	}
 	gsurf_view_apply_settings(view, config->settings);
 	gsurf_window_add_view(window, view);          /* fires "view-added" -> setup_view,
 	                                                 * which sets the default zoom */
