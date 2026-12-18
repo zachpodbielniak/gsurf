@@ -12,7 +12,10 @@
 
 #include <gio/gio.h>
 #include <gmodule.h>
+#include <errno.h>
 #include <string.h>
+#include <unistd.h>
+#include <glib/gstdio.h>
 
 typedef gboolean (*GsurfConfigInitFunc)(void);
 
@@ -83,6 +86,45 @@ gsurf_config_compiler_find_default_path(void)
 	return NULL;
 }
 
+/*
+ * Compiles @source_path into @out_so through a private temporary file
+ * beside it, renamed into place only once the compiler succeeded: a
+ * gsurf killed mid-link, or two instances compiling the same config,
+ * never leave a truncated object at @out_so for the next start to trust.
+ */
+static gboolean
+compile_to_cache(GsurfConfigCompiler *self, const gchar *source, const gchar *source_path,
+                 const gchar *out_so, GError **error)
+{
+	g_autofree gchar *params = NULL;
+	g_autofree gchar *extra_flags = NULL;
+	g_autofree gchar *tmp = NULL;
+
+	params = extract_crispy_params(source);
+	/* Resolve <gsurf/gsurf.h> and the headers' internal quote includes
+	 * against the in-tree development headers. */
+	extra_flags = g_strdup_printf("-I%s -I%s/gsurf%s%s",
+		GSURF_DEV_INCLUDE_DIR, GSURF_DEV_INCLUDE_DIR,
+		params ? " " : "", params ? params : "");
+	/* unique per process and attempt; same directory, so rename() is
+	 * atomic */
+	tmp = g_strdup_printf("%s.%d.%08x.tmp", out_so, (gint)getpid(), g_random_int());
+	if (!crispy_compiler_compile_shared(CRISPY_COMPILER(self->compiler),
+			source_path, tmp, extra_flags, error)) {
+		g_unlink(tmp);
+		return FALSE;
+	}
+	if (g_rename(tmp, out_so) != 0) {
+		gint saved = errno;
+
+		g_unlink(tmp);
+		g_set_error(error, G_IO_ERROR, g_io_error_from_errno(saved),
+			"failed to store compiled config %s: %s", out_so, g_strerror(saved));
+		return FALSE;
+	}
+	return TRUE;
+}
+
 gboolean
 gsurf_config_compiler_compile_and_load(GsurfConfigCompiler *self,
                                        const gchar *source_path,
@@ -93,8 +135,7 @@ gsurf_config_compiler_compile_and_load(GsurfConfigCompiler *self,
 	g_autofree gchar *hash = NULL;
 	g_autofree gchar *cache_dir = NULL;
 	g_autofree gchar *out_so = NULL;
-	g_autofree gchar *params = NULL;
-	g_autofree gchar *extra_flags = NULL;
+	gboolean fresh = FALSE;
 	GModule *gmod;
 	gpointer sym = NULL;
 	GsurfConfigInitFunc init_fn;
@@ -126,21 +167,24 @@ gsurf_config_compiler_compile_and_load(GsurfConfigCompiler *self,
 	}
 
 	if (!g_file_test(out_so, G_FILE_TEST_EXISTS)) {
-		params = extract_crispy_params(source);
-		/* Resolve <gsurf/gsurf.h> and the headers' internal quote
-		 * includes against the in-tree development headers. */
-		extra_flags = g_strdup_printf("-I%s -I%s/gsurf%s%s",
-			GSURF_DEV_INCLUDE_DIR, GSURF_DEV_INCLUDE_DIR,
-			params ? " " : "", params ? params : "");
-
-		if (!crispy_compiler_compile_shared(CRISPY_COMPILER(self->compiler),
-				source_path, out_so, extra_flags, error))
+		if (!compile_to_cache(self, source, source_path, out_so, error))
 			return FALSE;
+		fresh = TRUE;
 	}
 
 	/* Open globally so the config can resolve gsurf_* from the running
-	 * process; keep it resident so its symbols stay valid. */
+	 * process; keep it resident so its symbols stay valid. A cached
+	 * object that does not load (left broken by an older gsurf that
+	 * wrote it in place) is built again, once. */
 	gmod = g_module_open(out_so, G_MODULE_BIND_LAZY);
+	if (gmod == NULL && !fresh) {
+		g_message("gsurf: cached config %s does not load (%s); compiling it again",
+			out_so, g_module_error());
+		g_unlink(out_so);
+		if (!compile_to_cache(self, source, source_path, out_so, error))
+			return FALSE;
+		gmod = g_module_open(out_so, G_MODULE_BIND_LAZY);
+	}
 	if (gmod == NULL) {
 		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 			"failed to load compiled config: %s", g_module_error());

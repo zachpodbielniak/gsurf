@@ -106,6 +106,59 @@ test_cache_key_not_source_only(void)
 	g_object_unref(cc);
 }
 
+/* A broken object at the real cache path -- what a gsurf killed while
+ * linking used to leave, since it compiled in place -- is built again
+ * instead of failing every start (#513); the compile leaves no
+ * temporary files behind. */
+static void
+test_broken_cache_rebuilt(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	GsurfConfigCompiler *cc;
+	g_autofree char *path = NULL;
+	g_autofree char *cache_dir = NULL;
+	g_autofree char *key = NULL;
+	g_autofree char *hash = NULL;
+	g_autofree char *cached = NULL;
+	g_autofree char *contents = NULL;
+	g_autoptr(GDir) dir = NULL;
+	const gchar *name;
+	gsize length = 0;
+
+	cc = gsurf_config_compiler_new(&error);
+	if (cc == NULL) {
+		g_test_skip("C-config compiler unavailable (no gcc?)");
+		return;
+	}
+	gsurf_config_set_default(config);
+	path = write_tmp("gsurf-test-config-broken.c", CONFIG_C);
+
+	/* the cache path gsurf uses (see gsurf-config-compiler.c) */
+	cache_dir = g_build_filename(g_get_user_cache_dir(), "gsurf", "cconfig", NULL);
+	g_assert_cmpint(g_mkdir_with_parents(cache_dir, 0755), ==, 0);
+	key = g_strdup_printf("gsurf %s\n%s\n%s", GSURF_VERSION_STRING, GSURF_DEV_INCLUDE_DIR,
+		CONFIG_C);
+	hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, key, -1);
+	cached = g_strdup_printf("%s/%s.so", cache_dir, hash);
+	g_assert_true(g_file_set_contents(cached, "\177ELF truncated", -1, NULL));
+
+	g_assert_true(gsurf_config_compiler_compile_and_load(cc, path, &error));
+	g_assert_no_error(error);
+	g_assert_cmpstr(config->homepage, ==, "https://from-c-config");
+	/* replaced by a real object, nothing else left in the cache */
+	g_assert_true(g_file_get_contents(cached, &contents, &length, NULL));
+	g_assert_cmpuint(length, >, 1000);
+	dir = g_dir_open(cache_dir, 0, NULL);
+	g_assert_nonnull(dir);
+	while ((name = g_dir_read_name(dir)) != NULL)
+		g_assert_false(g_str_has_suffix(name, ".tmp"));
+
+	g_unlink(path);
+	gsurf_config_set_default(NULL);
+	g_object_unref(cc);
+}
+
 static void
 test_compile_bad_source(void)
 {
@@ -136,6 +189,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/cconfig/compile-and-load", test_compile_and_load);
 	g_test_add_func("/gsurf/cconfig/cache-key-not-source-only",
 		test_cache_key_not_source_only);
+	g_test_add_func("/gsurf/cconfig/broken-cache-rebuilt", test_broken_cache_rebuilt);
 	g_test_add_func("/gsurf/cconfig/bad-source", test_compile_bad_source);
 	return g_test_run();
 }
