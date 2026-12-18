@@ -474,6 +474,37 @@ test_lrg_view_create(void)
 
 	g_object_unref(view);
 }
+/* A view freed while its page snapshot is in flight (#504): the
+ * snapshot is cancelled with the engine, so its callback never writes
+ * into the freed engine. Run under ASAN to see the old use after free. */
+static void
+test_lrg_view_free_during_snapshot(void)
+{
+	GsurfView *view;
+	g_autoptr(GError) error = NULL;
+	gint64 until;
+
+	if (g_getenv("DISPLAY") == NULL && g_getenv("WAYLAND_DISPLAY") == NULL) {
+		g_test_skip("no display (headless)");
+		return;
+	}
+	if (!gsurf_backend_init_backend(GSURF_BACKEND_LRG, NULL, NULL, &error)) {
+		g_test_skip("LRG backend init failed (no usable display)");
+		return;
+	}
+
+	view = gsurf_view_new_for_backend(GSURF_BACKEND_LRG);
+	g_assert_nonnull(view);
+	gsurf_view_load_uri(view, "about:blank");
+	/* arms a webkit_web_view_get_snapshot(), then frees the engine */
+	gsurf_lrg_view_capture(GSURF_LRG_VIEW(view));
+	g_object_unref(view);
+
+	/* let the snapshot finish (or its cancellation arrive) */
+	until = g_get_monotonic_time() + G_USEC_PER_SEC / 2;
+	while (g_get_monotonic_time() < until)
+		g_main_context_iteration(NULL, FALSE);
+}
 #endif /* GSURF_HAVE_LRG_BACKEND */
 
 int
@@ -492,6 +523,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/lrg/backend/default-roundtrip", test_backend_default_roundtrip);
 #ifdef GSURF_HAVE_LRG_BACKEND
 	g_test_add_func("/gsurf/lrg/view/create", test_lrg_view_create);
+	g_test_add_func("/gsurf/lrg/view/free-during-snapshot", test_lrg_view_free_during_snapshot);
 #endif
 #ifdef GSURF_HAVE_LRG_3D
 	g_test_add_func("/gsurf/lrg/scene/refresh-interval", test_scene_refresh_interval);

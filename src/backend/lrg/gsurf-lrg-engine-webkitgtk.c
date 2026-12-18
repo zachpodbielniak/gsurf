@@ -53,6 +53,7 @@ struct _GsurfLrgEngine
 	gboolean new_frame; /* a fresh frame landed since the last capture() */
 	gboolean captured;  /* at least one real frame has been read back */
 	gboolean in_flight; /* a webkit_web_view_get_snapshot() is pending */
+	GCancellable *snapshot_cancel; /* cancels it when the engine is freed */
 	gboolean focused;
 };
 
@@ -122,14 +123,21 @@ static void
 engine_snapshot_ready(GObject *source, GAsyncResult *res, gpointer data)
 {
 	GsurfLrgEngine *self = data;
+	g_autoptr(GError) error = NULL;
 	cairo_surface_t *surface;
 	const guchar *src;
 	int sw, sh, stride, y, x, cw, ch;
 
-	self->in_flight = FALSE;
-
+	/* Cancelled: the engine was freed (gsurf_lrg_engine_free()) and
+	 * @self is gone; touch nothing of it. */
 	surface = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source),
-	                                              res, NULL);
+	                                              res, &error);
+	if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+		if (surface != NULL)
+			cairo_surface_destroy(surface);
+		return;
+	}
+	self->in_flight = FALSE;
 	if (surface == NULL)
 		return;
 	if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE
@@ -176,7 +184,7 @@ gsurf_lrg_engine_capture(GsurfLrgEngine *self)
 		self->in_flight = TRUE;
 		webkit_web_view_get_snapshot(self->webview,
 			WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE,
-			NULL, engine_snapshot_ready, self);
+			self->snapshot_cancel, engine_snapshot_ready, self);
 	}
 	return fresh;
 }
@@ -408,6 +416,7 @@ gsurf_lrg_engine_new(GsurfView *owner, GError **error)
 	WebKitSettings *ws;
 
 	self = g_new0(GsurfLrgEngine, 1);
+	self->snapshot_cancel = g_cancellable_new();
 	self->owner = owner;
 	self->width = LRG_DEFAULT_WIDTH;
 	self->height = LRG_DEFAULT_HEIGHT;
@@ -453,6 +462,11 @@ gsurf_lrg_engine_free(GsurfLrgEngine *self)
 	if (self == NULL)
 		return;
 
+	/* A snapshot still in flight must not land in freed memory. */
+	if (self->snapshot_cancel != NULL) {
+		g_cancellable_cancel(self->snapshot_cancel);
+		g_clear_object(&self->snapshot_cancel);
+	}
 	if (self->webview != NULL)
 		gsurf_webkit_protocol_cancel(self->webview);
 	if (self->offscreen != NULL) {
