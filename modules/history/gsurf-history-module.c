@@ -25,7 +25,10 @@
 #include <gmodule.h>
 #include <glib/gstdio.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include "core/gsurf-commands.h"
 
@@ -109,6 +112,34 @@ is_excluded(GsurfHistoryModule *self, const gchar *uri)
 /* Writing records                                                     */
 /* ================================================================== */
 
+/* An exclusive lock on the directory of @file, across processes, or -1.
+ * Appends take it for their write and the delete for its whole
+ * read-filter-replace: two gsurf sharing a history (session slots) used
+ * to lose a visit appended while the other replaced the file. */
+static gint
+lock_history_dir(const gchar *file)
+{
+	g_autofree gchar *dir = g_path_get_dirname(file);
+	gint fd = g_open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+
+	if (fd < 0)
+		return -1;
+	while (flock(fd, LOCK_EX) != 0) {
+		if (errno != EINTR) {
+			close(fd);
+			return -1;
+		}
+	}
+	return fd;
+}
+
+static void
+unlock_history_dir(gint fd)
+{
+	if (fd >= 0)
+		close(fd);   /* releases the lock */
+}
+
 /* Append one record, "URI\tTITLE\tEPOCH\n", creating the storage when
  * needed. Failures are reported (with the path) and not retried. */
 static void
@@ -120,6 +151,7 @@ write_record(GsurfHistoryModule *self, const gchar *uri, const gchar *title, gin
 	g_autoptr(GString) record = NULL;
 	g_autofree gchar *dir = NULL;
 	const guchar *p;
+	gint lock;
 
 	/* Logging may have been turned off while the visit waited. */
 	if (!logging_on(self))
@@ -133,11 +165,6 @@ write_record(GsurfHistoryModule *self, const gchar *uri, const gchar *title, gin
 		return;
 	}
 	file = g_file_new_for_path(self->file);
-	stream = g_file_append_to(file, G_FILE_CREATE_PRIVATE, NULL, &error);
-	if (stream == NULL) {
-		g_warning("gsurf history: cannot append to '%s': %s", self->file, error->message);
-		return;
-	}
 
 	/* Keep exactly one tab-separated record per navigation. URI controls
 	 * are percent-encoded so reopening preserves their meaning; title
@@ -161,12 +188,20 @@ write_record(GsurfHistoryModule *self, const gchar *uri, const gchar *title, gin
 	/* Field 3: the visit time, whole seconds since the Unix epoch. */
 	g_string_append_printf(record, "\t%" G_GINT64_FORMAT "\n", epoch);
 
-	/* Report both write and close failures. The automatic stream cleanup
+	/* Under the lock (see lock_history_dir()); the file is opened only
+	 * now, so an append never goes to a log the delete has replaced.
+	 * Report both write and close failures. The automatic stream cleanup
 	 * also closes the descriptor when writing fails before explicit close. */
-	if (!g_output_stream_write_all(G_OUTPUT_STREAM(stream), record->str,
-	                              record->len, NULL, NULL, &error) ||
-	    !g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, &error))
+	lock = lock_history_dir(self->file);
+	stream = g_file_append_to(file, G_FILE_CREATE_PRIVATE, NULL, &error);
+	if (stream == NULL) {
+		g_warning("gsurf history: cannot append to '%s': %s", self->file, error->message);
+	} else if (!g_output_stream_write_all(G_OUTPUT_STREAM(stream), record->str,
+	                                     record->len, NULL, NULL, &error) ||
+	           !g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, &error)) {
 		g_warning("gsurf history: cannot save '%s': %s", self->file, error->message);
+	}
+	unlock_history_dir(lock);
 }
 
 /* --- Visits waiting for their title --- */
@@ -493,9 +528,13 @@ delete_uris(GsurfHistoryModule *self, GHashTable *uris, GError **error)
 	const gchar *start, *end, *limit;
 	gsize length = 0;
 	gint removed = 0;
+	gint lock;
 
-	/* 1. Read the log; nothing to delete from a missing one. */
+	/* 1. Read the log; nothing to delete from a missing one. The lock
+	 *    stays until the new file is in place (lock_history_dir()). */
+	lock = lock_history_dir(self->file);
 	if (!g_file_get_contents(self->file, &data, &length, &local)) {
+		unlock_history_dir(lock);
 		if (g_error_matches(local, G_FILE_ERROR, G_FILE_ERROR_NOENT))
 			return 0;
 		g_propagate_prefixed_error(error, g_steal_pointer(&local),
@@ -522,8 +561,10 @@ delete_uris(GsurfHistoryModule *self, GHashTable *uris, GError **error)
 		if (end < limit)
 			g_string_append_c(kept, '\n');
 	}
-	if (removed == 0)
+	if (removed == 0) {
+		unlock_history_dir(lock);
 		return 0;
+	}
 
 	/* 3. Replace the file atomically: a temporary file next to it,
 	 *    renamed over it. GLib keeps an existing log's mode on the new
@@ -531,10 +572,12 @@ delete_uris(GsurfHistoryModule *self, GHashTable *uris, GError **error)
 	 *    wants it to be theirs alone. */
 	if (!g_file_set_contents_full(self->file, kept->str, (gssize)kept->len,
 	                              G_FILE_SET_CONTENTS_CONSISTENT, 0600, &local)) {
+		unlock_history_dir(lock);
 		g_propagate_prefixed_error(error, g_steal_pointer(&local),
 			"cannot rewrite '%s': ", self->file);
 		return -1;
 	}
+	unlock_history_dir(lock);
 	if (g_chmod(self->file, 0600) != 0)
 		g_warning("gsurf history: cannot make '%s' private: %s", self->file,
 			g_strerror(errno));

@@ -119,7 +119,7 @@ A minibuffer prompt, =History: = (=History (new tab): =), over the newest =max_e
 
 ** =history-list= and deleting history
 
-=history-list= shows the same candidates as a list (like =list-buffers=): no input line, =n=/=p= (or the arrows) move, =d= marks a page, =u= unmarks, =x= deletes the marked pages, =RET= opens the selected page in this view, =q= or =C-g= closes the list.
+=history-list= shows the same candidates as a list (like =list-buffers=): no input line, =n=/=p= (or the arrows) move, =d= marks a page, =u= unmarks, =x= deletes the marked pages, =RET= opens the selected page in this view, =q= or =C-g= closes the list. Deleting rewrites the file under a lock on its directory that every append takes too (since 0.11.2), so another gsurf on the same data directory never loses a visit it appended meanwhile.
 
 =x= removes *every* record of each marked URI from the file, older visits included, and keeps every other line byte for byte -- corrupt lines too, since they are not the module's to drop. The list then refreshes from the file and the echo area says how many pages and records went ("Deleted 2 pages (3 records) from the history"). The list stays open for more.
 
