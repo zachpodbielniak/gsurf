@@ -20,6 +20,9 @@
 
 /// helpers
 // "/re/flags" or a literal string -> RegExp. An empty pattern matches all.
+// A pattern's own g and y flags are dropped (#585): they make test()
+// remember lastIndex, so the same pattern matched every other call. A
+// caller that wants them (a global replace) passes @flags.
 function gsurfPattern(pattern, flags) {
 	if (pattern === undefined || pattern === '') {
 		return /^/;
@@ -27,7 +30,7 @@ function gsurfPattern(pattern, flags) {
 	const m = /^\/(.+)\/([dgimsuy]*)$/.exec(pattern);
 	if (m !== null) {
 		try {
-			return new RegExp(m[1], flags !== undefined ? flags : m[2]);
+			return new RegExp(m[1], flags !== undefined ? flags : m[2].replace(/[gy]/g, ''));
 		} catch (e) {
 			return /[^\s\S]/;
 		}

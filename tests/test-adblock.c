@@ -16,6 +16,7 @@
 #include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
 #include <string.h>
+#include <jsc/jsc.h>
 
 /* --- a view that records content filters instead of applying them --- */
 
@@ -831,6 +832,47 @@ test_filter_lists_round_trip(void)
 	g_assert_cmpstr(copy_json, ==, json);
 }
 
+/* Evaluates the adblock scriptlet helpers (modules/adblock/js/
+ * scriptlets.js, run from the source root) and then @expression in a
+ * bare JavaScriptCore context; returns the result as a string. */
+static gchar *
+eval_scriptlets(const gchar *expression)
+{
+	g_autoptr(JSCContext) ctx = jsc_context_new();
+	g_autoptr(JSCValue) value = NULL;
+	g_autoptr(JSCException) exception = NULL;
+	g_autofree gchar *source = NULL;
+
+	g_assert_true(g_file_get_contents("modules/adblock/js/scriptlets.js", &source, NULL,
+		NULL));
+	value = jsc_context_evaluate(ctx, source, -1);
+	g_clear_object(&value);
+	value = jsc_context_evaluate(ctx, expression, -1);
+	exception = jsc_context_get_exception(ctx);
+	if (exception != NULL)
+		g_error("%s: %s", expression, jsc_exception_get_message(exception));
+	return jsc_value_to_string(value);
+}
+
+/* A /re/g or /re/y pattern matches every time, not every other time
+ * (#585: test() kept lastIndex between calls). */
+static void
+test_pattern_stateless(void)
+{
+	g_autofree gchar *g = eval_scriptlets(
+		"var r = gsurfPattern('/ad/g'); [r.test('ad'), r.test('ad'), r.test('ad')].join()");
+	g_autofree gchar *y = eval_scriptlets(
+		"var r = gsurfPattern('/ad/y'); [r.test('ad'), r.test('ad')].join()");
+	g_autofree gchar *flags = eval_scriptlets("gsurfPattern('/ad/gimy').flags");
+	g_autofree gchar *asked = eval_scriptlets("gsurfPattern('/ad/i', 'gi').flags");
+
+	g_assert_cmpstr(g, ==, "true,true,true");
+	g_assert_cmpstr(y, ==, "true,true");
+	g_assert_cmpstr(flags, ==, "im");
+	/* a caller asking for g (a global replace) still gets it */
+	g_assert_cmpstr(asked, ==, "gi");
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -846,5 +888,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/if-depth", test_if_depth);
 	g_test_add_func("/gsurf/adblock/content-filter-ids", test_content_filter_ids);
 	g_test_add_func("/gsurf/adblock/regex-filters", test_regex_filters);
+	g_test_add_func("/gsurf/adblock/scriptlets/pattern-stateless", test_pattern_stateless);
 	return g_test_run();
 }
