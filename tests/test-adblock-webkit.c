@@ -27,6 +27,9 @@ static const gchar *PAGE =
 	"<div id=\"specific\">specific</div>"
 	"<div class=\"proc\">Sponsored content</div>"
 	"<div class=\"proc\">normal content</div>"
+	/* #584: a list after a procedural step, scoped in every alternative */
+	"<div class=\"outer\"><div class=\"box\">Promo"
+	"<p class=\"kid\">kid</p><span class=\"x\">x</span></div></div>"
 	"<img src=\"/img/pixel.gif?utm_source=test&amp;keep=1\">"
 	"</body></html>";
 
@@ -37,6 +40,8 @@ static const gchar *FILTERS =
 	"##.ad-generic\n"
 	"127.0.0.1###specific\n"
 	"127.0.0.1##.proc:has-text(Sponsored)\n"
+	"127.0.0.1##.box:has-text(Promo) > .kid, > .none\n"
+	"127.0.0.1##.box:has-text(Promo) .none, .outer .x\n"
 	"127.0.0.1##+js(set, adConfig.enabled, false)\n"
 	"127.0.0.1##+js(set-attr, #specific, data-checked, 1)\n"
 	/* /regex/ filters WebKit's parser refuses; one used to make it
@@ -198,7 +203,8 @@ test_filters_enforced(void)
 	const gchar *expected =
 		"{\"banner\":false,\"tracker\":false,\"trackerOnload\":true,"
 		"\"generic\":\"none\",\"specific\":\"none\",\"sponsored\":\"none\","
-		"\"normal\":\"block\",\"scriptlet\":false}";
+		"\"normal\":\"block\",\"kid\":\"none\",\"outside\":\"inline\","
+		"\"scriptlet\":false}";
 	const gchar *probe =
 		"JSON.stringify({"
 		"banner: !!window.bannerLoaded,"
@@ -208,6 +214,8 @@ test_filters_enforced(void)
 		"specific: getComputedStyle(document.getElementById('specific')).display,"
 		"sponsored: getComputedStyle(document.querySelectorAll('.proc')[0]).display,"
 		"normal: getComputedStyle(document.querySelectorAll('.proc')[1]).display,"
+		"kid: getComputedStyle(document.querySelector('.kid')).display,"
+		"outside: getComputedStyle(document.querySelector('.x')).display,"
 		"scriptlet: window.adConfig.enabled})";
 	gchar *result = NULL;
 	guint attempt;

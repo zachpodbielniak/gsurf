@@ -141,13 +141,49 @@ function gsurfAdblockUnique(nodes) {
 	return Array.from(new Set(nodes));
 }
 
-// Query relative to an element (":scope" makes leading combinators work).
+// Split a selector list at its top-level commas (not inside (), [] or
+// quotes).
+function gsurfAdblockSplitList(css) {
+	const parts = [];
+	let depth = 0, quote = '', start = 0;
+
+	for (let i = 0; i < css.length; i++) {
+		const c = css[i];
+		if (quote !== '') {
+			if (c === '\\') {
+				i++;
+			} else if (c === quote) {
+				quote = '';
+			}
+			continue;
+		}
+		if (c === '"' || c === "'") {
+			quote = c;
+		} else if (c === '(' || c === '[') {
+			depth++;
+		} else if ((c === ')' || c === ']') && depth > 0) {
+			depth--;
+		} else if (c === ',' && depth === 0) {
+			parts.push(css.slice(start, i));
+			start = i + 1;
+		}
+	}
+	parts.push(css.slice(start));
+	return parts;
+}
+
+// Query relative to an element. Every alternative of the list is
+// scoped (#584: only the first was, so "> .a, > .b" was a syntax error
+// and ".a, .x .b" matched through ancestors outside the root):
+// ":scope" makes a leading combinator work and keeps the whole match
+// inside the root.
 function gsurfAdblockQuery(root, css) {
 	if (root === document || root === null) {
 		return Array.from(document.querySelectorAll(css));
 	}
-	const t = css.trim();
-	const scoped = /^[>+~]/.test(t) ? ':scope ' + t : ':scope ' + t;
+	const scoped = gsurfAdblockSplitList(css).map(function (part) {
+		return ':scope ' + part.trim();
+	}).join(', ');
 	return Array.from(root.querySelectorAll(scoped));
 }
 
