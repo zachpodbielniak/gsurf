@@ -34,6 +34,29 @@ gsurf_webkit_protocol_set_proxy(WebKitWebView *view, const gchar *uri)
 	g_object_set_data_full(proxy_owner(view), "gsurf-protocol-proxy", g_strdup(uri), g_free);
 }
 
+void
+gsurf_webkit_protocol_set_session_proxy(GObject *owner, const gchar *uri)
+{
+	g_return_if_fail(G_IS_OBJECT(owner));
+	g_object_set_data_full(owner, "gsurf-protocol-container-proxy",
+		uri != NULL && *uri != '\0' ? g_strdup(uri) : NULL, g_free);
+}
+
+/* The proxy a fetch for @view goes through: its container's, else the
+ * global one, else none (GIO's default resolver). */
+static const gchar *
+fetch_proxy(WebKitWebView *view)
+{
+	GObject *owner;
+	const gchar *proxy;
+
+	if (view == NULL)
+		return NULL;
+	owner = proxy_owner(view);
+	proxy = g_object_get_data(owner, "gsurf-protocol-container-proxy");
+	return proxy != NULL ? proxy : g_object_get_data(owner, "gsurf-protocol-proxy");
+}
+
 /* Called when the view navigates or releases its current cancellable. */
 static void
 cancel_request(gpointer data)
@@ -130,8 +153,7 @@ scheme_requested(WebKitURISchemeRequest *request, gpointer data)
 		g_object_set_data_full(G_OBJECT(view), "gsurf-protocol-cancellable",
 			g_object_ref(pending->cancellable), cancel_request);
 	gsurf_protocol_fetch_async(webkit_uri_scheme_request_get_uri(request), NULL,
-		view != NULL ? g_object_get_data(proxy_owner(view), "gsurf-protocol-proxy") : NULL,
-		pending->cancellable, fetch_done, pending);
+		fetch_proxy(view), pending->cancellable, fetch_done, pending);
 }
 
 /* The stop action changes is-loading without starting another navigation. */

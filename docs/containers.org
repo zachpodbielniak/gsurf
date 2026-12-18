@@ -104,7 +104,7 @@ The shape of the YAML list is checked when the config loads: an element that is 
 
 * Proxies and user agents
 
-Each container has its own network session, so it can have its own proxy and user agent, the way Sidebery configures Firefox containers:
+Each container has its own network session, so it can have its own proxy and user agent, the way Sidebery configures Firefox containers. The container's proxy also carries the =gopher://= and =gemini://= pages its tabs open, which gsurf fetches itself rather than through WebKit (since 0.11.2; before, those went through the global proxy or directly). =proxy_ignore= does not apply to them:
 
 #+begin_src yaml
 modules:

@@ -8,6 +8,7 @@
 #include "backend/webkit/gsurf-webkit-session.h"
 #include "backend/webkit/gsurf-webkit-content.h"
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-protocol.h"
 #include "config/gsurf-config.h"
 #include "core/gsurf-container-registry.h"
 #include "util/gsurf-private-file.h"
@@ -169,8 +170,11 @@ prepare_session(WebKitNetworkSession *ns, const gchar *cookie_path)
 static void
 session_apply_proxy(gpointer native, const gchar *proxy, const gchar * const *ignore_hosts)
 {
-	if (native != NULL)
-		session_set_proxy(WEBKIT_NETWORK_SESSION(native), proxy, ignore_hosts);
+	if (native == NULL)
+		return;
+	session_set_proxy(WEBKIT_NETWORK_SESSION(native), proxy, ignore_hosts);
+	/* gopher and gemini are fetched by gsurf, not WebKit: same proxy */
+	gsurf_webkit_protocol_set_session_proxy(G_OBJECT(native), proxy);
 }
 
 static gpointer
@@ -282,8 +286,11 @@ prepare_context(WebKitWebContext *ctx, const gchar *cookie_path)
 static void
 session_apply_proxy(gpointer native, const gchar *proxy, const gchar * const *ignore_hosts)
 {
-	if (native != NULL)
-		context_set_proxy(WEBKIT_WEB_CONTEXT(native), proxy, ignore_hosts);
+	if (native == NULL)
+		return;
+	context_set_proxy(WEBKIT_WEB_CONTEXT(native), proxy, ignore_hosts);
+	/* gopher and gemini are fetched by gsurf, not WebKit: same proxy */
+	gsurf_webkit_protocol_set_session_proxy(G_OBJECT(native), proxy);
 }
 
 static gpointer

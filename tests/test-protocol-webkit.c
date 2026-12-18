@@ -392,7 +392,7 @@ test_proxy(gconstpointer data)
 		return;
 	protocol_server_start(&server, reply, strlen(reply), NULL);
 	proxy = g_strdup_printf("http://127.0.0.1:%u", server.port);
-	if (GPOINTER_TO_INT(data)) {
+	if (GPOINTER_TO_INT(data) == 1) {
 		if (gsurf_config_get_default() != NULL)
 			saved_config = g_object_ref(gsurf_config_get_default());
 		config = gsurf_config_new();
@@ -402,11 +402,24 @@ test_proxy(gconstpointer data)
 		config->proxy_uri = g_strdup(proxy);
 		gsurf_config_set_default(config);
 	}
-	view = gsurf_view_new();
-	native = WEBKIT_WEB_VIEW(gsurf_view_get_native_widget(view));
-	if (GPOINTER_TO_INT(data)) {
-		gsurf_config_set_default(saved_config);
+	if (GPOINTER_TO_INT(data) == 2) {
+		/* a container's own proxy (#511): its views' gopher and gemini
+		 * fetches go through it too, not only WebKit's HTTP */
+		GsurfContainerRegistry *registry = gsurf_container_registry_get_default();
+		GsurfContainer *box = gsurf_container_registry_new_temporary(registry, NULL);
+		g_autoptr(GError) error = NULL;
+
+		g_assert_true(gsurf_container_registry_set_network(registry,
+			gsurf_container_get_id(box), proxy, NULL, NULL, &error));
+		g_assert_no_error(error);
+		view = gsurf_view_new_full(NULL, gsurf_container_get_id(box), NULL, FALSE);
 	} else {
+		view = gsurf_view_new();
+	}
+	native = WEBKIT_WEB_VIEW(gsurf_view_get_native_widget(view));
+	if (GPOINTER_TO_INT(data) == 1) {
+		gsurf_config_set_default(saved_config);
+	} else if (GPOINTER_TO_INT(data) == 0) {
 		gsurf_view_set_proxy(view, proxy);
 	}
 	wait_load(native, "gopher://gsurf-proxy-test.invalid/0text");
@@ -557,6 +570,7 @@ main(int argc, char **argv)
 	g_test_add_func("/protocol-webkit/cancel-navigation", test_cancel_navigation);
 	g_test_add_data_func("/protocol-webkit/proxy", GINT_TO_POINTER(0), test_proxy);
 	g_test_add_data_func("/protocol-webkit/config-proxy", GINT_TO_POINTER(1), test_proxy);
+	g_test_add_data_func("/protocol-webkit/container-proxy", GINT_TO_POINTER(2), test_proxy);
 	result = g_test_run();
 	if (g_file_test(pins, G_FILE_TEST_IS_DIR)) {
 		protocol_remove_directory(pins);
