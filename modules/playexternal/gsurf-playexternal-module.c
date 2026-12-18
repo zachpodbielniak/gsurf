@@ -70,12 +70,18 @@ play_external(GsurfPlayexternalModule *self, GsurfView *view)
 	if (uri == NULL || *uri == '\0')
 		return;
 
-	/* Build argv from the command words plus the URI. */
+	/* Build argv from the command plus the URI. The command is split as
+	 * a shell would (quotes kept together), exactly as the context menu's
+	 * "Play externally" runs it (g_spawn_command_line_async()): a key and
+	 * the menu used to split "mpv --title 'My player'" differently. */
+	if (!g_shell_parse_argv(self->command ? self->command : DEFAULT_COMMAND, NULL, &cmd_parts,
+	                        &error)) {
+		g_warning("gsurf playexternal: command: %s", error->message);
+		return;
+	}
 	args = g_ptr_array_new();
-	cmd_parts = g_strsplit(self->command ? self->command : DEFAULT_COMMAND, " ", -1);
 	for (i = 0; cmd_parts[i] != NULL; i++)
-		if (*cmd_parts[i] != '\0')
-			g_ptr_array_add(args, cmd_parts[i]);
+		g_ptr_array_add(args, cmd_parts[i]);
 	g_ptr_array_add(args, (gpointer)uri);
 	g_ptr_array_add(args, NULL);
 	argv = (gchar **)args->pdata;
