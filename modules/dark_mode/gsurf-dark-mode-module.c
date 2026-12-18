@@ -866,6 +866,7 @@ toggle_site(GsurfDarkModeModule *self, GsurfView *view)
 	g_autofree gchar *host = normalize_host(raw);
 	gboolean configured, current, want;
 	gpointer value = NULL;
+	g_autofree gchar *unsaved = NULL;   /* why the choice was not saved */
 
 	if (host == NULL) {
 		g_message("gsurf: dark mode: this page has no host to toggle");
@@ -884,8 +885,10 @@ toggle_site(GsurfDarkModeModule *self, GsurfView *view)
 		want = !current;
 		if (!gsurf_site_settings_set_full(self->store, host, "dark_mode",
 				want == configured ? NULL : (want ? "true" : "false"),
-				view_is_temporary(view), &error))
+				view_is_temporary(view), &error)) {
 			g_warning("gsurf: dark mode: %s", error->message);
+			unsaved = g_strdup(error->message);
+		}
 		/* The store's changed signal pushed the new state. */
 	} else {
 		/* 2. No store: the old state file. */
@@ -899,14 +902,20 @@ toggle_site(GsurfDarkModeModule *self, GsurfView *view)
 			g_hash_table_replace(self->overrides, g_strdup(host), GINT_TO_POINTER(want));
 
 		self->version++;
-		save_state_file(self);
+		if (!save_state_file(self))
+			unsaved = g_strdup_printf("cannot write %s", self->state_file);
 		push_state(self);
 		g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
 	}
 	/* The echo area (logged when there is none). */
 	{
-		g_autofree gchar *text = g_strdup_printf("Dark mode %s for %s%s", want ? "on" : "off",
-			host, self->enabled ? "" : " (dark mode is switched off globally)");
+		/* In effect now either way; say so when it will not survive a
+		 * restart rather than report a plain success. */
+		g_autofree gchar *text = g_strdup_printf("Dark mode %s for %s%s%s%s%s",
+			want ? "on" : "off", host,
+			self->enabled ? "" : " (dark mode is switched off globally)",
+			unsaved != NULL ? " (not saved: " : "", unsaved != NULL ? unsaved : "",
+			unsaved != NULL ? ")" : "");
 
 		gsurf_prompt_message(NULL, text);
 	}
