@@ -1580,6 +1580,9 @@ static void
 unwatch_all(GsurfControlServer *self)
 {
 	g_signal_handlers_disconnect_by_data(gsurf_module_manager_get_default(), self);
+	/* watch_all() connected these too: a server stopped and started
+	 * again would otherwise send every keymap event twice */
+	g_signal_handlers_disconnect_by_data(gsurf_keymap_manager_get_default(), self);
 	while (self->windows->len > 0)
 		unwatch_window(self, g_ptr_array_index(self->windows, self->windows->len - 1));
 	if (self->watched_app != NULL) {

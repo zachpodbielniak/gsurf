@@ -1195,6 +1195,28 @@ test_line_reader(void)
 }
 
 
+/* A stopped server leaves nothing connected to the keymap manager
+ * (#541): started again, it would otherwise report every keymap event
+ * twice. */
+static void
+test_stop_unwatches(void)
+{
+	g_autoptr(GsurfControlServer) server = gsurf_control_server_new(NULL);
+	g_autofree gchar *dir = g_build_filename(tmp_root, "unwatch", NULL);
+	g_autofree gchar *path = g_build_filename(dir, "u.sock", NULL);
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+
+	g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+	g_assert_true(gsurf_control_server_start(server, path, NULL));
+	g_assert_cmpuint(g_signal_handler_find(km, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL,
+		server), !=, 0);
+	gsurf_control_server_stop(server);
+	g_assert_cmpuint(g_signal_handler_find(km, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL,
+		server), ==, 0);
+	g_assert_cmpuint(g_signal_handler_find(gsurf_module_manager_get_default(),
+		G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, server), ==, 0);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1213,6 +1235,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/control/keymap", test_keymap_methods);
 	g_test_add_func("/gsurf/control/client", test_client);
 	g_test_add_func("/gsurf/control/line-reader", test_line_reader);
+	g_test_add_func("/gsurf/control/stop-unwatches", test_stop_unwatches);
 	g_test_add_func("/gsurf/control/discovery", test_discovery);
 	g_test_add_func("/gsurf/control/name-link", test_name_link);
 
