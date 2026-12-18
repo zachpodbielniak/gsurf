@@ -284,6 +284,31 @@ test_trie_merge(void)
 	g_assert_true(((GsurfKeymapEntry *)g_ptr_array_index(cont, 0))->is_prefix);
 }
 
+/* Merging an overlay whose node under a bound sequence has only label
+ * children keeps the binding (#538): it used to clear the inherited
+ * command as soon as the overlay node had any children. */
+static void
+test_trie_merge_labels_only(void)
+{
+	g_autoptr(GsurfKeymap) base = gsurf_keymap_new();
+	g_autoptr(GsurfKeymap) over = gsurf_keymap_new();
+	const gchar *command = NULL;
+
+	g_assert_true(gsurf_keymap_bind(base, "C-x k", "kill-buffer", NULL));
+	/* a label on "C-x k z": a child of C-x k with nothing bound */
+	g_assert_true(gsurf_keymap_set_label(over, "C-x k z", "+zap", NULL));
+	gsurf_keymap_merge(base, over, NULL, 0);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(base, "C-x k", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "kill-buffer");
+	/* a real binding under it still turns it into a prefix */
+	g_assert_true(gsurf_keymap_bind(over, "C-x k y", "reload", NULL));
+	gsurf_keymap_merge(base, over, NULL, 0);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(base, "C-x k y", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "reload");
+}
+
 /* Continuations come in bind order, carry labels and describe themselves
  * (label, +prefix, the action's description, the command line). */
 static void
@@ -1557,6 +1582,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/keymap/trie", test_trie);
 	g_test_add_func("/gsurf/keymap/trie-rebind", test_trie_rebind);
 	g_test_add_func("/gsurf/keymap/trie-merge", test_trie_merge);
+	g_test_add_func("/gsurf/keymap/trie-merge-labels-only", test_trie_merge_labels_only);
 	g_test_add_func("/gsurf/keymap/trie-continuations", test_trie_continuations);
 	g_test_add_func("/gsurf/keymap/manager/builtins", test_manager_builtins);
 	g_test_add_func("/gsurf/keymap/manager/inherit", test_manager_inherit);

@@ -480,6 +480,21 @@ gsurf_keymap_get_n_bindings(GsurfKeymap *self)
 /* Lay @src (at @path) over the node @dst: bindings replace, unbinds
  * remove, labels copy, prefixes recurse. @dst_parent/@key locate @dst
  * for removal. */
+/* Whether anything under @node binds or unbinds a sequence (label-only
+ * nodes do neither). */
+static gboolean
+key_node_binds(KeyNode *node)
+{
+	guint i;
+
+	if (node->command != NULL || node->unbound)
+		return TRUE;
+	for (i = 0; node->order != NULL && i < node->order->len; i++)
+		if (key_node_binds(key_node_child(node, g_ptr_array_index(node->order, i))))
+			return TRUE;
+	return FALSE;
+}
+
 static void
 merge_node(KeyNode *dst_parent, const gchar *key, KeyNode *src)
 {
@@ -504,7 +519,10 @@ merge_node(KeyNode *dst_parent, const gchar *key, KeyNode *src)
 	}
 	if (!key_node_has_children(src))
 		return;
-	/* A prefix laid over a binding turns it into a prefix. */
+	/* A prefix laid over a binding turns it into a prefix -- one that
+	 * binds something: labels alone leave the binding as it is. */
+	if (!key_node_binds(src) && dst->command != NULL)
+		return;   /* labels for keys under a binding label nothing */
 	g_clear_pointer(&dst->command, g_free);
 	dst->unbound = FALSE;
 	for (i = 0; i < src->order->len; i++) {
