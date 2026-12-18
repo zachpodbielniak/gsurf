@@ -502,6 +502,54 @@ test_manager_states(void)
 	g_assert_true(gsurf_keymap_manager_has_profile(km, "fresh"));
 }
 
+/* A binding with a label and no command labels the sequence and keeps
+ * what is bound under it (#523): {label: "+buffers"} on doom's leader
+ * "b" used to unbind the whole SPC b prefix. */
+static void
+test_manager_label_only(void)
+{
+	static const gchar *yaml =
+		"keymap:\n"
+		"  profile: doom\n"
+		"  profiles:\n"
+		"    doom:\n"
+		"      leader:\n"
+		"        bindings:\n"
+		"          \"b\": { label: \"+bufs\" }\n"
+		"          \"b z\": { command: \"reload\", label: \"Reload\" }\n";
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfKeymapManager) km = gsurf_keymap_manager_new();
+	g_autoptr(GsurfKeymap) map = NULL;
+	g_autoptr(GPtrArray) cont = NULL;
+	g_autoptr(GError) error = NULL;
+	const gchar *const root[] = { "SPC", NULL };
+	const gchar *command = NULL;
+	gboolean found = FALSE;
+	guint i;
+
+	g_assert_true(gsurf_config_load_from_data(config, yaml, -1, &error));
+	g_assert_no_error(error);
+	gsurf_keymap_manager_load_config(km, config);
+	map = gsurf_keymap_manager_build_keymap(km, NULL, TRUE, NULL, NULL);
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC b b", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "switch-buffer");
+	g_assert_cmpint(gsurf_keymap_lookup_sequence(map, "SPC b z", &command), ==,
+		GSURF_KEYMAP_MATCH_COMMAND);
+	g_assert_cmpstr(command, ==, "reload");
+	cont = gsurf_keymap_list_continuations(map, root, 1);
+	for (i = 0; i < cont->len; i++) {
+		GsurfKeymapEntry *e = g_ptr_array_index(cont, i);
+
+		if (g_strcmp0(e->key, "b") == 0) {
+			g_assert_cmpstr(e->label, ==, "+bufs");
+			g_assert_true(e->is_prefix);
+			found = TRUE;
+		}
+	}
+	g_assert_true(found);
+}
+
 /* The user's config: profiles, the starting profile, which_key_delay;
  * set_use_user_config(FALSE) ignores all of it. */
 static void
@@ -1514,6 +1562,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/keymap/manager/inherit", test_manager_inherit);
 	g_test_add_func("/gsurf/keymap/manager/states", test_manager_states);
 	g_test_add_func("/gsurf/keymap/manager/config", test_manager_config);
+	g_test_add_func("/gsurf/keymap/manager/label-only", test_manager_label_only);
 	g_test_add_func("/gsurf/keymap/manager/config-bad-profile", test_manager_config_bad_profile);
 	g_test_add_func("/gsurf/keymap/manager/module-overrides", test_manager_module_overrides);
 	g_test_add_func("/gsurf/keymap/manager/feed", test_feed);

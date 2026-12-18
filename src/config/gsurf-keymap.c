@@ -726,7 +726,9 @@ read_key_list(YamlNode *node, const gchar *where)
 }
 
 /* Bind one `sequence: value` of a bindings mapping. The value is a
- * command string, "" / null (unbind), or {command:, label:}. */
+ * command string, "" / null (unbind), or {command:, label:}. A mapping
+ * with a label and no `command` labels the sequence (a prefix such as
+ * {label: "+buffers"}) and leaves what is bound there alone. */
 static void
 read_binding(GsurfKeymap *map, const gchar *sequence, YamlNode *value, const gchar *where)
 {
@@ -742,6 +744,12 @@ read_binding(GsurfKeymap *map, const gchar *sequence, YamlNode *value, const gch
 				? node_text(yaml_mapping_get_member(m, "command")) : NULL;
 			label = yaml_mapping_has_member(m, "label")
 				? node_text(yaml_mapping_get_member(m, "label")) : NULL;
+			/* label only: no unbind */
+			if (!yaml_mapping_has_member(m, "command") && label != NULL) {
+				if (!gsurf_keymap_set_label(map, sequence, label, &error))
+					g_warning("gsurf: keymap: %s: %s; skipped", where, error->message);
+				return;
+			}
 		} else if (yaml_node_get_node_type(value) == YAML_NODE_SCALAR) {
 			command = yaml_node_get_scalar(value);
 		} else {

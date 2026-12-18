@@ -202,7 +202,7 @@ A section is either a mapping of bindings (the shorthand above for =global= and 
 
 | Member     | In                   | Meaning                                                                     |
 |------------+----------------------+-----------------------------------------------------------------------------|
-| ~bindings~ | every section        | sequence: command                                                           |
+| ~bindings~ | every section        | sequence: command, =""= to unbind, or ={command: ..., label: ...}=; a ={label: ...}= with no =command= only labels the sequence (since 0.11.2; before, it unbound it) |
 | ~labels~   | every section        | sequence: label, for prefixes (="+buffer"=) or bindings                     |
 | ~key~      | leader, localleader  | the key(s) the section sits under in the normal state (="SPC"=, ="SPC m"=); =none= turns it off |
 | ~alt_key~  | leader, localleader  | the key(s) it sits under in every state (="M-SPC"=); =none= turns it off    |
