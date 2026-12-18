@@ -555,6 +555,21 @@ test_huge_line(void)
 	g_assert_cmpuint(n, ==, 1);
 	/* Generous: a quadratic scan would take minutes. */
 	g_assert_cmpint(g_get_monotonic_time() - start, <, 20 * G_USEC_PER_SEC);
+
+	/* "/[/[/[..." with no ']': every '/' could open a regular expression
+	 * whose class never closes; each used to rescan the rest of the line
+	 * (#515). 256 KiB took minutes; linear, it is instant. */
+	length = 256 * 1024;
+	for (i = 0; i < length; i++)
+		text[i] = "/["[i % 2];
+	text[length] = '\0';
+	start = g_get_monotonic_time();
+	g_free(g_steal_pointer(&lines));
+	lines = gsurf_view_source_highlight(text, length, JS, &n);
+	g_assert_cmpuint(n, ==, 1);
+	g_assert_cmpint(g_get_monotonic_time() - start, <, 5 * G_USEC_PER_SEC);
+	/* a regular expression on a later line is still one */
+	assert_tokens("x = /[/ y;\nz = /re/g;", JS, GSURF_VIEW_SOURCE_REGEX, "/re/g");
 }
 
 /* ===================================================================

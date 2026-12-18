@@ -262,18 +262,22 @@ string_end(const gchar *s, gsize p, gsize end, gboolean multiline)
 
 /* The end of a regular expression literal opening at @p ('/'), flags
  * included, or 0 when the line ends first (then the '/' was a division
- * after all). A '/' inside a character class does not close it. */
+ * after all); *@line_end is then where the scan stopped. A '/' inside a
+ * character class does not close it. */
 static gsize
-regex_end(const gchar *s, gsize p, gsize end)
+regex_end(const gchar *s, gsize p, gsize end, gsize *line_end)
 {
 	gboolean in_class = FALSE;
 	gsize q = p + 1;
 
+	*line_end = end;
 	while (q < end) {
 		gchar c = s[q];
 
-		if (c == '\n' || c == '\r')
+		if (c == '\n' || c == '\r') {
+			*line_end = q;
 			return 0;
+		}
 		if (c == '\\') {
 			q += 2;
 			continue;
@@ -302,6 +306,11 @@ tokenize_js(Tokens *t, gsize p, gsize end)
 	 * js_regex_keywords; false after a value (a name, a number, a
 	 * string, ')' or ']'). */
 	gboolean regex_ok = TRUE;
+	/* After a '/' that opened no regular expression, none is looked for
+	 * again before this offset (the end of that line): a long line of
+	 * "/[/[/[..." would otherwise rescan the rest of the line at every
+	 * '/', quadratic time on the main loop. */
+	gsize no_regex_before = 0;
 
 	while (p < end) {
 		gchar c = s[p];
@@ -334,14 +343,17 @@ tokenize_js(Tokens *t, gsize p, gsize end)
 		}
 
 		/* 3. A regular expression where an operand may start. */
-		if (c == '/' && regex_ok) {
-			q = regex_end(s, p, end);
+		if (c == '/' && regex_ok && p >= no_regex_before) {
+			gsize line_end;
+
+			q = regex_end(s, p, end, &line_end);
 			if (q > 0) {
 				add(t, GSURF_VIEW_SOURCE_REGEX, p, q);
 				p = q;
 				regex_ok = FALSE;
 				continue;
 			}
+			no_regex_before = line_end;
 		}
 
 		/* 4. Numbers (12, 0x1F, 1e-3, .5, 10n). */
