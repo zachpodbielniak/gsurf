@@ -600,6 +600,7 @@ test_real_gsurf(void)
 	 *    (an absolute Wayland display survives the move). */
 	g_assert_true(g_file_set_contents(config,
 		"browser:\n  homepage: about:blank\n  new_view_uri: about:blank\n"
+		"  default_zoom: 1.25\n  remember_zoom: false\n"
 		"control:\n  name: guitest\n"
 		"modules:\n  wmux:\n    enabled: true\n  tabs:\n    enabled: true\n"
 		"  modal:\n    enabled: true\n  session:\n    enabled: false\n", -1, NULL));
@@ -635,6 +636,16 @@ test_real_gsurf(void)
 	node = parse(out);
 	g_assert_cmpuint(json_array_get_length(json_node_get_array(node)), ==, 2);
 	g_clear_pointer(&node, json_node_unref);
+	g_free(out);
+	/* browser.default_zoom reaches every tab, not only the first, with
+	 * remember_zoom off (#563): page zoom shows as devicePixelRatio */
+	ctl(0, &out, "call", "page.eval", "{\"script\":\"String(devicePixelRatio)\",\"index\":0}",
+		NULL);
+	ASSERT_HAS(out, "1.25");
+	g_free(out);
+	ctl(0, &out, "call", "page.eval", "{\"script\":\"String(devicePixelRatio)\",\"index\":1}",
+		NULL);
+	ASSERT_HAS(out, "1.25");
 	g_free(out);
 	ctl(0, &out, "-j", "tree", NULL);
 	ASSERT_HAS(out, "\"has_tree_provider\":true");

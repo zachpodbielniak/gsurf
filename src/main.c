@@ -998,6 +998,20 @@ setup_view(GsurfApplication *app, GsurfWindow *window, GsurfView *view)
 		return;
 	g_object_set_data(G_OBJECT(view), "gsurf-wired", GINT_TO_POINTER(1));
 
+	/* Every new tab starts at browser.default_zoom (the startup tab, a
+	 * new tab, a reopened one). With remember_zoom the first committed
+	 * load applies it (apply_site_zoom()); without, nothing else would,
+	 * and only the startup tab got it. A view that already has a zoom
+	 * of its own (moved between windows) keeps it. */
+	{
+		GsurfConfig *cfg = gsurf_config_get_default();
+
+		if (site_zoom == NULL && cfg != NULL &&
+		    ABS(cfg->default_zoom - GSURF_DEFAULT_ZOOM) > 0.001 &&
+		    ABS(gsurf_view_get_zoom_level(view) - GSURF_DEFAULT_ZOOM) < 0.001)
+			gsurf_view_set_zoom_level(view, cfg->default_zoom);
+	}
+
 	g_signal_connect(view, "title-changed", G_CALLBACK(on_view_title_changed), window);
 	g_signal_connect(view, "load-changed", G_CALLBACK(on_view_load_changed), NULL);
 	g_signal_connect(view, "create-view", G_CALLBACK(on_create_view), app);
@@ -1620,10 +1634,8 @@ main(int argc, char *argv[])
 		view = gsurf_view_new_full(NULL, container, (argc > 1) ? argv[1] : NULL, FALSE);
 	}
 	gsurf_view_apply_settings(view, config->settings);
-	gsurf_window_add_view(window, view);          /* fires "view-added" -> setup_view */
-
-	if (config->default_zoom != 1.0)
-		gsurf_view_set_zoom_level(view, config->default_zoom);
+	gsurf_window_add_view(window, view);          /* fires "view-added" -> setup_view,
+	                                                 * which sets the default zoom */
 
 	gsurf_application_add_window(app, window);
 
