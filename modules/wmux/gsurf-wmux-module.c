@@ -581,7 +581,14 @@ gsurf_wmux_handle_action(GsurfActionHandler *handler, GsurfView *view, GsurfActi
 	if (view == NULL || gsurf_window_get_view_index(self->window, view) < 0)
 		view = gsurf_window_get_active_view(self->window);
 
-	if (view != NULL && gsurf_wmux_view_visible(self, view) &&
+	if (self->solo_active)
+		/* The solo view's own one-pane layout says nothing about the
+		 * tmux window: no pane here, so gsurf_wmux_split() splits that
+		 * window's active pane (it used to get the solo layout's pane 0,
+		 * which the tmux window may have too). */
+		gsurf_wmux_split(self, GSURF_WMUX_PANE_NONE, split, FALSE, FALSE, 0, FALSE, NULL,
+			view, NULL);
+	else if (view != NULL && gsurf_wmux_view_visible(self, view) &&
 	    gsurf_wmux_find_view(self, gsurf_view_get_id(view), &w, &p))
 		gsurf_wmux_split(self, p, split, FALSE, FALSE, 0, FALSE, NULL, NULL, NULL);
 	else

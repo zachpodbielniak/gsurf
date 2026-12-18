@@ -951,11 +951,20 @@ submit_command(GsurfWmuxModule *self, const gchar *text, const gchar *template_s
 			return;
 		line = g_strdup(text);
 	} else if (strstr(template_str, "%%") != NULL || strstr(template_str, "%1") != NULL) {
-		g_auto(GStrv) a = g_strsplit(template_str, "%%", -1);
-		g_autofree gchar *first = g_strjoinv(text, a);
-		g_auto(GStrv) b = g_strsplit(first, "%1", -1);
+		/* One pass over the template: a "%1" in what was typed is text,
+		 * not a placeholder to expand again. */
+		GString *out = g_string_new(NULL);
+		const gchar *p;
 
-		line = g_strjoinv(text, b);
+		for (p = template_str; *p != '\0'; p++) {
+			if (p[0] == '%' && (p[1] == '%' || p[1] == '1')) {
+				g_string_append(out, text != NULL ? text : "");
+				p++;
+			} else {
+				g_string_append_c(out, *p);
+			}
+		}
+		line = g_string_free(out, FALSE);
 	} else {
 		g_autofree gchar *quoted = gsurf_wmux_command_quote(text != NULL ? text : "");
 

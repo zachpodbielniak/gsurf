@@ -2639,6 +2639,34 @@ test_solo(void)
 	g_assert_true(active_pane_view(&h) == b);
 	g_assert_false(gsurf_window_get_view_visible(h.window, fresh));
 	check_invariants(&h);
+
+	/* 10. pane-split from the solo view splits the tmux window's active
+	 *     pane, not pane 0 (#555): the solo tab lands beside it. */
+	h.w->select_active_pane = FALSE;
+	{
+		GsurfView *bg3 = background_tab(&h, NULL, "bg3");
+		GsurfView *in_front;
+		guint pane_front;
+		guint pane_bg3;
+
+		WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(bg3), "bg3") == 0);
+		/* make the active pane one that is not pane 0 */
+		cmd(&h, GDK_KEY_percent, SHIFT);
+		in_front = active_pane_view(&h);
+		pane_front = gsurf_wmux_layout_find_payload(cur(&h)->layout,
+			gsurf_view_get_id(in_front));
+		g_assert_cmpuint(pane_front, !=, 0);
+		gsurf_window_set_active_view(h.window, bg3);
+		g_assert_true(solo_view(&h) == bg3);
+		g_assert_true(gsurf_module_manager_execute_action(gsurf_module_manager_get_default(),
+			h.window, bg3, GSURF_ACTION_PANE_SPLIT_RIGHT, NULL));
+		g_assert_null(solo_view(&h));
+		pane_bg3 = gsurf_wmux_layout_find_payload(cur(&h)->layout, gsurf_view_get_id(bg3));
+		g_assert_cmpuint(pane_bg3, !=, GSURF_WMUX_PANE_NONE);
+		g_assert_cmpuint(gsurf_wmux_layout_neighbor(cur(&h)->layout, pane_bg3,
+			GSURF_WMUX_DIR_LEFT, FALSE), ==, pane_front);
+		check_invariants(&h);
+	}
 	h_free(&h);
 }
 
