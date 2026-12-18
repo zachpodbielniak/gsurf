@@ -317,9 +317,11 @@ scene_history_texture(GsurfLrgScene *self, const GsurfLrgHistoryEntry *e,
 		t = g_new0(SceneThumb, 1);
 		t->image = img;
 		t->real = FALSE;
+		/* stamped before the eviction, so the entry just added is the
+		 * newest, not (used_us 0) the oldest that goes first */
+		t->used_us = now;
 		g_hash_table_replace(self->thumbs, g_strdup(e->uri), t);
 		scene_thumbs_evict(self);
-		/* Eviction never drops the entry just added (it is the newest). */
 		t = g_hash_table_lookup(self->thumbs, e->uri);
 		if (t == NULL)
 			return NULL;
