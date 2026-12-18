@@ -96,7 +96,10 @@ arg_int(JsonObject *params, const gchar *name, gint64 *out, GError **error)
 		if (type == G_TYPE_DOUBLE) {
 			gdouble d = json_node_get_double(node);
 
-			if (d == (gdouble)(gint64)d) {
+			/* in range before the cast: converting a double outside
+			 * gint64 (1e300, NaN) is undefined behaviour */
+			if (isfinite(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0 &&
+			    d == (gdouble)(gint64)d) {
 				*out = (gint64)d;
 				return TRUE;
 			}

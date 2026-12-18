@@ -1114,6 +1114,87 @@ test_name_link(void)
 	}
 }
 
+/* A raw client of the socket (#540): two requests in one write get two
+ * answers; a line that never ends is refused once it passes the cap,
+ * not buffered for ever. */
+typedef struct {
+	gchar   *path;
+	gint     done;
+	gboolean ok_pair;
+	gboolean ok_cap;
+} RawRun;
+
+static gchar *
+raw_read_line(GDataInputStream *in)
+{
+	return g_data_input_stream_read_line(in, NULL, NULL, NULL);
+}
+
+static gpointer
+raw_thread(gpointer data)
+{
+	RawRun *run = data;
+	g_autoptr(GSocketClient) client = g_socket_client_new();
+	g_autoptr(GSocketAddress) address = g_unix_socket_address_new(run->path);
+	g_autoptr(GSocketConnection) conn = NULL;
+	g_autoptr(GDataInputStream) in = NULL;
+	GOutputStream *out;
+	g_autofree gchar *a = NULL;
+	g_autofree gchar *b = NULL;
+	g_autofree gchar *refused = NULL;
+	g_autofree gchar *chunk = NULL;
+	const gchar *pair = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"test.echo\","
+		"\"params\":{\"n\":1}}\r\n{\"jsonrpc\":\"2.0\",\"id\":2,"
+		"\"method\":\"test.echo\",\"params\":{\"n\":2}}\n";
+	gsize sent = 0;
+
+	conn = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(address), NULL, NULL);
+	if (conn == NULL)
+		goto out;
+	in = g_data_input_stream_new(g_io_stream_get_input_stream(G_IO_STREAM(conn)));
+	out = g_io_stream_get_output_stream(G_IO_STREAM(conn));
+	g_output_stream_write_all(out, pair, strlen(pair), NULL, NULL, NULL);
+	a = raw_read_line(in);
+	b = raw_read_line(in);
+	run->ok_pair = a != NULL && strstr(a, "\"n\":1") != NULL &&
+		b != NULL && strstr(b, "\"n\":2") != NULL;
+	/* 16 MiB and a bit, no newline */
+	chunk = g_malloc(1024 * 1024);
+	memset(chunk, 'x', 1024 * 1024);
+	while (sent <= 16 * 1024 * 1024 &&
+	       g_output_stream_write_all(out, chunk, 1024 * 1024, NULL, NULL, NULL))
+		sent += 1024 * 1024;
+	refused = raw_read_line(in);
+	run->ok_cap = refused != NULL && strstr(refused, "request line too long") != NULL;
+out:
+	g_atomic_int_set(&run->done, 1);
+	return NULL;
+}
+
+static void
+test_line_reader(void)
+{
+	g_autoptr(GsurfControlServer) server = gsurf_control_server_new(NULL);
+	g_autofree gchar *dir = g_build_filename(tmp_root, "raw", NULL);
+	RawRun run = { 0 };
+	GThread *thread;
+	guint i;
+
+	g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+	run.path = g_build_filename(dir, "r.sock", NULL);
+	gsurf_control_server_add_method(server, "test.echo", NULL, NULL, echo_method, NULL, NULL);
+	g_assert_true(gsurf_control_server_start(server, run.path, NULL));
+	thread = g_thread_new("control-raw", raw_thread, &run);
+	for (i = 0; i < 20000 && !g_atomic_int_get(&run.done); i++)
+		g_main_context_iteration(NULL, FALSE), g_usleep(i > 100 ? 1000 : 0);
+	g_thread_join(thread);
+	g_assert_true(run.ok_pair);
+	g_assert_true(run.ok_cap);
+	gsurf_control_server_stop(server);
+	g_free(run.path);
+}
+
+
 int
 main(int argc, char *argv[])
 {
@@ -1131,6 +1212,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/control/core-headless", test_core_headless);
 	g_test_add_func("/gsurf/control/keymap", test_keymap_methods);
 	g_test_add_func("/gsurf/control/client", test_client);
+	g_test_add_func("/gsurf/control/line-reader", test_line_reader);
 	g_test_add_func("/gsurf/control/discovery", test_discovery);
 	g_test_add_func("/gsurf/control/name-link", test_name_link);
 

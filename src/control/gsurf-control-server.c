@@ -173,7 +173,8 @@ struct _Conn {
 	gint                refs;
 	GsurfControlServer *server;      /* NULL once closed */
 	GSocketConnection  *connection;
-	GDataInputStream   *in;
+	GInputStream       *in;          /* the connection's (borrowed) */
+	GByteArray         *pending;     /* read, not yet a whole line */
 	GOutputStream      *out;
 	GCancellable       *cancellable;
 	GQueue              writes;      /* GBytes*, the head being written */
@@ -641,7 +642,7 @@ conn_unref(Conn *conn)
 	if (!g_atomic_int_dec_and_test(&conn->refs))
 		return;
 	g_queue_clear_full(&conn->writes, (GDestroyNotify)g_bytes_unref);
-	g_clear_object(&conn->in);
+	g_clear_pointer(&conn->pending, g_byte_array_unref);
 	g_clear_object(&conn->cancellable);
 	g_clear_object(&conn->connection);
 	g_clear_pointer(&conn->topics, g_hash_table_unref);
@@ -712,7 +713,10 @@ conn_close(Conn *conn)
 		g_ptr_array_remove(server->conns, conn);  /* drops the list's ref */
 }
 
-static void on_line(GObject *source, GAsyncResult *result, gpointer user_data);
+static void on_bytes(GObject *source, GAsyncResult *result, gpointer user_data);
+
+/* How much one read asks for. */
+#define CONN_READ_CHUNK (64 * 1024)
 
 static void
 conn_read(Conn *conn)
@@ -720,30 +724,56 @@ conn_read(Conn *conn)
 	if (conn->closed)
 		return;
 	g_atomic_int_inc(&conn->refs);
-	g_data_input_stream_read_line_async(conn->in, G_PRIORITY_DEFAULT, conn->cancellable,
-		on_line, conn);
+	g_input_stream_read_bytes_async(conn->in, CONN_READ_CHUNK, G_PRIORITY_DEFAULT,
+		conn->cancellable, on_bytes, conn);
 }
 
+/*
+ * Lines are split here rather than by GDataInputStream, whose read_line
+ * buffers a whole line before its length can be checked: a client that
+ * never sent a newline made gsurf hold all of it. Now the cap applies to
+ * what is buffered: more than GSURF_CONTROL_MAX_LINE without a newline
+ * ends the connection. A line ends at "\n"; a "\r" before it is
+ * stripped with the other blanks.
+ */
 static void
-on_line(GObject *source, GAsyncResult *result, gpointer user_data)
+on_bytes(GObject *source, GAsyncResult *result, gpointer user_data)
 {
 	Conn *conn = user_data;
 	g_autoptr(GError) error = NULL;
-	g_autofree gchar *line = NULL;
-	gsize length = 0;
+	g_autoptr(GBytes) bytes = NULL;
+	gboolean too_long = FALSE;
+	const guint8 *nl;
 
-	line = g_data_input_stream_read_line_finish(G_DATA_INPUT_STREAM(source), result, &length,
-		&error);
+	bytes = g_input_stream_read_bytes_finish(G_INPUT_STREAM(source), result, &error);
 
 	/* 1. End of stream, an error or a cancelled read: the client is gone. */
-	if (line == NULL || conn->closed || conn->server == NULL) {
+	if (bytes == NULL || g_bytes_get_size(bytes) == 0 || conn->closed ||
+	    conn->server == NULL) {
 		conn_close(conn);
 		conn_unref(conn);
 		return;
 	}
+	g_byte_array_append(conn->pending, g_bytes_get_data(bytes, NULL), g_bytes_get_size(bytes));
 
-	/* 2. An oversized line ends the connection; a blank one is skipped. */
-	if (length > GSURF_CONTROL_MAX_LINE) {
+	/* 2. Every whole line; a blank one is skipped. */
+	while (!conn->closed && conn->server != NULL &&
+	       (nl = memchr(conn->pending->data, '\n', conn->pending->len)) != NULL) {
+		gsize length = (gsize)(nl - conn->pending->data);
+		g_autofree gchar *line = g_strndup((const gchar *)conn->pending->data, length);
+
+		g_byte_array_remove_range(conn->pending, 0, (guint)length + 1);
+		if (length > GSURF_CONTROL_MAX_LINE) {
+			too_long = TRUE;
+			break;
+		}
+		g_strstrip(line);
+		if (*line != '\0')
+			handle_line(conn->server, conn, NULL, line);
+	}
+
+	/* 3. An oversized line (whole, or still coming) ends the connection. */
+	if (!conn->closed && (too_long || conn->pending->len > GSURF_CONTROL_MAX_LINE)) {
 		g_autoptr(JsonNode) answer = error_response(NULL, CODE_INVALID_REQUEST,
 			"request line too long");
 		g_autofree gchar *text = node_to_line(answer);
@@ -753,9 +783,6 @@ on_line(GObject *source, GAsyncResult *result, gpointer user_data)
 		conn_unref(conn);
 		return;
 	}
-	g_strstrip(line);
-	if (*line != '\0')
-		handle_line(conn->server, conn, NULL, line);
 	conn_read(conn);
 	conn_unref(conn);
 }
@@ -795,8 +822,8 @@ on_incoming(GSocketService *service, GSocketConnection *connection, GObject *sou
 	conn->refs = 1;                         /* the server's list */
 	conn->server = self;
 	conn->connection = g_object_ref(connection);
-	conn->in = g_data_input_stream_new(g_io_stream_get_input_stream(G_IO_STREAM(connection)));
-	g_data_input_stream_set_newline_type(conn->in, G_DATA_STREAM_NEWLINE_TYPE_ANY);
+	conn->in = g_io_stream_get_input_stream(G_IO_STREAM(connection));
+	conn->pending = g_byte_array_new();
 	conn->out = g_io_stream_get_output_stream(G_IO_STREAM(connection));
 	conn->cancellable = g_cancellable_new();
 	g_queue_init(&conn->writes);
