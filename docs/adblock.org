@@ -104,6 +104,8 @@ Independent implementations (=modules/adblock/js/scriptlets.js=) of the behaviou
 
 Unknown scriptlet names are skipped and counted.
 
+=trusted-set-cookie= takes uBO's arguments: name, value (=$now$= becomes the current time in milliseconds), an expiry offset (seconds, or =1day= / =1year=; anything else or nothing gives a session cookie; honoured since 0.11.2, before which every cookie was a session cookie), and a path (=none= for no =path==). Regex needles of every scriptlet match the same way on every call: a =/re/g= or =/re/y= needle's =g= and =y= flags are dropped (since 0.11.2; before, =test()= kept =lastIndex= and the needle matched only every other time).
+
 ** Redirect resources
 Neutered stand-ins served as =data:= URIs: =noop.js=, =noop.txt=/=empty=, =noop.css=, =noop.html=, =noop.json=, =1x1.gif=, =2x2.png=, =3x2.png=, =32x32.png=, silent audio/video placeholders, empty VAST/VMAP documents, and API-compatible surrogates for Google Publisher Tag, Google Analytics, Google Tag Manager, AdSense, Amazon apstag, comScore and (Fuck|Block)AdBlock. Unknown =.js= resources fall back to =noop.js=; any other unknown resource blocks the request.
 

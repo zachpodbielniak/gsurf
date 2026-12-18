@@ -337,12 +337,37 @@ function gsurfSetStorage(storage, key, value, trusted) {
 	}
 }
 
-function gsurfWriteCookie(name, value, path) {
+// @expires: a Date for a persistent cookie, or null/undefined for a
+// session one.
+function gsurfWriteCookie(name, value, path, expires) {
 	const pair = encodeURIComponent(name) + '=' + encodeURIComponent(value);
 	if (document.cookie.split(';').some(function (c) { return c.trim() === pair; })) {
 		return;
 	}
-	document.cookie = pair + (path === 'none' ? '' : '; path=/');
+	document.cookie = pair +
+		(expires ? '; expires=' + expires.toUTCString() : '') +
+		(path === 'none' ? '' : '; path=/');
+}
+
+// trusted-set-cookie's offset (uBO's offsetExpiresSec): seconds from now
+// ("86400"), or "1day" / "1year". Anything else (or nothing) -> null:
+// a session cookie.
+function gsurfCookieExpiry(offset) {
+	let seconds;
+
+	if (offset === undefined || offset === '') {
+		return null;
+	}
+	if (offset === '1day') {
+		seconds = 86400;
+	} else if (offset === '1year') {
+		seconds = 31536000;
+	} else if (/^\d+$/.test(offset)) {
+		seconds = parseInt(offset, 10);
+	} else {
+		return null;
+	}
+	return new Date(Date.now() + seconds * 1000);
 }
 
 /// scriptlet set-constant set
@@ -832,7 +857,9 @@ function trustedSetCookie(name, value, offset, path) {
 	if (!name || value === undefined) {
 		return;
 	}
-	gsurfWriteCookie(name, value.replace('$now$', String(Date.now())), path);
+	/* #586: the offset was ignored, so every cookie was a session one */
+	gsurfWriteCookie(name, value.replace('$now$', String(Date.now())), path,
+		gsurfCookieExpiry(offset));
 }
 
 /// scriptlet remove-cookie cookie-remover

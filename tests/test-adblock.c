@@ -873,6 +873,42 @@ test_pattern_stateless(void)
 	g_assert_cmpstr(asked, ==, "gi");
 }
 
+/* trusted-set-cookie's offset makes a persistent cookie (#586: it was
+ * ignored, every cookie a session one). document.cookie is stubbed to
+ * record what is written. */
+static void
+test_trusted_cookie_offset(void)
+{
+	const gchar *stub =
+		"var written = []; var document = {};"
+		"Object.defineProperty(document, 'cookie', {get: function () { return ''; },"
+		" set: function (v) { written.push(v); }});";
+	g_autofree gchar *day = NULL;
+	g_autofree gchar *secs = NULL;
+	g_autofree gchar *none = NULL;
+	g_autofree gchar *expr = NULL;
+
+	expr = g_strconcat(stub, "var t0 = Date.now(); trustedSetCookie('c', 'v', '1day');"
+		"var m = /; expires=([^;]+)/.exec(written[0]);"
+		"var d = m ? Date.parse(m[1]) - t0 : -1;"
+		"String(d > 86390000 && d < 86410000)", NULL);
+	day = eval_scriptlets(expr);
+	g_free(expr);
+	expr = g_strconcat(stub, "var t0 = Date.now(); trustedSetCookie('c', 'v', '3600', 'none');"
+		"var m = /; expires=([^;]+)/.exec(written[0]);"
+		"var d = m ? Date.parse(m[1]) - t0 : -1;"
+		"String(d > 3590000 && d < 3610000 && written[0].indexOf('path') < 0)", NULL);
+	secs = eval_scriptlets(expr);
+	g_free(expr);
+	expr = g_strconcat(stub, "trustedSetCookie('c', 'v'); trustedSetCookie('d', 'v', 'bogus');"
+		"written.join('|')", NULL);
+	none = eval_scriptlets(expr);
+
+	g_assert_cmpstr(day, ==, "true");
+	g_assert_cmpstr(secs, ==, "true");
+	g_assert_cmpstr(none, ==, "c=v; path=/|d=v; path=/");
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -889,5 +925,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/content-filter-ids", test_content_filter_ids);
 	g_test_add_func("/gsurf/adblock/regex-filters", test_regex_filters);
 	g_test_add_func("/gsurf/adblock/scriptlets/pattern-stateless", test_pattern_stateless);
+	g_test_add_func("/gsurf/adblock/scriptlets/trusted-cookie-offset", test_trusted_cookie_offset);
 	return g_test_run();
 }
