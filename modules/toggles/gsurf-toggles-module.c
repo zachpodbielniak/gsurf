@@ -89,7 +89,21 @@ gsurf_toggles_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 	if (value < 0)
 		return FALSE;
 
-	gsurf_view_apply_settings(view, config->settings);
+	/* The view's settings as a navigation composes them -- the toggled
+	 * defaults, then the setting-provider modules' rules for its page,
+	 * then its site's own settings -- not the raw defaults, which
+	 * dropped the per-site overrides until the next navigation. */
+	{
+		g_autoptr(GsurfSettings) composed = gsurf_settings_copy(config->settings);
+		GsurfSiteSettings *sites = gsurf_site_settings_get_default();
+		const gchar *uri = gsurf_view_get_uri(view);
+
+		gsurf_module_manager_dispatch_apply_settings(gsurf_module_manager_get_default(),
+			view, composed, uri);
+		if (sites != NULL)
+			gsurf_site_settings_apply_settings(sites, composed, uri);
+		gsurf_view_apply_settings(view, composed);
+	}
 	if (self->notify)
 		g_message("gsurf: %s %s", name, value ? "on" : "off");
 	return TRUE;
