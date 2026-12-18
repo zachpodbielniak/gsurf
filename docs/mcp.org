@@ -60,7 +60,7 @@ g_hash_table_replace(config->modules.mcp.tools, g_strdup("navigate"), GINT_TO_PO
 
 Every view has a process-unique id that never changes and is never reused (=gsurf_view_get_id()=). Tools take it as =view= (and =parent=, =before=, =after=, =target= where a second view is meant); =list_views= and every tool returning a view report it as =id=. Positions (=index=) change whenever tabs open, close or move; the original tools keep their =index= argument for backward compatibility, but agents should use ids.
 
-The page tools (=navigate=, =get_current_uri=, =get_title=, =go_back=, =go_forward=, =reload=, =stop=, =get_page_text=, =list_frames=, =get_page_html=, =get_links=, =execute_javascript=, =scroll=, =find_text=, =click_link=, =screenshot=, =save_screenshot=, =get_cookies=, =set_cookie=) act on the active view unless given =view= (or =index=).
+The page tools (=navigate=, =get_current_uri=, =get_title=, =go_back=, =go_forward=, =reload=, =stop=, =get_page_text=, =list_frames=, =get_page_html=, =get_links=, =execute_javascript=, =scroll=, =find_text=, =click_link=, =screenshot=, =save_screenshot=, =get_cookies=, =set_cookie=) act on the active view unless given =view= (or =index=; not for =click_link=, whose =index= is the link's, since 0.11.2).
 
 Only views of the active window are addressable (gsurf runs one window per process). =reopen_in_container= replaces a view: the old id is gone afterwards and the result carries the new one.
 
@@ -106,7 +106,7 @@ Tools that change wmux panes or windows return the current wmux window's panes a
 | =execute_javascript= | =code=, =frame?=, =view?= | Run JS in the page, or in one frame of it, return the result |
 | =scroll= | =direction=, =view?= | up / down / top / bottom |
 | =find_text= | =text=, =backward?=, =view?= | Find in page |
-| =click_link= | =index?= or =selector?=, =view?= | Click a link |
+| =click_link= | =index?= or =selector?=, =view?= | Click a link; =index= counts =a[href]= links in the page, the tab is chosen by =view= only (since 0.11.2; before, =index= also picked the tab at that position) |
 | =click= | =selector?= or =x=, =y=; =button?=, =frame?=, =view?= | Click at an element (scrolled into view and focused first; in =frame= when given) or at a point in CSS pixels of the view (since 0.5.10) |
 | =type_text= | =text=, =selector?=, =frame?=, =view?= | Type into the focused element, or the one matching =selector= (in =frame= when given: clicked into first, since a script cannot focus inside a cross-origin frame); a newline is Enter (since 0.5.10) |
 | =press_key= | =key=, =modifiers?=, =view?= | One key by name (=Enter=, =Tab=, =Escape=, =Backspace=, =ArrowUp=, =Home=, =PageDown=, =space=, ...) or one character; =modifiers= is =ctrl+shift= style (since 0.5.10) |

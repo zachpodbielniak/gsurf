@@ -235,7 +235,7 @@ h_init(H *h, const gchar *extra_yaml)
 		"list_panes", "wmux_command", "split_pane", "select_pane", "kill_pane", "zoom_pane",
 		"select_layout", "show_view_in_pane", "select_window", "new_window",
 		"rename_window", "kill_window", "toggle_module", "set_cookie", "click", "type_text",
-		"press_key", "execute_javascript", "get_page_text", "list_frames", NULL
+		"press_key", "execute_javascript", "get_page_text", "list_frames", "click_link", NULL
 	};
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GString) yaml = NULL;
@@ -994,6 +994,40 @@ test_cookies(void)
 	h_free(&h);
 }
 
+/* click_link's 'index' is the link's index in the page, never a tab
+ * position (#509): with two tabs, index 1 clicks the active page's
+ * second link instead of picking the second tab. */
+static void
+test_click_link_index(void)
+{
+	H h;
+	g_autofree gchar *second_uri = NULL;
+	GsurfView *second;
+	gchar *text;
+
+	if (!gsurf_webkit_test_init() || !h_init(&h, NULL))
+		return;
+	second_uri = g_strdup_printf("http://127.0.0.1:%u/p/second", port);
+	second = gsurf_view_new_full(NULL, NULL, second_uri, FALSE);
+	gsurf_window_add_view(h.window, second);
+	g_object_unref(second);
+	gsurf_view_load_uri(second, second_uri);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(second), "second") == 0);
+	gsurf_window_set_active_view(h.window, h.first);
+	g_assert_cmpuint(gsurf_window_get_n_views(h.window), ==, 2);
+
+	/* the first page gets a second link */
+	text = call(&h, "execute_javascript", "{\"code\":\"var a=document.createElement('a');"
+		"a.href='/p/clicked';a.textContent='two';document.body.appendChild(a);'ok'\"}", FALSE);
+	g_free(text);
+	text = call(&h, "click_link", "{\"index\":1}", FALSE);
+	ASSERT_HAS(text, "/p/clicked");
+	g_free(text);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "clicked") == 0);
+	g_assert_cmpstr(gsurf_view_get_title(second), ==, "second");
+	h_free(&h);
+}
+
 /* ------------------------------------------------------------------ */
 /* Modes and actions                                                   */
 /* ------------------------------------------------------------------ */
@@ -1405,6 +1439,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/mcp/webkit/tree-and-drops", test_tree_and_drops);
 	g_test_add_func("/gsurf/mcp/webkit/containers", test_containers);
 	g_test_add_func("/gsurf/mcp/webkit/cookies", test_cookies);
+	g_test_add_func("/gsurf/mcp/webkit/click-link-index", test_click_link_index);
 	g_test_add_func("/gsurf/mcp/webkit/modes-actions", test_modes_actions);
 	g_test_add_func("/gsurf/mcp/webkit/input", test_input);
 	g_test_add_func("/gsurf/mcp/webkit/frames", test_frames);

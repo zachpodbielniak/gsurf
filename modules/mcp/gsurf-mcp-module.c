@@ -429,7 +429,11 @@ static McpToolResult *
 tool_click_link(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 {
 	g_autoptr(GError) verr = NULL;
-	GsurfView *view = gsurf_mcp_target_view(args, &verr);
+	GsurfWindow *window = gsurf_mcp_window(&verr);
+	/* 'index' is the link's index here, never a tab position: only
+	 * 'view' picks the tab */
+	GsurfView *view = window != NULL
+		? gsurf_mcp_resolve_view(window, args, "view", NULL, TRUE, &verr) : NULL;
 	g_autoptr(GError) error = NULL;
 	g_autofree gchar *js = NULL;
 	g_autofree gchar *result = NULL;
