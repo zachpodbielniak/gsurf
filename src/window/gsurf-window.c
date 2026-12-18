@@ -11,6 +11,7 @@
 #include "window/gsurf-window-layout.h"
 
 #include <gdk/gdk.h>
+#include <json-glib/json-glib.h>
 
 typedef struct {
 	GPtrArray *views;     /* owned refs to GsurfView */
@@ -172,12 +173,17 @@ gsurf_window_finalize(GObject *object)
 	G_OBJECT_CLASS(gsurf_window_parent_class)->finalize(object);
 }
 
+/* A JavaScript string literal for @s. JSON's quoting is JavaScript's
+ * (as gsurf_view's js_literal()); g_strescape() is not: it writes UTF-8
+ * bytes as octal escapes, which JavaScript reads as Latin-1 characters,
+ * so non-ASCII help text showed as mojibake. */
 static gchar *
 js_quote(const gchar *s)
 {
-	g_autofree gchar *esc = g_strescape(s != NULL ? s : "", "");
+	g_autoptr(JsonNode) node = json_node_new(JSON_NODE_VALUE);
 
-	return g_strdup_printf("\"%s\"", esc);
+	json_node_set_string(node, s != NULL ? s : "");
+	return json_to_string(node, FALSE);
 }
 
 /* Dismiss the in-page overlay injected by the default help vfunc. */

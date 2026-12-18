@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include <gsurf.h>
+#include <string.h>
 
 /* Minimal backends expose model/native synchronization without a display. */
 typedef struct { GsurfView parent; } TestLifetimeView;
@@ -53,6 +54,71 @@ active_changed(GsurfWindow *window, GsurfView *view, gpointer data)
 
 	g_assert_true(gsurf_window_get_active_view(window) == view);
 	(*count)++;
+}
+
+/* A view that keeps the scripts run in it (any world). */
+typedef struct { GsurfView parent; GString *scripts; } ScriptView;
+typedef struct { GsurfViewClass parent; } ScriptViewClass;
+
+GType script_view_get_type(void);
+G_DEFINE_TYPE(ScriptView, script_view, GSURF_TYPE_VIEW)
+
+static void
+script_view_run_in_world(GsurfView *view, const gchar *script, const gchar *world,
+                         GCancellable *cancellable, GAsyncReadyCallback callback,
+                         gpointer user_data)
+{
+	GTask *task = g_task_new(view, cancellable, callback, user_data);
+
+	(void)world;
+	g_string_append(((ScriptView *)view)->scripts, script);
+	g_task_return_pointer(task, g_strdup("null"), g_free);
+	g_object_unref(task);
+}
+
+static gchar *
+script_view_run_finish(GsurfView *view, GAsyncResult *result, GError **error)
+{
+	(void)view;
+	return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+static void
+script_view_finalize(GObject *object)
+{
+	g_string_free(((ScriptView *)object)->scripts, TRUE);
+	G_OBJECT_CLASS(script_view_parent_class)->finalize(object);
+}
+
+static void
+script_view_class_init(ScriptViewClass *klass)
+{
+	G_OBJECT_CLASS(klass)->finalize = script_view_finalize;
+	GSURF_VIEW_CLASS(klass)->run_javascript_in_world_async = script_view_run_in_world;
+	GSURF_VIEW_CLASS(klass)->run_javascript_in_world_finish = script_view_run_finish;
+}
+
+static void script_view_init(ScriptView *self) { self->scripts = g_string_new(NULL); }
+
+/* The in-page keybind help (a window without a native dialog) carries
+ * non-ASCII text as it is (#553: g_strescape() turned "é" into the
+ * octal escapes "\303\251", which JavaScript shows as "Ã©"). */
+static void
+test_js_help_text(void)
+{
+	g_autoptr(GsurfWindow) window = g_object_new(test_lifetime_window_get_type(), NULL);
+	g_autoptr(GsurfView) view = g_object_new(script_view_get_type(), NULL);
+	g_autoptr(GPtrArray) entries = g_ptr_array_new_with_free_func(
+		(GDestroyNotify)gsurf_keybind_help_free);
+	GString *scripts = ((ScriptView *)view)->scripts;
+
+	gsurf_window_add_view(window, view);
+	gsurf_window_set_active_view(window, view);
+	g_ptr_array_add(entries, gsurf_keybind_help_new("Ctrl+e", "Caf\xc3\xa9 \"quoted\" \xe2\x86\x92",
+		"core", "x"));
+	gsurf_window_show_keybind_help(window, entries);
+	g_assert_nonnull(strstr(scripts->str, "Caf\xc3\xa9 \\\"quoted\\\" \xe2\x86\x92"));
+	g_assert_null(strstr(scripts->str, "\\303"));
 }
 
 static void
@@ -265,5 +331,6 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/window/duplicate-window", test_duplicate_window);
 	g_test_add_func("/gsurf/window/foreign-active-view", test_foreign_active_view);
 	g_test_add_func("/gsurf/window/wheel", test_wheel);
+	g_test_add_func("/gsurf/window/js-help-text", test_js_help_text);
 	return g_test_run();
 }
