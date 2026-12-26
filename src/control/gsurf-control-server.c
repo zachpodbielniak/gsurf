@@ -22,6 +22,7 @@
 #include "control/gsurf-control-server.h"
 #include "control/gsurf-control-provider.h"
 #include "control/gsurf-control-private.h"
+#include "core/gsurf-remote.h"
 #ifdef GSURF_HAVE_LRG_BACKEND
 #include "backend/lrg/gsurf-lrg-window.h"
 #endif
@@ -572,7 +573,10 @@ handle_call(GsurfControlServer *self, Request *r, JsonNode *node)
 	inv->notification = id == NULL;
 	inv->request = request_ref(r);
 	r->pending++;
+	/* A program asks: commands run from here obey the secret hold. */
+	gsurf_remote_enter();
 	method->handler(self, inv, method->user_data);
+	gsurf_remote_leave();
 }
 
 /* Runs one request line for @conn or @task. */

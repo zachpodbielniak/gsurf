@@ -325,6 +325,20 @@ void gsurf_prompt_request_cancel(GsurfPromptRequest *self);
 gboolean gsurf_prompt_request_is_finished(GsurfPromptRequest *self);
 
 /**
+ * gsurf_prompt_request_touch:
+ * @self: a #GsurfPromptRequest
+ *
+ * To be called by whoever feeds @self keys or text. Inside the remote
+ * scope (gsurf_remote_enter()) it marks the request as a program's: its
+ * answer runs in the remote scope from then on, whoever gives it, so a
+ * command it runs obeys the secret hold. Creating and reading a request
+ * inside the scope marks it too.
+ *
+ * Since: 0.11.3
+ */
+void gsurf_prompt_request_touch(GsurfPromptRequest *self);
+
+/**
  * gsurf_prompt_request_act:
  * @self: a #GsurfPromptRequest
  * @action: the action ("kill")

@@ -16,6 +16,7 @@
 #include "backend/webkit/gsurf-webkit-common.h"
 #include "backend/webkit/gsurf-webkit-discard.h"
 
+#include "core/gsurf-remote.h"
 #include "util/gsurf-kiosk.h"
 #include "backend/gtk4/gsurf-webkit6-view.h"
 #include "module/gsurf-module-manager.h"
@@ -494,7 +495,7 @@ gsurf_webkit6_view_read_clipboard_text(GsurfView *v)
 	g_autoptr(GdkClipboard) clipboard = g_object_ref(gtk_widget_get_clipboard(widget));
 	g_autoptr(GCancellable) cancellable = g_cancellable_new();
 	ClipboardRead read = { NULL, NULL };
-	guint timer;
+	guint timer, remote;
 
 	/* The read is cancelled after the timeout; its callback (which ends
 	 * the loop) runs either way. The clipboard is kept alive meanwhile. */
@@ -502,7 +503,9 @@ gsurf_webkit6_view_read_clipboard_text(GsurfView *v)
 	timer = g_timeout_add_seconds(CLIPBOARD_READ_TIMEOUT_SECONDS, on_clipboard_timeout,
 		cancellable);
 	gdk_clipboard_read_text_async(clipboard, cancellable, on_clipboard_text, &read);
+	remote = gsurf_remote_suspend();   /* the user types meanwhile */
 	g_main_loop_run(read.loop);
+	gsurf_remote_resume(remote);
 	if (!g_cancellable_is_cancelled(cancellable))
 		g_source_remove(timer);
 	g_main_loop_unref(read.loop);

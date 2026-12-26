@@ -1586,6 +1586,9 @@ on_menu_finished(GsurfPromptRequest *request, const gchar *value, gpointer user_
 	(void)request;
 	if (value == NULL || m->view == NULL)
 		return;
+	/* the menu may be older than a secret hold */
+	if (!gsurf_remote_check_command(m->view, "userscript-menu", NULL))
+		return;
 	parts = g_strsplit(value, "\x1f", 3);
 	if (g_strv_length(parts) < 2 || (s = gsurf_us_find_script(self, parts[1])) == NULL)
 		return;

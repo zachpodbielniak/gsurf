@@ -518,6 +518,35 @@ gboolean gsurf_view_get_secret_hold(GsurfView *self);
 gboolean gsurf_view_check_secret_hold(GsurfView *self, const gchar *what, GError **error);
 
 /**
+ * gsurf_view_set_secret_hold_text:
+ * @self: a #GsurfView
+ *
+ * gsurf_view_set_secret_hold() for a secret typed into a contenteditable
+ * element: it is part of the page's text, so reading the text is refused
+ * as well (gsurf_view_check_secret_hold_text()) until the hold ends.
+ *
+ * Since: 0.11.3
+ */
+void     gsurf_view_set_secret_hold_text(GsurfView *self);
+
+/**
+ * gsurf_view_check_secret_hold_text:
+ * @self: (nullable): a #GsurfView
+ * @what: (nullable): what is being refused, for the message ("page.text")
+ * @error: (out) (optional): return location for a #GError
+ *
+ * The gate for reading the page's rendered text. A secret in a form
+ * field is not part of it, so only a hold set with
+ * gsurf_view_set_secret_hold_text() refuses. %NULL counts as held.
+ *
+ * Returns: %TRUE when the text may be read; %FALSE with
+ *   %G_IO_ERROR_PERMISSION_DENIED otherwise
+ *
+ * Since: 0.11.3
+ */
+gboolean gsurf_view_check_secret_hold_text(GsurfView *self, const gchar *what, GError **error);
+
+/**
  * gsurf_view_check_secret_hold_run:
  * @self: (nullable): a #GsurfView
  * @name: an action name ("print-pdf") or a command line ("js document.title")
@@ -525,10 +554,10 @@ gboolean gsurf_view_check_secret_hold(GsurfView *self, const gchar *what, GError
  *
  * The secret-hold gate for a door that runs actions and commands by name
  * (the control socket's =action.run=, the mcp module's =run_action=).
- * The ones that read the page back -- the =js=, =edit-in-editor= and
- * =inspector= commands and the =print-pdf=, =save-page= and =print=
- * actions -- are refused while @self holds a secret; everything else
- * passes.
+ * The ones that read the page back -- the =js=, =edit-in-editor=,
+ * =inspector= and =userscript-menu= commands and the =print-pdf=,
+ * =save-page= and =print= actions -- are refused while @self holds a
+ * secret; everything else passes.
  *
  * Returns: %TRUE when @name may run on @self; %FALSE with
  *   %G_IO_ERROR_PERMISSION_DENIED otherwise

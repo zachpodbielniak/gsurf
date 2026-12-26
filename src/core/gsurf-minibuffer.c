@@ -471,6 +471,8 @@ void
 gsurf_minibuffer_set_input(GsurfMinibuffer *self, const gchar *input)
 {
 	g_return_if_fail(GSURF_IS_MINIBUFFER(self));
+	if (self->request != NULL)
+		gsurf_prompt_request_touch(self->request);
 	set_input(self, input);
 	changed(self);
 }
@@ -873,6 +875,7 @@ gsurf_minibuffer_handle_key(GsurfMinibuffer *self, guint keyval, guint state)
 	key = gsurf_keyseq_key_from_event(keyval, state);
 	if (key == NULL)
 		return TRUE;   /* a bare modifier */
+	gsurf_prompt_request_touch(self->request);
 
 	/* 1. Quit, everywhere. */
 	if (g_strcmp0(key, "C-g") == 0 || g_strcmp0(key, "ESC") == 0) {

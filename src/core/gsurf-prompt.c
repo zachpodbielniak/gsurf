@@ -9,6 +9,7 @@
 
 #include "config/gsurf-keymap.h"
 #include "core/gsurf-minibuffer.h"
+#include "core/gsurf-remote.h"
 #include "interfaces/gsurf-prompt-provider.h"
 #include "module/gsurf-module-manager.h"
 #include "window/gsurf-window.h"
@@ -379,6 +380,7 @@ struct _GsurfPromptRequest
 	GDestroyNotify       completer_destroy;
 	gboolean             finished;
 	GPtrArray           *list_keys;    /* ListKey* (since 0.11.0) */
+	gboolean             remote;       /* a program opened it or typed into it */
 };
 
 /* One key a list-mode request binds itself (since 0.11.0). */
@@ -480,6 +482,33 @@ gsurf_prompt_request_init(GsurfPromptRequest *self)
 {
 	self->candidates = g_ptr_array_new_with_free_func(
 		(GDestroyNotify)gsurf_prompt_candidate_free);
+	gsurf_prompt_request_touch(self);
+}
+
+void
+gsurf_prompt_request_touch(GsurfPromptRequest *self)
+{
+	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
+	if (gsurf_remote_is_active())
+		self->remote = TRUE;
+}
+
+/* What an answer runs belongs to the program that had a hand in the
+ * prompt, even when the user pressed RET. */
+static gboolean
+enter_for(GsurfPromptRequest *self)
+{
+	gsurf_prompt_request_touch(self);
+	if (self->remote)
+		gsurf_remote_enter();
+	return self->remote;
+}
+
+static void
+leave_for(gboolean remote)
+{
+	if (remote)
+		gsurf_remote_leave();
 }
 
 GsurfPromptRequest *
@@ -642,26 +671,34 @@ gsurf_prompt_request_get_candidates(GsurfPromptRequest *self, const gchar *input
 void
 gsurf_prompt_request_finish(GsurfPromptRequest *self, const gchar *value)
 {
+	gboolean remote;
+
 	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
 
 	if (self->finished)
 		return;
 	self->finished = TRUE;
 	g_object_ref(self);
+	remote = enter_for(self);
 	g_signal_emit(self, signals[SIG_FINISHED], 0, value != NULL ? value : "");
+	leave_for(remote);
 	g_object_unref(self);
 }
 
 void
 gsurf_prompt_request_cancel(GsurfPromptRequest *self)
 {
+	gboolean remote;
+
 	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
 
 	if (self->finished)
 		return;
 	self->finished = TRUE;
 	g_object_ref(self);
+	remote = enter_for(self);
 	g_signal_emit(self, signals[SIG_FINISHED], 0, NULL);
+	leave_for(remote);
 	g_object_unref(self);
 }
 
@@ -676,12 +713,18 @@ void
 gsurf_prompt_request_act(GsurfPromptRequest *self, const gchar *action,
                          const gchar *const *values)
 {
+	gboolean remote;
+
 	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
 	g_return_if_fail(action != NULL);
 
 	if (self->finished)
 		return;
+	g_object_ref(self);
+	remote = enter_for(self);
 	g_signal_emit(self, signals[SIG_ACTION], 0, action, values);
+	leave_for(remote);
+	g_object_unref(self);
 }
 
 /* The entry binding @key, or NULL. */
@@ -901,6 +944,7 @@ gsurf_prompt_read(GsurfWindow *window, GsurfPromptRequest *request)
 	Args a = { CALL_READ, window_or_active(window), request, NULL, NULL };
 
 	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(request));
+	gsurf_prompt_request_touch(request);
 	dispatch(&a);
 }
 

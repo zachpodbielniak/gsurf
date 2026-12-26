@@ -1458,7 +1458,7 @@ static void
 test_secret_hold(void)
 {
 	H h = { 0 };
-	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	g_autofree gchar *yaml = config_yaml(TRUE, "      press_key: true\n");
 	gchar *text;
 
 	if (!h_mcp(&h, yaml))
@@ -1490,6 +1490,28 @@ test_secret_hold(void)
 	g_assert_true(gsurf_view_check_secret_hold_run(h.a, "jsx", NULL));
 	g_assert_true(gsurf_view_check_secret_hold_run(h.b, "js 1", NULL));
 
+	text = call(&h, "get_page_html", NULL, TRUE);
+	ASSERT_HAS(text, "get_page_html refused");
+	g_free(text);
+	/* the text shows a secret only when it was typed into the page itself */
+	g_assert_true(gsurf_view_check_secret_hold_text(h.a, "x", NULL));
+	gsurf_view_set_secret_hold_text(h.a);
+	text = call(&h, "get_page_text", NULL, TRUE);
+	ASSERT_HAS(text, "get_page_text refused");
+	g_free(text);
+	text = call(&h, "get_links", NULL, TRUE);
+	ASSERT_HAS(text, "get_links refused");
+	g_free(text);
+	/* a script by another name, and a copy to paste elsewhere */
+	text = call(&h, "navigate", "{\"uri\":\"javascript:document.title=1\"}", TRUE);
+	ASSERT_HAS(text, "a javascript: address refused");
+	g_free(text);
+	text = call(&h, "press_key", "{\"key\":\"c\",\"modifiers\":\"ctrl\"}", TRUE);
+	ASSERT_HAS(text, "copying from the page refused");
+	g_free(text);
+	g_assert_false(gsurf_view_check_secret_hold_run(h.a, "js\t1", NULL));
+	g_assert_false(gsurf_view_check_secret_hold_run(h.a, "userscript-menu", NULL));
+
 	/* the hold belongs to one view */
 	g_assert_false(gsurf_view_get_secret_hold(h.b));
 
@@ -1498,6 +1520,7 @@ test_secret_hold(void)
 	g_assert_true(gsurf_view_get_secret_hold(h.a));
 	gsurf_view_emit_load_changed(h.a, GSURF_LOAD_COMMITTED);
 	g_assert_false(gsurf_view_get_secret_hold(h.a));
+	g_assert_true(gsurf_view_check_secret_hold_text(h.a, "x", NULL));
 	h_free(&h);
 }
 
@@ -1511,6 +1534,101 @@ h_slow(H *h)
 	g_object_unref(slow);
 	gsurf_window_set_active_view(h->window, slow);
 	return slow;
+}
+
+/* A key as the window's key handler feeds it, outside any tool. */
+static void
+user_key(H *h, const gchar *key)
+{
+	guint keyval, mods;
+
+	gsurf_keyseq_key_to_event(key, &keyval, &mods);
+	if (!gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(h->window), keyval, mods))
+		gsurf_keymap_manager_feed_key(gsurf_keymap_manager_get_default(), h->window,
+			gsurf_window_get_active_view(h->window), keyval, mods, FALSE);
+}
+
+/*
+ * press_keys on a held page: neither a bound command nor one given to a
+ * prompt reads it, not even when the user answers a prompt the client
+ * typed into; the same keys from the user do.
+ */
+static void
+test_secret_hold_keys(void)
+{
+	H h = { 0 };
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	GsurfView *slow;
+	guint before;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	slow = h_slow(&h);
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "emacs", NULL));
+	g_assert_true(gsurf_keymap_manager_bind(km, "emacs", "global", "C-x 9", "js 1", NULL));
+	before = slow_scripts;
+
+	/* 1. No hold: the key runs its script. */
+	g_free(call(&h, "press_keys", "{\"keys\":\"C-x 9\"}", FALSE));
+	g_assert_cmpuint(slow_scripts, ==, before + 1);
+
+	/* Kiosk mode refuses what the keys would run, as on the keyboard. */
+	h.config->kiosk = TRUE;
+	g_free(call(&h, "press_keys", "{\"keys\":\"C-x 9\"}", FALSE));
+	g_free(call(&h, "press_keys", "{\"keys\":\"M-x\"}", FALSE));
+	g_assert_cmpuint(slow_scripts, ==, before + 1);
+	g_assert_null(gsurf_minibuffer_get_request(gsurf_minibuffer_get_for_window(h.window)));
+	h.config->kiosk = FALSE;
+
+	/* 2. Held: not for the client ... */
+	gsurf_view_set_secret_hold(slow);
+	g_free(call(&h, "press_keys", "{\"keys\":\"C-x 9\"}", FALSE));
+	g_free(call(&h, "press_keys", "{\"keys\":\"M-x j s SPC 1 M-RET\"}", FALSE));
+	g_free(call(&h, "press_keys", "{\"keys\":\"M-x j s SPC 1\"}", FALSE));
+	user_key(&h, "M-RET");
+	g_assert_cmpuint(slow_scripts, ==, before + 1);
+	g_assert_false(gsurf_remote_is_active());
+
+	/* 3. ... for the user as ever. */
+	user_key(&h, "C-x");
+	user_key(&h, "9");
+	g_assert_cmpuint(slow_scripts, ==, before + 2);
+
+	gsurf_keymap_manager_bind(km, "emacs", "global", "C-x 9", NULL, NULL);
+	gsurf_keymap_manager_set_profile(km, GSURF_KEYMAP_DEFAULT_PROFILE, NULL);
+	/* the answers are on their way */
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+	h_free(&h);
+}
+
+/* A user's key in a nested wait is the user's: the scope is left for the
+ * loop and is back after it. */
+static gboolean
+key_in_wait(gpointer data)
+{
+	*(gboolean *)data = gsurf_remote_is_active();
+	return G_SOURCE_REMOVE;
+}
+
+static void
+test_remote_scope_wait(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	gboolean seen = TRUE;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	h_slow(&h);
+	g_timeout_add(20, key_in_wait, &seen);
+	g_free(call(&h, "execute_javascript", "{\"code\":\"1\"}", FALSE));
+	g_assert_false(seen);
+	g_assert_false(gsurf_remote_is_active());
+	h_free(&h);
 }
 
 /* click and type_text use their view after a wait in which its tab was
@@ -2168,6 +2286,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/mcp/containers", test_containers);
 	g_test_add_func("/mcp/cookies", test_cookies);
 	g_test_add_func("/mcp/secret-hold", test_secret_hold);
+	g_test_add_func("/mcp/secret-hold-keys", test_secret_hold_keys);
+	g_test_add_func("/mcp/remote-scope-wait", test_remote_scope_wait);
 	g_test_add_func("/mcp/input-view-closed", test_input_view_closed);
 	g_test_add_func("/mcp/reply-size", test_reply_size);
 	g_test_add_func("/mcp/argument-forms", test_argument_forms);

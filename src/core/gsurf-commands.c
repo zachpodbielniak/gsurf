@@ -16,6 +16,7 @@
 #include "core/gsurf-container-registry.h"
 #include "core/gsurf-edit-field.h"
 #include "core/gsurf-prompt.h"
+#include "core/gsurf-remote.h"
 #include "core/gsurf-spell-check.h"
 #include "core/gsurf-site-commands.h"
 #include "gsurf-enums.h"
@@ -58,6 +59,8 @@ cmd_open(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
 	if (!need_view(view, "open", error))
 		return FALSE;
 	uri = rewrite(args);
+	if (!gsurf_remote_check_uri(view, uri, error))
+		return FALSE;
 	gsurf_view_load_uri(view, uri);
 	return TRUE;
 }
@@ -1047,6 +1050,15 @@ execute_command_prompt(GsurfWindow *window, GsurfView *view, gint action)
 gboolean
 gsurf_commands_perform_action(GsurfWindow *window, GsurfView *view, gint action)
 {
+	g_autoptr(GError) held = NULL;
+
+	/* The host's own key handler comes here without the module manager:
+	 * a synthetic key is refused what a program is refused. */
+	if (!gsurf_remote_check_command(view, gsurf_action_to_string((GsurfAction)action), &held)) {
+		gsurf_keymap_manager_show_message(gsurf_keymap_manager_get_default(), window,
+			held->message);
+		return TRUE;
+	}
 	switch (action) {
 	case GSURF_ACTION_FIND_FILE:
 	case GSURF_ACTION_FIND_FILE_NEW_TAB:

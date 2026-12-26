@@ -122,6 +122,35 @@ run_js_sync(GsurfView *view, const gchar *script, GError **error)
 	return run_js_in_frame_sync(view, NULL, NULL, script, NULL, error);
 }
 
+/* What a reader hands out: %GSURF_READ_TEXT is the page's rendered text,
+ * without the contents of its form fields. */
+typedef enum {
+	GSURF_READ_ANY,
+	GSURF_READ_TEXT
+} GsurfRead;
+
+/*
+ * run_js_in_frame_sync() for a tool that hands the page's content to the
+ * client: refused while @view holds a secret, asked before the page is
+ * and again with its answer, since a secret may be typed meanwhile.
+ */
+static gchar *
+read_page_sync(GsurfView *view, GsurfRead what, const gchar *tool, const gchar *frame,
+               const gchar *script, GError **error)
+{
+	g_autoptr(GsurfView) kept = g_object_ref(view);   /* the wait may close its tab */
+	gboolean (*check)(GsurfView *, const gchar *, GError **) = what == GSURF_READ_TEXT
+		? gsurf_view_check_secret_hold_text : gsurf_view_check_secret_hold;
+	g_autofree gchar *result = NULL;
+
+	if (!check(kept, tool, error))
+		return NULL;
+	result = run_js_in_frame_sync(kept, frame, NULL, script, NULL, error);
+	if (result == NULL || !check(kept, tool, error))
+		return NULL;
+	return g_steal_pointer(&result);
+}
+
 /*
  * The optional 'frame' argument: a frame id (list_frames 'id') or a site
  * (host, host:port or *.host), matched on the frame URI's host, never on
@@ -206,6 +235,8 @@ tool_navigate(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 		return gsurf_mcp_gerror(verr, "no active view");
 	if (uri == NULL)
 		return error_result("missing 'uri'");
+	if (!gsurf_remote_check_uri(view, uri, &verr))
+		return gsurf_mcp_gerror(verr, NULL);
 
 	gsurf_view_load_uri(view, uri);
 	return text_result("ok");
@@ -294,8 +325,8 @@ tool_get_page_text(McpServer *s, const gchar *name, JsonObject *args, gpointer u
 		return gsurf_mcp_gerror(verr, "no active view");
 	if (!frame_arg(args, &frame, &why))
 		return error_result(why);
-	text = run_js_in_frame_sync(view, frame, NULL,
-		"document.body ? document.body.innerText : ''", NULL, &error);
+	text = read_page_sync(view, GSURF_READ_TEXT, "get_page_text", frame,
+		"document.body ? document.body.innerText : ''", &error);
 	if (text == NULL)
 		return frame_error_result(error);
 	return text_result(text);
@@ -311,7 +342,8 @@ tool_get_page_html(McpServer *s, const gchar *name, JsonObject *args, gpointer u
 
 	if (view == NULL)
 		return gsurf_mcp_gerror(verr, "no active view");
-	html = run_js_sync(view, "document.documentElement.outerHTML", &error);
+	html = read_page_sync(view, GSURF_READ_ANY, "get_page_html", NULL,
+		"document.documentElement.outerHTML", &error);
 	if (html == NULL)
 		return error_result(error ? error->message : "javascript failed");
 	return text_result(html);
@@ -330,7 +362,7 @@ tool_get_links(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 
 	if (view == NULL)
 		return gsurf_mcp_gerror(verr, "no active view");
-	json = run_js_sync(view, js, &error);
+	json = read_page_sync(view, GSURF_READ_TEXT, "get_links", NULL, js, &error);
 	if (json == NULL)
 		return error_result(error ? error->message : "javascript failed");
 	return text_result(json);
@@ -356,7 +388,7 @@ tool_execute_javascript(McpServer *s, const gchar *name, JsonObject *args, gpoin
 		return error_result("missing 'code'");
 	if (!frame_arg(args, &frame, &why))
 		return error_result(why);
-	result = run_js_in_frame_sync(view, frame, NULL, code, NULL, &error);
+	result = read_page_sync(view, GSURF_READ_ANY, "execute_javascript", frame, code, &error);
 	if (result == NULL && error != NULL)
 		return frame != NULL ? frame_error_result(error) : error_result(error->message);
 	return text_result(result ? result : "null");
@@ -711,6 +743,9 @@ snapshot_sync(GsurfView *view, GError **error)
 		g_propagate_error(error, c.error);
 		return NULL;
 	}
+	/* a secret typed while the picture was taken may be on it */
+	if (!gsurf_view_check_secret_hold(kept, "the picture", error))
+		g_clear_pointer(&c.bytes, g_bytes_unref);
 	return c.bytes;
 }
 
@@ -1381,7 +1416,10 @@ result_size(McpToolResult *result)
 }
 
 /*
- * Every tool runs through here: @user_data is its definition.
+ * Every tool runs through here: @user_data is its definition. What it
+ * runs (keys, commands, prompts) runs on behalf of a program, so the
+ * secret hold covers a new tool without it doing anything
+ * (core/gsurf-remote.h).
  */
 static McpToolResult *
 run_tool(McpServer *server, const gchar *name, JsonObject *args, gpointer user_data)
@@ -1390,7 +1428,9 @@ run_tool(McpServer *server, const gchar *name, JsonObject *args, gpointer user_d
 	McpToolResult *result;
 	gsize size;
 
+	gsurf_remote_enter();
 	result = def->handler(server, name, args, NULL);
+	gsurf_remote_leave();
 
 	size = result != NULL ? result_size(result) : 0;
 	if (size > MAX_REPLY_BYTES) {

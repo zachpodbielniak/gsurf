@@ -30,6 +30,7 @@
 
 #include <gsurf.h>
 #include <control/gsurf-control.h>
+#include "core/gsurf-commands.h"
 #include <gio/gio.h>
 #include <string.h>
 
@@ -98,6 +99,23 @@ serve(SoupServer *srv, SoupServerMessage *msg, const char *path, GHashTable *que
 		soup_server_message_set_status(msg, 200, NULL);
 		soup_server_message_set_response(msg, "text/html", SOUP_MEMORY_STATIC, login,
 			strlen(login));
+		return;
+	}
+
+	/* Fields whose contents may be part of the page's text; the title
+	 * counts what was typed. */
+	if (g_strcmp0(path, "/rich") == 0) {
+		static const gchar rich[] =
+			"<!doctype html><html><head><title>rich</title></head><body>"
+			"<p>plain words</p><textarea id='area'></textarea>"
+			"<div id='rich' contenteditable='true' style='min-height:30px'></div>"
+			"<script>document.addEventListener('input',function(e){"
+			"document.title='typed:'+(e.target.value||e.target.textContent).length;});"
+			"</script></body></html>";
+
+		soup_server_message_set_status(msg, 200, NULL);
+		soup_server_message_set_response(msg, "text/html", SOUP_MEMORY_STATIC, rich,
+			strlen(rich));
 		return;
 	}
 
@@ -278,7 +296,9 @@ executor(GsurfWindow *window, GsurfView *view, GsurfAction action, gpointer user
 {
 	H *h = user_data;
 
-	(void)window;
+	/* the prompts and exports the binary shares with the library */
+	if (gsurf_commands_perform_action(window, view, action))
+		return TRUE;
 	if (action == GSURF_ACTION_ZOOM_IN && view != NULL) {
 		gsurf_view_set_zoom_level(view, gsurf_view_get_zoom_level(view) + 0.1);
 		h->zooms++;
@@ -1274,6 +1294,178 @@ test_fill_secret(void)
 	h_free(&h);
 }
 
+/* Loads the login form in @h's first view and fills its password. */
+static void
+fill_login(H *h)
+{
+	g_autoptr(JsonNode) node = NULL;
+
+	node = rpcf(h, "navigate", 0, "{\"uri\":\"http://127.0.0.1:%u/login\"}", port);
+	g_clear_pointer(&node, json_node_unref);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h->first), "login") == 0);
+	node = rpc(h, "mode.set", "{\"mode\":\"insert\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(h, "page.fill_secret", "{\"selector\":\"#pw\",\"text\":\"s3cret-zz\"}", 0);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h->first), "filled") == 0);
+}
+
+/* One key from the user's own keyboard: what the window's key handler
+ * does with it, outside any method. */
+static void
+user_key(H *h, const gchar *key)
+{
+	guint keyval, mods;
+
+	gsurf_keyseq_key_to_event(key, &keyval, &mods);
+	if (!gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(h->window), keyval, mods))
+		gsurf_keymap_manager_feed_key(gsurf_keymap_manager_get_default(), h->window, h->first,
+			keyval, mods, FALSE);
+}
+
+/* The title still says that the field was filled: no script ran. */
+static void
+assert_unread(H *h)
+{
+	gsurf_webkit_test_spin(200);
+	g_assert_cmpstr(gsurf_view_get_title(h->first), ==, "filled");
+}
+
+/*
+ * The hold and the keyboard: a command the program's keys, the program's
+ * binding or the program's prompt runs obeys the hold; the user's own
+ * keys, bindings and prompts are not touched.
+ */
+static void
+test_secret_hold_keys(void)
+{
+	H h;
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	g_autoptr(JsonNode) node = NULL;
+
+	if (!gsurf_webkit_test_init() || !h_init(&h))
+		return;
+	g_assert_true(gsurf_keymap_manager_set_profile(km, "emacs", NULL));
+	fill_login(&h);
+
+	/* 1. A key bound and pressed through the socket. */
+	node = rpc(&h, "keymap.bind", "{\"keys\":\"C-x 9\",\"command\":"
+		"\"js document.title=document.getElementById('pw').value\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(&h, "keymap.press", "{\"keys\":\"C-x 9\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	assert_unread(&h);
+	/* ... and the same words when the user presses that key */
+	user_key(&h, "C-x");
+	user_key(&h, "9");
+	assert_unread(&h);
+
+	/* 2. M-x opened and typed into through the socket ... */
+	node = rpc(&h, "action.run", "{\"name\":\"execute-command\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(&h, "keymap.press",
+		"{\"keys\":\"j s SPC d o c u m e n t . t i t l e = 1 M-RET\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	assert_unread(&h);
+	/* ... one the user opened and the program typed into ... */
+	user_key(&h, "M-x");
+	node = rpc(&h, "keymap.press",
+		"{\"keys\":\"j s SPC d o c u m e n t . t i t l e = 1\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	user_key(&h, "M-RET");
+	assert_unread(&h);
+	/* ... and "js" with its script asked for in a second prompt */
+	node = rpc(&h, "keymap.press",
+		"{\"keys\":\"M-x j s RET d o c u m e n t . t i t l e = 1 RET\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	assert_unread(&h);
+
+	/* 3. No way through the address or the clipboard either. */
+	node = rpc(&h, "navigate", "{\"uri\":"
+		"\" JavaScript:void(document.title=document.getElementById('pw').value)\"}", -32003);
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(&h, "keymap.press", "{\"keys\":\"M-x o p e n SPC j a v a s c r i p t : "
+		"d o c u m e n t . t i t l e = 1 M-RET\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	assert_unread(&h);
+	node = rpc(&h, "page.key", "{\"key\":\"c\",\"modifiers\":[\"ctrl\"]}", -32003);
+	g_clear_pointer(&node, json_node_unref);
+	node = rpc(&h, "page.key", "{\"key\":\"Delete\",\"modifiers\":[\"shift\"]}", -32003);
+	g_clear_pointer(&node, json_node_unref);
+
+	/* 4. The user's own binding and M-x work on the held page. */
+	fill_login(&h);
+	g_assert_true(gsurf_keymap_manager_bind(km, "emacs", "global", "C-x 8",
+		"js document.title='mine'", NULL));
+	user_key(&h, "C-x");
+	user_key(&h, "8");
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "mine") == 0);
+	g_assert_true(gsurf_view_get_secret_hold(h.first));
+	{
+		static const gchar *const keys[] = { "M-x", "j", "s", "SPC", "d", "o", "c", "u", "m",
+			"e", "n", "t", ".", "t", "i", "t", "l", "e", "=", "2", "M-RET", NULL };
+		guint i;
+
+		for (i = 0; keys[i] != NULL; i++)
+			user_key(&h, keys[i]);
+	}
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "2") == 0);
+
+	/* 5. Without a hold the program's keys run what they always did. */
+	node = rpcf(&h, "navigate", 0, "{\"uri\":\"http://127.0.0.1:%u/form\"}", port);
+	g_clear_pointer(&node, json_node_unref);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "form") == 0);
+	node = rpc(&h, "keymap.press",
+		"{\"keys\":\"M-x j s SPC d o c u m e n t . t i t l e = 3 M-RET\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "3") == 0);
+
+	gsurf_keymap_manager_bind(km, "emacs", "global", "C-x 8", NULL, NULL);
+	gsurf_keymap_manager_bind(km, "emacs", "global", "C-x 9", NULL, NULL);
+	gsurf_keymap_manager_set_profile(km, GSURF_KEYMAP_DEFAULT_PROFILE, NULL);
+	h_free(&h);
+}
+
+/*
+ * page.text during a hold: a field's contents are not in it, so it stays
+ * open; a secret typed into contenteditable is, so it is refused.
+ */
+static void
+test_secret_hold_text(void)
+{
+	H h;
+	g_autoptr(JsonNode) node = NULL;
+
+	if (!gsurf_webkit_test_init() || !h_init(&h))
+		return;
+	node = rpcf(&h, "navigate", 0, "{\"uri\":\"http://127.0.0.1:%u/rich\"}", port);
+	g_clear_pointer(&node, json_node_unref);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "rich") == 0);
+	node = rpc(&h, "mode.set", "{\"mode\":\"insert\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+
+	node = rpc(&h, "page.fill_secret", "{\"selector\":\"#area\",\"text\":\"s3cret-zz\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "typed:9") == 0);
+	node = rpc(&h, "page.text", NULL, 0);
+	assert_not_in(node, "s3cret");
+	g_assert_nonnull(strstr(json_node_get_string(node), "plain words"));
+	g_clear_pointer(&node, json_node_unref);
+
+	node = rpc(&h, "page.fill_secret", "{\"selector\":\"#rich\",\"text\":\"s3cret-zz1\"}", 0);
+	g_clear_pointer(&node, json_node_unref);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "typed:10") == 0);
+	node = rpc(&h, "page.text", NULL, -32003);
+	assert_not_in(node, "s3cret");
+	g_clear_pointer(&node, json_node_unref);
+
+	/* the hold on the text ends with the page */
+	node = rpcf(&h, "navigate", 0, "{\"uri\":\"http://127.0.0.1:%u/form\"}", port);
+	g_clear_pointer(&node, json_node_unref);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "form") == 0);
+	node = rpc(&h, "page.text", NULL, 0);
+	h_free(&h);
+}
+
 /*
  * A typing command answers once the page has the keys.
  *
@@ -1734,6 +1926,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/control/webkit/events", test_events);
 	g_test_add_func("/gsurf/control/webkit/input", test_input);
 	g_test_add_func("/gsurf/control/webkit/fill-secret", test_fill_secret);
+	g_test_add_func("/gsurf/control/webkit/secret-hold-keys", test_secret_hold_keys);
+	g_test_add_func("/gsurf/control/webkit/secret-hold-text", test_secret_hold_text);
 	g_test_add_func("/gsurf/control/webkit/mute", test_mute);
 	g_test_add_func("/gsurf/control/webkit/typing-settles", test_typing_settles);
 	g_test_add_func("/gsurf/control/webkit/frames", test_frames);

@@ -71,8 +71,11 @@ gsurf_sync_wait_begin(GsurfSyncWait *w, GsurfView *view)
 static inline void
 gsurf_sync_wait_run(GsurfSyncWait *w, guint timeout_sec)
 {
+	guint remote = gsurf_remote_suspend();   /* the user types meanwhile */
+
 	w->timer = g_timeout_add_seconds(timeout_sec, gsurf_sync_wait_expired, w);
 	g_main_loop_run(w->loop);
+	gsurf_remote_resume(remote);
 	if (w->timer != 0) {
 		g_source_remove(w->timer);
 		w->timer = 0;

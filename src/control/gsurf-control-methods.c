@@ -28,6 +28,7 @@
 #include <glib/gstdio.h>
 
 #include <yaml-glib.h>
+#include "core/gsurf-remote.h"
 #include "core/gsurf-site-settings.h"
 
 #ifdef GSURF_HAVE_LRG_BACKEND
@@ -312,7 +313,10 @@ wake_run(Wake *wake)
 		g_signal_handler_disconnect(wake->view, wake->load_id);
 	if (wake->timeout_id != 0)
 		g_source_remove(wake->timeout_id);
+	/* still the program's call, as in the server's handle_call() */
+	gsurf_remote_enter();
 	wake->method(wake->server, wake->inv, wake->data);
+	gsurf_remote_leave();
 	g_object_unref(wake->view);
 	g_object_unref(wake->inv);
 	g_object_unref(wake->server);
@@ -391,6 +395,20 @@ hold_refuses(GsurfView *view, const gchar *what, GError **error)
 	g_autoptr(GError) held = NULL;
 
 	if (gsurf_view_check_secret_hold(view, what, &held))
+		return FALSE;
+	g_set_error_literal(error, GSURF_CONTROL_ERROR, GSURF_CONTROL_ERROR_PERMISSION_DENIED,
+		held->message);
+	return TRUE;
+}
+
+/* The same for the page's visible text, which shows a secret only when it
+ * was typed into the page itself (contenteditable), not into a field. */
+static gboolean
+text_hold_refuses(GsurfView *view, const gchar *what, GError **error)
+{
+	g_autoptr(GError) held = NULL;
+
+	if (gsurf_view_check_secret_hold_text(view, what, &held))
 		return FALSE;
 	g_set_error_literal(error, GSURF_CONTROL_ERROR, GSURF_CONTROL_ERROR_PERMISSION_DENIED,
 		held->message);
@@ -851,6 +869,12 @@ m_navigate(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer dat
 		fail(inv, error);
 		return;
 	}
+	if (!gsurf_remote_check_uri(view, uri, &error)) {
+		gsurf_control_invocation_return_error_literal(inv,
+			GSURF_CONTROL_ERROR_PERMISSION_DENIED, error->message);
+		g_error_free(error);
+		return;
+	}
 	load_rewritten(view, uri);
 	gsurf_control_invocation_return_value(inv, view_node(window, view));
 }
@@ -1004,6 +1028,7 @@ typedef struct {
 	GsurfView              *view;     /* ref */
 	gchar                  *frame;    /* NULL: the main frame */
 	gchar                  *script;   /* the raw script, for the CSP fallback */
+	gboolean                eval;     /* page.eval: any hold refuses it */
 	gboolean                json;     /* the result is JSON text */
 	gboolean                retried;
 } JsRun;
@@ -1033,9 +1058,18 @@ js_done(GObject *source, GAsyncResult *result, gpointer user_data)
 	JsRun *run = user_data;
 	g_autoptr(GError) error = NULL;
 	g_autofree gchar *text = NULL;
+	GError *held = NULL;
 
 	(void)source;
 	text = gsurf_view_run_javascript_in_frame_finish(run->view, result, NULL, NULL, NULL, &error);
+
+	/* A secret typed while the page was answering: the answer may have it. */
+	if (run->eval ? hold_refuses(run->view, "page.eval", &held)
+	              : text_hold_refuses(run->view, "page.text", &held)) {
+		fail(run->inv, held);
+		js_run_free(run);
+		return;
+	}
 
 	/* 1. A page whose CSP forbids eval(): run the script as it is, and
 	 *    answer its value as text. */
@@ -1084,7 +1118,8 @@ m_page_text(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 
 	(void)data;
 	if (!arg_frame(params, &frame, &error) ||
-	    (view = target_view(server, params, NULL, &error)) == NULL) {
+	    (view = target_view(server, params, NULL, &error)) == NULL ||
+	    text_hold_refuses(view, "page.text", &error)) {
 		fail(inv, error);
 		return;
 	}
@@ -1144,6 +1179,7 @@ m_page_eval(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	run->view = g_object_ref(view);
 	run->frame = g_steal_pointer(&frame);
 	run->script = g_strdup(script);
+	run->eval = TRUE;
 	run->json = TRUE;
 	js_start(run, wrapped);
 }
@@ -1205,11 +1241,17 @@ shot_done(GObject *source, GAsyncResult *result, gpointer user_data)
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GBytes) bytes = NULL;
 	g_autoptr(JsonBuilder) b = NULL;
+	GError *held = NULL;
 	gconstpointer png;
 	gsize size = 0;
 
 	(void)source;
 	bytes = gsurf_view_get_snapshot_finish(shot->view, result, &error);
+	/* a secret typed while the picture was taken may be on it */
+	if (hold_refuses(shot->view, "page.screenshot", &held)) {
+		fail(shot->inv, held);
+		goto out;
+	}
 	if (bytes == NULL) {
 		gsurf_control_invocation_return_error(shot->inv, GSURF_CONTROL_ERROR_FAILED,
 			"snapshot failed: %s", error != NULL ? error->message : "no image");
@@ -1691,6 +1733,9 @@ keymap_bind(GsurfControlInvocation *inv, gboolean bind)
 		g_error_free(error);
 		return;
 	}
+	/* the program's words, also when the user presses the key later */
+	if (bind)
+		gsurf_remote_mark_command(command);
 	b = json_builder_new();
 	json_builder_begin_object(b);
 	json_builder_set_member_name(b, "profile");
@@ -4106,7 +4151,9 @@ m_page_key(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer dat
 		return;
 	}
 	if (!gsurf_view_send_key(view, keyval, mods, &error)) {
-		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_FAILED, "%s",
+		gsurf_control_invocation_return_error(inv,
+			g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED)
+				? GSURF_CONTROL_ERROR_PERMISSION_DENIED : GSURF_CONTROL_ERROR_FAILED, "%s",
 			error->message);
 		g_error_free(error);
 		return;
@@ -4164,6 +4211,8 @@ view_on_host(GsurfView *view, const gchar *host)
  * into view, focused, and its contents selected so the typed secret
  * replaces them.  Evaluates to "ok:<keyups>" (the page's keyup count,
  * armed in the same step so nothing can move the focus in between),
+ * "ed:<keyups>" when the field is part of the page's own text
+ * (contenteditable),
  * "readonly" (not something a person could type into), "unfocused" or
  * null (nothing matches).  It never sets a value.
  */
@@ -4185,7 +4234,7 @@ secret_field_script(const gchar *selector)
 		"r.selectNodeContents(e);var s=getSelection();s.removeAllRanges();s.addRange(r);}}"
 		"catch(x){}"
 		"if(document.activeElement!==e)return 'unfocused';"
-		"return 'ok:'+%s;})()",
+		"return (e.isContentEditable&&t!=='TEXTAREA'&&t!=='INPUT'?'ed:':'ok:')+%s;})()",
 		quoted, TYPED_ARM_SCRIPT);
 }
 
@@ -4219,7 +4268,7 @@ secret_located(GObject *source, GAsyncResult *result, gpointer user_data)
 			"javascript failed: %s", error != NULL ? error->message : "no result");
 		goto out;
 	}
-	if (!g_str_has_prefix(state, "ok:")) {
+	if (!g_str_has_prefix(state, "ok:") && !g_str_has_prefix(state, "ed:")) {
 		gsurf_control_invocation_return_error(run->inv,
 			g_strcmp0(state, "readonly") == 0 || g_strcmp0(state, "unfocused") == 0
 				? GSURF_CONTROL_ERROR_FAILED : GSURF_CONTROL_ERROR_NOT_FOUND,
@@ -4241,7 +4290,10 @@ secret_located(GObject *source, GAsyncResult *result, gpointer user_data)
 	}
 
 	/* 3. The secret, typed over the selection as key input; then Enter
-	 *    when asked to submit.  The hold is already on. */
+	 *    when asked to submit.  The hold is already on; in contenteditable
+	 *    the secret becomes text of the page, so page.text is held too. */
+	if (g_str_has_prefix(state, "ed:"))
+		gsurf_view_set_secret_hold_text(run->view);
 	if (!gsurf_view_send_text(run->view, run->text, &error) ||
 	    (run->submit &&
 	     !gsurf_view_send_key(run->view, gsurf_view_keyval_from_name("Enter"), 0, &error))) {

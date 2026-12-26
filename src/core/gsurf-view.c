@@ -9,6 +9,7 @@
 #include "util/gsurf-runtime-dir.h"
 #include "core/gsurf-view.h"
 #include "core/gsurf-view-frames.h"
+#include "core/gsurf-remote.h"
 #include "core/gsurf-container-registry.h"
 #include "config/gsurf-config.h"
 
@@ -33,6 +34,7 @@ typedef struct {
 	gpointer   session;       /* native session acquired from the registry */
 	gboolean   acquired;      /* whether release() is owed */
 	gboolean   secret_hold;   /* a secret was typed into this document */
+	gboolean   secret_text;   /* ... and it is part of the page's text */
 	gboolean   page_fullscreen; /* the page holds an element fullscreen */
 	/* Audio (since 0.9.0): the engine's mute flag and whether the page
 	 * makes sound, kept in step by the backend (docs/media.org). */
@@ -762,6 +764,7 @@ gsurf_view_normalize_uri(const gchar *input)
 void
 gsurf_view_load_uri(GsurfView *self, const gchar *uri)
 {
+	g_autoptr(GError) held = NULL;
 	GsurfViewClass *klass;
 	gchar *normalized;
 
@@ -771,6 +774,10 @@ gsurf_view_load_uri(GsurfView *self, const gchar *uri)
 	klass = GSURF_VIEW_GET_CLASS(self);
 	if (klass->load_uri == NULL)
 		return;
+	if (!gsurf_remote_check_uri(self, uri, &held)) {
+		g_message("gsurf: %s", held->message);
+		return;
+	}
 
 	/* A discarded tab gets its history back first, so Back returns to
 	 * the page it showed. */
@@ -1279,8 +1286,16 @@ send_input(GsurfView *self, GsurfViewInput kind, gdouble x, gdouble y, guint cod
 	GsurfViewClass *klass = GSURF_VIEW_GET_CLASS(self);
 	g_autofree gchar *script = NULL;
 
-	if (klass->send_input != NULL)
-		return klass->send_input(self, kind, x, y, code, modifiers, text, error);
+	/* Synthetic input comes from a program: a key binding it triggers on
+	 * its way through the window runs in the remote scope. */
+	if (klass->send_input != NULL) {
+		gboolean sent;
+
+		gsurf_remote_enter();
+		sent = klass->send_input(self, kind, x, y, code, modifiers, text, error);
+		gsurf_remote_leave();
+		return sent;
+	}
 
 	script = fallback_script(kind, x, y, code, modifiers, text);
 	if (script == NULL || klass->run_javascript_async == NULL) {
@@ -1290,6 +1305,27 @@ send_input(GsurfView *self, GsurfViewInput kind, gdouble x, gdouble y, guint cod
 	}
 	gsurf_view_run_javascript_async(self, script, NULL, NULL, NULL);
 	return TRUE;
+}
+
+/* Whether a synthetic key copies or cuts the selection. A secret on the
+ * clipboard could be pasted into another page and read there. */
+static gboolean
+is_copy_key(guint keyval, guint modifiers)
+{
+	gboolean ctrl = (modifiers & GSURF_MOD_CTRL) != 0;
+	gboolean shift = (modifiers & GSURF_MOD_SHIFT) != 0;
+
+	switch (keyval) {
+	case 'c': case 'C': case 'x': case 'X':
+	case 0xff63: case 0xff9e:       /* Insert, KP_Insert */
+		return ctrl;
+	case 0xffff: case 0xff9f:       /* Delete, KP_Delete */
+		return shift;
+	case 0x1008ff57: case 0x1008ff58:   /* XF86Copy, XF86Cut */
+		return TRUE;
+	default:
+		return FALSE;
+	}
 }
 
 gboolean
@@ -1302,6 +1338,9 @@ gsurf_view_send_key(GsurfView *self, guint keyval, guint modifiers, GError **err
 			"no key");
 		return FALSE;
 	}
+	if (is_copy_key(keyval, modifiers) &&
+	    !gsurf_view_check_secret_hold(self, "copying from the page", error))
+		return FALSE;
 	return send_input(self, GSURF_VIEW_INPUT_KEY, 0, 0, keyval, modifiers, NULL, error);
 }
 
@@ -1960,6 +1999,8 @@ gsurf_view_show_inspector(GsurfView *self)
 {
 	if (gsurf_kiosk_is_enabled())
 		return;
+	if (!gsurf_remote_check_command(self, "inspector", NULL))
+		return;
 	GSURF_VIEW_VOID_VFUNC(show_inspector) klass->show_inspector(self);
 }
 
@@ -2136,6 +2177,17 @@ gsurf_view_export_async(GsurfView *self, GsurfViewExport kind, const gchar *path
 
 	task = g_task_new(self, cancellable, callback, user_data);
 	g_task_set_source_tag(task, gsurf_view_export_async);
+
+	/* Also asked here: the file prompt may be older than the hold. */
+	if (gsurf_remote_is_active()) {
+		GError *held = NULL;
+
+		if (!gsurf_view_check_secret_hold(self, "saving or printing the page", &held)) {
+			g_task_return_error(task, held);
+			g_object_unref(task);
+			return;
+		}
+	}
 
 	/* A file to write is needed for MHTML and PDF; "~/" is the home. */
 	if (kind != GSURF_VIEW_EXPORT_PRINT) {
@@ -2358,6 +2410,8 @@ set_secret_hold(GsurfView *self, gboolean hold)
 	GsurfViewPrivate *priv = gsurf_view_get_instance_private(self);
 
 	hold = hold != FALSE;
+	if (!hold)
+		priv->secret_text = FALSE;
 	if (priv->secret_hold == hold)
 		return;
 	priv->secret_hold = hold;
@@ -2369,6 +2423,30 @@ gsurf_view_set_secret_hold(GsurfView *self)
 {
 	g_return_if_fail(GSURF_IS_VIEW(self));
 	set_secret_hold(self, TRUE);
+}
+
+void
+gsurf_view_set_secret_hold_text(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	priv = gsurf_view_get_instance_private(self);
+	priv->secret_text = TRUE;
+	set_secret_hold(self, TRUE);
+}
+
+gboolean
+gsurf_view_check_secret_hold_text(GsurfView *self, const gchar *what, GError **error)
+{
+	if (GSURF_IS_VIEW(self)) {
+		GsurfViewPrivate *priv = gsurf_view_get_instance_private(self);
+
+		if (!priv->secret_text)
+			return TRUE;
+	}
+	return gsurf_view_check_secret_hold(self, what, error);
 }
 
 gboolean
@@ -2400,10 +2478,11 @@ gboolean
 gsurf_view_check_secret_hold_run(GsurfView *self, const gchar *name, GError **error)
 {
 	/* the commands and actions that hand page content (field values
-	 * included) to whoever asked: a script, an editor, the inspector,
-	 * a saved or printed copy */
+	 * included) to whoever asked: a script (a userscript run from its
+	 * menu too), an editor, the inspector, a saved or printed copy */
 	static const gchar *const reads_page[] = {
-		"js", "edit-in-editor", "inspector", "print-pdf", "save-page", "print", NULL
+		"js", "edit-in-editor", "inspector", "print-pdf", "save-page", "print",
+		"userscript-menu", NULL
 	};
 	g_autofree gchar *word = NULL;
 	const gchar *end;
@@ -2411,9 +2490,9 @@ gsurf_view_check_secret_hold_run(GsurfView *self, const gchar *name, GError **er
 	if (name == NULL)
 		return TRUE;
 	/* the first word of a command line is the command */
-	while (*name == ' ')
+	while (g_ascii_isspace(*name))
 		name++;
-	end = strchr(name, ' ');
+	end = strpbrk(name, " \t\r\n\v\f");
 	word = end != NULL ? g_strndup(name, (gsize)(end - name)) : g_strdup(name);
 	if (!g_strv_contains(reads_page, word))
 		return TRUE;

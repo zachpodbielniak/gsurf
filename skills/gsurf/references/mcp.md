@@ -75,4 +75,4 @@ Errors are tool error results with a hint: `unknown view 42 (… list_views give
 
 `mcp.so` exports `gsurf_mcp_module_call_tool(module, name, arguments_json, &is_error, &error)` and `gsurf_mcp_module_list_tools(module)` for in-process calls (find them with `g_module_symbol()`). `tests/test-mcp.c` (headless, `MCP=1`) and `tests/test-mcp-webkit.c` (`make test-gui`) cover every tool.
 
-A view with a secret hold (set by the control socket's `page.fill_secret`) refuses `execute_javascript`, `screenshot` and `save_screenshot` until it navigates to a new document.
+A view with a secret hold (set by the control socket's `page.fill_secret`) refuses `execute_javascript`, `get_page_html`, `screenshot`, `save_screenshot`, copy keys, `javascript:` addresses and page-reading commands run through `run_action` or `press_keys` (and `get_page_text`/`get_links` when the secret was typed into a contenteditable element) until it navigates to a new document.

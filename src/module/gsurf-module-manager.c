@@ -26,6 +26,7 @@
 #include "config/gsurf-keymap.h"
 #include "core/gsurf-commands.h"
 #include "core/gsurf-prompt.h"
+#include "core/gsurf-remote.h"
 #include "core/gsurf-site-settings.h"
 #include "util/gsurf-kiosk.h"
 
@@ -761,6 +762,10 @@ gsurf_module_manager_execute_action(GsurfModuleManager *self, GsurfWindow *windo
 	if (view == NULL && window != NULL)
 		view = gsurf_window_get_active_view(window);
 
+	/* A program may not read a page that holds a secret. */
+	if (!gsurf_remote_check_command(view, nick, error))
+		return FALSE;
+
 	/* 4. The host's executor knows the built-in actions; without one
 	 *    only the modules can perform it. */
 	if (self->executor != NULL && window != NULL)
@@ -923,6 +928,11 @@ gsurf_module_manager_execute_command(GsurfModuleManager *self, GsurfWindow *wind
 	if (view == NULL && window != NULL)
 		view = gsurf_window_get_active_view(window);
 
+	/* A program (its keys, its prompts, a key it bound) may not read a
+	 * page that holds a secret; the user's own commands pass. */
+	if (!gsurf_remote_check_command(view, command, error))
+		return FALSE;
+
 	/* 3. A registered command gets its arguments. */
 	registered = g_hash_table_lookup(self->commands, name);
 	if (registered != NULL) {
@@ -938,8 +948,15 @@ gsurf_module_manager_execute_command(GsurfModuleManager *self, GsurfWindow *wind
 		}
 		{
 			GError *local = NULL;
-			gboolean ok = registered->func(window, view, args, registered->user_data,
-				&local);
+			gboolean marked = gsurf_remote_is_marked(command);
+			gboolean ok;
+
+			/* a key a program bound: its words, whoever pressed it */
+			if (marked)
+				gsurf_remote_enter();
+			ok = registered->func(window, view, args, registered->user_data, &local);
+			if (marked)
+				gsurf_remote_leave();
 
 			/* A command that fails without saying why still fails with an
 			 * error: callers print error->message. */
