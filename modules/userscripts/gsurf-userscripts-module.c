@@ -1233,6 +1233,23 @@ refresh_list(GsurfUserscriptsModule *self)
 	gsurf_prompt_request_set_candidates(self->list_request, candidates);
 }
 
+/* Takes the switches another gsurf process wrote to the state file since
+ * it was read, so writing it does not put theirs back. A file that is not
+ * read leaves what this process knows. */
+static void
+refresh_state(GsurfUserscriptsModule *self)
+{
+	g_autofree gchar *path = g_build_filename(self->data_dir, "state.yaml", NULL);
+	GsurfUserscriptState *now = gsurf_userscript_state_new(path);
+
+	if (gsurf_userscript_state_load(now, NULL)) {
+		gsurf_userscript_state_free(self->state);
+		self->state = now;
+	} else {
+		gsurf_userscript_state_free(now);
+	}
+}
+
 /* Switches one script and keeps it in the state file. */
 static gboolean
 set_enabled(GsurfUserscriptsModule *self, UsScript *s, gboolean enabled, GError **error)
@@ -1242,9 +1259,12 @@ set_enabled(GsurfUserscriptsModule *self, UsScript *s, gboolean enabled, GError 
 			"%s comes from the configuration and is always on", s->id);
 		return FALSE;
 	}
-	if (!gsurf_userscript_state_set_enabled(self->state, s->id, enabled))
+	if (gsurf_userscript_state_get_enabled(self->state, s->id) == !!enabled)
 		return TRUE;
-	if (!gsurf_userscript_state_save(self->state, error))
+	refresh_state(self);
+	/* (another gsurf may have switched it already) */
+	if (gsurf_userscript_state_set_enabled(self->state, s->id, enabled) &&
+	    !gsurf_userscript_state_save(self->state, error))
 		return FALSE;
 	self->generation++;
 	apply_all(self);
@@ -1270,6 +1290,7 @@ trash_script(GsurfUserscriptsModule *self, UsScript *s, GError **error)
 	}
 	if (!g_file_move(src, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, error))
 		return FALSE;
+	refresh_state(self);
 	gsurf_userscript_state_forget(self->state, s->id);
 	(void)gsurf_userscript_state_save(self->state, NULL);
 	return TRUE;

@@ -98,8 +98,14 @@ gboolean gsurf_userscript_values_load(GsurfUserscriptValues *self, GError **erro
  * @self: a store
  * @error: return location for a #GError
  *
- * Writes the table atomically at mode 0600 (its directory 0700); an
- * empty table removes the file. Clears the dirty flag.
+ * Brings the file up to date with this store's changes: under a lock on
+ * its directory the file is read again, the keys set or deleted here
+ * since the last save are applied, and the result is written atomically
+ * at mode 0600 (its directory 0700) and becomes the table, so values
+ * another gsurf process stored meanwhile stay (since 0.11.3). An empty
+ * result removes the file. A file that cannot be read (broken JSON,
+ * loose permissions, over twice the cap) is renamed to `<path>.bad`
+ * first, and nothing is written when that fails. Clears the dirty flag.
  *
  * Returns: %TRUE on success
  *

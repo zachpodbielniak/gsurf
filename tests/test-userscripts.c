@@ -714,6 +714,90 @@ test_values(void)
 	gsurf_test_rmtree(dir);
 }
 
+/* A values file that cannot be read is kept as .bad, not replaced by the
+ * next value; when it cannot be kept, nothing is written. */
+static void
+test_values_unreadable(void)
+{
+	static const struct { const gchar *text; gint mode; } bad[] = {
+		{ "{\"old\":", 0600 },
+		{ "[1]", 0600 },
+		{ "{\"old\":1}", 0644 },
+		{ "{\"old\":\"0123456789012345678901234567890123456789012345678901234567890123456789\"}",
+		  0600 },   /* over twice the cap */
+	};
+	g_autofree gchar *dir = g_dir_make_tmp("gsurf-us-XXXXXX", NULL);
+	g_autofree gchar *path = g_build_filename(dir, "values.json", NULL);
+	g_autofree gchar *aside = g_strconcat(path, ".bad", NULL);
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(bad); i++) {
+		g_autoptr(GsurfUserscriptValues) v = gsurf_userscript_values_new(path, 30);
+		g_autoptr(GError) error = NULL;
+		g_autofree gchar *kept = NULL;
+		g_autofree gchar *now = NULL;
+
+		g_assert_true(g_file_set_contents(path, bad[i].text, -1, NULL));
+		g_assert_cmpint(g_chmod(path, bad[i].mode), ==, 0);
+		g_assert_false(gsurf_userscript_values_load(v, NULL));
+		g_assert_true(gsurf_userscript_values_set(v, "new", "2", NULL));
+		g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*kept as*values.json.bad*");
+		g_assert_true(gsurf_userscript_values_save(v, &error));
+		g_test_assert_expected_messages();
+		g_assert_no_error(error);
+		g_assert_true(g_file_get_contents(aside, &kept, NULL, NULL));
+		g_assert_cmpstr(kept, ==, bad[i].text);
+		g_assert_true(g_file_get_contents(path, &now, NULL, NULL));
+		g_assert_cmpstr(now, ==, "{\"new\":2}");
+	}
+
+	/* .bad cannot be made (a directory in its place): left alone. */
+	{
+		g_autoptr(GsurfUserscriptValues) v = gsurf_userscript_values_new(path, 30);
+		g_autoptr(GError) error = NULL;
+		g_autofree gchar *now = NULL;
+
+		g_assert_cmpint(g_unlink(aside), ==, 0);
+		g_assert_cmpint(g_mkdir(aside, 0700), ==, 0);
+		g_assert_true(g_file_set_contents(path, "broken", -1, NULL));
+		g_assert_true(gsurf_userscript_values_set(v, "new", "2", NULL));
+		g_assert_false(gsurf_userscript_values_save(v, &error));
+		g_assert_nonnull(error);
+		g_assert_true(gsurf_userscript_values_is_dirty(v));
+		g_assert_true(g_file_get_contents(path, &now, NULL, NULL));
+		g_assert_cmpstr(now, ==, "broken");
+	}
+	gsurf_test_rmtree(dir);
+}
+
+/* Two gsurf processes, each with its own copy of a script's values: a
+ * save writes its own changes and keeps the other's. */
+static void
+test_values_two_processes(void)
+{
+	g_autofree gchar *dir = g_dir_make_tmp("gsurf-us-XXXXXX", NULL);
+	g_autofree gchar *path = g_build_filename(dir, "values.json", NULL);
+	g_autofree gchar *now = NULL;
+	g_autoptr(GsurfUserscriptValues) a = gsurf_userscript_values_new(path, 0);
+	g_autoptr(GsurfUserscriptValues) b = gsurf_userscript_values_new(path, 0);
+
+	g_assert_true(gsurf_private_write(path, "{\"gone\":1,\"kept\":1}", -1, NULL));
+	g_assert_true(gsurf_userscript_values_load(a, NULL));
+	g_assert_true(gsurf_userscript_values_load(b, NULL));
+	g_assert_true(gsurf_userscript_values_set(a, "a", "1", NULL));
+	g_assert_true(gsurf_userscript_values_delete(a, "gone"));
+	g_assert_true(gsurf_userscript_values_save(a, NULL));
+	g_assert_true(gsurf_userscript_values_set(b, "b", "2", NULL));
+	g_assert_true(gsurf_userscript_values_save(b, NULL));
+	g_assert_true(g_file_get_contents(path, &now, NULL, NULL));
+	g_assert_cmpstr(now, ==, "{\"a\":1,\"b\":2,\"kept\":1}");
+	/* and b knows a's now, its size included */
+	g_assert_cmpstr(gsurf_userscript_values_get(b, "a"), ==, "1");
+	g_assert_null(gsurf_userscript_values_get(b, "gone"));
+	g_assert_cmpuint(gsurf_userscript_values_get_size(b), ==, 6 + 6 + 9);
+	gsurf_test_rmtree(dir);
+}
+
 static void
 test_state(void)
 {
@@ -1073,6 +1157,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts/connect", test_connect);
 	g_test_add_func("/userscripts/ids-versions", test_ids_versions);
 	g_test_add_func("/userscripts/values", test_values);
+	g_test_add_func("/userscripts/values-unreadable", test_values_unreadable);
+	g_test_add_func("/userscripts/values-two-processes", test_values_two_processes);
 	g_test_add_func("/userscripts/state", test_state);
 	g_test_add_func("/userscripts/wrap/shape", test_wrap_shape);
 	g_test_add_func("/userscripts/wrap/granted", test_wrap_granted);

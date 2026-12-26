@@ -15,7 +15,10 @@
 #include <json-glib/json-glib.h>
 #include <yaml-glib.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include "util/gsurf-private-file.h"
 
@@ -31,8 +34,8 @@ struct _GsurfUserscriptValues
 	gchar      *path;
 	gsize       max_bytes;
 	GHashTable *table;   /* key -> JSON text */
+	GHashTable *changed; /* keys set or deleted since the last save */
 	gsize       bytes;
-	gboolean    dirty;
 };
 
 GsurfUserscriptValues *
@@ -46,6 +49,7 @@ gsurf_userscript_values_new(const gchar *path, gsize max_bytes)
 	self->path = g_strdup(path);
 	self->max_bytes = max_bytes > 0 ? max_bytes : GSURF_USERSCRIPT_VALUES_MAX;
 	self->table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	self->changed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	return self;
 }
 
@@ -56,6 +60,7 @@ gsurf_userscript_values_free(GsurfUserscriptValues *self)
 		return;
 	g_free(self->path);
 	g_hash_table_unref(self->table);
+	g_hash_table_unref(self->changed);
 	g_free(self);
 }
 
@@ -66,8 +71,10 @@ entry_cost(const gchar *key, const gchar *json)
 	return strlen(key) + strlen(json) + ENTRY_OVERHEAD;
 }
 
-gboolean
-gsurf_userscript_values_load(GsurfUserscriptValues *self, GError **error)
+/* Reads the file into @table (key -> JSON text). A missing file is an
+ * empty table. */
+static gboolean
+read_values(GsurfUserscriptValues *self, GHashTable *table, GError **error)
 {
 	g_autoptr(JsonParser) parser = NULL;
 	g_autoptr(GError) local = NULL;
@@ -78,12 +85,6 @@ gsurf_userscript_values_load(GsurfUserscriptValues *self, GError **error)
 	gsize length = 0;
 	GStatBuf st;
 	GList *l;
-
-	g_return_val_if_fail(self != NULL, FALSE);
-
-	g_hash_table_remove_all(self->table);
-	self->bytes = 0;
-	self->dirty = FALSE;
 
 	/* 1. Missing: empty. Too big, or not private: refused unread. */
 	if (g_stat(self->path, &st) != 0)
@@ -116,12 +117,43 @@ gsurf_userscript_values_load(GsurfUserscriptValues *self, GError **error)
 	members = json_object_get_members(object);
 	for (l = members; l != NULL; l = l->next) {
 		const gchar *key = l->data;
-		gchar *json = json_to_string(json_object_get_member(object, key), FALSE);
 
-		self->bytes += entry_cost(key, json);
-		g_hash_table_replace(self->table, g_strdup(key), json);
+		g_hash_table_replace(table, g_strdup(key),
+			json_to_string(json_object_get_member(object, key), FALSE));
 	}
 	return TRUE;
+}
+
+/* Makes @table (full reference taken) the store's. */
+static void
+take_table(GsurfUserscriptValues *self, GHashTable *table)
+{
+	GHashTableIter iter;
+	gpointer key, json;
+
+	g_hash_table_unref(self->table);
+	self->table = table;
+	self->bytes = 0;
+	g_hash_table_iter_init(&iter, table);
+	while (g_hash_table_iter_next(&iter, &key, &json))
+		self->bytes += entry_cost(key, json);
+}
+
+gboolean
+gsurf_userscript_values_load(GsurfUserscriptValues *self, GError **error)
+{
+	g_autoptr(GHashTable) table = NULL;
+	gboolean ok;
+
+	g_return_val_if_fail(self != NULL, FALSE);
+
+	table = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	ok = read_values(self, table, error);
+	if (!ok)
+		g_hash_table_remove_all(table);
+	take_table(self, g_steal_pointer(&table));
+	g_hash_table_remove_all(self->changed);
+	return ok;
 }
 
 gchar *
@@ -150,28 +182,100 @@ gsurf_userscript_values_to_json(GsurfUserscriptValues *self)
 	return g_string_free(out, FALSE);
 }
 
-gboolean
-gsurf_userscript_values_save(GsurfUserscriptValues *self, GError **error)
+/* An exclusive lock on @dir, across processes (closing the descriptor
+ * releases it), or -1: gsurf processes share the values files, and each
+ * reads, merges and replaces one as a whole. */
+static gint
+lock_dir(const gchar *dir)
 {
+	gint fd = g_open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+
+	while (fd >= 0 && flock(fd, LOCK_EX) != 0) {
+		if (errno != EINTR) {
+			close(fd);
+			return -1;
+		}
+	}
+	return fd;
+}
+
+/* gsurf_userscript_values_save() under the lock. */
+static gboolean
+save_locked(GsurfUserscriptValues *self, GError **error)
+{
+	g_autoptr(GHashTable) disk = NULL;
+	g_autoptr(GError) unread = NULL;
 	g_autofree gchar *json = NULL;
+	GHashTableIter iter;
+	gpointer key;
 
-	g_return_val_if_fail(self != NULL, FALSE);
+	/* 1. What is on disk now, another gsurf's values among it, with this
+	 *    store's own changes on top. */
+	disk = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	if (read_values(self, disk, &unread)) {
+		g_hash_table_iter_init(&iter, self->changed);
+		while (g_hash_table_iter_next(&iter, &key, NULL)) {
+			const gchar *value = g_hash_table_lookup(self->table, key);
 
-	/* Nothing stored: no file. */
+			if (value != NULL)
+				g_hash_table_replace(disk, g_strdup(key), g_strdup(value));
+			else
+				g_hash_table_remove(disk, key);
+		}
+		take_table(self, g_steal_pointer(&disk));
+	} else {
+		/* 2. A file that cannot be read is set aside, never replaced: it
+		 *    may hold everything the script stored. */
+		g_autofree gchar *bad = g_strconcat(self->path, ".bad", NULL);
+
+		if (g_rename(self->path, bad) != 0) {
+			g_set_error(error, G_IO_ERROR, g_io_error_from_errno(errno),
+				"%s; not replaced, since it cannot be kept as %s: %s",
+				unread->message, bad, g_strerror(errno));
+			return FALSE;
+		}
+		g_warning("userscripts: %s; kept as %s", unread->message, bad);
+	}
+
+	/* 3. Nothing stored: no file. */
 	if (g_hash_table_size(self->table) == 0) {
 		if (g_unlink(self->path) != 0 && errno != ENOENT) {
 			g_set_error(error, G_IO_ERROR, g_io_error_from_errno(errno),
 				"cannot remove %s: %s", self->path, g_strerror(errno));
 			return FALSE;
 		}
-		self->dirty = FALSE;
 		return TRUE;
 	}
+	/* What a load would refuse is not written (several processes near the
+	 * cap at once). */
 	json = gsurf_userscript_values_to_json(self);
-	if (!gsurf_private_write(self->path, json, -1, error))
+	if (strlen(json) > self->max_bytes * 2) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+			"%s: the values are over the cap", self->path);
 		return FALSE;
-	self->dirty = FALSE;
-	return TRUE;
+	}
+	return gsurf_private_write(self->path, json, -1, error);
+}
+
+gboolean
+gsurf_userscript_values_save(GsurfUserscriptValues *self, GError **error)
+{
+	g_autofree gchar *dir = NULL;
+	gboolean ok;
+	gint lock;
+
+	g_return_val_if_fail(self != NULL, FALSE);
+
+	dir = g_path_get_dirname(self->path);
+	if (!gsurf_private_mkdir(dir, error))
+		return FALSE;
+	lock = lock_dir(dir);
+	ok = save_locked(self, error);
+	if (lock >= 0)
+		close(lock);
+	if (ok)
+		g_hash_table_remove_all(self->changed);
+	return ok;
 }
 
 const gchar *
@@ -231,7 +335,7 @@ gsurf_userscript_values_set(GsurfUserscriptValues *self, const gchar *key, const
 	}
 	self->bytes = self->bytes - old_cost + cost;
 	g_hash_table_replace(self->table, g_strdup(key), g_steal_pointer(&normal));
-	self->dirty = TRUE;
+	g_hash_table_add(self->changed, g_strdup(key));
 	return TRUE;
 }
 
@@ -246,8 +350,8 @@ gsurf_userscript_values_delete(GsurfUserscriptValues *self, const gchar *key)
 	if (old == NULL)
 		return FALSE;
 	self->bytes -= entry_cost(key, old);
+	g_hash_table_add(self->changed, g_strdup(key));
 	g_hash_table_remove(self->table, key);
-	self->dirty = TRUE;
 	return TRUE;
 }
 
@@ -280,7 +384,7 @@ gboolean
 gsurf_userscript_values_is_dirty(GsurfUserscriptValues *self)
 {
 	g_return_val_if_fail(self != NULL, FALSE);
-	return self->dirty;
+	return g_hash_table_size(self->changed) > 0;
 }
 
 /* ================================================================== */

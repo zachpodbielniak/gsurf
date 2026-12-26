@@ -156,7 +156,7 @@ User scripts are code the user chose to run, but a script is not trusted with mo
 - *Bounds everywhere.* Values (1 MiB per script by default), requests and responses (10 MiB), time (30 s), tabs opened (20 per page), menu entries (64 per tab), notification and caption lengths.
 - *Downloads only at install.* =@require= and =@resource= are downloaded once, by the install or an update — never when a page loads — over https (http only with an integrity hash that is checked: a =sha256=, =sha384= or =sha512= digest, since 0.11.2 a fragment merely containing "sha" no longer counts; =file:= only for a script installed from a local file), and an SRI fragment must match. Local =@require=/=@resource= paths of a script in the scripts directory must stay inside that directory (no =..=, no symlink out). A missing one disables the script with the reason in the list.
 - *The page world caveat.* A =@grant none= script is part of the page: the page can see and change what it does. When its URL rules cannot be expressed as WebKit patterns (globs, regexes), its source is injected into every page and the URL check runs in the page's world, where a hostile page could defeat it. Keep secrets out of =@grant none= scripts.
-- *Values on disk.* =values.json= is written atomically with mode 0600 in a 0700 directory, and refused when its permissions are looser or it is over twice the cap.
+- *Values on disk.* =values.json= is written atomically with mode 0600 in a 0700 directory, and refused when its permissions are looser or it is over twice the cap. A file that is refused or is not a JSON object leaves the script with no values; since 0.11.3 the next =GM_setValue= keeps that file as =values.json.bad= (before, it was replaced by the new value alone), and writes nothing when it cannot be kept. Several gsurf processes may share the file: a save takes a lock on its directory, reads the file again and applies only the values this process set or deleted (since 0.11.3), so one process does not erase what another stored. A page sees another process's values after a save of its own script's, or in a new gsurf.
 - *Control.* The control socket is the user's own (mode 0600 in =$XDG_RUNTIME_DIR=), so =userscripts.install= installs without asking; anything that can write to the socket can already run JavaScript in any page with =page.eval=.
 
 * Install and update
@@ -213,7 +213,7 @@ The =userscripts= list shows one row per script of the scripts directory: the na
 | Path | What |
 |------+------|
 | the scripts directory | =dir=, else =$XDG_CONFIG_HOME/gsurf/scripts= (made 0700 when missing): =*.js= files, read in name order; installs write =<id>.user.js= here |
-| =$XDG_DATA_HOME/gsurf/userscripts/state.yaml= | =scripts: {<id>: {enabled: false}}= — which scripts are switched off (0600) |
+| =$XDG_DATA_HOME/gsurf/userscripts/state.yaml= | =scripts: {<id>: {enabled: false}}= — which scripts are switched off (0600); read again before a switch is written, so another gsurf's switches stay (since 0.11.3) |
 | =$XDG_DATA_HOME/gsurf/userscripts/<id>/values.json= | the script's =GM_setValue= values, a JSON object (0600, directory 0700) |
 | =$XDG_DATA_HOME/gsurf/userscripts/<id>/require/=, =.../resource/= | the downloads, named by the SHA-256 of the URL as written (without its fragment) |
 | =$XDG_DATA_HOME/gsurf/userscripts/trash/= | deleted scripts |

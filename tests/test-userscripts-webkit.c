@@ -615,6 +615,11 @@ test_disable(void)
 	g_assert_true(g_str_has_prefix(
 		((GsurfPromptCandidate *)g_ptr_array_index(matches, 0))->detail, "enabled"));
 
+	/* Another gsurf switches a script of its own off meanwhile. */
+	state_path = g_build_filename(h->data, "state.yaml", NULL);
+	g_assert_true(gsurf_private_write(state_path,
+		"scripts:\n  other-1:\n    enabled: false\n", -1, NULL));
+
 	/* 2. RET toggles (the list stays open, now "disabled"). */
 	press(h, GDK_KEY_Return);
 	g_assert_nonnull(gsurf_minibuffer_get_request(minibuffer(h)));
@@ -627,9 +632,10 @@ test_disable(void)
 	/* 3. Off: it does not run; the script file is untouched. */
 	load(h, "/");
 	assert_eval(h, ATTR("data-toggle"), "null");
-	state_path = g_build_filename(h->data, "state.yaml", NULL);
 	g_assert_true(g_file_get_contents(state_path, &state, NULL, NULL));
+	g_assert_nonnull(strstr(state, "Toggle_me-"));
 	g_assert_nonnull(strstr(state, "enabled: false"));
+	g_assert_nonnull(strstr(state, "other-1"));
 	g_assert_true(g_file_get_contents(script_path, &after, NULL, NULL));
 	g_assert_cmpstr(before, ==, after);
 }
