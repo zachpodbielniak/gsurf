@@ -41,7 +41,7 @@ modules:
       # execute_javascript: true    # powerful; enable deliberately
 #+end_src
 
-On activation the module prints the socket path it is listening on. =data/default-config.yaml= lists every tool (all =false=). A reconfigure (=configure()= again) applies the new flags to the next session and to in-process calls at once; it replaces the whole set, so a tool no longer listed is off. =transport= other than =unix-socket= serves nothing in-process (the module says so and listens on nothing).
+On activation the module prints the socket path it is listening on. With a fixed =socket_name=, the socket a finished or crashed gsurf left is removed first (since 0.11.3); when another gsurf still listens on it, the module does not start and says so, and a file of that name that is not a socket is never touched. =data/default-config.yaml= lists every tool (all =false=). A reconfigure (=configure()= again) applies the new flags to the next session and to in-process calls at once; it replaces the whole set, so a tool no longer listed is off. =transport= other than =unix-socket= serves nothing in-process (the module says so and listens on nothing).
 
 ** From C
 

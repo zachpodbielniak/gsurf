@@ -27,6 +27,7 @@
 
 #include <gsurf.h>
 #include <gio/gio.h>
+#include <gio/gunixsocketaddress.h>
 #include <gmodule.h>
 #include <json-glib/json-glib.h>
 #include <glib/gstdio.h>
@@ -553,6 +554,60 @@ h_mcp(H *h, const gchar *yaml)
 		gsurf_module_configure(h->mcp, h->config);
 	}
 	return TRUE;
+}
+
+/* A socket left by an earlier gsurf under the same socket_name does not keep
+ * the server from starting; one that is listened on, and a file that is no
+ * socket, are left alone. */
+static void
+test_named_socket(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(FALSE, NULL);
+	g_autofree gchar *path = g_build_filename(g_get_user_runtime_dir(),
+		"gsurf-mcp-test-mcp-headless.sock", NULL);
+	g_autoptr(GSocketAddress) address = NULL;
+	g_autoptr(GError) error = NULL;
+	GSocket *other;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	g_assert_cmpint(g_mkdir_with_parents(g_get_user_runtime_dir(), 0700), ==, 0);
+	address = g_unix_socket_address_new(path);
+
+	/* 1. dead: bound once, its owner gone */
+	other = g_socket_new(G_SOCKET_FAMILY_UNIX, G_SOCKET_TYPE_STREAM, 0, &error);
+	g_assert_no_error(error);
+	g_assert_true(g_socket_bind(other, address, TRUE, &error));
+	g_assert_no_error(error);
+	g_object_unref(other);
+	g_assert_true(g_file_test(path, G_FILE_TEST_EXISTS));
+	g_assert_true(gsurf_module_activate(h.mcp));
+	gsurf_module_deactivate(h.mcp);
+	g_assert_false(g_file_test(path, G_FILE_TEST_EXISTS));
+
+	/* 2. alive: refused, and still there */
+	other = g_socket_new(G_SOCKET_FAMILY_UNIX, G_SOCKET_TYPE_STREAM, 0, &error);
+	g_assert_true(g_socket_bind(other, address, TRUE, &error));
+	g_assert_true(g_socket_listen(other, &error));
+	g_assert_no_error(error);
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*another gsurf is listening*");
+	g_assert_false(gsurf_module_activate(h.mcp));
+	g_test_assert_expected_messages();
+	g_assert_true(g_file_test(path, G_FILE_TEST_EXISTS));
+	g_object_unref(other);
+	g_unlink(path);
+
+	/* 3. a plain file of that name */
+	g_assert_true(g_file_set_contents(path, "mine", -1, NULL));
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*failed to start server*");
+	g_assert_false(gsurf_module_activate(h.mcp));
+	g_test_assert_expected_messages();
+	g_assert_true(g_file_test(path, G_FILE_TEST_EXISTS));
+	g_unlink(path);
+
+	gsurf_config_set_default(NULL);
+	g_clear_object(&h.config);
 }
 
 /* An application with one fake window holding a, b (child of a), c. */
@@ -1836,6 +1891,7 @@ main(int argc, char *argv[])
 	g_setenv("XDG_DATA_HOME", tmp, TRUE);
 
 	g_test_add_func("/mcp/registration", test_registration);
+	g_test_add_func("/mcp/named-socket", test_named_socket);
 	g_test_add_func("/mcp/no-window", test_no_window);
 	g_test_add_func("/mcp/views", test_views);
 	g_test_add_func("/mcp/tree", test_tree);

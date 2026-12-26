@@ -12,6 +12,9 @@
 #include <gsurf.h>
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <string.h>
+#include <time.h>
+#include <utime.h>
 
 static char *
 write_tmp(const char *name, const char *contents)
@@ -151,8 +154,11 @@ test_broken_cache_rebuilt(void)
 	g_assert_cmpuint(length, >, 1000);
 	dir = g_dir_open(cache_dir, 0, NULL);
 	g_assert_nonnull(dir);
-	while ((name = g_dir_read_name(dir)) != NULL)
+	while ((name = g_dir_read_name(dir)) != NULL) {
+		/* objects and their header lists, none of an attempt's own files */
 		g_assert_false(g_str_has_suffix(name, ".tmp"));
+		g_assert_null(strstr(name, ".so."));
+	}
 
 	g_unlink(path);
 	gsurf_config_set_default(NULL);
@@ -194,6 +200,54 @@ test_path_with_space(void)
 	g_object_unref(cc);
 }
 
+/* A changed header that config.c includes makes the cached object stale: the
+ * cache key covers the text of config.c only. */
+static void
+test_changed_header(void)
+{
+	static const gchar source[] =
+		"#include <gsurf/gsurf.h>\n"
+		"#include \"mine.h\"\n"
+		"G_MODULE_EXPORT gboolean gsurf_config_init(void)\n"
+		"{\n"
+		"    GsurfConfig *c = gsurf_config_get_default();\n"
+		"    g_free(c->homepage);\n"
+		"    c->homepage = g_strdup(MY_PAGE);\n"
+		"    return TRUE;\n"
+		"}\n";
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	GsurfConfigCompiler *cc;
+	g_autofree char *path = NULL;
+	g_autofree char *header = NULL;
+	struct utimbuf later;
+
+	cc = gsurf_config_compiler_new(&error);
+	if (cc == NULL) {
+		g_test_skip("C-config compiler unavailable (no gcc?)");
+		return;
+	}
+	gsurf_config_set_default(config);
+	header = write_tmp("mine.h", "#define MY_PAGE \"https://one\"\n");
+	path = write_tmp("gsurf-test-config-header.c", source);
+	g_assert_true(gsurf_config_compiler_compile_and_load(cc, path, &error));
+	g_assert_no_error(error);
+	g_assert_cmpstr(config->homepage, ==, "https://one");
+
+	/* modification times are compared in whole seconds */
+	g_assert_true(g_file_set_contents(header, "#define MY_PAGE \"https://two\"\n", -1, NULL));
+	later.actime = later.modtime = time(NULL) + 5;
+	g_assert_cmpint(g_utime(header, &later), ==, 0);
+	g_assert_true(gsurf_config_compiler_compile_and_load(cc, path, &error));
+	g_assert_no_error(error);
+	g_assert_cmpstr(config->homepage, ==, "https://two");
+
+	g_unlink(path);
+	g_unlink(header);
+	gsurf_config_set_default(NULL);
+	g_object_unref(cc);
+}
+
 static void
 test_compile_bad_source(void)
 {
@@ -225,6 +279,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/cconfig/cache-key-not-source-only",
 		test_cache_key_not_source_only);
 	g_test_add_func("/gsurf/cconfig/broken-cache-rebuilt", test_broken_cache_rebuilt);
+	g_test_add_func("/gsurf/cconfig/changed-header", test_changed_header);
 	g_test_add_func("/gsurf/cconfig/path-with-space", test_path_with_space);
 	g_test_add_func("/gsurf/cconfig/bad-source", test_compile_bad_source);
 	return g_test_run();

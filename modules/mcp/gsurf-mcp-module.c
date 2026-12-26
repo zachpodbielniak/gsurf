@@ -15,9 +15,13 @@
  * gsurf-mcp-private.h).
  */
 
+#include <gio/gio.h>
+#include <gio/gunixsocketaddress.h>
+#include <glib/gstdio.h>
 #include <gmodule.h>
 #include <yaml-glib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "gsurf-mcp-private.h"
@@ -1537,6 +1541,38 @@ gsurf_mcp_configure(GsurfModule *module, gpointer config_ptr)
 	}
 }
 
+/*
+ * Clears the way for a socket at @path. The path of a named socket
+ * (socket_name) is the same in every run, and mcp-glib (since 1.1.0) refuses
+ * to bind over anything that exists, so the socket an earlier gsurf left
+ * would keep the server from ever starting again. Only a socket of ours that
+ * nobody listens on is removed; a live gsurf keeps its own, and any other
+ * file stays (the start then fails and says so).
+ */
+static gboolean
+clear_dead_socket(const gchar *path, GError **error)
+{
+	g_autoptr(GSocketClient) client = NULL;
+	g_autoptr(GSocketAddress) address = NULL;
+	g_autoptr(GSocketConnection) connection = NULL;
+	g_autoptr(GError) refused = NULL;
+	GStatBuf st;
+
+	if (g_lstat(path, &st) != 0 || !S_ISSOCK(st.st_mode) || st.st_uid != geteuid())
+		return TRUE;
+	client = g_socket_client_new();
+	address = g_unix_socket_address_new(path);
+	connection = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(address), NULL, &refused);
+	if (connection != NULL) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_ADDRESS_IN_USE,
+			"another gsurf is listening on %s", path);
+		return FALSE;
+	}
+	if (g_error_matches(refused, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED))
+		g_unlink(path);
+	return TRUE;
+}
+
 static gboolean
 gsurf_mcp_activate(GsurfModule *module)
 {
@@ -1567,7 +1603,8 @@ gsurf_mcp_activate(GsurfModule *module)
 	g_signal_connect(self->unix_server, "session-created",
 		G_CALLBACK(on_session_created), self);
 
-	if (!mcp_unix_socket_server_start(self->unix_server, &error)) {
+	if (!clear_dead_socket(sock, &error) ||
+	    !mcp_unix_socket_server_start(self->unix_server, &error)) {
 		g_warning("gsurf mcp: failed to start server: %s",
 			error ? error->message : "unknown");
 		g_clear_object(&self->unix_server);

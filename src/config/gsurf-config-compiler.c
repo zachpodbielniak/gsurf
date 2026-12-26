@@ -86,6 +86,27 @@ gsurf_config_compiler_find_default_path(void)
 	return NULL;
 }
 
+/* @path with its last extension replaced by @extension. */
+static gchar *
+with_extension(const gchar *path, const gchar *extension)
+{
+	const gchar *dot = strrchr(path, '.');
+	g_autofree gchar *stem = g_strndup(path, dot != NULL ? (gsize)(dot - path) : strlen(path));
+
+	return g_strconcat(stem, extension, NULL);
+}
+
+/* Whether the object of @hash in @cache_dir is there, whole, and newer than
+ * every header it was compiled against: the hash covers the text of the
+ * config, not the files it includes. */
+static gboolean
+cached_object_is_fresh(const gchar *cache_dir, const gchar *hash)
+{
+	g_autoptr(CrispyFileCache) cache = crispy_file_cache_new_with_dir(cache_dir);
+
+	return crispy_cache_provider_has_valid(CRISPY_CACHE_PROVIDER(cache), hash, NULL);
+}
+
 /*
  * Compiles @source_path into @out_so through a private temporary file
  * beside it, renamed into place only once the compiler succeeded: a
@@ -102,15 +123,15 @@ compile_to_cache(GsurfConfigCompiler *self, const gchar *source, const gchar *so
 	g_autofree gchar *include_dir = NULL;
 	g_autofree gchar *include_sub = NULL;
 	g_autofree gchar *gsurf_dir = NULL;
-	g_autofree gchar *quoted_source = NULL;
-	g_autofree gchar *quoted_tmp = NULL;
+	g_autofree gchar *tmp_dep = NULL;
+	g_autofree gchar *out_dep = NULL;
 
 	params = extract_crispy_params(source);
-	/* Crispy pastes its arguments into one command line that is then
-	 * split like a shell's (g_spawn_command_line_sync()): every path
-	 * gsurf gives it is shell-quoted, or one with a space or a quote in
-	 * it breaks the compile. CRISPY_PARAMS is the config's own command
-	 * line text and is passed as written. */
+	/* Crispy quotes the source and output paths itself (since 0.2.2), so
+	 * it is given them as they are. The extra flags are pasted into its
+	 * command line as text: a path in them is shell-quoted here, or one
+	 * with a space or a quote in it breaks the compile. CRISPY_PARAMS is
+	 * the config's own command line text and is passed as written. */
 	include_dir = g_shell_quote("-I" GSURF_DEV_INCLUDE_DIR);
 	gsurf_dir = g_build_filename(GSURF_DEV_INCLUDE_DIR, "gsurf", NULL);
 	{
@@ -125,13 +146,19 @@ compile_to_cache(GsurfConfigCompiler *self, const gchar *source, const gchar *so
 	/* unique per process and attempt; same directory, so rename() is
 	 * atomic */
 	tmp = g_strdup_printf("%s.%d.%08x.tmp", out_so, (gint)getpid(), g_random_int());
-	quoted_source = g_shell_quote(source_path);
-	quoted_tmp = g_shell_quote(tmp);
+	/* crispy leaves the list of headers gcc read beside its output, with
+	 * the extension replaced; it goes along with the object, for
+	 * cached_object_is_fresh(). */
+	tmp_dep = with_extension(tmp, ".d");
+	out_dep = with_extension(out_so, ".d");
 	if (!crispy_compiler_compile_shared(CRISPY_COMPILER(self->compiler),
-			quoted_source, quoted_tmp, extra_flags, error)) {
+			source_path, tmp, extra_flags, error)) {
 		g_unlink(tmp);
+		g_unlink(tmp_dep);
 		return FALSE;
 	}
+	if (g_rename(tmp_dep, out_dep) != 0)
+		g_unlink(tmp_dep);
 	if (g_rename(tmp, out_so) != 0) {
 		gint saved = errno;
 
@@ -141,6 +168,33 @@ compile_to_cache(GsurfConfigCompiler *self, const gchar *source, const gchar *so
 		return FALSE;
 	}
 	return TRUE;
+}
+
+/*
+ * The name to open @out_so by. A config's object stays in the process, and
+ * dlopen() hands the same one back for a name it knows, whatever the file
+ * holds by now; an object compiled again in this process (a header of the
+ * config changed, then config-reload) therefore gets another name for the
+ * same file: one more "/." in its directory each time.
+ */
+static const gchar *
+load_name(const gchar *out_so, gboolean rebuilt)
+{
+	static GHashTable *names = NULL; /* out_so -> name it was last opened by */
+	const gchar *name;
+
+	if (names == NULL)
+		names = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	name = g_hash_table_lookup(names, out_so);
+	if (name == NULL || rebuilt) {
+		g_autofree gchar *dir = g_path_get_dirname(name != NULL ? name : out_so);
+		g_autofree gchar *base = g_path_get_basename(out_so);
+
+		g_hash_table_replace(names, g_strdup(out_so), name == NULL ? g_strdup(out_so)
+			: g_strconcat(dir, "/./", base, NULL));
+		name = g_hash_table_lookup(names, out_so);
+	}
+	return name;
 }
 
 gboolean
@@ -184,7 +238,7 @@ gsurf_config_compiler_compile_and_load(GsurfConfigCompiler *self,
 		out_so = tmp;
 	}
 
-	if (!g_file_test(out_so, G_FILE_TEST_EXISTS)) {
+	if (!cached_object_is_fresh(cache_dir, hash)) {
 		if (!compile_to_cache(self, source, source_path, out_so, error))
 			return FALSE;
 		fresh = TRUE;
@@ -194,14 +248,14 @@ gsurf_config_compiler_compile_and_load(GsurfConfigCompiler *self,
 	 * process; keep it resident so its symbols stay valid. A cached
 	 * object that does not load (left broken by an older gsurf that
 	 * wrote it in place) is built again, once. */
-	gmod = g_module_open(out_so, G_MODULE_BIND_LAZY);
+	gmod = g_module_open(load_name(out_so, fresh), G_MODULE_BIND_LAZY);
 	if (gmod == NULL && !fresh) {
 		g_message("gsurf: cached config %s does not load (%s); compiling it again",
 			out_so, g_module_error());
 		g_unlink(out_so);
 		if (!compile_to_cache(self, source, source_path, out_so, error))
 			return FALSE;
-		gmod = g_module_open(out_so, G_MODULE_BIND_LAZY);
+		gmod = g_module_open(load_name(out_so, TRUE), G_MODULE_BIND_LAZY);
 	}
 	if (gmod == NULL) {
 		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
