@@ -6,6 +6,7 @@
 #include "gsurf-protocol.h"
 #include <arpa/inet.h>
 #include <errno.h>
+#include <glib/gstdio.h>
 #include <string.h>
 
 #define RESPONSE_LIMIT (32 * 1024 * 1024)
@@ -168,6 +169,48 @@ accept_certificate(GTlsConnection *connection, GTlsCertificate *certificate,
 	return (errors & ~G_TLS_CERTIFICATE_UNKNOWN_CA) == 0;
 }
 
+/* Where the pins of all persistent sessions are. */
+static gchar *
+default_trust_directory(void)
+{
+	return g_build_filename(g_get_user_data_dir(), "gsurf", "gemini", "certificates", NULL);
+}
+
+/* The pin file of @host and @port in @directory; @identity: its readable
+ * name, "host:port". */
+static gchar *
+pin_path(const gchar *host, guint16 port, const gchar *directory, gchar **identity)
+{
+	g_autofree gchar *lower_host = g_ascii_strdown(host, -1);
+	g_autofree gchar *name = g_strdup_printf("%s:%u", lower_host, port);
+	g_autofree gchar *key = g_compute_checksum_for_string(G_CHECKSUM_SHA256, name, -1);
+
+	if (identity != NULL)
+		*identity = g_steal_pointer(&name);
+	return g_build_filename(directory, key, NULL);
+}
+
+gboolean
+gsurf_protocol_has_pin(const gchar *uri, const gchar *directory)
+{
+	g_autofree gchar *wire = NULL;
+	g_autofree gchar *host = NULL;
+	g_autofree gchar *shared = NULL;
+	g_autofree gchar *path = NULL;
+	guint16 port = 0;
+	gchar item_type = 0;
+	gboolean gemini = FALSE;
+	GStatBuf info;
+
+	wire = gsurf_protocol_request(uri, &host, &port, &item_type, &gemini, NULL);
+	if (wire == NULL || !gemini)
+		return FALSE;
+	shared = directory != NULL ? g_strdup(directory) : default_trust_directory();
+	path = pin_path(host, port, shared, NULL);
+	/* an empty file pins nothing (gsurf_protocol_check_pin()) */
+	return g_stat(path, &info) == 0 && info.st_size > 0;
+}
+
 /* One exclusive file per canonical host/port avoids read-modify-write races.
  * A lock protects readers from seeing a partially written first-use pin in
  * this process; exclusive creation fails closed across processes. */
@@ -178,8 +221,6 @@ gsurf_protocol_check_pin(GTlsCertificate *certificate, const gchar *host,
 	static GMutex pin_lock;
 	g_autoptr(GByteArray) der = NULL;
 	g_autofree gchar *identity = NULL;
-	g_autofree gchar *lower_host = NULL;
-	g_autofree gchar *key = NULL;
 	g_autofree gchar *fingerprint = NULL;
 	g_autofree gchar *path = NULL;
 	g_autofree gchar *saved = NULL;
@@ -195,11 +236,8 @@ gsurf_protocol_check_pin(GTlsCertificate *certificate, const gchar *host,
 			"TLS backend did not provide a server certificate");
 		return FALSE;
 	}
-	lower_host = g_ascii_strdown(host, -1);
-	identity = g_strdup_printf("%s:%u", lower_host, port);
-	key = g_compute_checksum_for_string(G_CHECKSUM_SHA256, identity, -1);
 	fingerprint = g_compute_checksum_for_data(G_CHECKSUM_SHA256, der->data, der->len);
-	path = g_build_filename(directory, key, NULL);
+	path = pin_path(host, port, directory, &identity);
 	file = g_file_new_for_path(path);
 	g_mutex_lock(&pin_lock);
 	if (g_mkdir_with_parents(directory, 0700) != 0) {
@@ -710,7 +748,7 @@ gsurf_protocol_fetch_async(const gchar *uri, const gchar *trust_directory, const
 	request->proxy_uri = g_strdup(proxy_uri);
 	request->flags = flags;
 	request->trust_directory = trust_directory != NULL ? g_strdup(trust_directory) :
-		g_build_filename(g_get_user_data_dir(), "gsurf", "gemini", "certificates", NULL);
+		default_trust_directory();
 	if (cancellable != NULL) {
 		request->caller_cancel = g_object_ref(cancellable);
 		request->cancel_handler = g_cancellable_connect(cancellable, G_CALLBACK(forward_cancel),

@@ -6,6 +6,7 @@
 #include "gsurf-webkit-protocol.h"
 #include "protocol/gsurf-protocol.h"
 #include "config/gsurf-config.h"
+#include "util/gsurf-runtime-dir.h"
 #include <libsoup/soup.h>
 
 /* Keep a weak view reference: closing a tab cancels I/O and never makes a
@@ -307,6 +308,45 @@ fetch_proxy(WebKitWebView *view)
 	return proxy != NULL ? proxy : g_object_get_data(owner, "gsurf-protocol-proxy");
 }
 
+/*
+ * Where the pin of the gemini server of @uri belongs: NULL for the shared,
+ * persistent directory. A view of a temporary container or of an ephemeral
+ * session leaves no trace of the capsules it visits on the disk: its pins
+ * are with its session's data, in this process's runtime directory. A
+ * server that is already pinned persistently is held to that pin, which
+ * writes nothing.
+ */
+static gchar *
+fetch_trust_directory(WebKitWebView *view, const gchar *uri)
+{
+	GsurfConfig *config = gsurf_config_get_default();
+	WebKitWebsiteDataManager *manager;
+	const gchar *runtime;
+	const gchar *base;
+
+	if (view == NULL || g_ascii_strncasecmp(uri, "gemini:", 7) != 0)
+		return NULL;
+#ifdef GSURF_BACKEND_GTK4
+	manager = webkit_network_session_get_website_data_manager(
+		webkit_web_view_get_network_session(view));
+#else
+	manager = webkit_web_view_get_website_data_manager(view);
+#endif
+	base = webkit_website_data_manager_get_base_data_directory(manager);
+	/* A temporary container's session is a persistent one to WebKit, in
+	 * the runtime directory (gsurf-container-registry.c). */
+	runtime = gsurf_runtime_dir_get(NULL);
+	if (runtime == NULL ||
+	    !(webkit_website_data_manager_is_ephemeral(manager) ||
+	      (config != NULL && config->ephemeral) ||
+	      (base != NULL && g_str_has_prefix(base, runtime))))
+		return NULL;
+	if (gsurf_protocol_has_pin(uri, NULL))
+		return NULL;
+	return g_build_filename(base != NULL && g_str_has_prefix(base, runtime) ? base : runtime,
+		"gemini", "certificates", NULL);
+}
+
 /* Called when the view navigates or releases its current cancellable. */
 static void
 cancel_request(gpointer data)
@@ -402,6 +442,7 @@ scheme_requested(WebKitURISchemeRequest *request, gpointer data)
 	const gchar *uri = webkit_uri_scheme_request_get_uri(request);
 	ViewState *state = view_state(view);
 	GsurfProtocolFlags flags = GSURF_PROTOCOL_FROM_WEB;
+	g_autofree gchar *trust = NULL;
 	SchemeRequest *pending;
 	GCancellable *group;
 	gboolean main;
@@ -446,7 +487,8 @@ scheme_requested(WebKitURISchemeRequest *request, gpointer data)
 	if (group == NULL)
 		g_object_set_data_full(G_OBJECT(view), "gsurf-protocol-cancellable",
 			g_object_ref(pending->cancellable), cancel_request);
-	gsurf_protocol_fetch_async(uri, NULL, fetch_proxy(view), flags,
+	trust = fetch_trust_directory(view, uri);
+	gsurf_protocol_fetch_async(uri, trust, fetch_proxy(view), flags,
 		pending->cancellable, fetch_done, pending);
 }
 

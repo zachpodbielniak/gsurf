@@ -52,6 +52,10 @@ GsurfProtocolResponse *gsurf_protocol_fetch_finish(GAsyncResult *result, GError 
  * link-local, multicast, reserved, or IPv6 carrying such an IPv4 address. */
 gboolean gsurf_protocol_address_is_private(GInetAddress *address);
 
+/* Whether a certificate is pinned for the gemini server of @uri in
+ * @directory (NULL: the shared, persistent pins). */
+gboolean gsurf_protocol_has_pin(const gchar *uri, const gchar *directory);
+
 /* Pure parsers/renderers, also used by the transport regression suite. */
 gchar *gsurf_protocol_request(const gchar *uri, gchar **host, guint16 *port,
 	gchar *item_type, gboolean *gemini, GError **error);

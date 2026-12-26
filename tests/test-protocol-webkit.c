@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include <gsurf.h>
 #include "backend/webkit/gsurf-webkit-protocol.h"
+#include "protocol/gsurf-protocol.h"
 #include "protocol-server.h"
 #include "webkit-test-util.h"
 #include <string.h>
@@ -297,6 +298,53 @@ test_gemini(void)
 	text = evaluate(native, "document.querySelector('h1').textContent");
 	g_assert_cmpstr(text, ==, " Native capsule");
 	g_free(server.request);
+}
+
+/* A temporary container pins on first use too, but with its own data in
+ * the runtime directory; a pin of the persistent sessions still holds. */
+static void
+test_gemini_temporary(void)
+{
+	GsurfContainerRegistry *registry = gsurf_container_registry_get_default();
+	const gchar *reply = "20 text/gemini\r\n# Private capsule\n";
+	ProtocolServer server = { 0 };
+	g_autofree gchar *uri = NULL;
+	guint i;
+
+	if (!have_display())
+		return;
+	/* 0: temporary; 1: the default session pins; 2: temporary again, and
+	 * the certificate changed. */
+	for (i = 0; i < 3; i++) {
+		g_autoptr(GsurfView) view = NULL;
+		g_autofree gchar *id = NULL;
+		g_autofree gchar *text = NULL;
+		WebKitWebView *native;
+
+		protocol_server_start(&server, reply, strlen(reply), i == 2 ?
+			"tests/fixtures/gemini-changed.pem" : "tests/fixtures/gemini-server.pem");
+		if (uri == NULL)
+			uri = g_strdup_printf("gemini://127.0.0.1:%u/", server.port);
+		if (i != 1)
+			id = g_strdup(gsurf_container_get_id(
+				gsurf_container_registry_new_temporary(registry, NULL)));
+		view = gsurf_view_new_full(NULL, id, NULL, FALSE);
+		native = WEBKIT_WEB_VIEW(gsurf_view_get_native_widget(view));
+		g_signal_connect(native, "load-failed", G_CALLBACK(load_failed), NULL);
+		wait_load(native, uri);
+		protocol_server_stop(&server);
+		g_clear_pointer(&server.request, g_free);
+		text = evaluate(native, "document.body.textContent");
+		g_assert_nonnull(strstr(text, i == 2 ? "certificate changed" : "Private capsule"));
+		g_assert_cmpint(gsurf_protocol_has_pin(uri, NULL), ==, i != 0);
+		if (i == 0) {
+			g_autofree gchar *pins = g_build_filename(gsurf_container_get_data_dir(
+				gsurf_container_registry_lookup(registry, id)),
+				"gemini", "certificates", NULL);
+
+			g_assert_true(gsurf_protocol_has_pin(uri, pins));
+		}
+	}
 }
 
 /* Sensitive input replaces the existing query and reuses the pinned TLS
@@ -975,6 +1023,7 @@ main(int argc, char **argv)
 	g_test_add_func("/protocol-webkit/scriptless-ask", test_scriptless_ask);
 #endif
 	g_test_add_func("/protocol-webkit/gemini", test_gemini);
+	g_test_add_func("/protocol-webkit/gemini-temporary", test_gemini_temporary);
 	g_test_add_func("/protocol-webkit/gemini-input", test_gemini_input);
 	g_test_add_func("/protocol-webkit/cancel-navigation", test_cancel_navigation);
 	g_test_add_data_func("/protocol-webkit/proxy", GINT_TO_POINTER(0), test_proxy);
