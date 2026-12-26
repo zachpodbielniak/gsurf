@@ -843,6 +843,56 @@ list_has(GPtrArray *list, const gchar *value, gboolean grants)
 	return FALSE;
 }
 
+/* Whether the match pattern @pattern matches nothing that @wider does not:
+ * @wider, applied to @pattern taken literally, can only match a '*' of it
+ * with a '*' of its own. A "*" scheme is both http and https. */
+static gboolean
+match_covered(const gchar *pattern, const gchar *wider)
+{
+	g_autofree gchar *source = NULL;
+	g_autofree gchar *http = NULL;
+	g_autofree gchar *https = NULL;
+
+	if (strcmp(pattern, wider) == 0)
+		return TRUE;
+	source = gsurf_userscript_match_to_regex(wider, NULL);
+	if (source == NULL)
+		return FALSE;
+	if (!g_str_has_prefix(pattern, "*://"))
+		return g_regex_match_simple(source, pattern, G_REGEX_CASELESS, 0);
+	http = g_strconcat("http", pattern + 1, NULL);
+	https = g_strconcat("https", pattern + 1, NULL);
+	return g_regex_match_simple(source, http, G_REGEX_CASELESS, 0) &&
+	       g_regex_match_simple(source, https, G_REGEX_CASELESS, 0);
+}
+
+/* Whether every rule of @matches (match patterns) and @globs (@include or
+ * @exclude values) is covered by @in_matches and @in_globs. A glob or a
+ * regex only counts as covered by itself or by "*". */
+static gboolean
+rules_covered(GPtrArray *matches, GPtrArray *globs, GPtrArray *in_matches, GPtrArray *in_globs)
+{
+	guint i, j;
+
+	if (g_ptr_array_find_with_equal_func(in_globs, "*", g_str_equal, NULL))
+		return TRUE;
+	for (i = 0; i < globs->len; i++)
+		if (!g_ptr_array_find_with_equal_func(in_globs, g_ptr_array_index(globs, i),
+				g_str_equal, NULL))
+			return FALSE;
+	for (i = 0; i < matches->len; i++) {
+		const gchar *pattern = g_ptr_array_index(matches, i);
+		g_autofree gchar *valid = gsurf_userscript_match_to_regex(pattern, NULL);
+		gboolean covered = valid == NULL;   /* an invalid one matches nothing */
+
+		for (j = 0; !covered && j < in_matches->len; j++)
+			covered = match_covered(pattern, g_ptr_array_index(in_matches, j));
+		if (!covered)
+			return FALSE;
+	}
+	return TRUE;
+}
+
 gboolean
 gsurf_userscript_meta_widens(const GsurfUserscriptMeta *old_meta,
                              const GsurfUserscriptMeta *new_meta)
@@ -861,7 +911,13 @@ gsurf_userscript_meta_widens(const GsurfUserscriptMeta *old_meta,
 	for (i = 0; i < new_meta->connect->len; i++)
 		if (!list_has(old_meta->connect, g_ptr_array_index(new_meta->connect, i), FALSE))
 			return TRUE;
-	return FALSE;
+	/* The pages it runs in: every page now, or a rule the old ones do not
+	 * cover; or an exclusion that is gone. */
+	if (old_meta->has_include_rules && (!new_meta->has_include_rules ||
+	    !rules_covered(new_meta->match, new_meta->include, old_meta->match, old_meta->include)))
+		return TRUE;
+	return !rules_covered(old_meta->exclude_match, old_meta->exclude,
+		new_meta->exclude_match, new_meta->exclude);
 }
 
 /* ================================================================== */
@@ -1163,31 +1219,56 @@ gsurf_userscript_version_compare(const gchar *a, const gchar *b)
 	return 0;
 }
 
-/* Whether @url is an http(s) URL an update may come from. */
+/* Whether @host is this machine: what is fetched from it crosses no
+ * network. */
 static gboolean
-update_url_ok(const gchar *url)
+host_is_loopback(const gchar *host)
 {
-	g_autofree gchar *scheme = url != NULL ? g_uri_parse_scheme(url) : NULL;
+	g_autoptr(GInetAddress) address = NULL;
 
-	return scheme != NULL &&
-	       (g_ascii_strcasecmp(scheme, "https") == 0 || g_ascii_strcasecmp(scheme, "http") == 0);
+	if (host == NULL)
+		return FALSE;
+	if (g_ascii_strcasecmp(host, "localhost") == 0)
+		return TRUE;
+	address = g_inet_address_new_from_string(host);
+	return address != NULL && g_inet_address_get_is_loopback(address);
+}
+
+/* @url as an update may be fetched from it, or NULL when it is no http(s)
+ * URL. An update is code installed without a question, so it never comes
+ * over plain http, where anyone on the way could replace it: an http URL
+ * is asked for over https (this machine's own excepted). */
+static gchar *
+update_url(const gchar *url)
+{
+	g_autoptr(GUri) parsed = url != NULL ? g_uri_parse(url, G_URI_FLAGS_ENCODED, NULL) : NULL;
+
+	if (parsed == NULL)
+		return NULL;
+	if (strcmp(g_uri_get_scheme(parsed), "https") == 0)
+		return g_strdup(url);
+	if (strcmp(g_uri_get_scheme(parsed), "http") != 0)
+		return NULL;
+	if (host_is_loopback(g_uri_get_host(parsed)))
+		return g_strdup(url);
+	return g_strconcat("https", url + strlen("http"), NULL);
 }
 
 gchar *
 gsurf_userscript_update_source(const GsurfUserscriptMeta *meta, const gchar *path)
 {
-	const gchar *url;
+	g_autofree gchar *url = NULL;
 
 	/* 1. @downloadURL, an http(s) one only. */
-	url = meta != NULL ? meta->download_url : NULL;
-	if (update_url_ok(url))
-		return g_strdup(url);
+	url = update_url(meta != NULL ? meta->download_url : NULL);
+	if (url != NULL)
+		return g_steal_pointer(&url);
 	/* 2. @updateURL, the *.meta.js form swapped for its *.user.js. */
-	url = meta != NULL ? meta->update_url : NULL;
-	if (update_url_ok(url) && g_str_has_suffix(url, ".meta.js"))
+	url = update_url(meta != NULL ? meta->update_url : NULL);
+	if (url != NULL && g_str_has_suffix(url, ".meta.js"))
 		return g_strdup_printf("%.*s.user.js", (int)(strlen(url) - strlen(".meta.js")), url);
-	if (update_url_ok(url))
-		return g_strdup(url);
+	if (url != NULL)
+		return g_steal_pointer(&url);
 	/* 3. The file itself. */
 	return g_filename_to_uri(path, NULL, NULL);
 }

@@ -99,6 +99,11 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		echo = g_strdup_printf("cookie=%s", cookie != NULL ? cookie : "none");
 		body = echo;
 		type = "text/plain";
+	} else if (g_str_equal(path, "/wider.user.js")) {
+		body = "// ==UserScript==\n// @name Wider\n// @namespace test\n// @version 2\n"
+			"// @match http://127.0.0.1/*\n// @match https://bank.test/*\n"
+			"// @grant none\n// ==/UserScript==\n";
+		type = "text/javascript";
 	} else if (g_str_equal(path, "/bytes")) {
 		/* binary, a 0 byte among it */
 		static const gchar bytes[] = { 'a', 0, 'b', (gchar)0x80, (gchar)0xff, 'c' };
@@ -848,6 +853,36 @@ test_local_files_confined(void)
 	g_assert_cmpint(g_unlink(secret), ==, 0);
 }
 
+/* An update that would run on more sites asks first. */
+static void
+test_update_wider_sites(void)
+{
+	H *h = harness();
+	g_autofree gchar *source = NULL;
+	g_autofree gchar *text = NULL;
+	g_autofree gchar *path = NULL;
+	g_autofree gchar *now = NULL;
+	GsurfPromptRequest *req;
+
+	if (h == NULL)
+		return;
+	source = url(h, "/wider.user.js");
+	text = g_strdup_printf("// ==UserScript==\n// @name Wider\n// @namespace test\n"
+		"// @version 1\n// @match http://127.0.0.1/*\n// @downloadURL %s\n"
+		"// @grant none\n// ==/UserScript==\n", source);
+	put_script(h, "wider.user.js", text);
+	run(h, "userscripts-reload");
+	run(h, "userscripts-update");
+	req = wait_prompt(h);
+	g_assert_cmpstr(gsurf_prompt_request_get_prompt(req), ==,
+		"Update user script Wider (it asks for more)? (y/n)");
+	g_assert_true(has_row(h, "Matches", "http://127.0.0.1/*, https://bank.test/*"));
+	press(h, GDK_KEY_n);
+	path = g_build_filename(h->scripts, "wider.user.js", NULL);
+	g_assert_true(g_file_get_contents(path, &now, NULL, NULL));
+	g_assert_cmpstr(now, ==, text);
+}
+
 /* userscript-install FILE takes files from anywhere, and shows each one;
  * the installed version keeps its downloads when the new one cannot be
  * written. */
@@ -1020,6 +1055,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts-webkit/install-hostless-require",
 		test_install_hostless_require);
 	g_test_add_func("/userscripts-webkit/local-files-confined", test_local_files_confined);
+	g_test_add_func("/userscripts-webkit/update-wider-sites", test_update_wider_sites);
 	g_test_add_func("/userscripts-webkit/install-local-files", test_install_local_files);
 	g_test_add_func("/userscripts-webkit/file-monitor", test_file_monitor);
 	g_test_add_func("/userscripts-webkit/menu", test_menu);

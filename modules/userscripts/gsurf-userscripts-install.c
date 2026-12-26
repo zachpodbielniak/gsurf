@@ -878,7 +878,7 @@ gsurf_us_update_stop(GsurfUserscriptsModule *self)
  * @self: the module
  * @window: (nullable): where to ask
  * @id: (nullable): one script, or %NULL for every installed one
- * @confirm: ask when an update widens the grants or hosts
+ * @confirm: ask when an update widens the grants, hosts or sites
  *
  * Re-downloads scripts from their update URL, one after another; one
  * whose version did not grow (and lacks nothing) is left alone.

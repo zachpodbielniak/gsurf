@@ -1083,7 +1083,14 @@ test_update_source(void)
 	static const struct { const gchar *block; const gchar *want; } cases[] = {
 		{ "// @downloadURL https://e.test/a.user.js\n", "https://e.test/a.user.js" },
 		{ "// @updateURL https://e.test/a.meta.js\n", "https://e.test/a.user.js" },
-		{ "// @updateURL http://e.test/a.js\n", "http://e.test/a.js" },
+		/* never over plain http, but from this machine */
+		{ "// @updateURL http://e.test/a.js\n", "https://e.test/a.js" },
+		{ "// @downloadURL HTTP://e.test/a.user.js\n", "https://e.test/a.user.js" },
+		{ "// @updateURL http://e.test/a.meta.js\n", "https://e.test/a.user.js" },
+		{ "// @updateURL http://localhost.e.test/a.js\n", "https://localhost.e.test/a.js" },
+		{ "// @updateURL http://localhost:8000/a.js\n", "http://localhost:8000/a.js" },
+		{ "// @updateURL http://127.0.0.1:8000/a.js\n", "http://127.0.0.1:8000/a.js" },
+		{ "// @updateURL http://[::1]/a.js\n", "http://[::1]/a.js" },
 		{ "// @downloadURL file:///tmp/evil.user.js\n", NULL },
 		{ "// @downloadURL FILE:///tmp/evil.user.js\n"
 		  "// @updateURL https://e.test/a.meta.js\n", "https://e.test/a.user.js" },
@@ -1125,6 +1132,52 @@ test_sri_has_hash(void)
 	g_assert_false(gsurf_userscript_sri_has_hash("http://cdn.test/a.js"));
 }
 
+/* An update that would run in pages the installed version does not. */
+static void
+test_widens_sites(void)
+{
+	static const struct { const gchar *before; const gchar *after; gboolean want; } cases[] = {
+		/* new or wider rules */
+		{ "@match https://a.test/*", "@match https://a.test/*", FALSE },
+		{ "@match https://a.test/*", "@match https://a.test/*\n@match https://b.test/*", TRUE },
+		{ "@match https://a.test/*", "@match *://a.test/*", TRUE },
+		{ "@match https://a.test/*", "@match https://*.a.test/*", TRUE },
+		{ "@match https://a.test/x*", "@match https://a.test/*", TRUE },
+		{ "@match https://a.test/x", "@match https://a.test/x*", TRUE },
+		{ "@match https://a.test:8080/*", "@match https://a.test/*", TRUE },
+		{ "@match https://a.test/*", "@match <all_urls>", TRUE },
+		{ "@match https://a.test/*", "@include https://b.test/*", TRUE },
+		{ "@include https://a.test/*", "@include https://a.test*", TRUE },
+		{ "@match https://a.test/*", "@grant none", TRUE },            /* every page */
+		/* the same or narrower ones */
+		{ "@match *://*.a.test/*", "@match https://a.test/*", FALSE },
+		{ "@match *://*.a.test/*", "@match *://www.a.test/x/*", FALSE },
+		{ "@match *://*/*", "@match *://*.b.test/*", FALSE },
+		{ "@match <all_urls>", "@match *://b.test/*", FALSE },
+		{ "@match https://a.test/*\n@match https://b.test/*", "@match https://b.test/*", FALSE },
+		{ "@match https://a.test/*", "@match https://a.test/*\n@match bad", FALSE },
+		{ "@include *", "@match https://a.test/*", FALSE },
+		{ "@grant none", "@match https://a.test/*", FALSE },
+		/* exclusions */
+		{ "@exclude https://a.test/*", "@grant none", TRUE },
+		{ "@exclude-match https://*.a.test/*", "@exclude-match https://a.test/*", TRUE },
+		{ "@match *://*/*\n@exclude *bank*", "@match *://*/*", TRUE },
+		{ "@exclude-match https://a.test/*", "@exclude-match *://*.a.test/*", FALSE },
+		{ "@grant none", "@exclude https://a.test/*", FALSE },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(GsurfUserscriptMeta) before = NULL;
+		g_autoptr(GsurfUserscriptMeta) after = NULL;
+
+		g_test_message("%s => %s", cases[i].before, cases[i].after);
+		before = meta_with(cases[i].before);
+		after = meta_with(cases[i].after);
+		g_assert_cmpint(gsurf_userscript_meta_widens(before, after), ==, cases[i].want);
+	}
+}
+
 /* A UTF-8 byte order mark before the block does not hide it (#532). */
 static void
 test_meta_bom(void)
@@ -1159,6 +1212,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts/values", test_values);
 	g_test_add_func("/userscripts/values-unreadable", test_values_unreadable);
 	g_test_add_func("/userscripts/values-two-processes", test_values_two_processes);
+	g_test_add_func("/userscripts/widens-sites", test_widens_sites);
 	g_test_add_func("/userscripts/state", test_state);
 	g_test_add_func("/userscripts/wrap/shape", test_wrap_shape);
 	g_test_add_func("/userscripts/wrap/granted", test_wrap_granted);

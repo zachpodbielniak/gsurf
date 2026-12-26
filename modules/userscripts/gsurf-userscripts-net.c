@@ -737,6 +737,8 @@ gsurf_us_xhr_cancel_all(GsurfUserscriptsModule *self)
 
 typedef struct {
 	gsize         max;
+	gboolean      secure;       /* asked for over https ... */
+	gboolean      downgraded;   /* ... and redirected to plain http */
 	GByteArray   *data;
 	gchar        *mime;
 	SoupMessage  *msg;
@@ -786,6 +788,17 @@ on_fetch_read(GObject *source, GAsyncResult *result, gpointer user_data)
 		on_fetch_read, g_steal_pointer(&task));
 }
 
+/* A redirect: an https download that goes on over http, even for one hop,
+ * can be replaced on the way. on_fetch_sent() then refuses what came. */
+static void
+on_fetch_restarted(SoupMessage *msg, gpointer user_data)
+{
+	Fetch *f = user_data;
+
+	if (f->secure && g_strcmp0(g_uri_get_scheme(soup_message_get_uri(msg)), "https") != 0)
+		f->downgraded = TRUE;
+}
+
 static void
 on_fetch_sent(GObject *source, GAsyncResult *result, gpointer user_data)
 {
@@ -801,6 +814,11 @@ on_fetch_sent(GObject *source, GAsyncResult *result, gpointer user_data)
 		return;
 	}
 	f->stream = stream;
+	if (f->downgraded) {
+		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+			"%s: redirected from https to http", (const gchar *)g_task_get_name(task));
+		return;
+	}
 	status = soup_message_get_status(f->msg);
 	if (!SOUP_STATUS_IS_SUCCESSFUL(status)) {
 		g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "%s: HTTP %u %s",
@@ -891,6 +909,8 @@ gsurf_us_fetch_async(GsurfUserscriptsModule *self, const gchar *uri, gsize max,
 	}
 	soup_message_headers_replace(soup_message_get_request_headers(f->msg), "User-Agent",
 		"Mozilla/5.0 (X11; Linux) gsurf/" GSURF_VERSION_STRING);
+	f->secure = g_ascii_strcasecmp(scheme, "https") == 0;
+	g_signal_connect(f->msg, "restarted", G_CALLBACK(on_fetch_restarted), f);
 	soup_session_send_async(gsurf_us_session_for(self, NULL), f->msg, G_PRIORITY_DEFAULT,
 		cancellable, on_fetch_sent, g_steal_pointer(&task));
 }

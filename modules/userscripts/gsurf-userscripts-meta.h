@@ -335,8 +335,11 @@ gchar *gsurf_userscript_meta_patterns_json(const GsurfUserscriptMeta *meta);
  * @old_meta: the installed version's metadata
  * @new_meta: the update's metadata
  *
- * Returns: whether @new_meta asks for a @grant or @connect that
- *   @old_meta did not (an update then needs confirming)
+ * Returns: whether @new_meta asks for more than @old_meta did (an update
+ *   then needs confirming): a new @grant or @connect or, since 0.11.3, a
+ *   @match or @include the old rules do not cover, no such rule at all
+ *   where there was one (every page), or an @exclude or @exclude-match
+ *   that is gone
  *
  * Since: 0.11.0
  */
@@ -424,7 +427,9 @@ gint gsurf_userscript_version_compare(const gchar *a, const gchar *b);
  * only). Only http(s) URLs count: a @downloadURL or @updateURL naming a
  * file: (or any other) URL is ignored, since an update fetched from
  * file: would turn a downloaded script into a local one, allowed file:
- * @require and @resource without a prompt.
+ * @require and @resource without a prompt. Since 0.11.3 an http: URL is
+ * returned as https: (unless its host is localhost or a loopback
+ * address), since an update is installed without a question.
  *
  * Returns: (transfer full): the URL
  *

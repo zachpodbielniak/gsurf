@@ -2008,7 +2008,7 @@ gsurf_userscripts_activate(GsurfModule *m)
 		GSURF_COMMAND_TAKES_ARGS, cmd_install, self, NULL);
 	gsurf_module_manager_register_command(mgr, "userscripts-update",
 		"Update the user scripts from their @downloadURL/@updateURL (an ID: that one); "
-		"asks when an update wants more grants or hosts",
+		"asks when an update wants more grants, hosts or sites",
 		GSURF_COMMAND_NONE, cmd_update, self, NULL);
 	gsurf_module_manager_register_command(mgr, "userscript-new",
 		"Create a user script for the current site (@match https://host/*, @grant none) "
