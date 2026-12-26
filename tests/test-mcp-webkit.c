@@ -1409,15 +1409,12 @@ test_socket(void)
 	ASSERT_HAS(line, "can't find window 4");
 	g_free(line);
 
-	/* Close the client and let the server see the EOF before it stops:
-	 * mcp-glib's transport does not keep itself alive for a pending read,
-	 * so stopping the server with a client still connected runs the
-	 * cancelled read's callback on a finalized transport. A client that
-	 * hangs up is no warning (since mcp-glib 1.1). */
-	g_io_stream_close(G_IO_STREAM(connection), NULL, NULL);
+	/* The server stops with the client still connected and a read pending:
+	 * that read must not reach the finalized transport (it did up to
+	 * mcp-glib 1.0). The turns of the loop deliver its cancellation. */
+	h_free(&h);
 	for (i = 0; i < 40; i++)
 		gsurf_webkit_test_spin(25);
-	h_free(&h);
 }
 
 int

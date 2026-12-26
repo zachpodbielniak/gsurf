@@ -68,7 +68,6 @@ Errors are tool error results with a hint: `unknown view 42 (… list_views give
 
 ## Known issues
 
-- The stdio transport of mcp-glib crashes when the server stops with a client connected; there is no in-process stdio transport anyway.
 - A reply over 15 MiB is an error result (since 0.11.3): ask for a frame or a part of the page.
 
 ## Embedders and tests

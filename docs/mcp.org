@@ -502,7 +502,6 @@ gchar *gsurf_mcp_module_list_tools (GsurfModule *module);
 * Known issues
 
 - A reply over 15 MiB (as JSON) is an error result that says how large it was (since 0.11.3): mcp-glib ends a session whose queued output reaches 16 MiB. Ask for one frame or a part of the page, or use =save_screenshot=.
-- mcp-glib's stdio transport does not keep itself alive for a pending read: stopping the server (deactivating the module, quitting gsurf) while a client is still connected runs the cancelled read's callback on a finalized transport (a GLib critical, possibly a crash). Disconnect clients before stopping the server. The fix belongs in =deps/mcp-glib= (=read_line_cb= in =mcp-stdio-transport.c=).
 
 * Tests
 
