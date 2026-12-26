@@ -136,7 +136,7 @@ Since 0.11.0 the =sites:= section sets per-site settings: =javascript=, =images=
 =config->ephemeral = TRUE;= in a C config makes the whole browser private: there is no YAML key.
 
 - *Web data.* Cookies live in memory; local storage, IndexedDB, the cache and HSTS of the default container go to this process's runtime directory (=$XDG_RUNTIME_DIR/gsurf/<pid>-XXXXXX/temp/default/=, a tmpfs, 0700), as every named container's and temporary tab's do, and are deleted at exit. Before 0.11.3 only the cookie file was left out: the rest of the default container still went to disk.
-- *gsurf's own files.* The site settings and the zoom levels stay in memory. Modules that write files of their own (=history=, =bookmarks=, =session=) do as they are configured: turn them off for a private run.
+- *gsurf's own files.* The site settings and the zoom levels stay in memory, and the =session= module saves nothing. Modules that write other files of their own (=history=, =bookmarks=) do as they are configured: turn them off for a private run.
 - *At run time.* The MCP =set_config ephemeral= tool (or an embedder setting the field) changes which session *new* tabs of the default container get. A tab that is open keeps the session it was made in, and gsurf's own stores are chosen at start: set it in the config for a run that leaves nothing behind.
 
 * Spell checking (=browser.spell_check=, =browser.spell_languages=)
