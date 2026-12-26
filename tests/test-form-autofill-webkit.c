@@ -13,7 +13,9 @@
  *     the page; hidden, off-screen and other-section fields are skipped;
  *   - the form-autofill action does the same;
  *   - focusing a recognised field opens the suggestion list with labels
- *     only; arrow keys move, Enter picks, Escape closes; picking fills;
+ *     only; arrow keys move, Enter picks, Escape closes; a pick opens
+ *     gsurf's prompt and only its answer fills, however the page dressed
+ *     up the list; a made-up focus event opens nothing;
  *   - the page's main world never sees the module, its message handler,
  *     the labels or any value before a fill;
  *   - card fields are refused on http://127.0.0.1 (the user is told) and
@@ -24,6 +26,7 @@
 
 #include <gsurf.h>
 #include "webkit-test-util.h"
+#include "test-prompt-recorder.h"
 #include <glib/gstdio.h>
 #include <string.h>
 
@@ -215,6 +218,7 @@ typedef struct {
 	WebKitWebView      *native;
 	TestServer          ts;
 	gchar              *dir;
+	PromptRecorder     *prompt;     /* stands in for the minibuffer */
 } Fixture;
 
 static gchar *
@@ -312,6 +316,7 @@ fixture_setup(Fixture *f, const gchar *profiles, const gchar *extra, gboolean ht
 	g_assert_no_error(error);
 	gsurf_module_manager_activate_all(f->mgr);
 
+	f->prompt = prompt_recorder_start();
 	server_start(&f->ts, https);
 	f->view = gsurf_view_new();
 	f->native = gsurf_webkit_test_native(f->view);
@@ -333,6 +338,8 @@ fixture_teardown(Fixture *f)
 		g_assert_null(weak_view);
 	}
 	g_clear_object(&f->mgr);
+	if (f->prompt != NULL)
+		prompt_recorder_stop(f->prompt);
 	g_clear_object(&f->ts.server);
 	if (f->dir != NULL) {
 		g_autofree gchar *file = g_build_filename(f->dir, "autofill.yaml", NULL);
@@ -358,6 +365,24 @@ press_fill_key(Fixture *f)
 {
 	return gsurf_module_manager_dispatch_key_event(f->mgr, f->view, GDK_KEY_f, 0,
 		GSURF_MOD_CTRL | GSURF_MOD_ALT, GSURF_MODE_NORMAL);
+}
+
+/* Waits for the @n-th question and answers it with @label, past the
+ * time in which an answer to a page's pick does not count. */
+static void
+answer(Fixture *f, guint n, const gchar *label)
+{
+	g_autoptr(GsurfPromptRequest) request = NULL;
+	guint i;
+
+	for (i = 0; i < 400 && f->prompt->asked < n; i++)
+		gsurf_webkit_test_spin(25);
+	g_assert_cmpuint(f->prompt->asked, ==, n);
+	g_assert_cmpstr(gsurf_prompt_request_get_prompt(f->prompt->request), ==,
+		"Autofill address on 127.0.0.1 with: ");
+	gsurf_webkit_test_spin(550);
+	request = g_object_ref(f->prompt->request);
+	gsurf_prompt_request_finish(request, label);
 }
 
 /* No profile value (nor label) anywhere the page world can look. */
@@ -598,6 +623,11 @@ test_suggest_and_pick(void)
 	g_free(eval_world(&f, "__gsurfAutofill.key('ArrowDown')"));
 	wait_true(&f, WORLD, "__gsurfAutofill.state().sel === 1");
 	g_free(eval_world(&f, "__gsurfAutofill.key('Enter')"));
+	wait_true(&f, WORLD, "!__gsurfAutofill.state().open");
+	gsurf_webkit_test_spin(300);
+	assert_value(&f, "a-org", "");   /* a pick alone fills nothing */
+	g_assert_cmpuint(gsurf_prompt_request_get_selected(f.prompt->request), ==, 1);
+	answer(&f, 1, "work");
 	wait_true(&f, NULL, "document.getElementById('a-org').value==='Example Corp'");
 	assert_value(&f, "a-email", "zed.work@example.com");
 	assert_value(&f, "a-given", "Zed");
@@ -605,14 +635,12 @@ test_suggest_and_pick(void)
 	assert_value(&f, "a-line1", "");
 	assert_events(&f, "a-org");
 
-	/* Fill key with two profiles: the picker opens, first one selected;
-	 * a click-equivalent choose(0) fills 'home' into form B. */
+	/* Fill key with two profiles: gsurf's prompt asks; 'home' goes into
+	 * form B. */
 	focus(&f, "b-city");
 	g_free(eval_world(&f, "__gsurfAutofill.key('Escape')"));
 	g_assert_true(press_fill_key(&f));
-	wait_true(&f, WORLD, "__gsurfAutofill.state().open&&__gsurfAutofill.state().sel===0");
-	assert_value(&f, "b-city", "");
-	g_free(eval_world(&f, "__gsurfAutofill.choose(0)"));
+	answer(&f, 2, "home");
 	wait_true(&f, NULL, "document.getElementById('b-city').value==='Springfield'");
 
 	/* Card fields: only profiles with card data are offered. */
@@ -620,6 +648,58 @@ test_suggest_and_pick(void)
 	wait_true(&f, WORLD, "__gsurfAutofill.state().open&&"
 		"JSON.stringify(__gsurfAutofill.state().list)==='[\"home\"]'");
 
+	fixture_teardown(&f);
+}
+
+/* The page dresses the list up as it likes (transparent, moved) and gets
+ * a pick out of the user: nothing is filled without the prompt's answer,
+ * nor when the field was hidden while the prompt was open. A focusin the
+ * page made up opens no list, and the fill key ignores a focused field
+ * the user cannot see. */
+static void
+test_page_cannot_pick(void)
+{
+	Fixture f;
+
+	if (!fixture_setup(&f, PROFILES, NULL, FALSE))
+		return;
+	wait_true(&f, WORLD, "__gsurfAutofill.state().armed");
+
+	/* 1. A made-up focus event. */
+	assert_main(&f, "(document.getElementById('a-email').dispatchEvent("
+		"new FocusEvent('focusin',{bubbles:true})),'sent')", "sent");
+	gsurf_webkit_test_spin(200);
+	{
+		g_autofree gchar *open = eval_world(&f, "String(__gsurfAutofill.state().open)");
+
+		g_assert_cmpstr(open, ==, "false");
+	}
+
+	/* 2. A list made invisible; the pick a decoy would get. */
+	focus(&f, "a-email");
+	wait_true(&f, WORLD, "__gsurfAutofill.state().open");
+	assert_main(&f, "(function(){var h=document.querySelector('[data-gsurf-autofill]');"
+		"h.style.setProperty('opacity','0','important');"
+		"h.style.setProperty('left','0','important');return 'ok';})()", "ok");
+	g_free(eval_world(&f, "__gsurfAutofill.choose(0)"));
+	gsurf_webkit_test_spin(700);
+	g_assert_cmpuint(f.prompt->asked, ==, 1);
+	assert_value(&f, "a-email", "");
+	assert_page_has_no_profile_data(&f);
+
+	/* 3. The field hidden while the prompt is open. */
+	assert_main(&f, "(document.getElementById('a-email').style.opacity='0','ok')", "ok");
+	answer(&f, 1, "home");
+	wait_true(&f, WORLD, "__gsurfAutofill.state().lastNotice==='nofill'");
+	assert_value(&f, "a-email", "");
+	assert_value(&f, "a-given", "");
+
+	/* 4. An invisible field focused behind the form the user sees. */
+	focus(&f, "a-invisible");
+	g_assert_true(press_fill_key(&f));
+	wait_true(&f, WORLD, "__gsurfAutofill.state().lastNotice==='nofield'");
+	assert_value(&f, "a-given", "");
+	assert_page_has_no_profile_data(&f);
 	fixture_teardown(&f);
 }
 
@@ -705,6 +785,7 @@ main(int argc, char *argv[])
 
 	g_test_add_func("/form-autofill/webkit/key-fill", test_key_fill_single_profile);
 	g_test_add_func("/form-autofill/webkit/suggest-pick", test_suggest_and_pick);
+	g_test_add_func("/form-autofill/webkit/page-cannot-pick", test_page_cannot_pick);
 	g_test_add_func("/form-autofill/webkit/no-suggest", test_no_suggest);
 	g_test_add_func("/form-autofill/webkit/excluded-host", test_excluded_host);
 	g_test_add_func("/form-autofill/webkit/https-card", test_https_card);

@@ -122,7 +122,7 @@ The 3D tab space (=gsurf --lrg=3d=, since 0.5.1) adds =Alt+Shift= bindings to th
 
 The pointer has its own 3D gestures (middle-drag orbits, =Ctrl+click= flies to a tab, a double click (or =Ctrl+double-click=) reads it, as does =gf= in NORMAL mode, =Ctrl+middle-drag= moves and pins a panel); =Ctrl+left= is taken by them in 3D, so the default =Ctrl+Button1= mousebind does not fire there. See [[file:lrg-3d.org][lrg-3d.org]].
 
-Module default keys outside the core table include =Ctrl+Alt+f= (=form_autofill=, off by default): fill the focused form from the one autofill profile, or open the profile picker when there are several. It must carry =Ctrl=, =Alt= or =Super= because bare keys reach the page while a field is focused; see [[file:form-autofill.org][form-autofill.org]].
+Module default keys outside the core table include =Ctrl+Alt+f= (=form_autofill=, off by default): fill the focused form from the one autofill profile, or ask in the minibuffer which profile when there are several. It must carry =Ctrl=, =Alt= or =Super= because bare keys reach the page while a field is focused; see [[file:form-autofill.org][form-autofill.org]].
 
 Some actions are performed by the module that owns their UI, through =GsurfActionHandler=: =open-prompt= by =chromebar= (the =--lrg= window draws its own address bar), =find= by =find_bar=, =tab-*= by =tabs=, and =follow-hints= / =enter-*-mode= by =modal=. With that module disabled the key does nothing and goes to the page.
 

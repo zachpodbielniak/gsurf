@@ -8,8 +8,13 @@
  * JavaScript cannot see these globals, call these functions or read the
  * suggestion dropdown (a closed shadow root). It holds NO profile values:
  * the host only sends the labels to list (arm()) and, after the user
- * picked one, the values for the focused form (fill()). Those values are
- * written into the form fields and dropped.
+ * chose one in gsurf's own prompt (or pressed the fill key with one
+ * profile to choose from), the values for the focused form (fill()).
+ * Those values are written into the form fields and dropped.
+ *
+ * The suggestion list is an element of the page's DOM, so the page can
+ * hide it, move it and lead a real click or key onto it. It is a hint
+ * only: a pick asks the host, and the host asks the user.
  *
  * Layout:
  *   1. the classifier core: pure functions over plain field descriptors,
@@ -103,7 +108,7 @@
 		['postal_code', /(\bzip|postal|post ?code|\bpin ?code)/],
 		['city', /(\bcity\b|\btown\b|locality|suburb)/],
 		['region', /(\bstate\b|province|region|county|prefecture)/],
-		['country', /(country|nation)/],
+		['country', /(country|\bnation\b)/],
 		['name', /(full ?name|your ?name|\bname\b)/]
 	];
 
@@ -400,12 +405,10 @@
 
 	/* Whether @el is a field the user can see and change: enabled, laid
 	 * out at a usable size, inside the page (not pushed off any edge),
-	 * not (nearly) transparent through any ancestor, visible, and not
-	 * under another element (#583: opacity 0.01, a 2 px field, one far
-	 * right or below the page, or one covered by an overlay were filled
-	 * along with the field the user chose). With @near (the field the
-	 * user chose), a field far from it does not count either. */
-	function fillable(el, near) {
+	 * not (nearly) transparent through any ancestor and visible. With
+	 * @near (the field the user chose), a field far from it does not
+	 * count either. Whether something covers it: see fillable(). */
+	function visible(el, near) {
 		var r, node, cs, opacity = 1;
 
 		if (el.disabled || el.readOnly)
@@ -429,9 +432,15 @@
 			if (node === el && cs.visibility !== 'visible')
 				return false;
 		}
-		if (!(opacity >= MIN_OPACITY))
-			return false;
-		return !covered(el, r);
+		return opacity >= MIN_OPACITY;
+	}
+
+	/* A visible() field that is not under another element either (#583:
+	 * opacity 0.01, a 2 px field, one far right or below the page, or one
+	 * covered by an overlay were filled along with the field the user
+	 * chose). */
+	function fillable(el, near) {
+		return visible(el, near) && !covered(el, el.getBoundingClientRect());
 	}
 
 	/* The fields that share a form with @target (or, for a field outside
@@ -694,13 +703,13 @@
 		});
 	}
 
-	function showDropdown(target, kind, preselect) {
+	function showDropdown(target, kind) {
 		var ui, head;
 
 		hideDropdown();
 		S.list = labelsFor(kind);
 		if (S.list.length === 0)
-			return false;
+			return;
 		S.target = target;
 		S.kind = kind;
 		ui = makeHost('suggest');
@@ -729,8 +738,7 @@
 		S.host_el = ui.host;
 		S.shown_at = Date.now();
 		keepOnTop(ui.host);
-		highlight(preselect ? 0 : -1);
-		return true;
+		highlight(-1);
 	}
 
 	var NOTICES = {
@@ -763,9 +771,9 @@
 
 	/* ---- picking and filling ---- */
 
-	/* The user chose entry @i of the open list: ask the host for that
-	 * profile's values (by label, so a reordered config cannot swap
-	 * profiles under the user). */
+	/* The user picked entry @i of the open list: ask the host, which asks
+	 * the user in gsurf's own prompt with that profile selected (by label,
+	 * so a reordered config cannot swap profiles under the user). */
 	function choose(i) {
 		var label = S.list[i];
 
@@ -806,8 +814,14 @@
 		}
 	}
 
+	/* Only a real focus change: a page can dispatch a made-up focusin. */
 	function onFocusIn(e) {
-		var el = e.target, info;
+		if (e.isTrusted)
+			suggestFor(e.target);
+	}
+
+	function suggestFor(el) {
+		var info;
 
 		if (!S.armed || !S.suggest)
 			return;
@@ -817,7 +831,7 @@
 				hideDropdown();
 			return;
 		}
-		showDropdown(el, isCardField(info.field) ? 'card' : 'address', false);
+		showDropdown(el, isCardField(info.field) ? 'card' : 'address');
 	}
 
 	function onFocusOut() {
@@ -863,35 +877,36 @@
 		S.armed = true;
 		/* A field focused before arming (autofocus) gets its list now. */
 		if (S.suggest && document.activeElement && document.activeElement !== document.body)
-			onFocusIn({ target: document.activeElement });
+			suggestFor(document.activeElement);
 		return 'armed';
 	}
 
-	/* Host -> page: the fill key or the form-autofill action. One
-	 * candidate profile is picked at once; several open the list. */
+	/* Host -> page: the fill key or the form-autofill action. Tells the
+	 * host which part (card or address) the focused field wants, with the
+	 * token of this key press; the host fills with the one profile that
+	 * applies, or asks which one in gsurf's own prompt. A focused field
+	 * the user cannot see does not count (a page can focus one while
+	 * showing another). */
 	function trigger(cfg) {
-		var el = document.activeElement, info, kind, list;
+		var el = document.activeElement, info, kind;
 
 		if (!S.armed || !cfg || cfg.host !== S.host)
 			return 'unarmed';
 		info = classifyEl(el);
-		if (!el || !info.field || info.field === 'cc_csc') {
+		if (!el || !info.field || info.field === 'cc_csc' || !visible(el)) {
 			notice('nofield');
 			return 'nofield';
 		}
 		kind = isCardField(info.field) ? 'card' : 'address';
-		list = labelsFor(kind);
-		if (list.length === 0) {
+		if (labelsFor(kind).length === 0) {
 			notice(kind === 'card' ? 'nocard' : 'noprofiles');
 			return 'noprofile';
 		}
-		if (!showDropdown(el, kind, true))
-			return 'noprofile';
-		if (list.length === 1) {
-			choose(0);
-			return 'pick';
-		}
-		return 'picker';
+		S.pending = { target: el, kind: kind };
+		S.dismissed = el;
+		hideDropdown();
+		post({ type: 'key', nonce: S.nonce, kind: kind, token: String(cfg.token) });
+		return 'key';
 	}
 
 	/* Host -> page: the chosen profile's values for the pending field's
@@ -909,6 +924,12 @@
 		}
 		if (!p || !p.target || !p.target.isConnected || p.kind !== cfg.kind)
 			return { error: 'notarget' };
+		/* The page had time to change while the prompt was open: the field
+		 * must still be one the user can see. */
+		if (!visible(p.target)) {
+			notice('nofill');
+			return { filled: 0, fields: [] };
+		}
 		/* Defence in depth: the host already refused card data here. */
 		if (p.kind === 'card' && !secure()) {
 			notice('insecure');

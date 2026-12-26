@@ -4,14 +4,14 @@
 
 * Overview
 
-The =form_autofill= module fills web forms (names, e-mail, telephone, organisation, postal address and payment-card details) from profiles you keep in YAML. You fill the focused form with a key (=Ctrl+Alt+f= by default) or the =form-autofill= action. When you focus a field the module recognises, it can also show a small list of your profile *labels* under the field. You pick a label with the mouse or with Up/Down/Enter, and the module fills the form.
+The =form_autofill= module fills web forms (names, e-mail, telephone, organisation, postal address and payment-card details) from profiles you keep in YAML. You fill the focused form with a key (=Ctrl+Alt+f= by default) or the =form-autofill= action. When you focus a field the module recognises, it can also show a small list of your profile *labels* under the field. You pick a label with the mouse or with Up/Down/Enter, gsurf asks in the minibuffer (=Autofill address on example.org with:=, your label selected), =RET= confirms, and the module fills the form.
 
 The module is off by default. It is not a password manager: it never reads, stores or fills user names, passwords or one-time codes.
 
 The design keeps profile data away from the page:
 
 - The page side runs in an isolated JavaScript world, so page scripts cannot see it, call it or read its suggestion list.
-- The browser sends profile values only after you pick a profile, and only the values for the form you are in.
+- The browser sends profile values only after you chose a profile in gsurf's own prompt, which names the site, or pressed the fill key with one profile to choose from; and only the values for the form you are in. Nothing you do inside the page is enough (since 0.11.3).
 - Card data is read only from a private file and filled only on https pages.
 - The module never logs profile values.
 
@@ -23,7 +23,7 @@ modules:
     enabled: false
     file: ~/.config/gsurf/autofill.yaml   # optional; see "Profile file"
     suggest_on_focus: true                # list labels when a known field gets focus
-    key_fill: "Ctrl+Alt+f"                # one profile: fill; several: picker
+    key_fill: "Ctrl+Alt+f"                # one profile: fill; several: ask which
     exclude: ['(^|\.)paypal\.com$']       # top-level hosts where autofill does nothing
     profiles:                             # inline profiles (no card data here)
       - label: home
@@ -148,8 +148,12 @@ Labels are compared exactly, and are case-sensitive.
             ->  host: module active? http(s)? top-level host not excluded?
             ->  host: arm({nonce, host, labels, card-flags, suggest})     labels only
  focus / fill key / form-autofill action
-            ->  isolated script: list or pick a label
+   list:    ->  isolated script: a label is picked in the page
             ->  post {pick, nonce, label, kind: address|card}
+            ->  host: asks in the minibuffer, naming the site; RET, or C-g
+   key:     ->  host: trigger({host, token}), a new token per key press
+            ->  isolated script: post {key, nonce, kind, token}
+            ->  host: one profile applies: that one; several: asks
             ->  host: values of that profile, only that part, card only on https
             ->  fill({nonce, host, kind, values})  in the isolated world
             ->  the values are written into the focused field's form, then dropped
@@ -157,6 +161,10 @@ Labels are compared exactly, and are case-sensitive.
 
 - *Isolated world.* The script is a user script in the WebKit script world =gsurf-autofill= (=gsurf_view_add_user_script_in_world()=). It shares the DOM with the page but none of its JavaScript globals. Its message handler =gsurfAutofill= exists only in that world (=gsurf_view_register_script_message()=), so page scripts cannot post to it. The host replies only with =gsurf_view_run_javascript_in_world_async()= in the same world.
 - *Labels only until a pick.* Arming sends the profile labels and one has-card flag per profile, nothing else. A pick names a label, not an index, so a reloaded config cannot fill a different profile than the one you saw.
+- *The choice is made outside the page* (since 0.11.3). The list is an element in the page's DOM, so the page can make it transparent, move it under the pointer and collect one real click meant for something else; no check inside the page can rule that out. Before 0.11.3 that click filled the form. Now it opens gsurf's prompt (=gsurf_prompt_read()=: the =minibuffer= module's native bar, or an embedder's minibuffer, for example in cmacs), which the page can neither see, cover nor type into. The prompt names the site (the last 48 characters of a longer host name: the end is the part its owner cannot choose freely) and what would be filled (=address= or =card details=). An answer in the first half second counts as the key press that picked in the page, still going on, and the prompt opens again. When the page navigated to another host meanwhile, or the field is no longer visible, nothing is filled.
+- *A window without a native minibuffer* (the =minibuffer= module off, or an embedder that shows no prompts): the core draws the prompt into the page, where the page could hide it. A pick from the list is then turned down with the message =Autofill: press the fill key (form-autofill) instead=. The fill key still works there, and asks in that drawn prompt when several profiles apply.
+- *The fill key* is seen by gsurf, never by the page, so the page cannot fake it: the page side's answer counts only with the token of that key press, once. The focused field must be one you can see (laid out, on the page, not transparent); a page that keeps the focus in an invisible field while showing another form gets the notice "Focus a form field to autofill it". Which kind of data fills (address or card) still follows from the field's =autocomplete= attribute or name, so look at what the field asks for before you press the key.
+- *=--lrg=:* the libregnum backend has no isolated script worlds and no script messages, so the module does nothing there: no list, no fill key, no data. (The minibuffer of that backend is drawn in the page's main world, so it could not protect the choice either.)
 - *One part per pick.* A pick from an address or identity field receives only the non-card fields. A pick from a card field receives only =cc_name=, =cc_number= and the expiry. The module never fills card fields during an address fill, and never fills address fields during a card fill. This is how Firefox and Chromium also keep the two apart.
 - *Stale replies are ignored.* Each document makes a random 128-bit nonce. The host includes it, and the host name it checked, in every reply. A reply that arrives after a navigation finds a different nonce or host and does nothing.
 - *Values are not kept.* =fill()= writes the values into the fields and keeps no copy. The host overwrites the script string it built for the call once the call is queued, and overwrites profile values in memory when it frees a profile (on reload and shutdown). JSON-GLib's own short-lived copies are freed normally.
@@ -170,7 +178,7 @@ The page script classifies each =input=, =select= and =textarea= in this order. 
    - Supported field names: =name=, =given-name=, =family-name=, =organization=, =street-address=, =address-line1..3=, =address-level2= (city), =address-level1= (region), =postal-code=, =country= (filled with the code), =country-name= (filled with the name), =email=, =tel=, =tel-national=, =cc-name=, =cc-given-name=, =cc-family-name=, =cc-number=, =cc-exp=, =cc-exp-month=, =cc-exp-year=, =cc-csc= (recognised, never filled).
    - Valid tokens that the module never fills, such as =username=, =current-password=, =new-password=, =one-time-code=, =bday=, =address-level3= and =tel-country-code=, are final: heuristics do not override them.
    - =on=, =off=, unknown tokens and invalid token orders give no answer, and classification continues with heuristics. Many sites set =autocomplete=off= on every field.
-3. *Heuristics* on the =name= attribute, then the =id=, the label text (=<label for>=, a wrapping =<label>=, =aria-labelledby=), the =placeholder= and the =aria-label=. The first of these sources that matches a rule decides. Each source is normalised first: camelCase is split, punctuation becomes spaces, and letters become lowercase, so =billing_firstName= becomes =billing first name=. A source that matches the negative rule (user name, login, password, captcha, search, coupon, promo, voucher, discount, gift card, referral, OTP) makes the field "not ours". The rule table, in order: card holder name, security code, =MM/YY= expiry, expiry month, expiry year, other expiry, card number, e-mail, telephone, organisation, given name, family name, address line 2, address line 3, address line 1 (a =textarea= that matches becomes the whole street), postal code, city, region, country, full name.
+3. *Heuristics* on the =name= attribute, then the =id=, the label text (=<label for>=, a wrapping =<label>=, =aria-labelledby=), the =placeholder= and the =aria-label=. The first of these sources that matches a rule decides. Each source is normalised first: camelCase is split, punctuation becomes spaces, and letters become lowercase, so =billing_firstName= becomes =billing first name=. A source that matches the negative rule (user name, login, password, captcha, search, coupon, promo, voucher, discount, gift card, referral, OTP) makes the field "not ours". The rule table, in order: card holder name, security code, =MM/YY= expiry, expiry month, expiry year, other expiry, card number, e-mail, telephone, organisation, given name, family name, address line 2, address line 3, address line 1 (a =textarea= that matches becomes the whole street), postal code, city, region, country (=country=, or =nation= as a word of its own: since 0.11.3 =donation= and =destination= no longer count), full name.
 4. *Input type:* =email= and =tel= inputs that no rule matched.
 
 The classifier is a pure function over a plain descriptor, =__gsurfAutofillCore.classify({tag, type, autocomplete, name, id, label, placeholder, aria})=. The headless suite (=tests/test-form-autofill.c=) loads =modules/form_autofill/js/form-autofill.js= into a bare JavaScriptCore context and checks a table of more than 60 cases against it. There is no copy of the table in C.
@@ -179,7 +187,7 @@ The classifier is a pure function over a plain descriptor, =__gsurfAutofillCore.
 
 - *Scope:* only the form that contains the focused field (=field.form.elements=). For a field outside any form, scope is every field of the document that has no form.
 - *Sections:* when the focused field has a section, or =shipping=/=billing=, from its =autocomplete= attribute, fields of *other* sections are skipped. Fields without a section are still filled. When the focused field has no section, every field of the form is filled.
-- *Visibility:* the module fills only fields that you can see. It skips fields that are disabled, read-only, =display:none=, =visibility= not =visible=, below 0.1 opacity (the field's own times its ancestors'), smaller than 6×6 pixels, placed above or to the left of the page, more than a screen (at least 1500 pixels) sideways or 4000 pixels above or below the field you chose, wholly outside an ancestor that clips its overflow, or covered by another element where the field is on screen (a label of the field, and gsurf's own UI, do not count as covering). This defends against the known attack where a page hides extra fields and lets autofill fill them. Before 0.11.2 only opacity exactly 0, fields under 2×2 pixels and fields above or left of the page were skipped, so a field at opacity 0.01, a 2-pixel field, one far to the right or below, or one under an overlay was filled with the one you chose.
+- *Visibility:* the field you chose must itself be visible, or nothing is filled (since 0.11.3; whether something covers it is not judged for that field, as a site's own floating label may). The module fills only fields that you can see. It skips fields that are disabled, read-only, =display:none=, =visibility= not =visible=, below 0.1 opacity (the field's own times its ancestors'), smaller than 6×6 pixels, placed above or to the left of the page, more than a screen (at least 1500 pixels) sideways or 4000 pixels above or below the field you chose, wholly outside an ancestor that clips its overflow, or covered by another element where the field is on screen (a label of the field, and gsurf's own UI, do not count as covering). This defends against the known attack where a page hides extra fields and lets autofill fill them. Before 0.11.2 only opacity exactly 0, fields under 2×2 pixels and fields above or left of the page were skipped, so a field at opacity 0.01, a 2-pixel field, one far to the right or below, or one under an overlay was filled with the one you chose.
 - *Values:*
   - =name= is the given name and family name joined with a space.
   - When the form has no line-2 field, the line-1 field gets all street lines joined with =", "=. A street =textarea= gets the lines joined with newlines.
@@ -192,10 +200,12 @@ The classifier is a pure function over a plain descriptor, =__gsurfAutofillCore.
 - The list appears when a recognised field gets focus, if =suggest_on_focus= is true and at least one profile applies. A card field lists only the profiles that have card data.
 - The list shows the profile *labels* only. It is a fixed-position element attached to =<html>= with a *closed* shadow root, created from the isolated world. The page can see that the host element exists, but it cannot reach its contents: =shadowRoot= is =null=, and the labels do not appear in =innerText= or =textContent=. Inline =!important= styles stop page CSS from hiding or moving it.
 - Keyboard: =Down=/=Up= move the highlight, wrapping at the ends. =Enter= picks the highlighted label; with no highlight, =Enter= goes to the page and submits as usual. =Escape= closes the list, which stays closed for that field until focus moves to another field. The module handles only trusted (user) key events. It acts on a key only while the list is open, and then stops the key from reaching the page.
+- Picking a label fills nothing by itself: it opens gsurf's prompt with that label selected (see [[*How a fill works][How a fill works]]). =RET= fills, the arrows or typing choose another profile, =C-g= or =Escape= leaves the form as it is.
+- Only a real focus change opens the list. A =focusin= event the page made up does not (since 0.11.3).
 - Mouse: a click on a label picks it, and only a trusted click counts. Pressing the mouse button on the list keeps focus in the field. Since 0.11.2 the list moves back to the end of =<html>= whenever the page adds an element there (a page element of the same z-index added later would paint over it and, with =pointer-events: none=, pass a real click through to a label it hides), and a click is refused in the first 400 ms after the list appears and while the page has something in the top layer (an open =dialog=, a popover, fullscreen). The keyboard always works.
 - Fill key or =form-autofill= action:
   - With one applicable profile, the module fills at once.
-  - With several, the module opens the same list with the first label highlighted.
+  - With several, gsurf asks in the minibuffer which one to use (before 0.11.3 the list in the page opened).
   - With no recognised field focused, the module shows a short notice ("Focus a form field to autofill it").
 - Notices appear in the lower-right corner, also in a closed shadow root, and disappear after 4 seconds. The module shows a notice when:
   - card data is refused on a page that is not https;
@@ -209,7 +219,9 @@ The classifier is a pure function over a plain descriptor, =__gsurfAutofillCore.
 | Threat                                              | Mitigation                                                                                                     |
 |-----------------------------------------------------+----------------------------------------------------------------------------------------------------------------|
 | Page script reads profiles                          | No profile value enters the page before a fill; only the written field values do.                              |
-| Page script calls the module or fakes a pick        | Isolated world; message handler only in that world; only trusted key and mouse events can pick.                |
+| Page script calls the module or fakes a pick        | Isolated world; message handler only in that world; a pick only opens gsurf's prompt.                          |
+| Page hides or moves the list and steals a click     | The profile is chosen in gsurf's native prompt, which names the site; the list is a hint (since 0.11.3).       |
+| Page focuses an invisible field before the fill key | The focused field must be visible, or nothing is filled.                                                       |
 | Page reads the suggestion list                      | Closed shadow root; labels only.                                                                               |
 | Hidden or off-screen fields collect extra data      | Only visible, enabled, editable fields in the focused field's form are filled; card and address fills are kept apart. |
 | Card number sent over plain http                    | Card data only on https top-level pages: the host checks the view URI, and the page checks =location.protocol= and =window.isSecureContext=. |
@@ -260,7 +272,7 @@ The module also has read-only GObject properties for tests and debugging. None o
   - card data refused from a file with mode 0644 and from a symlink, then accepted after =chmod 600= and a reload;
   - card data refused inline;
   - exclude rules and fail-closed;
-  - the host and page protocol, through a headless view that records the scripts the host runs: arming sends labels only, address and card picks send only their part, http picks are refused, unknown labels and bad messages are handled, excluded hosts, pages that are not http(s) and an inactive module get no reply;
+  - the host and page protocol, through a headless view that records the scripts the host runs: arming sends labels only, a pick sends nothing before the prompt is answered (too early, cancelled, after a navigation, in a window without a native minibuffer), address and card picks send only their part, a key message counts only with its token, http picks are refused, unknown labels and bad messages are handled, excluded hosts, pages that are not http(s) and an inactive module get no reply;
   - the fill key and the action;
   - lifetime;
   - the JavaScript classifier and expiry formatting in JavaScriptCore.
@@ -271,7 +283,8 @@ The module also has read-only GObject properties for tests and debugging. None o
   - fields that must stay empty: hidden, off-screen, invisible, faint (0.01 on the field or 0.05 on an ancestor), tiny, far right, far down, clipped away, other forms, the card field of an address fill;
   - =covered-field= (the view in a window, so it has a viewport): a field under an overlay stays empty, one under its own label is filled;
   - a React-style instance tracker that the module must not call;
-  - the suggestion list (labels only, keyboard, Escape, picking) and the picker for several profiles;
+  - the suggestion list (labels only, keyboard, Escape, picking) and the prompt for several profiles;
+  - =page-cannot-pick=: a made-up =focusin= opens no list; a pick from a list the page made transparent fills nothing before the prompt's answer, nor when the field was hidden meanwhile; the fill key ignores an invisible focused field;
   - main-world probes before any fill;
   - card data refused on =http://127.0.0.1=;
   - =suggest_on_focus: false=;

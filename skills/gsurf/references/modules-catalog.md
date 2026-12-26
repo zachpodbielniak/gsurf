@@ -62,6 +62,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 - **notifications** (on). `allow_web_notifications` (`allow` | `deny` | `ask`, default `ask`; another value is reported and asks).
 - **form_autofill** (off). Fills forms from profiles in an isolated script world.
   - `file` (`$XDG_CONFIG_HOME/gsurf/autofill.yaml`, must be 0600; the only place card data is accepted), `suggest_on_focus` (`true`), `key_fill` (`Ctrl+Alt+f`; must include Ctrl, Alt or Super), `exclude` (a list of host regexes), `profiles` (inline: `label`, `given_name`, `family_name`, `email`, `tel`, `organization`, `street`, `city`, `region`, `postal_code`, `country`).
+  - Since 0.11.3 a pick from the list in the page only opens the minibuffer (`Autofill address on HOST with: `); RET there fills. The fill key fills at once with one applicable profile and asks with several; the focused field must be visible. Without the `minibuffer` module (or an embedder's prompt) only the key works; under `--lrg` the module does nothing.
   - Never write card data inline or read the user's autofill file.
 
 ## Appearance and pages

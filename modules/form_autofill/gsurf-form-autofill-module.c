@@ -14,9 +14,15 @@
  *
  *   page loads -> script posts {ready, nonce}  -> host checks enabled +
  *                 exclude rules on the top-level host -> arm(labels only)
- *   user picks a label (dropdown, fill key or `form-autofill` action)
+ *   user picks a label in the page's list
  *              -> script posts {pick, nonce, label, kind}
- *              -> host builds the values of THAT profile, only the card
+ *              -> host asks in gsurf's prompt (the list is the page's to
+ *                 hide or move; the prompt is not), naming the site
+ *   user presses the fill key or runs `form-autofill`
+ *              -> host sends trigger(token), script posts {key, nonce,
+ *                 kind, token}
+ *              -> host takes the one profile that applies, or asks
+ *   either way -> host builds the values of THAT profile, only the card
  *                 part or only the address part, card only on https
  *              -> fill(values) in the isolated world writes them into
  *                 the focused field's form and drops them.
@@ -45,6 +51,14 @@
 #define AUTOFILL_DEFAULT_KEY "Ctrl+Alt+f"
 /* Marks a view the module already injected into. */
 #define AUTOFILL_VIEW_KEY "gsurf-form-autofill-injected"
+/* A view's token of the last fill key press, until it is answered. */
+#define AUTOFILL_TOKEN_KEY "gsurf-form-autofill-token"
+/* An answer to a prompt a page's list opened counts only this long after
+ * the prompt appeared: the Enter or the key repeat that picked in the
+ * page must not answer it too. */
+#define AUTOFILL_ANSWER_GUARD_US (G_USEC_PER_SEC / 2)
+/* The most of a host name the prompt shows (its end: the domain). */
+#define AUTOFILL_HOST_MAX 48
 
 /* ------------------------------------------------------------------ */
 /* Profiles                                                            */
@@ -371,6 +385,7 @@ struct _GsurfFormAutofillModule
 	gchar           *key_fill;        /* normalized, or NULL = no key */
 	GsurfHostRules  *exclude;
 	gboolean         exclude_broken;  /* bad rules: refuse everywhere */
+	GsurfPromptRequest *request;      /* the open profile prompt, or NULL */
 };
 
 enum {
@@ -1091,6 +1106,184 @@ send_fill(GsurfFormAutofillModule *self, GsurfView *view, const gchar *nonce,
 	run_in_world(view, "fill", b, on_fill_done, NULL);
 }
 
+/* ---- choosing a profile in gsurf's prompt ---- */
+
+/* One open question: which profile for which document. */
+typedef struct {
+	GsurfFormAutofillModule *self;
+	GsurfView               *view;       /* weak */
+	gchar                   *nonce;
+	gchar                   *host;
+	gboolean                 card;
+	gboolean                 from_page;  /* the page's list opened it */
+	gint64                   opened;     /* monotonic µs */
+} AutofillAsk;
+
+static void ask_profile(GsurfFormAutofillModule *self, GsurfView *view, const gchar *nonce,
+                        const gchar *host, gboolean card, const gchar *selected,
+                        gboolean from_page);
+
+static void
+ask_free(gpointer data, GClosure *closure)
+{
+	AutofillAsk *ask = data;
+
+	(void)closure;
+	if (ask->view != NULL)
+		g_object_remove_weak_pointer(G_OBJECT(ask->view), (gpointer *)&ask->view);
+	g_free(ask->nonce);
+	g_free(ask->host);
+	g_object_unref(ask->self);
+	g_free(ask);
+}
+
+/* The window that shows @view, else the active one (NULL without any). */
+static GsurfWindow *
+window_for_view(GsurfView *view)
+{
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	GsurfApplication *app = gsurf_module_manager_get_application(mgr);
+	GPtrArray *windows = app != NULL ? gsurf_application_get_windows(app) : NULL;
+	guint i, j;
+
+	for (i = 0; windows != NULL && i < windows->len; i++) {
+		GsurfWindow *window = g_ptr_array_index(windows, i);
+		GPtrArray *views = gsurf_window_get_views(window);
+
+		for (j = 0; views != NULL && j < views->len; j++)
+			if (g_ptr_array_index(views, j) == view)
+				return window;
+	}
+	return gsurf_module_manager_get_active_window(mgr);
+}
+
+/* The prompt was answered (@value: a label) or cancelled (NULL). */
+static void
+on_profile_chosen(GsurfPromptRequest *request, const gchar *value, gpointer user_data)
+{
+	AutofillAsk *ask = user_data;
+	GsurfFormAutofillModule *self = ask->self;
+	g_autofree gchar *host = NULL;
+
+	if (self->request == request)
+		g_clear_object(&self->request);
+	if (value == NULL || ask->view == NULL)
+		return;
+
+	/* 1. Too soon to be a choice made in the prompt: ask again. */
+	if (ask->from_page &&
+	    g_get_monotonic_time() - ask->opened < AUTOFILL_ANSWER_GUARD_US) {
+		ask_profile(self, ask->view, ask->nonce, ask->host, ask->card, value, TRUE);
+		return;
+	}
+
+	/* 2. Still the site the prompt named, and still allowed there (the
+	 *    nonce ties the fill to the very document). */
+	host = allowed_host(self, ask->view);
+	if (g_strcmp0(host, ask->host) != 0) {
+		g_debug("form_autofill: the page changed while the prompt was open");
+		return;
+	}
+	send_fill(self, ask->view, ask->nonce, host, value, ask->card ? "card" : "address");
+}
+
+/*
+ * ask_profile:
+ * @selected: (nullable): the label selected at first
+ * @from_page: whether the page's list asked (not a key gsurf saw)
+ *
+ * Asks which profile to fill with, in gsurf's prompt, naming the site.
+ * Where the prompt would be drawn into the page itself (a window without
+ * a minibuffer renderer), the page could hide it: nothing the page's
+ * list started is asked there, only the fill key works.
+ */
+static void
+ask_profile(GsurfFormAutofillModule *self, GsurfView *view, const gchar *nonce,
+            const gchar *host, gboolean card, const gchar *selected, gboolean from_page)
+{
+	g_autoptr(GsurfPromptRequest) req = NULL;
+	g_autofree gchar *prompt = NULL;
+	GsurfWindow *window = window_for_view(view);
+	GsurfMinibuffer *mb;
+	AutofillAsk *ask;
+	gsize len = strlen(host);
+	guint i, n = 0;
+
+	/* 1. One question at a time. */
+	if (self->request != NULL) {
+		g_autoptr(GsurfPromptRequest) old = g_steal_pointer(&self->request);
+
+		gsurf_prompt_request_cancel(old);
+	}
+
+	/* 2. The prompt: what, where (the end of a long host name, which is
+	 *    the part its owner cannot choose freely), and the labels. */
+	prompt = g_strdup_printf("Autofill %s on %s%s with: ", card ? "card details" : "address",
+		len > AUTOFILL_HOST_MAX ? "..." : "",
+		len > AUTOFILL_HOST_MAX ? host + len - AUTOFILL_HOST_MAX : host);
+	req = gsurf_prompt_request_new(prompt, GSURF_PROMPT_CATEGORY_TEXT);
+	gsurf_prompt_request_set_require_match(req, TRUE);
+	for (i = 0; i < self->profiles->len; i++) {
+		AutofillProfile *p = g_ptr_array_index(self->profiles, i);
+
+		if (card && !profile_has_card(p))
+			continue;
+		gsurf_prompt_request_add_candidate(req,
+			gsurf_prompt_candidate_new(p->label, NULL, p->label, NULL));
+		if (g_strcmp0(p->label, selected) == 0)
+			gsurf_prompt_request_set_selected(req, n);
+		n++;
+	}
+
+	/* 3. Shown; the answer comes to on_profile_chosen(). */
+	ask = g_new0(AutofillAsk, 1);
+	ask->self = g_object_ref(self);
+	ask->view = view;
+	g_object_add_weak_pointer(G_OBJECT(view), (gpointer *)&ask->view);
+	ask->nonce = g_strdup(nonce);
+	ask->host = g_strdup(host);
+	ask->card = card;
+	ask->from_page = from_page;
+	ask->opened = g_get_monotonic_time();
+	g_signal_connect_data(req, "finished", G_CALLBACK(on_profile_chosen), ask, ask_free, 0);
+	self->request = g_object_ref(req);
+	gsurf_prompt_read(window, req);
+
+	/* 4. Drawn in the page after all: not a prompt the page cannot
+	 *    touch. */
+	mb = window != NULL ? gsurf_minibuffer_lookup(window) : NULL;
+	if (from_page && mb != NULL && gsurf_minibuffer_get_request(mb) == req &&
+	    !gsurf_minibuffer_get_claimed(mb)) {
+		gsurf_prompt_request_cancel(req);
+		gsurf_prompt_message(window, "Autofill: press the fill key (form-autofill) instead");
+	}
+}
+
+/* The fill key was pressed and the page said which part it wants: the
+ * one profile that applies fills at once, several are asked about. */
+static void
+fill_for_key(GsurfFormAutofillModule *self, GsurfView *view, const gchar *nonce,
+             const gchar *host, const gchar *kind)
+{
+	gboolean card = g_strcmp0(kind, "card") == 0;
+	const gchar *only = NULL;
+	guint i, n = 0;
+
+	for (i = 0; i < self->profiles->len; i++) {
+		AutofillProfile *p = g_ptr_array_index(self->profiles, i);
+
+		if (card && !profile_has_card(p))
+			continue;
+		only = p->label;
+		n++;
+	}
+	/* Card details on http: refused before asking. */
+	if (n > 1 && !(card && !view_is_https(view)))
+		ask_profile(self, view, nonce, host, card, NULL, FALSE);
+	else if (n > 0)
+		send_fill(self, view, nonce, host, only, kind);
+}
+
 /* A 32-digit lowercase hex nonce, as the page script makes them. */
 static gboolean
 valid_nonce(const gchar *nonce)
@@ -1142,7 +1335,23 @@ on_script_message(GsurfView *view, const gchar *name, const gchar *json,
 		if (label == NULL || (g_strcmp0(kind, "card") != 0 &&
 		    g_strcmp0(kind, "address") != 0))
 			return;
-		send_fill(self, view, nonce, host, label, kind);
+		/* A refusal needs no question; anything else is asked. */
+		if (find_profile(self->profiles, label) == NULL ||
+		    (g_strcmp0(kind, "card") == 0 &&
+		     (!view_is_https(view) || !profile_has_card(find_profile(self->profiles, label)))))
+			send_fill(self, view, nonce, host, label, kind);
+		else
+			ask_profile(self, view, nonce, host, g_strcmp0(kind, "card") == 0, label, TRUE);
+	} else if (g_strcmp0(type, "key") == 0) {
+		const gchar *kind = json_object_get_string_member_with_default(obj, "kind", NULL);
+		const gchar *token = json_object_get_string_member_with_default(obj, "token", NULL);
+		g_autofree gchar *want = g_object_steal_data(G_OBJECT(view), AUTOFILL_TOKEN_KEY);
+
+		/* Only as the answer to a key press gsurf saw in this view. */
+		if (want == NULL || g_strcmp0(token, want) != 0 ||
+		    (g_strcmp0(kind, "card") != 0 && g_strcmp0(kind, "address") != 0))
+			return;
+		fill_for_key(self, view, nonce, host, kind);
 	}
 }
 
@@ -1175,20 +1384,25 @@ gsurf_form_autofill_injector_init(GsurfScriptInjectorInterface *iface)
 
 /* ---- the fill key and the form-autofill action ---- */
 
-/* Ask the page to fill the focused field's form: one candidate profile
- * is used at once, several open the picker. FALSE when autofill does not
+/* Ask the page which part the focused field wants: one candidate profile
+ * is then used at once, several open gsurf's prompt. The token marks the
+ * page's answer as belonging to this key press. FALSE when autofill does not
  * apply to this page (the key then reaches the page untouched). */
 static gboolean
 request_fill(GsurfFormAutofillModule *self, GsurfView *view)
 {
 	g_autoptr(JsonBuilder) b = NULL;
 	g_autofree gchar *host = allowed_host(self, view);
+	gchar *token;
 
 	if (host == NULL)
 		return FALSE;
+	token = g_uuid_string_random();
+	g_object_set_data_full(G_OBJECT(view), AUTOFILL_TOKEN_KEY, token, g_free);
 	b = json_builder_new();
 	json_builder_begin_object(b);
 	add_text(b, "host", host);
+	add_text(b, "token", token);
 	json_builder_end_object(b);
 	run_in_world(view, "trigger", b, on_js_done, NULL);
 	return TRUE;
@@ -1236,7 +1450,7 @@ gsurf_form_autofill_list_keybinds(GsurfKeybindProvider *provider, GPtrArray *ent
 	GsurfFormAutofillModule *self = GSURF_FORM_AUTOFILL_MODULE(provider);
 
 	gsurf_keybind_help_append(entries, self->key_fill,
-		"Autofill the focused form (picker for several profiles)",
+		"Autofill the focused form (asks which profile when there are several)",
 		"form_autofill", "form-autofill");
 }
 
@@ -1267,6 +1481,17 @@ gsurf_form_autofill_activate(GsurfModule *module)
 {
 	(void)module;
 	return TRUE;
+}
+
+/* An open question ends with the module. */
+static void
+gsurf_form_autofill_deactivate(GsurfModule *module)
+{
+	GsurfFormAutofillModule *self = GSURF_FORM_AUTOFILL_MODULE(module);
+	g_autoptr(GsurfPromptRequest) request = g_steal_pointer(&self->request);
+
+	if (request != NULL)
+		gsurf_prompt_request_cancel(request);
 }
 
 static void
@@ -1332,6 +1557,7 @@ gsurf_form_autofill_module_class_init(GsurfFormAutofillModuleClass *klass)
 	object_class->finalize = gsurf_form_autofill_module_finalize;
 	object_class->get_property = gsurf_form_autofill_get_property;
 	module_class->activate = gsurf_form_autofill_activate;
+	module_class->deactivate = gsurf_form_autofill_deactivate;
 	module_class->get_name = gsurf_form_autofill_get_name;
 	module_class->get_description = gsurf_form_autofill_get_description;
 	module_class->configure = gsurf_form_autofill_configure;

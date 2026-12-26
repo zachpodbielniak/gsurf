@@ -15,7 +15,8 @@
  *   - exclude rules (and a bad rule failing closed);
  *   - the host <-> page protocol, through a headless GsurfView that
  *     records the scripts the module runs: arm carries labels only, a
- *     pick carries only the chosen part of one profile, card data is
+ *     pick asks in gsurf's prompt and releases nothing before the answer,
+ *     then carries only the chosen part of one profile, card data is
  *     refused on http, excluded hosts and a disabled module do nothing;
  *   - the fill key (only its own binding) and the form-autofill action;
  *   - no profile value ever reaches the log;
@@ -25,6 +26,7 @@
  */
 
 #include <gsurf.h>
+#include "test-prompt-recorder.h"
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
@@ -329,6 +331,26 @@ drain(void)
 {
 	while (g_main_context_iteration(NULL, FALSE))
 		;
+}
+
+/* Past the time in which an answer to a page's pick does not count. */
+static void
+wait_guard(void)
+{
+	g_usleep(550 * 1000);
+}
+
+/* Answers the prompt with @value (NULL: cancel) and lets it act. */
+static void
+answer(PromptRecorder *rec, const gchar *value)
+{
+	g_autoptr(GsurfPromptRequest) request = g_object_ref(rec->request);
+
+	if (value != NULL)
+		gsurf_prompt_request_finish(request, value);
+	else
+		gsurf_prompt_request_cancel(request);
+	drain();
 }
 
 #define NONCE "0123456789abcdef0123456789abcdef"
@@ -1008,13 +1030,48 @@ test_pick_address(void)
 	g_autoptr(JsonParser) parser = json_parser_new();
 	JsonObject *arg, *values;
 	JsonArray *street;
+	PromptRecorder *rec;
 
 	if (mgr == NULL)
 		return;
+	rec = prompt_recorder_start();
 	view = fake_view_new("http://shop.example/");
 	gsurf_module_manager_dispatch_inject_scripts(mgr, GSURF_VIEW(view), NULL);
 	capture_reset();
 	post(view, "{\"type\":\"pick\",\"nonce\":\"" NONCE "\",\"label\":\"home\",\"kind\":\"address\"}");
+
+	/* The pick alone releases nothing: gsurf asks, naming the site, with
+	 * the picked label selected. */
+	g_assert_cmpuint(view->scripts->len, ==, 0);
+	g_assert_cmpuint(rec->asked, ==, 1);
+	g_assert_cmpstr(gsurf_prompt_request_get_prompt(rec->request), ==,
+		"Autofill address on shop.example with: ");
+	g_assert_cmpuint(gsurf_prompt_request_get_selected(rec->request), ==, 0);
+
+	/* An answer at once (the Enter that picked, repeating) is asked
+	 * again; a cancel sends nothing. */
+	answer(rec, "home");
+	g_assert_cmpuint(view->scripts->len, ==, 0);
+	g_assert_cmpuint(rec->asked, ==, 2);
+	answer(rec, NULL);
+	g_assert_cmpuint(view->scripts->len, ==, 0);
+	g_assert_cmpuint(rec->asked, ==, 2);
+
+	/* The page went elsewhere meanwhile: nothing is sent. */
+	post(view, "{\"type\":\"pick\",\"nonce\":\"" NONCE "\",\"label\":\"work\",\"kind\":\"address\"}");
+	g_assert_cmpuint(gsurf_prompt_request_get_selected(rec->request), ==, 1);
+	wait_guard();
+	g_free(view->uri);
+	view->uri = g_strdup("http://other.example/");
+	answer(rec, "home");
+	g_assert_cmpuint(view->scripts->len, ==, 0);
+	g_free(view->uri);
+	view->uri = g_strdup("http://shop.example/");
+
+	/* A choice in the prompt fills. */
+	post(view, "{\"type\":\"pick\",\"nonce\":\"" NONCE "\",\"label\":\"home\",\"kind\":\"address\"}");
+	wait_guard();
+	answer(rec, "home");
 	arg = last_call(view, "fill", parser);
 	g_assert_cmpstr(json_object_get_string_member(arg, "kind"), ==, "address");
 	g_assert_false(json_object_has_member(arg, "refused"));
@@ -1031,6 +1088,7 @@ test_pick_address(void)
 	g_assert_false(json_object_has_member(values, "cc_name"));
 	g_assert_false(json_object_has_member(values, "cc_exp_month"));
 	assert_no_values_logged();
+	prompt_recorder_stop(rec);
 }
 
 static void
@@ -1040,15 +1098,27 @@ test_pick_card(void)
 	g_autoptr(FakeView) view = NULL;
 	g_autoptr(JsonParser) parser = json_parser_new();
 	JsonObject *arg, *values;
+	PromptRecorder *rec;
 
 	if (mgr == NULL)
 		return;
+	rec = prompt_recorder_start();
 	view = fake_view_new("https://shop.example/pay");
 	gsurf_module_manager_dispatch_inject_scripts(mgr, GSURF_VIEW(view), NULL);
 	capture_reset();
 
 	/* https: only the card part, the number as bare digits. */
 	post(view, "{\"type\":\"pick\",\"nonce\":\"" NONCE "\",\"label\":\"home\",\"kind\":\"card\"}");
+	g_assert_cmpuint(view->scripts->len, ==, 0);
+	g_assert_cmpstr(gsurf_prompt_request_get_prompt(rec->request), ==,
+		"Autofill card details on shop.example with: ");
+	{
+		g_autoptr(GPtrArray) offered = gsurf_prompt_request_get_candidates(rec->request, NULL);
+
+		g_assert_cmpuint(offered->len, ==, 1);   /* "work" has no card */
+	}
+	wait_guard();
+	answer(rec, "home");
 	arg = last_call(view, "fill", parser);
 	values = json_object_get_object_member(arg, "values");
 	g_assert_cmpstr(json_object_get_string_member(values, "cc_number"), ==, V_CARD_DIGITS);
@@ -1079,6 +1149,69 @@ test_pick_card(void)
 	g_assert_null(strstr(g_ptr_array_index(view->scripts, view->scripts->len - 1), "4111"));
 	assert_logged("refused to fill card details on shop.example");
 	assert_no_values_logged();
+	g_assert_cmpuint(rec->asked, ==, 1);   /* refusals ask nothing */
+	prompt_recorder_stop(rec);
+}
+
+/* A window whose minibuffer no renderer draws. */
+typedef struct { GsurfWindow parent; } TestWindow;
+typedef struct { GsurfWindowClass parent; } TestWindowClass;
+
+GType test_window_get_type(void);
+G_DEFINE_TYPE(TestWindow, test_window, GSURF_TYPE_WINDOW)
+
+static void
+test_window_class_init(TestWindowClass *klass)
+{
+	(void)klass;
+}
+
+static void
+test_window_init(TestWindow *self)
+{
+	(void)self;
+}
+
+/* Where the core draws the minibuffer into the page (no renderer), the
+ * page could hide the question: a pick is turned down. With a renderer
+ * the question stays open. */
+static void
+test_pick_needs_native_prompt(void)
+{
+	g_autoptr(GsurfModuleManager) mgr = mgr_with_profiles(NULL);
+	g_autoptr(GsurfConfig) config = NULL;
+	g_autoptr(GsurfApplication) app = NULL;
+	g_autoptr(FakeView) view = NULL;
+	GsurfWindow *window;
+	GsurfMinibuffer *mb;
+
+	if (mgr == NULL)
+		return;
+	config = gsurf_config_new();
+	app = gsurf_application_new(config);
+	window = g_object_new(test_window_get_type(), NULL);
+	gsurf_application_add_window(app, window);
+	gsurf_module_manager_set_application(gsurf_module_manager_get_default(), app);
+	view = fake_view_new("https://shop.example/");
+	gsurf_module_manager_dispatch_inject_scripts(mgr, GSURF_VIEW(view), NULL);
+
+	mb = gsurf_minibuffer_get_for_window(window);
+	post(view, "{\"type\":\"pick\",\"nonce\":\"" NONCE "\",\"label\":\"home\",\"kind\":\"address\"}");
+	g_assert_null(gsurf_minibuffer_get_request(mb));
+	g_assert_nonnull(gsurf_minibuffer_get_message(mb));
+	g_assert_cmpuint(view->scripts->len, ==, 0);
+
+	gsurf_minibuffer_set_claimed(mb, TRUE);
+	post(view, "{\"type\":\"pick\",\"nonce\":\"" NONCE "\",\"label\":\"home\",\"kind\":\"address\"}");
+	g_assert_nonnull(gsurf_minibuffer_get_request(mb));
+
+	/* The module going away closes its question. */
+	gsurf_module_deactivate(module_of(mgr));
+	g_assert_null(gsurf_minibuffer_get_request(mb));
+	g_assert_cmpuint(view->scripts->len, ==, 0);
+
+	gsurf_module_manager_set_application(gsurf_module_manager_get_default(), NULL);
+	g_object_unref(window);
 }
 
 /* Excluded hosts, non-http(s) pages and an inactive module: no reply. */
@@ -1149,9 +1282,13 @@ test_key_and_action(void)
 	g_autoptr(GPtrArray) help = NULL;
 	JsonObject *arg;
 	GsurfKeybindHelp *entry;
+	PromptRecorder *rec;
+	g_autofree gchar *token = NULL;
+	g_autofree gchar *reply = NULL;
 
 	if (mgr == NULL)
 		return;
+	rec = prompt_recorder_start();
 	view = fake_view_new("https://shop.example/");
 	gsurf_module_manager_dispatch_inject_scripts(mgr, GSURF_VIEW(view), NULL);
 
@@ -1177,6 +1314,40 @@ test_key_and_action(void)
 	g_assert_cmpuint(view->scripts->len, ==, 2);
 	g_assert_false(gsurf_module_manager_dispatch_action(mgr, GSURF_VIEW(view),
 		GSURF_ACTION_RELOAD));
+
+	/* A key message counts only with the token of a press, once. */
+	arg = last_call(view, "trigger", parser);
+	token = g_strdup(json_object_get_string_member(arg, "token"));
+	g_assert_nonnull(token);
+	reply = g_strdup_printf("{\"type\":\"key\",\"nonce\":\"" NONCE "\",\"kind\":\"card\","
+		"\"token\":\"%s\"}", token);
+	post(view, reply);
+	/* one card profile: filled at once, nothing asked */
+	arg = last_call(view, "fill", parser);
+	g_assert_true(json_object_has_member(arg, "values"));
+	g_assert_cmpuint(view->scripts->len, ==, 3);
+	g_assert_cmpuint(rec->asked, ==, 0);
+	post(view, reply);
+	post(view, "{\"type\":\"key\",\"nonce\":\"" NONCE "\",\"kind\":\"card\"}");
+	g_assert_cmpuint(view->scripts->len, ==, 3);
+
+	/* Two address profiles: asked; the answer counts at once (the key was
+	 * the user's, not the page's). */
+	g_assert_true(gsurf_module_manager_dispatch_action(mgr, GSURF_VIEW(view),
+		GSURF_ACTION_FORM_AUTOFILL));
+	drain();
+	arg = last_call(view, "trigger", parser);
+	g_free(reply);
+	reply = g_strdup_printf("{\"type\":\"key\",\"nonce\":\"" NONCE "\",\"kind\":\"address\","
+		"\"token\":\"%s\"}", json_object_get_string_member(arg, "token"));
+	post(view, reply);
+	g_assert_cmpuint(view->scripts->len, ==, 4);
+	g_assert_cmpuint(rec->asked, ==, 1);
+	answer(rec, "work");
+	arg = last_call(view, "fill", parser);
+	g_assert_cmpstr(json_object_get_string_member(json_object_get_object_member(arg,
+		"values"), "organization"), ==, "Example Corp");
+	prompt_recorder_stop(rec);
 
 	/* The keybinding overlay lists the fill key. */
 	help = g_ptr_array_new_with_free_func((GDestroyNotify)gsurf_keybind_help_free);
@@ -1273,6 +1444,11 @@ static const ClassifyCase CLASSIFY_CASES[] = {
 	{ "{tag:'INPUT',placeholder:'ZIP code'}", "postal_code", "" },
 	{ "{tag:'INPUT',name:'postcode'}", "postal_code", "" },
 	{ "{tag:'SELECT',name:'country'}", "country", "" },
+	{ "{tag:'INPUT',name:'nation'}", "country", "" },
+	/* "nation" inside another word is not a country */
+	{ "{tag:'INPUT',name:'donation'}", "null", "" },
+	{ "{tag:'INPUT',name:'destination'}", "null", "" },
+	{ "{tag:'INPUT',label:'Donation amount'}", "null", "" },
 	{ "{tag:'INPUT',aria:'Name on card'}", "cc_name", "" },
 	{ "{tag:'INPUT',name:'cardholderName'}", "cc_name", "" },
 	{ "{tag:'INPUT',name:'cardNumber'}", "cc_number", "" },
@@ -1398,6 +1574,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/form-autofill/page/bad-messages", test_bad_messages_ignored);
 	g_test_add_func("/form-autofill/page/pick-address", test_pick_address);
 	g_test_add_func("/form-autofill/page/pick-card", test_pick_card);
+	g_test_add_func("/form-autofill/page/pick-native-prompt", test_pick_needs_native_prompt);
 	g_test_add_func("/form-autofill/page/excluded-disabled", test_excluded_and_disabled);
 	g_test_add_func("/form-autofill/page/key-action", test_key_and_action);
 	g_test_add_func("/form-autofill/page/lifetime", test_lifetime);
