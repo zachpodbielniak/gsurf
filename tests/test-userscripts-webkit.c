@@ -98,6 +98,25 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		echo = g_strdup_printf("cookie=%s", cookie != NULL ? cookie : "none");
 		body = echo;
 		type = "text/plain";
+	} else if (g_str_equal(path, "/bytes")) {
+		/* binary, a 0 byte among it */
+		static const gchar bytes[] = { 'a', 0, 'b', (gchar)0x80, (gchar)0xff, 'c' };
+
+		soup_server_message_set_status(msg, 200, NULL);
+		soup_server_message_set_response(msg, "application/octet-stream", SOUP_MEMORY_STATIC,
+			bytes, sizeof bytes);
+		return;
+	} else if (g_str_equal(path, "/echo-hex")) {
+		/* the request's body, in hex */
+		SoupMessageBody *sent = soup_server_message_get_request_body(msg);
+		GString *hex = g_string_new("hex:");
+		goffset i;
+
+		for (i = 0; i < sent->length; i++)
+			g_string_append_printf(hex, "%02x", (guint)(guchar)sent->data[i]);
+		echo = g_string_free(hex, FALSE);
+		body = echo;
+		type = "text/plain";
 	} else if (g_str_equal(path, "/framed")) {
 		body = framed_html;
 	} else if (g_str_equal(path, "/frame")) {
@@ -433,6 +452,40 @@ test_xhr(void)
 		"cookie=sid=secret");
 }
 
+/* Binary data both ways: x-user-defined text keeps every byte (it was
+ * cut at the first 0), a latin-1 text its length, and a typed array sends
+ * its own part of the buffer (it sent the whole buffer). */
+static void
+test_xhr_binary(void)
+{
+	H *h = harness();
+
+	if (h == NULL)
+		return;
+	put_script(h, "binary.user.js",
+		"// ==UserScript==\n// @name Binary\n// @match http://127.0.0.1/*\n"
+		"// @grant GM_xmlhttpRequest\n// ==/UserScript==\n"
+		"function set(k, v) { document.documentElement.setAttribute(k, v); }\n"
+		"function codes(t) { return t.split('').map(function (c) {\n"
+		"  return c.charCodeAt(0).toString(16); }).join(' '); }\n"
+		"GM_xmlhttpRequest({url: '/bytes',\n"
+		"  overrideMimeType: 'text/plain; charset=x-user-defined',\n"
+		"  onload: function (r) { set('data-bytes', codes(r.responseText)); }});\n"
+		"GM_xmlhttpRequest({url: '/bytes', overrideMimeType: 'text/plain; charset=iso-8859-1',\n"
+		"  onload: function (r) { set('data-latin', String(r.responseText.length)); }});\n"
+		"var whole = new Uint8Array([1, 2, 3, 4, 5, 6]);\n"
+		"GM_xmlhttpRequest({method: 'POST', url: '/echo-hex', data: whole.subarray(2, 4),\n"
+		"  onload: function (r) { set('data-view', r.responseText); }});\n"
+		"GM_xmlhttpRequest({method: 'POST', url: '/echo-hex', data: whole.buffer,\n"
+		"  onload: function (r) { set('data-buffer', r.responseText); }});\n");
+	run(h, "userscripts-reload");
+	load(h, "/");
+	wait_for(h, ATTR("data-bytes"), "61 0 62 f780 f7ff 63");
+	wait_for(h, ATTR("data-latin"), "6");
+	wait_for(h, ATTR("data-view"), "hex:0304");
+	wait_for(h, ATTR("data-buffer"), "hex:010203040506");
+}
+
 /* A @match whose '*' stands for the start of the query: WebKit compares
  * the path without the query, so it cannot pre-filter this rule. */
 static void
@@ -763,6 +816,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts-webkit/grant-none", test_grant_none);
 	g_test_add_func("/userscripts-webkit/granted", test_granted);
 	g_test_add_func("/userscripts-webkit/xhr", test_xhr);
+	g_test_add_func("/userscripts-webkit/xhr-binary", test_xhr_binary);
 	g_test_add_func("/userscripts-webkit/match-across-query", test_match_across_query);
 	g_test_add_func("/userscripts-webkit/document-start", test_document_start);
 	g_test_add_func("/userscripts-webkit/noframes", test_noframes);

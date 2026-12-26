@@ -243,8 +243,19 @@
 			out[i] = bin.charCodeAt(i);
 		return out.buffer;
 	}
-	function bufferToB64(buf) {
-		var bytes = new Uint8Array(buf);
+	/* x-user-defined text: one character per byte, those from 0x80 on in
+	 * the private use area, as XMLHttpRequest decodes it. It travels as
+	 * base64, since a JSON string built in C ends at the first 0 byte. */
+	function b64ToByteText(b64) {
+		return atob(b64).replace(/[\x80-\xff]/g, function (c) {
+			return String.fromCharCode(0xF700 + c.charCodeAt(0));
+		});
+	}
+	/* @data: an ArrayBuffer, or a view, of which only its own part of the
+	 * buffer counts (a subarray() shares the whole one). */
+	function bufferToB64(data) {
+		var bytes = data instanceof ArrayBuffer ? new Uint8Array(data)
+			: new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 		var bin = '';
 		for (var i = 0; i < bytes.length; i += 0x8000)
 			bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -263,6 +274,8 @@
 			lengthComputable: !!r.total,
 			error: r.error
 		};
+		if (r.bytes !== undefined)
+			r.text = b64ToByteText(r.bytes);
 		if (r.b64 !== undefined) {
 			var buf = b64ToBuffer(r.b64);
 			var type = req.d.responseType;
@@ -326,7 +339,7 @@
 		}
 		var data = d.data, binary = false;
 		if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-			data = bufferToB64(data instanceof ArrayBuffer ? data : data.buffer);
+			data = bufferToB64(data);
 			binary = true;
 		} else if (data !== undefined && data !== null && typeof data !== 'string') {
 			if (data instanceof URLSearchParams)

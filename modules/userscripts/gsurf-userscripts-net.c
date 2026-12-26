@@ -157,8 +157,9 @@ append_header(const char *name, const char *value, gpointer user_data)
 }
 
 /* The body as text: the override's or the response's charset, else UTF-8
- * (invalid bytes replaced); "x-user-defined" maps each byte to one
- * character, as browsers do for binary-as-text. */
+ * (invalid bytes, and NULs, which a C string cannot hold, replaced). NULL
+ * for "x-user-defined", binary-as-text: one character per byte, which
+ * the page side makes of the bytes themselves. */
 static gchar *
 body_text(UsXhr *x, const gchar *data, gsize len)
 {
@@ -184,20 +185,19 @@ body_text(UsXhr *x, const gchar *data, gsize len)
 	}
 
 	/* 2. Decoded. */
-	if (charset != NULL && g_ascii_strcasecmp(charset, "x-user-defined") == 0) {
-		GString *out = g_string_sized_new(len + len / 2);
-		gsize i;
-
-		for (i = 0; i < len; i++) {
-			guchar c = (guchar)data[i];
-
-			g_string_append_unichar(out, c < 0x80 ? c : 0xF700 + c);
-		}
-		return g_string_free(out, FALSE);
-	}
+	if (charset != NULL && g_ascii_strcasecmp(charset, "x-user-defined") == 0)
+		return NULL;
 	if (charset != NULL && g_ascii_strcasecmp(charset, "utf-8") != 0 &&
 	    g_ascii_strcasecmp(charset, "utf8") != 0) {
-		converted = g_convert(data, (gssize)len, "UTF-8", charset, NULL, NULL, NULL);
+		gsize written = 0;
+
+		converted = g_convert(data, (gssize)len, "UTF-8", charset, NULL, &written, NULL);
+		if (converted != NULL && memchr(converted, '\0', written) != NULL) {
+			gchar *whole = g_utf8_make_valid(converted, (gssize)written);
+
+			g_free(converted);
+			return whole;
+		}
 		if (converted != NULL)
 			return converted;
 	}
@@ -209,7 +209,9 @@ body_text(UsXhr *x, const gchar *data, gsize len)
  *
  * Delivers one event (@ev: progress, load, error, timeout, abort) to the
  * script world: {t: "xhr", rid, ev, r: {readyState, status, statusText,
- * responseHeaders, finalUrl, loaded, total, mime, error, text | b64}}.
+ * responseHeaders, finalUrl, loaded, total, mime, error, text | b64 |
+ * bytes}} (b64: base64 of the body for a binary response type; bytes:
+ * the same for the page side to turn into x-user-defined text).
  */
 static void
 xhr_send_event(UsXhr *x, const gchar *ev, const gchar *error)
@@ -273,8 +275,16 @@ xhr_send_event(UsXhr *x, const gchar *ev, const gchar *error)
 			g_autofree gchar *text = body_text(x, (const gchar *)x->received->data,
 				x->received->len);
 
-			json_builder_set_member_name(b, "text");
-			json_builder_add_string_value(b, text);
+			if (text != NULL) {
+				json_builder_set_member_name(b, "text");
+				json_builder_add_string_value(b, text);
+			} else {
+				g_autofree gchar *b64 = g_base64_encode(x->received->data,
+					x->received->len);
+
+				json_builder_set_member_name(b, "bytes");
+				json_builder_add_string_value(b, b64);
+			}
 		}
 	}
 	json_builder_end_object(b);
