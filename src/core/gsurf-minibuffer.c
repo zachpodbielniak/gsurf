@@ -1073,9 +1073,13 @@ gsurf_minibuffer_render_json(GsurfMinibuffer *self)
 
 /* The overlay: a host element with a closed shadow root at the bottom of
  * the page, redrawn from the JSON state; removed when hidden. It runs in
- * gsurf's chrome script world (gsurf_view_run_chrome_javascript()), so the
- * state and the shadow root it keeps on the host element (typed input,
- * candidates) are out of the page's reach. It is laid
+ * gsurf's chrome script world (gsurf_view_run_chrome_javascript()). The
+ * host element, its shadow root and the state (typed input, candidates)
+ * are kept in that world, under a symbol of its global object. They are
+ * never looked up in the document: a page can hold an element with any
+ * id, and a string property of the global object may name an element of
+ * the page (<form id=...>), whose own named children then look like
+ * properties. A host the page moved or removed is put back. It is laid
  * out as the minibuffer module's widgets (Emacs with vertico, marginalia
  * and which-key), with the same arithmetic as src/util/gsurf-columns.c:
  *   - the matches in a box above the status line, at most
@@ -1093,20 +1097,21 @@ gsurf_minibuffer_render_json(GsurfMinibuffer *self)
  * Catppuccin Mocha colours, as gsurf's chrome. */
 static const gchar overlay_js[] =
 	"(function(s){"
-	"var id='__gsurf_minibuffer__';"
-	"var host=document.getElementById(id);"
-	"if(s.state==='hidden'){if(host)host.remove();return;}"
-	"if(!host){host=document.createElement('div');host.id=id;host.setAttribute('data-gsurf-ui','minibuffer');"
+	"var K=Symbol.for('gsurf.minibuffer'),S=window[K];"
+	"if(s.state==='hidden'){if(S)S.host.remove();return;}"
+	"if(!S){S={};Object.defineProperty(window,K,{value:S});"
+	"var host=S.host=document.createElement('div');host.id='__gsurf_minibuffer__';host.setAttribute('data-gsurf-ui','minibuffer');"
 	"host.style.cssText='all:initial;position:fixed;left:0;right:0;bottom:0;"
 	"z-index:2147483647;';"
-	"host.__root=host.attachShadow({mode:'closed'});"
-	"(document.documentElement||document.body).appendChild(host);"
+	"S.root=host.attachShadow({mode:'closed'});"
 	/* A resize lays the last state out again for the new width. */
-	"window.addEventListener('resize',function(){if(host.isConnected&&host.__draw)"
-	"host.__draw(host.__s);});}"
-	"host.__s=s;"
-	"host.__draw=function(s){"
-	"var r=host.__root;"
+	"window.addEventListener('resize',function(){if(S.host.isConnected)"
+	"S.draw(S.s);});}"
+	"var top=document.documentElement||document.body;"
+	"if(S.host.parentNode!==top)top.appendChild(S.host);"
+	"S.s=s;"
+	"S.draw=function(s){"
+	"var r=S.root;"
 	"function e(t,c,x){var n=document.createElement(t);if(c)n.className=c;"
 	"if(x!==undefined)n.textContent=x;return n;}"
 	/* hl(): t into n, the characters at offsets p (code points, as the
@@ -1202,7 +1207,7 @@ static const gchar overlay_js[] =
 	"h.appendChild(ln);}"
 	"mb.appendChild(h);}"
 	"};"
-	"host.__draw(s);"
+	"S.draw(s);"
 	"})(%s);";
 
 static void

@@ -1294,10 +1294,23 @@ overlay_hints_have(gpointer data)
 {
 	g_autofree gchar *text = gsurf_webkit_test_eval_in(gsurf_webkit_test_native(
 		gsurf_window_get_active_view(h.window)), GSURF_VIEW_CHROME_WORLD,
-		"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
-		"var n=h&&h.__root.querySelector('.hints');return n?n.textContent:'';})()");
+		"(function(){var S=window[Symbol.for('gsurf.minibuffer')];"
+		"var n=S&&S.host.isConnected&&S.root.querySelector('.hints');return n?n.textContent:'';})()");
 
 	return text != NULL && strstr(text, data) != NULL;
+}
+
+/* Whether the overlay's input line reads @data. */
+static gboolean
+overlay_has_input(gpointer data)
+{
+	g_autofree gchar *text = gsurf_webkit_test_eval_in(gsurf_webkit_test_native(
+		gsurf_window_get_active_view(h.window)), GSURF_VIEW_CHROME_WORLD,
+		"(function(){var S=window[Symbol.for('gsurf.minibuffer')],o='';"
+		"if(!S)return '';S.root.querySelectorAll('.in')"
+		".forEach(function(n){o+=n.textContent;});return o;})()");
+
+	return g_strcmp0(text, data) == 0;
 }
 
 /* Whether the overlay's highlighted characters (class fz), joined,
@@ -1307,11 +1320,69 @@ overlay_highlights_are(gpointer data)
 {
 	g_autofree gchar *text = gsurf_webkit_test_eval_in(gsurf_webkit_test_native(
 		gsurf_window_get_active_view(h.window)), GSURF_VIEW_CHROME_WORLD,
-		"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
-		"if(!h)return '';var o='';h.__root.querySelectorAll('.fz')"
+		"(function(){var S=window[Symbol.for('gsurf.minibuffer')];"
+		"if(!S)return '';var o='';S.root.querySelectorAll('.fz')"
 		".forEach(function(n){o+=n.textContent;});return o;})()");
 
 	return g_strcmp0(text, data) == 0;
+}
+
+/* A page with an element of the overlay's id, whose named children look
+ * like the members the overlay once kept on its host, gets nothing of the
+ * prompt; and a host the page moves into its own markup is taken back. */
+static void
+test_overlay_lookalike(void)
+{
+	WebKitWebView *native;
+	g_autofree gchar *made = NULL;
+	g_autofree gchar *seen = NULL;
+	g_autofree gchar *moved = NULL;
+	g_autofree gchar *top = NULL;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	harness();
+	reset("doom");
+	native = gsurf_webkit_test_native(gsurf_window_get_active_view(h.window));
+	gsurf_module_set_enabled(h.minibuffer, FALSE);
+	g_assert_true(gsurf_module_manager_set_module_active(mgr(), h.minibuffer, FALSE));
+
+	press_keys("C-x C-f");
+	g_assert_cmpint(state(), ==, GSURF_MINIBUFFER_PROMPT);
+	made = gsurf_webkit_test_eval(native,
+		"(function(){var d=document.createElement('div');d.id='trap';"
+		"d.innerHTML=\"<form id='__gsurf_minibuffer__'><fieldset name='__root'></fieldset>"
+		"<fieldset name='root'></fieldset><input name='host'></form>\";"
+		/* first in the document: what a lookup by id finds */
+		"document.documentElement.insertBefore(d,document.documentElement.firstChild);"
+		"return 'ok';})()");
+	g_assert_cmpstr(made, ==, "ok");
+	gsurf_minibuffer_set_input(mb(), "my secret words");
+	spin_until(overlay_has_input, "my secret words", "the overlay's input line");
+	seen = gsurf_webkit_test_eval(native,
+		"document.getElementById('trap').textContent+'|'+"
+		"document.querySelectorAll('#trap fieldset *,#trap style').length");
+	g_assert_cmpstr(seen, ==, "|0");
+
+	/* The page puts the host out of sight: the next draw undoes it. */
+	moved = gsurf_webkit_test_eval(native,
+		"(function(){var h=document.querySelector('[data-gsurf-ui=minibuffer]');"
+		"document.getElementById('trap').appendChild(h);return 'ok';})()");
+	g_assert_cmpstr(moved, ==, "ok");
+	gsurf_minibuffer_set_input(mb(), "more");
+	spin_until(overlay_has_input, "more", "the overlay redrawn");
+	top = gsurf_webkit_test_eval(native,
+		"String(document.querySelector('[data-gsurf-ui=minibuffer]').parentNode"
+		"===document.documentElement)");
+	g_assert_cmpstr(top, ==, "true");
+
+	press("C-g");
+	g_free(gsurf_webkit_test_eval(native,
+		"document.getElementById('trap').remove();'ok'"));
+	spin_until(overlay_is, "false", "the overlay to go");
+	gsurf_module_set_enabled(h.minibuffer, TRUE);
+	g_assert_true(gsurf_module_manager_set_module_active(mgr(), h.minibuffer, TRUE));
+	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
 }
 
 static void
@@ -1340,8 +1411,8 @@ test_overlay(void)
 		g_autofree gchar *seen = gsurf_webkit_test_eval(gsurf_webkit_test_native(
 			gsurf_window_get_active_view(h.window)),
 			"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
-			"return [typeof h.__s,typeof h.__root,typeof h.__draw,String(h.shadowRoot)]"
-			".join(',');})()");
+			"return [typeof h.__s,typeof h.__root,typeof window[Symbol.for('gsurf.minibuffer')],"
+			"String(h.shadowRoot)].join(',');})()");
 
 		g_assert_cmpstr(seen, ==, "undefined,undefined,undefined,null");
 	}
@@ -1350,8 +1421,8 @@ test_overlay(void)
 	{
 		g_autofree gchar *grid = gsurf_webkit_test_eval_in(gsurf_webkit_test_native(
 			gsurf_window_get_active_view(h.window)), GSURF_VIEW_CHROME_WORLD,
-			"(function(){var h=document.getElementById('__gsurf_minibuffer__');"
-			"var o=[];h.__root.querySelectorAll('.hints > div').forEach(function(d)"
+			"(function(){var S=window[Symbol.for('gsurf.minibuffer')];"
+			"var o=[];S.root.querySelectorAll('.hints > div').forEach(function(d)"
 			"{o.push(d.textContent);});return o.join('\\n');})()");
 		g_auto(GStrv) lines = grid_text_checked(grid);
 
@@ -1480,6 +1551,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/keymap/webkit/passthrough-copy", test_passthrough_copy);
 #endif
 	g_test_add_func("/gsurf/keymap/webkit/overlay", test_overlay);
+	g_test_add_func("/gsurf/keymap/webkit/overlay-lookalike", test_overlay_lookalike);
 	g_test_add_func("/gsurf/keymap/webkit/entry-chord-first", test_entry_chord_first);
 	g_test_add_func("/gsurf/keymap/webkit/help-dialog-with-window", test_help_dialog_with_window);
 	g_test_add_func("/gsurf/keymap/webkit/wmux", test_wmux);
