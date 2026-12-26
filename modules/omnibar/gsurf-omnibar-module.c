@@ -101,8 +101,9 @@ static const gchar *gsurf_omnibar_get_description(GsurfModule *m)
  *
  * Takes the typed options (config->modules.omnibar, #GsurfOmnibarConfig),
  * from YAML or a C config alike; without a config every option is its
- * default. The history file is the history module's `file` (`~/`
- * expanded), else `$XDG_DATA_HOME/gsurf/history`.
+ * default. The history file is the history module's `file`, resolved as
+ * that module does (`~/`, and a relative path against the launch
+ * directory), else `$XDG_DATA_HOME/gsurf/history`.
  */
 static void
 gsurf_omnibar_configure(GsurfModule *module, gpointer config_ptr)
@@ -121,10 +122,8 @@ gsurf_omnibar_configure(GsurfModule *module, gpointer config_ptr)
 	g_free(self->history_file);
 	if (hf != NULL && *hf == '\0')
 		self->history_file = NULL;
-	else if (hf != NULL && hf[0] == '~' && hf[1] == '/')
-		self->history_file = g_build_filename(g_get_home_dir(), hf + 2, NULL);
 	else if (hf != NULL)
-		self->history_file = g_strdup(hf);
+		self->history_file = gsurf_resolve_path(hf);
 	else
 		self->history_file = g_build_filename(g_get_user_data_dir(), "gsurf", "history", NULL);
 }

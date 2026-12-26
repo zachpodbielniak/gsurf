@@ -15,7 +15,10 @@
  */
 
 #include <gsurf.h>
+#include <glib/gstdio.h>
 #include <string.h>
+
+#include "test-util.h"
 
 /* --- harness --- */
 
@@ -173,6 +176,81 @@ test_omnibar(void)
 	g_assert_false(g_hash_table_contains(keys, "Ctrl+Shift+o"));
 }
 
+/* A view that keeps the last address it was sent to. */
+typedef struct { GsurfView parent; gchar *loaded; } LoadView;
+typedef struct { GsurfViewClass parent; } LoadViewClass;
+
+GType load_view_get_type(void);
+G_DEFINE_TYPE(LoadView, load_view, GSURF_TYPE_VIEW)
+
+static void
+load_view_load_uri(GsurfView *view, const gchar *uri)
+{
+	g_free(((LoadView *)view)->loaded);
+	((LoadView *)view)->loaded = g_strdup(uri);
+}
+
+static void
+load_view_finalize(GObject *object)
+{
+	g_free(((LoadView *)object)->loaded);
+	G_OBJECT_CLASS(load_view_parent_class)->finalize(object);
+}
+
+static void
+load_view_class_init(LoadViewClass *klass)
+{
+	GSURF_VIEW_CLASS(klass)->load_uri = load_view_load_uri;
+	G_OBJECT_CLASS(klass)->finalize = load_view_finalize;
+}
+
+static void load_view_init(LoadView *self) { (void)self; }
+
+/* omnibar: a relative history.file is the history module's: against the
+ * launch directory, whatever the working directory is by then. A dmenu
+ * that picks the first line stands in for the real one. */
+static void
+test_omnibar_relative_history(void)
+{
+	g_autoptr(GsurfModuleManager) mgr = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GsurfView) view = NULL;
+	g_autofree gchar *dir = g_dir_make_tmp("gsurf-omnibar-XXXXXX", &error);
+	g_autofree gchar *dmenu = g_build_filename(dir, "dmenu", NULL);
+	g_autofree gchar *history = g_build_filename(dir, "my-history", NULL);
+	g_autofree gchar *path = g_strdup_printf("%s:%s", dir, g_getenv("PATH"));
+	g_autofree gchar *old_path = g_strdup(g_getenv("PATH"));
+	g_autofree gchar *cwd = g_get_current_dir();
+	GsurfModule *m = NULL;
+
+	g_assert_no_error(error);
+	mgr = load_module("omnibar", &m);
+	if (mgr == NULL) {
+		g_test_skip("omnibar.so not built");
+		gsurf_test_rmtree(dir);
+		return;
+	}
+	g_assert_true(g_file_set_contents(dmenu, "#!/bin/sh\nhead -n 1\n", -1, NULL));
+	g_assert_cmpint(g_chmod(dmenu, 0700), ==, 0);
+	g_assert_true(g_file_set_contents(history, "https://visited.example/\tVisited\t1\n",
+		-1, NULL));
+
+	/* Configured in the directory gsurf was started in, used from another
+	 * (main() moves to the runtime directory). */
+	g_assert_cmpint(g_chdir(dir), ==, 0);
+	GSURF_CONFIG_SET_STRING(config->modules.history.file, "my-history");
+	gsurf_module_configure(m, config);
+	g_assert_cmpint(g_chdir(cwd), ==, 0);
+	g_setenv("PATH", path, TRUE);
+	view = g_object_new(load_view_get_type(), NULL);
+	g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(m), view,
+		'O', 0, GSURF_MOD_CTRL | GSURF_MOD_SHIFT, GSURF_MODE_NORMAL));
+	g_setenv("PATH", old_path, TRUE);
+	g_assert_cmpstr(((LoadView *)view)->loaded, ==, "https://visited.example/");
+	g_assert_true(gsurf_test_rmtree(dir));
+}
+
 /* minibuffer: sizes from C are range-checked like YAML ones; a type
  * error is the loader's. */
 static void
@@ -236,6 +314,7 @@ main(int argc, char **argv)
 	g_test_add_func("/chrome-configs/chromebar", test_chromebar);
 	g_test_add_func("/chrome-configs/find-bar", test_find_bar);
 	g_test_add_func("/chrome-configs/omnibar", test_omnibar);
+	g_test_add_func("/chrome-configs/omnibar-relative-history", test_omnibar_relative_history);
 	g_test_add_func("/chrome-configs/minibuffer", test_minibuffer);
 	g_test_add_func("/chrome-configs/status-bar", test_status_bar);
 	return g_test_run();
