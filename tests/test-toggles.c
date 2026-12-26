@@ -106,6 +106,19 @@ test_keeps_site_choices(void)
 	g_assert_true(rec->applied->images != images);   /* flipped */
 	g_assert_false(rec->applied->javascript);          /* the site's choice kept */
 
+	/* the core command does the same, and so does re-applying */
+	images = config->settings->images;
+	g_clear_object(&rec->applied);
+	g_assert_true(gsurf_module_manager_execute_command(mgr, NULL, view,
+		"toggle-setting images", &error));
+	g_assert_no_error(error);
+	g_assert_nonnull(rec->applied);
+	g_assert_true(rec->applied->images != images);
+	g_assert_false(rec->applied->javascript);
+	g_clear_object(&rec->applied);
+	gsurf_view_reapply_settings(view);
+	g_assert_false(rec->applied->javascript);
+
 	gsurf_config_set_default(NULL);
 	gsurf_site_settings_set_default(NULL);
 	g_clear_object(&mgr);

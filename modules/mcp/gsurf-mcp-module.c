@@ -1174,9 +1174,10 @@ tool_set_setting(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 	else
 		return error_result("unknown setting key");
 
-	/* Apply immediately to the active view. */
+	/* Apply immediately to the active view, under its page's rules and
+	 * per-site settings. */
 	if (view != NULL)
-		gsurf_view_apply_settings(view, st);
+		gsurf_view_reapply_settings(view);
 	return text_result("ok");
 }
 

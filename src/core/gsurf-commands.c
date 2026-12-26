@@ -197,7 +197,8 @@ cmd_toggle_setting(GsurfWindow *window, GsurfView *view, const gchar *args, gpoi
 		return FALSE;
 	}
 	*field = !*field;
-	gsurf_view_apply_settings(view, config->settings);
+	/* The page's rules and per-site settings stay in force over it. */
+	gsurf_view_reapply_settings(view);
 	return TRUE;
 }
 

@@ -72,7 +72,28 @@ typedef struct { GsurfViewClass parent; } TestViewClass;
 GType test_view_get_type(void);
 G_DEFINE_TYPE(TestView, test_view, GSURF_TYPE_VIEW)
 
-static void test_view_class_init(TestViewClass *klass) { (void)klass; }
+/* The JavaScript switch last applied to a view. */
+static gint applied_javascript = -1;
+
+static void
+test_view_apply_settings(GsurfView *view, GsurfSettings *settings)
+{
+	(void)view;
+	applied_javascript = settings->javascript;
+}
+
+static const gchar *
+test_view_get_uri(GsurfView *view)
+{
+	return g_object_get_data(G_OBJECT(view), "test-uri");
+}
+
+static void
+test_view_class_init(TestViewClass *klass)
+{
+	GSURF_VIEW_CLASS(klass)->apply_settings = test_view_apply_settings;
+	GSURF_VIEW_CLASS(klass)->get_uri = test_view_get_uri;
+}
 static void test_view_init(TestView *self) { (void)self; }
 
 typedef struct { GsurfWindow parent; } TestWindow;
@@ -2259,6 +2280,14 @@ test_site_settings(void)
 	g_free(call(&h, "site_settings", "{\"host\":\"x.org\",\"key\":\"nope\"}", TRUE));
 	g_free(call(&h, "site_settings",
 		"{\"host\":\"x.org\",\"key\":\"autoplay\",\"value\":\"loud\"}", TRUE));
+
+	/* set_setting on an open page keeps the page's own settings. */
+	h_window(&h);
+	g_object_set_data(G_OBJECT(h.a), "test-uri", (gpointer)"https://example.org/page");
+	g_assert_true(gsurf_site_settings_set(store, "example.org", "javascript", "off", NULL));
+	applied_javascript = -1;
+	g_free(call(&h, "set_setting", "{\"key\":\"webgl\",\"value\":\"true\"}", FALSE));
+	g_assert_cmpint(applied_javascript, ==, FALSE);
 
 	gsurf_site_settings_set_default(NULL);
 	h_free(&h);

@@ -502,14 +502,15 @@ reload_config(GsurfApplication *app, GsurfWindow *window)
 	if (opt_kiosk)
 		live->settings->developer_extras = FALSE;
 
-	/* 3. Apply: the keymap, then every tab's engine settings. */
+	/* 3. Apply: the keymap, then every tab's engine settings, with its
+	 * page's rules and per-site settings over the config's. */
 	gsurf_keymap_manager_load_config(keymaps, live);
 	windows = gsurf_application_get_windows(app);
 	for (w = 0; windows != NULL && w < windows->len; w++) {
 		GPtrArray *views = gsurf_window_get_views(g_ptr_array_index(windows, w));
 
 		for (v = 0; views != NULL && v < views->len; v++)
-			gsurf_view_apply_settings(g_ptr_array_index(views, v), live->settings);
+			gsurf_view_reapply_settings(g_ptr_array_index(views, v));
 	}
 	/* Spell checking and its dictionaries live on the web contexts
 	 * (browser.spell_check / spell_languages, since 0.9.0). */
