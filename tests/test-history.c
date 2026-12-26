@@ -596,6 +596,46 @@ history_exclude(HistoryFixture *fixture, gconstpointer data)
 		"https://bank.test/login\t\n", 0, now_s());
 }
 
+/* config->ephemeral: a private browser logs no visit and creates no
+ * storage, with the default file or one of its own, whether the module was
+ * configured with it or the running config was switched; an earlier log is
+ * left as it is, and a visit made before the switch is still written. */
+static void
+history_ephemeral(HistoryFixture *fixture, gconstpointer data)
+{
+	g_autoptr(GsurfView) view = g_object_new(test_history_view_get_type(), NULL);
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	gint64 before = now_s();
+
+	(void)data;
+	/* 1. Configured private. */
+	config->modules.history.enabled = TRUE;
+	config->ephemeral = TRUE;
+	gsurf_module_configure(fixture->module, config);
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, NULL, "https://private.test/");
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "https://private.test/2");
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_FINISHED);
+	g_assert_false(g_file_test(fixture->dir, G_FILE_TEST_EXISTS));
+	GSURF_CONFIG_SET_STRING(config->modules.history.file, fixture->custom);
+	gsurf_module_configure(fixture->module, config);
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, NULL, "https://private.test/");
+	g_assert_false(g_file_test(fixture->custom, G_FILE_TEST_EXISTS));
+
+	/* 2. Not private: logged; then the running config is switched while
+	 *    a visit waits for its title. */
+	config->ephemeral = FALSE;
+	gsurf_module_configure(fixture->module, config);
+	gsurf_config_set_default(config);
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, NULL, "https://a.test/");
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, view, "https://waiting.test/");
+	config->ephemeral = TRUE;
+	gsurf_module_manager_dispatch_after_navigate(fixture->manager, NULL, "https://private.test/");
+	gsurf_module_deactivate(fixture->module);
+	gsurf_config_set_default(NULL);
+	assert_history(fixture->custom, "https://a.test/\t\nhttps://waiting.test/\t\n",
+		before, now_s());
+}
+
 /* Five pages visited in order a..e, then a again (the newest). */
 static const gchar five_pages[] =
 	"https://a.test/\tA\t1700000001\n"
@@ -1150,6 +1190,8 @@ main(int argc, char **argv)
 		history_setup, history_core_reader, history_teardown);
 	g_test_add("/gsurf/history/exclude", HistoryFixture, NULL,
 		history_setup, history_exclude, history_teardown);
+	g_test_add("/gsurf/history/ephemeral", HistoryFixture, NULL,
+		history_setup, history_ephemeral, history_teardown);
 	g_test_add("/gsurf/history/max-entries", HistoryFixture, NULL,
 		history_setup, history_max_entries, history_teardown);
 	g_test_add("/gsurf/history/commands-registered", HistoryFixture, NULL,

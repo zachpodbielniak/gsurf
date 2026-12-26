@@ -42,6 +42,7 @@ struct _GsurfHistoryModule
 
 	gchar     *file;         /* the log; "" when logging is off */
 	gboolean   log_titles;
+	gboolean   ephemeral;    /* the config's: a private browser logs nothing */
 	gint       max_entries;  /* records the prompts read; <= 0: all */
 	GPtrArray *exclude;      /* (element-type GRegex): URIs never logged */
 	GHashTable *pending;     /* GsurfView* (weak) -> Pending: visits awaiting a title */
@@ -94,6 +95,16 @@ static gboolean
 logging_on(GsurfHistoryModule *self)
 {
 	return self->file != NULL && *self->file != '\0';
+}
+
+/* Whether this browser is private: the configuration given to the
+ * module, or the running one (`ephemeral` may be switched at runtime). */
+static gboolean
+is_ephemeral(GsurfHistoryModule *self)
+{
+	GsurfConfig *config = gsurf_config_get_default();
+
+	return self->ephemeral || (config != NULL && config->ephemeral);
 }
 
 /* Whether @uri matches one of the `exclude` patterns. */
@@ -348,6 +359,10 @@ gsurf_history_after_navigate(GsurfNavigationHook *hook, GsurfView *view, const g
 	Pending *pending;
 
 	if (!logging_on(self) || uri == NULL || *uri == '\0')
+		return;
+	/* A private browser logs no visit. The visits of before a switch at
+	 * runtime that still wait for their title are written as usual. */
+	if (is_ephemeral(self))
 		return;
 	/* Skip internal/non-web schemes, then whatever the user excluded;
 	 * both before any storage is touched, so an excluded visit leaves no
@@ -823,7 +838,8 @@ default_file(void)
  * from YAML or a C config alike: a %NULL `file` is the default
  * ($XDG_DATA_HOME/gsurf/history), "" turns logging off; `max_entries`
  * caps the records the prompts read; `exclude` patterns that do not
- * compile are reported and skipped. Without a config every option is its
+ * compile are reported and skipped. With the config's `ephemeral` no
+ * visit is logged, whatever `file` says. Without a config every option is its
  * default.
  */
 static void
@@ -841,6 +857,7 @@ gsurf_history_configure(GsurfModule *module, gpointer config_ptr)
 	g_free(self->file);
 	self->file = (opts != NULL && opts->file != NULL) ? expand_path(opts->file) : default_file();
 	self->log_titles = (opts != NULL) ? opts->log_titles : TRUE;
+	self->ephemeral = (config != NULL && config->ephemeral);
 	self->max_entries = (opts != NULL) ? opts->max_entries : DEFAULT_MAX_ENTRIES;
 
 	/* 2. The exclusions, rebuilt from scratch so a reconfigure drops the

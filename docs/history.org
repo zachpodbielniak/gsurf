@@ -21,6 +21,8 @@ modules:
     exclude: ['[?&]token=', '^https://bank\.example/']   # URIs never logged
 #+end_src
 
+A private browser (=config->ephemeral=) logs no visit, whatever =file= says (since 0.11.4); switched on at run time (MCP =set_config ephemeral=) it stops the log for every tab from then on, and one started private stays unlogged. The prompts still read the log of earlier runs.
+
 * The record format
 
 ** Fields
