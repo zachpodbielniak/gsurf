@@ -27,8 +27,8 @@
 #include "gsurf-adblock-filters.h"
 #include "gsurf-adblock-js.h"
 
-/* WebKit compiles the whole ruleset up front; cap the domain count so a
- * pathologically large hosts file can't make compilation pathological. */
+/* One rule per host: WebKit compiles 100000 of them in about 5 seconds
+ * (once; the result is cached) and refuses a list of more than 150000. */
 #define GSURF_ADBLOCK_MAX_DOMAINS 100000
 
 /* Where the web-process extension is built/installed, relative to the
@@ -177,33 +177,58 @@ gsurf_adblock_nav_init(GsurfNavigationHookInterface *iface)
 	iface->before_navigate = gsurf_adblock_before_navigate;
 }
 
+/* Whether a parent domain of @host is blocked too: its rule covers @host. */
+static gboolean
+parent_is_blocked(GsurfAdblockModule *self, const gchar *host)
+{
+	const gchar *dot = strchr(host, '.');
+
+	return dot != NULL && host_matches(self->blocked, dot + 1);
+}
+
 /* Compile the blocklist into a WebKit content-blocker JSON ruleset:
- *   - one block rule whose if-domain lists every blocked host (the "*"
- *     prefix matches the host and all of its subdomains);
- *   - one ignore-previous-rules rule for whitelisted hosts (placed last so
- *     it wins). Returns %NULL when there is nothing to block. */
+ *   - one block rule per host, matched against the URL of the request (the
+ *     host and all of its subdomains), whatever page makes it. The trigger's
+ *     if-domain would name the page instead, and WebKit's url-filter has no
+ *     alternation to put several hosts in one rule;
+ *   - one ignore-previous-rules rule for the whitelist, which does name
+ *     pages (if-domain): nothing is filtered on them. It is last, so it wins.
+ * Returns %NULL when there is nothing to block. */
 static gchar *
 build_filter_json(GsurfAdblockModule *self)
 {
 	GHashTableIter it;
 	gpointer key;
 	GString *s;
-	guint count = 0, total = g_hash_table_size(self->blocked);
+	guint count = 0, left_out = 0;
 	gboolean first = TRUE;
 
-	if (total == 0)
+	if (g_hash_table_size(self->blocked) == 0)
 		return NULL;
 
-	s = g_string_new("[{\"trigger\":{\"url-filter\":\".*\",\"if-domain\":[");
+	s = g_string_new("[");
 	g_hash_table_iter_init(&it, self->blocked);
 	while (g_hash_table_iter_next(&it, &key, NULL)) {
-		if (count >= GSURF_ADBLOCK_MAX_DOMAINS)
-			break;
-		g_string_append_printf(s, "%s\"*%s\"", first ? "" : ",", (const gchar *)key);
-		first = FALSE;
+		const gchar *p;
+
+		if (parent_is_blocked(self, key))
+			continue;
+		if (count >= GSURF_ADBLOCK_MAX_DOMAINS) {
+			left_out++;
+			continue;
+		}
+		/* normalize_host() leaves letters, digits, '-', '_' and '.':
+		 * only the dot means something in a regular expression. */
+		g_string_append(s, count > 0 ? ",\n" : "");
+		g_string_append(s, "{\"trigger\":{\"url-filter\":\"^[^:]+://([^/]+\\\\.)?");
+		for (p = key; *p != '\0'; p++) {
+			if (*p == '.')
+				g_string_append(s, "\\\\");
+			g_string_append_c(s, *p);
+		}
+		g_string_append(s, "[:/]\"},\"action\":{\"type\":\"block\"}}");
 		count++;
 	}
-	g_string_append(s, "]},\"action\":{\"type\":\"block\"}}");
 
 	if (g_hash_table_size(self->whitelist) > 0) {
 		first = TRUE;
@@ -217,9 +242,10 @@ build_filter_json(GsurfAdblockModule *self)
 	}
 	g_string_append_c(s, ']');
 
-	if (count < total)
-		g_warning("gsurf adblock: content filter capped at %u of %u domains "
-			"(navigation-level blocking still covers the rest)", count, total);
+	if (left_out > 0)
+		g_warning("gsurf adblock: the hosts lists name too many hosts: requests to %u of "
+			"them are not blocked (at most %u are; pages on every listed host still are)",
+			left_out, count);
 
 	return g_string_free(s, FALSE);
 }

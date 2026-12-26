@@ -54,7 +54,7 @@ Refresh lists by re-running =make adblock-lists= (or =modules/adblock/fetch-list
 | =scriptlets=            | =true=  | =##+js(...)= injections                                                                         |
 | =redirects=             | =true=  | =$redirect= / =$redirect-rule= / =$removeparam= (off: redirects become plain blocks)            |
 | =whitelist=             | =[]=    | Sites (and subdomains) where nothing is filtered by any layer                                   |
-| =host_files=, =block_lists= | =[]= | Hosts-format lists; also veto top-level navigation to those hosts                               |
+| =host_files=, =block_lists= | =[]= | Hosts-format lists: every request to those hosts and their subdomains is blocked, see [[*Hosts files][Hosts files]] |
 | =content_filters=       | =[]=    | Pre-built WebKit content-blocker JSON files, applied verbatim                                   |
 | =web_process_extension= | (auto)  | Path to =gsurf-adblock-webext.so=; by default found in =adblock-webext/= next to =adblock.so=  |
 
@@ -78,6 +78,14 @@ A reconfigure (a config reload) rebuilds every layer from the options; a reload 
 ** Trusted lists
 
 uBO only lets its own lists use =trusted-*= scriptlets (arbitrary values, node-text replacement, ...). gsurf follows the same rule: a list may use them only when its =filter_lists:= entry says =trusted: true=. Inline =filters:= are yours, so they are trusted. Untrusted lists still get every ordinary scriptlet.
+
+** Hosts files
+
+=host_files= and =block_lists= block the hosts they name, and their subdomains, whatever page asks for them: a navigation is vetoed before it starts, and a content-blocker ruleset (=gsurf-adblock=) with one rule per host stops scripts, images, frames and every other request. A host whose parent domain is listed too needs no rule of its own. =whitelist= names *pages*: on a whitelisted site nothing is blocked, not even requests to listed hosts.
+
+WebKit takes about 5 seconds to compile 100000 such rules, once (the result is cached until the lists change), and refuses more than 150000 in one ruleset, so at most 100000 hosts get a rule. A warning at startup says how many hosts beyond that are left out: requests to them go through, only pages on them are still vetoed.
+
+Before 0.11.3 the ruleset matched the page instead of the request, so a listed host was only blocked when it was the page itself: a third-party script or image from it loaded.
 
 * Supported syntax
 
@@ -159,4 +167,4 @@ The module also implements =GsurfRequestFilter= with the same matcher, so a host
 * Tests
 
 - =tests/test-adblock.c= (=make test=): ruleset generation and precedence, cosmetic exceptions, redirect/removeparam decisions, scriptlet and cosmetic tables for the extension, trusted-list gating, and the core registry.
-- =tests/test-adblock-webkit.c= (=make test-gui=): a real WebKit view loads a page from a loopback server and every layer is checked: network block, =$redirect= (the server never sees the request), =$removeparam=, generic and specific hiding, =:has-text()=, and a =set= scriptlet.
+- =tests/test-adblock-webkit.c= (=make test-gui=): a real WebKit view loads a page from a loopback server and every layer is checked: network block, =$redirect= (the server never sees the request), =$removeparam=, generic and specific hiding, =:has-text()=, and a =set= scriptlet. It also loads pages of several =NAME.localhost= sites for a =host_files= host blocked across sites and a whitelisted page.

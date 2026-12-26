@@ -410,6 +410,75 @@ test_request_filter(void)
 		"https://cdn.example/ads.js", &out), ==, GSURF_FILTER_ALLOW);
 }
 
+/* Does a ruleset switch everything off on pages of @domain ("*host")? */
+static gboolean
+site_is_ignored(JsonArray *rules, const gchar *domain)
+{
+	guint i;
+
+	for (i = 0; i < json_array_get_length(rules); i++) {
+		JsonObject *rule = json_array_get_object_element(rules, i);
+		JsonObject *trigger = json_object_get_object_member(rule, "trigger");
+
+		if (g_strcmp0(json_object_get_string_member(trigger, "url-filter"), ".*") == 0 &&
+		    json_object_has_member(trigger, "if-domain") &&
+		    array_has_string(json_object_get_array_member(trigger, "if-domain"), domain))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* host_files: one rule per host, on the URL of the request; a host under a
+ * blocked parent needs none; the whitelist names pages. */
+static void
+test_hosts_ruleset(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = test_filter_view_new("https://news.example/");
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(GString) many = g_string_new(NULL);
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *hosts = NULL;
+	g_autofree gchar *yaml = NULL;
+	JsonArray *rules;
+	guint i;
+
+	if (!have_module())
+		return;
+	dir = g_dir_make_tmp("gsurf-adblock-XXXXXX", NULL);
+	hosts = g_build_filename(dir, "hosts", NULL);
+	g_assert_true(g_file_set_contents(hosts,
+		"0.0.0.0 ads.example\n0.0.0.0 www.ads.example\ntrack-er.example.net\n", -1, NULL));
+	yaml = g_strdup_printf("modules:\n  adblock:\n    enabled: true\n"
+		"    host_files: [\"%s\"]\n    whitelist: [mine.example]\n", hosts);
+	manager = load_adblock(yaml);
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	rules = ruleset(view, parser, "gsurf-adblock");
+	g_assert_cmpuint(json_array_get_length(rules), ==, 3);
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?ads\\.example[:/]", "block"), >=, 0);
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?track-er\\.example\\.net[:/]", "block"),
+		>=, 0);
+	g_assert_true(site_is_ignored(rules, "*mine.example"));
+	g_assert_cmpint(find_rule(rules, ".*", "ignore-previous-rules"), ==, 2);
+	g_clear_object(&manager);
+
+	/* More hosts than WebKit should compile: capped, and said so. */
+	for (i = 0; i < 100007; i++)
+		g_string_append_printf(many, "h%u.example\n", i);
+	g_assert_true(g_file_set_contents(hosts, many->str, -1, NULL));
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*requests to 7 of them are not blocked*");
+	manager = load_adblock(yaml);
+	g_test_assert_expected_messages();
+	g_clear_object(&view);
+	view = test_filter_view_new("https://news.example/");
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	g_assert_cmpuint(json_array_get_length(ruleset(view, parser, "gsurf-adblock")), ==, 100001);
+	g_assert_cmpint(gsurf_module_manager_dispatch_before_navigate(manager, GSURF_VIEW(view),
+		"https://h100006.example/"), ==, GSURF_POLICY_IGNORE);
+	g_unlink(hosts);
+	g_rmdir(dir);
+}
+
 /* Scriptlets and procedural cosmetics are compiled into the data the
  * module registers for its web-process extension, honouring exceptions
  * and the trusted-list gate. */
@@ -916,6 +985,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/network-rules", test_network_rules);
 	g_test_add_func("/gsurf/adblock/cosmetic-rules", test_cosmetic_rules);
 	g_test_add_func("/gsurf/adblock/request-filter", test_request_filter);
+	g_test_add_func("/gsurf/adblock/hosts-ruleset", test_hosts_ruleset);
 	g_test_add_func("/gsurf/adblock/web-process-data", test_web_process_data);
 	g_test_add_func("/gsurf/adblock/web-process-registry", test_web_process_registry);
 	g_test_add_func("/gsurf/adblock/c-config", test_c_config);

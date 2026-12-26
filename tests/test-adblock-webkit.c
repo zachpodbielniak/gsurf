@@ -50,6 +50,15 @@ static const gchar *FILTERS =
 	"/*lead/\n"
 	"/x**/\n";
 
+/* A page of several sites: its scripts come from other hosts (%u: the
+ * server's port; every NAME.localhost is the loopback address). */
+static const gchar *HOSTS_PAGE =
+	"<!DOCTYPE html><html><head><title>hosts</title>"
+	"<script src=\"http://ads.localhost:%u/host/direct.js\"></script>"
+	"<script src=\"http://sub.ads.localhost:%u/host/sub.js\"></script>"
+	"<script src=\"http://notads.localhost:%u/host/other.js\"></script>"
+	"</head><body>hosts</body></html>";
+
 typedef struct {
 	SoupServer *server;
 	gchar      *pixel_query;   /* query string the image request arrived with */
@@ -64,10 +73,18 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 	TestServer *ts = data;
 	const gchar *body = "";
 	const gchar *type = "text/plain";
+	g_autofree gchar *made = NULL;
 
 	if (g_str_equal(path, "/page.html")) {
 		body = PAGE;
 		type = "text/html";
+	} else if (g_str_equal(path, "/hosts.html")) {
+		body = made = g_strdup_printf(HOSTS_PAGE, ts->port, ts->port, ts->port);
+		type = "text/html";
+	} else if (g_str_has_prefix(path, "/host/")) {
+		body = made = g_strdup_printf("(window.hosts = window.hosts || []).push('%s');",
+			path + strlen("/host/"));
+		type = "text/javascript";
 	} else if (g_str_equal(path, "/ads/banner.js")) {
 		body = "window.bannerLoaded = 1;";
 		type = "text/javascript";
@@ -198,6 +215,7 @@ test_filters_enforced(void)
 	g_autofree gchar *yaml = NULL;
 	g_autofree gchar *uri = NULL;
 	g_autofree gchar *cache = NULL;
+	g_autofree gchar *hosts = NULL;
 	TestServer ts = { 0 };
 	WebKitWebView *native;
 	const gchar *expected =
@@ -239,6 +257,10 @@ test_filters_enforced(void)
 	g_assert_no_error(error);
 	g_setenv("XDG_CACHE_HOME", cache, TRUE);
 
+	hosts = g_build_filename(cache, "hosts", NULL);
+	g_assert_true(g_file_set_contents(hosts, "0.0.0.0 ads.localhost\n", -1, &error));
+	g_assert_no_error(error);
+
 	/* The module must register its web-process extension before the
 	 * first view (and so the first web process) exists. */
 	{
@@ -246,7 +268,8 @@ test_filters_enforced(void)
 		g_autofree gchar *joined = g_strjoinv("\n      ", lines);
 
 		yaml = g_strdup_printf("modules:\n  adblock:\n    enabled: true\n"
-			"    filters: |\n      %s\n", joined);
+			"    host_files: [\"%s\"]\n    whitelist: [mine.localhost]\n"
+			"    filters: |\n      %s\n", hosts, joined);
 	}
 	config = gsurf_config_new();
 	g_assert_true(gsurf_config_load_from_data(config, yaml, -1, &error));
@@ -298,6 +321,30 @@ test_filters_enforced(void)
 	g_assert_false(ts.tracker_hit);
 	/* $removeparam stripped the tracking parameter, nothing else. */
 	g_assert_cmpstr(ts.pixel_query, ==, "keep=1");
+
+	/* A host of the hosts file is blocked on another site's page, with its
+	 * subdomains, and a lookalike is not. (The rulesets are separate, so
+	 * this one may still be compiling: bounded retries again.) */
+	g_free(uri);
+	uri = g_strdup_printf("http://page.localhost:%u/hosts.html", ts.port);
+	result = NULL;
+	for (attempt = 0; attempt < 20; attempt++) {
+		g_free(result);
+		wait_load(native, uri);
+		result = evaluate(native, "String(window.hosts)");
+		if (g_str_equal(result, "other.js"))
+			break;
+		spin(250);
+	}
+	g_assert_cmpstr(result, ==, "other.js");
+	g_free(result);
+	/* On a page of a whitelisted site nothing is. */
+	g_free(uri);
+	uri = g_strdup_printf("http://mine.localhost:%u/hosts.html", ts.port);
+	wait_load(native, uri);
+	result = evaluate(native, "String(window.hosts)");
+	g_assert_cmpstr(result, ==, "direct.js,sub.js,other.js");
+	g_free(result);
 
 	g_free(ts.pixel_query);
 	g_object_unref(ts.server);
