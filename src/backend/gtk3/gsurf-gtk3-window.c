@@ -6,6 +6,7 @@
  */
 
 #include "backend/gtk3/gsurf-gtk3-window.h"
+#include "backend/webkit/gsurf-webkit-common.h"
 #include "boxed/gsurf-keybind-help.h"
 #include "window/gsurf-window-layout.h"
 
@@ -81,7 +82,7 @@ on_key_press_event(GtkWidget *widget, GdkEventKey *event, gpointer user_data)
 
 	/* Runs before the focused webview, so returning TRUE consumes the
 	 * key (normal-mode commands); FALSE lets the page handle it. */
-	return gsurf_window_emit_key_press(GSURF_WINDOW(self),
+	return gsurf_webkit_common_emit_key(GSURF_WINDOW(self),
 		event->keyval, event->hardware_keycode, mods);
 }
 

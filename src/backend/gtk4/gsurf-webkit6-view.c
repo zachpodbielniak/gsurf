@@ -165,9 +165,10 @@ on_permission_request(WebKitWebView *wv, WebKitPermissionRequest *req, gpointer 
 
 static void gsurf_webkit6_view_load_uri(GsurfView *v, const gchar *uri)
 {
-	/* The site's settings before the request goes out (user agent). */
-	gsurf_webkit_common_apply_uri_settings(v, uri);
-	webkit_web_view_load_uri(GSURF_WEBKIT6_VIEW(v)->webview, uri);
+	GsurfView *source = gsurf_view_get_link_source(v);
+
+	gsurf_webkit_common_load_uri(v, GSURF_WEBKIT6_VIEW(v)->webview, uri,
+		source != NULL ? gsurf_view_get_native_widget(source) : NULL);
 }
 
 static void gsurf_webkit6_view_load_html(GsurfView *v, const gchar *html, const gchar *base)

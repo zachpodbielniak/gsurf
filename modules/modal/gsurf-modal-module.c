@@ -359,7 +359,7 @@ open_in_new_view(GsurfView *opener, const gchar *uri)
 		gsurf_view_apply_settings(view, config->settings);
 	gsurf_window_add_view(window, view);
 	gsurf_window_set_active_view(window, view);
-	gsurf_view_load_uri(view, uri);
+	gsurf_view_load_link(view, opener, uri);
 	g_object_unref(view);
 }
 

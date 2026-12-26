@@ -83,6 +83,17 @@ void gsurf_lrg_view_resize(GsurfLrgView *self, int width, int height,
 /* --- Input injection --- */
 
 /**
+ * gsurf_lrg_view_note_input:
+ * @self: a #GsurfLrgView
+ *
+ * Tells the page's view of a key press the window is about to handle, as
+ * if its (never shown) widget had seen it.
+ *
+ * Since: 0.11.3
+ */
+void gsurf_lrg_view_note_input(GsurfLrgView *self);
+
+/**
  * gsurf_lrg_view_send_key:
  * @self: a #GsurfLrgView
  * @keysym: an X/GDK keysym

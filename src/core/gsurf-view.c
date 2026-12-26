@@ -31,6 +31,8 @@ typedef struct {
 	gchar     *container_id;  /* resolved container, NULL = default */
 	gboolean   related;       /* popup sharing the opener's session */
 	gchar     *initial_uri;   /* construct: placement hint */
+	GsurfView *link_source;   /* borrowed: only while gsurf_view_load_link() runs */
+	gboolean   link_request;  /* gsurf_view_request_link_view() is emitting */
 	gpointer   session;       /* native session acquired from the registry */
 	gboolean   acquired;      /* whether release() is owed */
 	gboolean   secret_hold;   /* a secret was typed into this document */
@@ -787,6 +789,48 @@ gsurf_view_load_uri(GsurfView *self, const gchar *uri)
 	normalized = gsurf_view_normalize_uri(uri);
 	klass->load_uri(self, normalized);
 	g_free(normalized);
+}
+
+void
+gsurf_view_load_link(GsurfView *self, GsurfView *source, const gchar *uri)
+{
+	GsurfViewPrivate *priv;
+	GsurfView *before;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+	g_return_if_fail(GSURF_IS_VIEW(source));
+	g_return_if_fail(uri != NULL);
+
+	priv = gsurf_view_get_instance_private(self);
+	g_object_ref(self);
+	g_object_ref(source);
+	before = priv->link_source;
+	priv->link_source = source;
+	gsurf_view_load_uri(self, uri);
+	priv->link_source = before;
+	g_object_unref(source);
+	g_object_unref(self);
+}
+
+GsurfView *
+gsurf_view_get_link_source(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), NULL);
+
+	priv = gsurf_view_get_instance_private(self);
+	if (priv->link_source != NULL)
+		return priv->link_source;
+	/* The host answers a request for a link with a plain load in the view
+	 * it made for it. */
+	if (priv->opener != NULL) {
+		GsurfViewPrivate *opener = gsurf_view_get_instance_private(priv->opener);
+
+		if (opener->link_request)
+			return priv->opener;
+	}
+	return NULL;
 }
 
 void
@@ -2390,6 +2434,24 @@ gsurf_view_request_new_view(GsurfView *self, const gchar *uri, gboolean backgrou
 	if (uri == NULL || *uri == '\0' || gsurf_kiosk_is_enabled())
 		return FALSE;
 	g_signal_emit(self, signals[SIG_NEW_VIEW_REQUESTED], 0, uri, background != FALSE, &handled);
+	return handled;
+}
+
+gboolean
+gsurf_view_request_link_view(GsurfView *self, const gchar *uri, gboolean background)
+{
+	GsurfViewPrivate *priv;
+	gboolean before, handled;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	priv = gsurf_view_get_instance_private(self);
+	g_object_ref(self);
+	before = priv->link_request;
+	priv->link_request = TRUE;
+	handled = gsurf_view_request_new_view(self, uri, background);
+	priv->link_request = before;
+	g_object_unref(self);
 	return handled;
 }
 

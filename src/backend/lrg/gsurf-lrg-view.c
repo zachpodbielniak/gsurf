@@ -275,8 +275,10 @@ on_create(WebKitWebView *wv, WebKitNavigationAction *action, gpointer user_data)
 	GsurfView *newview = gsurf_view_emit_create_view(GSURF_VIEW(self), uri);
 
 	/* A new LRG view's native WebKitWebView is what WebKit loads into. */
-	if (newview != NULL && GSURF_IS_LRG_VIEW(newview))
+	if (newview != NULL && GSURF_IS_LRG_VIEW(newview)) {
+		gsurf_webkit_protocol_popup(self->webview, GSURF_LRG_VIEW(newview)->webview, action);
 		return GTK_WIDGET(GSURF_LRG_VIEW(newview)->webview);
+	}
 	return NULL;
 }
 
@@ -374,12 +376,21 @@ lrg_view_wire_signals(GsurfLrgView *self)
  *  GsurfView vfuncs (operate on @webview; mirror the GTK3 backend)
  * ============================================================= */
 
+void
+gsurf_lrg_view_note_input(GsurfLrgView *self)
+{
+	g_return_if_fail(GSURF_IS_LRG_VIEW(self));
+
+	gsurf_webkit_protocol_note_input(self->webview);
+}
+
 static void
 lrg_view_load_uri(GsurfView *view, const gchar *uri)
 {
-	/* The site's settings before the request goes out (user agent). */
-	gsurf_webkit_common_apply_uri_settings(view, uri);
-	webkit_web_view_load_uri(GSURF_LRG_VIEW(view)->webview, uri);
+	GsurfView *source = gsurf_view_get_link_source(view);
+
+	gsurf_webkit_common_load_uri(view, GSURF_LRG_VIEW(view)->webview, uri,
+		source != NULL && GSURF_IS_LRG_VIEW(source) ? GSURF_LRG_VIEW(source)->webview : NULL);
 }
 
 static void

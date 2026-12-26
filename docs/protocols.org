@@ -13,6 +13,26 @@ gsurf gemini://geminiprotocol.net/
 
 The original protocol URI stays in the location bar. Links, back/forward navigation, reload, copying addresses, and bookmarks use protocol URIs. The shared WebKit scheme adapter is attached to GTK3, GTK4, and the LRG backend's offscreen WebKitGTK view, including views used by cmacs. The underlying client and text renderers are internal library code independent of GTK; embedders use the existing view API.
 
+* Who may open an address
+
+A Gopher request is one line of plain TCP sent to the host and port in the address, so an address a web page chooses could speak to a service on your machine or network. Since 0.11.3 gsurf looks at who asked for a =gopher://= or =gemini://= address:
+
+| Asked for by | Hosts and ports |
+|--------------+-----------------|
+| You or the host: the address bar, the command line, a bookmark, =gsurfctl=, session restore, =gsurf_view_load_uri()= | any, local servers included |
+| A link in a page gsurf rendered (menu, Gemtext, attributes, redirect) and a form in it | any |
+| Back, forward and reload | what the page had when you opened it |
+| A web page: a link, script, form, popup, redirect, or its link opened in a new tab | public hosts, on port 70 (Gopher) or 1965 (Gemini) only |
+| An image, frame, stylesheet or fetch of a web page | nothing: the request is refused |
+
+- A public host is one whose address is not loopback, private, link-local, carrier-grade NAT, multicast or reserved, in IPv4, IPv6 or IPv4 inside IPv6. gsurf checks the address it connects to, not only the name, so a name that resolves to =127.0.0.1= is refused too. With a proxy the proxy resolves the name, and only =localhost= names and numeric addresses can be checked.
+- A refused page says so. Open the address yourself (press Enter in the address bar) to load it.
+- HTML a server sends (type =h=, or a =text/html= response) counts as a web page, except for a link you click in it. Its images may come from its own server.
+- A tab that a web page opened, or that opened one, can be navigated by that other page. In such a tab a link or form counts as yours only right after a key press or a click in the tab.
+- Moving a tab to another container keeps the rights its page had.
+
+An embedder that opens a page's link itself calls =gsurf_view_load_link()= (see [[file:embedding.org][embedding]]). A load started on the native =WebKitWebView= behind gsurf's back counts as a web page's.
+
 * Gopher
 
 Gopher connects over TCP, normally on port 70. An explicit port and IPv6 literals are supported. The first path character is the item type; the rest is the selector. A missing path or bare slash means the root menu (type =1=).
@@ -38,6 +58,8 @@ Positive byte counts, dot-terminated =+-1= blocks, and EOF-terminated =+-2= bloc
 ASK forms support =Ask= (one line), =AskP= (masked), =AskL= (multiple lines with a count), =Choose= (one offered value), =Select= (a boolean answer), and informational =Note= lines. Answers retain field order, use CRLF, and are dot-stuffed inside a validated data block. Forms work without page JavaScript. =AskF=, =ChooseF=, and unknown field types disable submission with an explicit message; local file upload and server-selected download filenames are not supported. Normal binary responses still use browser download handling.
 
 ASK values become an encoded RFC 4266 form URI, which can appear in history, bookmarks, and the location bar. =AskP= only masks the input widget; Gopher+ remains unencrypted. Requests including form data are limited to 64 KiB. Encoded CRLF is accepted only inside a complete, validated ASK data block; premature terminators and injected request lines are rejected.
+
+Since 0.11.3 an ASK data block is sent only when you submit the form gsurf rendered. The same address typed, bookmarked, restored with a session or linked from any page shows an error instead of sending the answers; going back to or reloading the result in its tab still works. In a tab that a web page opened, or that opened one, submit the form with a key or a click in that tab.
 
 * Gemini
 

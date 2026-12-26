@@ -289,6 +289,7 @@ reopen_view(GsurfWindow *window, GsurfView *view, const gchar *container_id,
 	g_autoptr(GsurfView) old = NULL;
 	g_autoptr(GsurfView) fresh = NULL;
 	gboolean was_active;
+	gboolean own = TRUE; /* @uri is the old view's, not the config's */
 	gint index;
 
 	index = gsurf_window_get_view_index(window, view);
@@ -303,9 +304,11 @@ reopen_view(GsurfWindow *window, GsurfView *view, const gchar *container_id,
 		uri = gsurf_view_get_uri(view);
 	if (uri == NULL || *uri == '\0')
 		uri = gsurf_view_get_initial_uri(view);
-	if (uri == NULL || *uri == '\0')
+	if (uri == NULL || *uri == '\0') {
 		uri = (config != NULL && config->new_view_uri != NULL)
 			? config->new_view_uri : "about:blank";
+		own = FALSE;
+	}
 
 	/* 2. Hold the old view: its opener and URI must outlive the new
 	 *    view's construction, and removal drops the window's reference.
@@ -329,7 +332,12 @@ reopen_view(GsurfWindow *window, GsurfView *view, const gchar *container_id,
 	g_signal_emit_by_name(window, "view-replaced", old, fresh);
 	if (activate || was_active)
 		gsurf_window_set_active_view(window, fresh);
-	gsurf_view_load_uri(fresh, uri);
+	/* The same load as in the old view, with the rights it had there. A
+	 * discarded view holds only the address of what the user had open. */
+	if (own && !gsurf_view_get_discarded(old))
+		gsurf_view_load_link(fresh, old, uri);
+	else
+		gsurf_view_load_uri(fresh, uri);
 	gsurf_window_remove_view(window, old);
 	return fresh;
 }

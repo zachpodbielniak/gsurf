@@ -4,18 +4,22 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #include "gsurf-protocol.h"
+#include <arpa/inet.h>
 #include <errno.h>
 #include <string.h>
 
 #define RESPONSE_LIMIT (32 * 1024 * 1024)
 #define HEADER_LIMIT (1027)
 #define REQUEST_TIMEOUT (30)
+/* One address of several, so a dead one leaves time for the next. */
+#define ADDRESS_TIMEOUT (10)
 
 /* Each worker owns a snapshot, never a view or other GTK object. */
 typedef struct {
 	gchar *uri;
 	gchar *trust_directory;
 	gchar *proxy_uri;
+	GsurfProtocolFlags flags;
 	GCancellable *caller_cancel;
 	gulong cancel_handler;
 	GSource *deadline;
@@ -338,6 +342,159 @@ is_gemtext(const gchar *mime)
 	return g_ascii_strcasecmp(g_strstrip(type), "text/gemini") == 0;
 }
 
+/* Whether the first @prefix bits of @bytes are those of @network. */
+static gboolean
+in_network(const guint8 *bytes, const guint8 *network, guint prefix)
+{
+	guint whole = prefix / 8, rest = prefix % 8;
+
+	if (memcmp(bytes, network, whole) != 0)
+		return FALSE;
+	return rest == 0 || ((bytes[whole] ^ network[whole]) >> (8 - rest)) == 0;
+}
+
+/* The IPv4 blocks that are not public Internet hosts (RFC 6890 and
+ * successors), including 100.64/10, which overlay networks use. */
+static gboolean
+ipv4_is_private(const guint8 *bytes)
+{
+	static const struct {
+		guint8 network[4];
+		guint  prefix;
+	} blocks[] = {
+		{ { 0, 0, 0, 0 }, 8 },      { { 10, 0, 0, 0 }, 8 },
+		{ { 100, 64, 0, 0 }, 10 },  { { 127, 0, 0, 0 }, 8 },
+		{ { 169, 254, 0, 0 }, 16 }, { { 172, 16, 0, 0 }, 12 },
+		{ { 192, 0, 0, 0 }, 24 },   { { 192, 168, 0, 0 }, 16 },
+		{ { 198, 18, 0, 0 }, 15 },  { { 224, 0, 0, 0 }, 3 }
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(blocks); i++) {
+		if (in_network(bytes, blocks[i].network, blocks[i].prefix))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+gboolean
+gsurf_protocol_address_is_private(GInetAddress *address)
+{
+	static const guint8 mapped[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+	static const guint8 nat64[16] = { 0, 0x64, 0xff, 0x9b };
+	static const guint8 global[16] = { 0x20 };
+	static const guint8 sixtofour[16] = { 0x20, 0x02 };
+	const guint8 *bytes = g_inet_address_to_bytes(address);
+
+	if (g_inet_address_get_family(address) == G_SOCKET_FAMILY_IPV4)
+		return ipv4_is_private(bytes);
+	/* An IPv4 address inside an IPv6 one reaches that IPv4 host. */
+	if (in_network(bytes, mapped, 96) || in_network(bytes, nat64, 96))
+		return ipv4_is_private(bytes + 12);
+	if (in_network(bytes, sixtofour, 16))
+		return ipv4_is_private(bytes + 2);
+	/* Only 2000::/3 is public; ::1, fc00::/7, fe80::/10, ff00::/8 and
+	 * everything unassigned are not. */
+	return !in_network(bytes, global, 3);
+}
+
+/* The checks on a web page's address that need no lookup. The name and
+ * number checks also hold when a proxy resolves the host. */
+static gboolean
+check_web_target(const gchar *host, guint16 port, gboolean gemini, GError **error)
+{
+	g_autofree gchar *name = g_ascii_strdown(host, -1);
+	g_autoptr(GInetAddress) address = NULL;
+	struct in_addr number;
+	gsize length = strlen(name);
+
+	if (port != (gemini ? 1965 : 70)) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+			"A web page may only open the standard port %d. Open the address yourself to use port %u",
+			gemini ? 1965 : 70, port);
+		return FALSE;
+	}
+	if (length > 0 && name[length - 1] == '.')
+		name[--length] = '\0';
+	address = g_inet_address_new_from_string(name);
+	/* inet_aton also reads the short and hexadecimal forms of IPv4 */
+	if (address == NULL && inet_aton(name, &number) != 0)
+		address = g_inet_address_new_from_bytes((const guint8 *)&number, G_SOCKET_FAMILY_IPV4);
+	if (g_str_equal(name, "localhost") || g_str_has_suffix(name, ".localhost") ||
+	    (address != NULL && gsurf_protocol_address_is_private(address))) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+			"A web page may not open the local or private host %s. Open the address yourself to allow it",
+			host);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/* Connect for a web page: every address the name resolves to is checked,
+ * and the checked address itself is connected to, so a second lookup
+ * cannot answer differently. A proxy resolves the name on its own side. */
+static GSocketConnection *
+connect_public(GSocketClient *client, GSocketConnectable *identity, const gchar *host,
+	GProxyResolver *proxy, GCancellable *cancellable, GError **error)
+{
+	g_autoptr(GSocketAddressEnumerator) addresses = g_socket_connectable_proxy_enumerate(identity);
+	g_autoptr(GError) last = NULL;
+	gboolean refused = FALSE;
+
+	if (proxy != NULL)
+		g_object_set(addresses, "proxy-resolver", proxy, NULL);
+	g_socket_client_set_timeout(client, ADDRESS_TIMEOUT);
+	for (;;) {
+		g_autoptr(GSocketAddress) address = NULL;
+		g_autoptr(GError) failure = NULL;
+		g_autoptr(GInetAddress) target = NULL;
+		GSocketConnection *connection;
+		gboolean proxied;
+
+		address = g_socket_address_enumerator_next(addresses, cancellable, &failure);
+		if (address == NULL) {
+			if (failure != NULL) {
+				g_clear_error(&last);
+				last = g_steal_pointer(&failure);
+			}
+			break;
+		}
+		/* A proxy's own address may be private; what counts is the
+		 * destination, which is a number when the proxy's protocol
+		 * takes no names. */
+		proxied = G_IS_PROXY_ADDRESS(address);
+		if (proxied)
+			target = g_inet_address_new_from_string(
+				g_proxy_address_get_destination_hostname(G_PROXY_ADDRESS(address)));
+		else if (G_IS_INET_SOCKET_ADDRESS(address))
+			target = g_object_ref(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(address)));
+		if (target != NULL ? gsurf_protocol_address_is_private(target) : !proxied) {
+			refused = TRUE;
+			continue;
+		}
+		/* A direct address is final: no second proxy lookup for it. */
+		g_socket_client_set_enable_proxy(client, proxied);
+		g_clear_error(&last);
+		connection = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(address),
+			cancellable, &last);
+		if (connection != NULL) {
+			g_socket_set_timeout(g_socket_connection_get_socket(connection), REQUEST_TIMEOUT);
+			return connection;
+		}
+		if (g_cancellable_is_cancelled(cancellable))
+			break;
+	}
+	if (last != NULL)
+		g_propagate_error(error, g_steal_pointer(&last));
+	else if (refused)
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+			"A web page may not open %s: the name resolves to a local or private address. "
+			"Open the address yourself to allow it", host);
+	else
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_HOST_NOT_FOUND, "No address found for %s", host);
+	return NULL;
+}
+
 /* Fetch one response. Redirects remain visible links: no invisible
  * cross-protocol requests and no redirect loop can consume worker threads. */
 static void
@@ -353,6 +510,7 @@ fetch_worker(GTask *task, gpointer source, gpointer task_data, GCancellable *can
 	g_autofree gchar *command = NULL;
 	g_autoptr(GSocketClient) client = g_socket_client_new();
 	g_autoptr(GSocketConnection) socket = NULL;
+	g_autoptr(GProxyResolver) proxy = NULL;
 	g_autoptr(GIOStream) tls = NULL;
 	g_autoptr(GSocketConnectable) identity = NULL;
 	g_autoptr(GByteArray) bytes = g_byte_array_new();
@@ -368,6 +526,17 @@ fetch_worker(GTask *task, gpointer source, gpointer task_data, GCancellable *can
 
 	wire = gsurf_protocol_request(request->uri, &host, &port, &item_type, &gemini, &error);
 	if (wire == NULL)
+		goto fail;
+	/* Only a data block makes a request longer than its one line. The
+	 * block is many lines of the address's choosing, so an address alone
+	 * never sends one, wherever it came from. */
+	if (!(request->flags & GSURF_PROTOCOL_FORM_DATA) && strchr(wire, '\n')[1] != '\0') {
+		g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+			"Gopher+ form answers are only sent by submitting the form. Open the form's own address in a new tab and fill it in there");
+		goto fail;
+	}
+	if (!(request->flags & GSURF_PROTOCOL_FROM_USER) &&
+	    !check_web_target(host, port, gemini, &error))
 		goto fail;
 	response->uri = g_strdup(request->uri);
 	response->status = 20;
@@ -386,11 +555,13 @@ fetch_worker(GTask *task, gpointer source, gpointer task_data, GCancellable *can
 	}
 	g_socket_client_set_timeout(client, REQUEST_TIMEOUT);
 	if (request->proxy_uri != NULL && *request->proxy_uri != '\0') {
-		g_autoptr(GProxyResolver) proxy = g_simple_proxy_resolver_new(request->proxy_uri, NULL);
+		proxy = g_simple_proxy_resolver_new(request->proxy_uri, NULL);
 		g_socket_client_set_proxy_resolver(client, proxy);
 	}
 	identity = g_network_address_new(host, port);
-	socket = g_socket_client_connect(client, identity, cancellable, &error);
+	socket = request->flags & GSURF_PROTOCOL_FROM_USER ?
+		g_socket_client_connect(client, identity, cancellable, &error) :
+		connect_public(client, identity, host, proxy, cancellable, &error);
 	if (socket == NULL)
 		goto fail;
 	stream = G_IO_STREAM(socket);
@@ -469,6 +640,7 @@ fetch_worker(GTask *task, gpointer source, gpointer task_data, GCancellable *can
 		g_free(response->mime);
 		response->mime = g_strdup("text/html; charset=utf-8");
 		response->body = g_bytes_new(rendered, strlen(rendered));
+		response->generated = TRUE;
 	} else if ((!gemini && (menu || (command == NULL && item_type == '0'))) ||
 	    (gemini && is_gemtext(response->mime))) {
 		g_autofree gchar *valid = gemini ? gemtext_decode(bytes, response->mime, &error) :
@@ -480,6 +652,7 @@ fetch_worker(GTask *task, gpointer source, gpointer task_data, GCancellable *can
 			rendered = gsurf_protocol_render(text, request->uri, !gemini);
 			g_free(response->mime);
 			response->mime = g_strdup("text/html; charset=utf-8");
+			response->generated = TRUE;
 		} else {
 			rendered = g_strdup(text);
 		}
@@ -528,13 +701,14 @@ request_expired(gpointer data)
 /* Start isolated worker I/O and deliver completion on the caller's context. */
 void
 gsurf_protocol_fetch_async(const gchar *uri, const gchar *trust_directory, const gchar *proxy_uri,
-	GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data)
+	GsurfProtocolFlags flags, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data)
 {
 	g_autoptr(GCancellable) internal_cancel = g_cancellable_new();
 	g_autoptr(GTask) task = g_task_new(NULL, internal_cancel, callback, user_data);
 	ProtocolRequest *request = g_new0(ProtocolRequest, 1);
 	request->uri = g_strdup(uri);
 	request->proxy_uri = g_strdup(proxy_uri);
+	request->flags = flags;
 	request->trust_directory = trust_directory != NULL ? g_strdup(trust_directory) :
 		g_build_filename(g_get_user_data_dir(), "gsurf", "gemini", "certificates", NULL);
 	if (cancellable != NULL) {

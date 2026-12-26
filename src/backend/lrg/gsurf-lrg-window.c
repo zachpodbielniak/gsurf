@@ -368,6 +368,7 @@ lrg_page_dispatch_special(GsurfLrgWindow *self, GsurfLrgView *view,
 		           (int)key, keysym, mods, kv);
 	if (kv == 0)
 		return FALSE;
+	gsurf_lrg_view_note_input(view);
 	if (!gsurf_window_emit_key_press(win, kv, 0, mods)) {
 		/* the handlers may have closed @view all the same */
 		view = lrg_window_active_lrg_view(self);
@@ -529,6 +530,7 @@ keys:
 			lrg_url_type(self, ch);
 			continue;
 		}
+		gsurf_lrg_view_note_input(view);
 		consumed = gsurf_window_emit_key_press(win, (guint)ch, 0, mods);
 		/* a key may have closed the tab (tab-close): the rest of the
 		 * frame goes to the new active tab, or nowhere */

@@ -274,7 +274,8 @@ on_view_load_changed(GsurfView *view, GsurfLoadEvent event, gpointer data)
  * @index: its position in @window (values past the end append)
  * @opener: (nullable): its opener (tab-tree parent)
  * @container: (nullable): requested container id or token
- * @uri: (nullable): first URI to load
+ * @uri: (nullable): first URI to load; with @opener, the load it was
+ *   making (gsurf_view_load_link())
  *
  * Creates a view the way the host's make_tab() does (config settings,
  * #GsurfWindow::view-added wiring), places it at @index, activates it
@@ -302,8 +303,12 @@ open_view(GsurfContainersModule *self, GsurfWindow *window, guint index,
 
 	gsurf_window_insert_view(window, view, index);
 	gsurf_window_set_active_view(window, view);
-	if (uri != NULL && *uri != '\0')
-		gsurf_view_load_uri(view, uri);
+	if (uri != NULL && *uri != '\0') {
+		if (opener != NULL)
+			gsurf_view_load_link(view, opener, uri);
+		else
+			gsurf_view_load_uri(view, uri);
+	}
 	return view;
 }
 

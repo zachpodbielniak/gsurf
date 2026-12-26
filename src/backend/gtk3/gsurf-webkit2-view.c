@@ -149,11 +149,10 @@ on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decision,
 static void
 gsurf_webkit2_view_load_uri(GsurfView *view, const gchar *uri)
 {
-	GsurfWebkit2View *self = GSURF_WEBKIT2_VIEW(view);
+	GsurfView *source = gsurf_view_get_link_source(view);
 
-	/* The site's settings before the request goes out (user agent). */
-	gsurf_webkit_common_apply_uri_settings(view, uri);
-	webkit_web_view_load_uri(self->webview, uri);
+	gsurf_webkit_common_load_uri(view, GSURF_WEBKIT2_VIEW(view)->webview, uri,
+		source != NULL ? gsurf_view_get_native_widget(source) : NULL);
 }
 
 static void

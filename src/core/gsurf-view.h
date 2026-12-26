@@ -319,6 +319,37 @@ struct _GsurfViewClass
  */
 gchar       *gsurf_view_normalize_uri(const gchar *input);
 void         gsurf_view_load_uri(GsurfView *self, const gchar *uri);
+
+/**
+ * gsurf_view_load_link:
+ * @self: a #GsurfView
+ * @source: the view whose page supplied @uri (may be @self)
+ * @uri: the address of a link of that page, or of the load @source was
+ *   making
+ *
+ * gsurf_view_load_uri() for an address that a page chose and not the user:
+ * a link opened in another view, a load moved to another view. The engine
+ * gives the load the rights it would have in @source: a web page's gopher
+ * or gemini link reaches only public hosts on the standard port, while an
+ * address given to gsurf_view_load_uri() reaches any.
+ *
+ * Since: 0.11.3
+ */
+void         gsurf_view_load_link(GsurfView *self, GsurfView *source, const gchar *uri);
+
+/**
+ * gsurf_view_get_link_source:
+ * @self: a #GsurfView
+ *
+ * For a backend's load_uri: whose page supplied the address being loaded.
+ *
+ * Returns: (transfer none) (nullable): the @source of the
+ *   gsurf_view_load_link() call under way, the opener while it runs
+ *   gsurf_view_request_link_view(), or %NULL: the user or the host asked
+ *
+ * Since: 0.11.3
+ */
+GsurfView   *gsurf_view_get_link_source(GsurfView *self);
 void         gsurf_view_load_html(GsurfView *self, const gchar *html, const gchar *base_uri);
 void         gsurf_view_reload(GsurfView *self, gboolean bypass_cache);
 void         gsurf_view_stop_loading(GsurfView *self);
@@ -1452,6 +1483,22 @@ GsurfView *gsurf_view_emit_create_view(GsurfView *self, const gchar *uri);
  * Since: 0.4.2
  */
 gboolean   gsurf_view_request_new_view(GsurfView *self, const gchar *uri, gboolean background);
+
+/**
+ * gsurf_view_request_link_view:
+ * @self: a #GsurfView
+ * @uri: the address of a link of @self's page
+ * @background: keep @self active (%TRUE) or activate the new view
+ *
+ * gsurf_view_request_new_view() for a link of the page: a view the host
+ * creates and loads meanwhile, with @self as its opener, gets
+ * gsurf_view_load_link()'s rights instead of the user's.
+ *
+ * Returns: %TRUE when the host opened it
+ *
+ * Since: 0.11.3
+ */
+gboolean   gsurf_view_request_link_view(GsurfView *self, const gchar *uri, gboolean background);
 
 /**
  * gsurf_view_has_new_view_handler:

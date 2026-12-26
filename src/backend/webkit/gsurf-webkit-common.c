@@ -6,6 +6,7 @@
  */
 
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-protocol.h"
 #include "boxed/gsurf-hit-test.h"
 #include "boxed/gsurf-menu-item.h"
 #include "module/gsurf-module-manager.h"
@@ -280,7 +281,7 @@ on_open_link_new_tab(GSimpleAction *action, GVariant *param, gpointer user_data)
 	(void)param;
 	(void)user_data;
 	if (view != NULL && uri != NULL)
-		gsurf_view_request_new_view(view, uri, TRUE);
+		gsurf_view_request_link_view(view, uri, TRUE);
 }
 
 static void
@@ -654,6 +655,32 @@ gsurf_webkit_common_mouse_target(GsurfView *view, WebKitHitTestResult *hit)
 	gsurf_view_set_hovered_uri(view, uri);
 }
 
+/* --- loads and keys --- */
+
+void
+gsurf_webkit_common_load_uri(GsurfView *view, WebKitWebView *webview, const gchar *uri,
+                             WebKitWebView *source)
+{
+	/* The site's settings before the request goes out (user agent). */
+	gsurf_webkit_common_apply_uri_settings(view, uri);
+	if (source != NULL)
+		gsurf_webkit_protocol_load_link(webview, source, uri);
+	else
+		gsurf_webkit_protocol_load_uri(webview, uri);
+}
+
+gboolean
+gsurf_webkit_common_emit_key(GsurfWindow *window, guint keyval, guint keycode, guint mods)
+{
+	GsurfView *view = gsurf_window_get_active_view(window);
+	gpointer native = view != NULL ? gsurf_view_get_native_widget(view) : NULL;
+
+	/* Before the handlers: following a link hint is this key's effect. */
+	if (WEBKIT_IS_WEB_VIEW(native))
+		gsurf_webkit_protocol_note_input(native);
+	return gsurf_window_emit_key_press(window, keyval, keycode, mods);
+}
+
 /* --- popups --- */
 
 GtkWidget *
@@ -666,8 +693,12 @@ gsurf_webkit_common_create(GsurfView *view, WebKitNavigationAction *action)
 	/* The host must have built @newview as a related view of @view
 	 * (gsurf_view_new_full(view, NULL, uri, TRUE)); WebKit requires a
 	 * popup to share its opener's session. */
-	if (newview != NULL)
-		return GTK_WIDGET(gsurf_view_get_native_widget(newview));
+	if (newview != NULL) {
+		gpointer popup = gsurf_view_get_native_widget(newview);
+
+		gsurf_webkit_protocol_popup(gsurf_view_get_native_widget(view), popup, action);
+		return GTK_WIDGET(popup);
+	}
 	return NULL;
 }
 

@@ -37,7 +37,8 @@ fetch_timeout(gpointer data)
 
 /* Fetch with an isolated context and an optional cancellation deadline. */
 static GsurfProtocolResponse *
-fetch_uri(const gchar *uri, const gchar *pins, gboolean cancel, GError **error)
+fetch_uri_flags(const gchar *uri, const gchar *pins, GsurfProtocolFlags flags,
+	gboolean cancel, GError **error)
 {
 	g_autoptr(GMainContext) context = g_main_context_new();
 	g_autoptr(GMainLoop) loop = g_main_loop_new(context, FALSE);
@@ -52,7 +53,7 @@ fetch_uri(const gchar *uri, const gchar *pins, gboolean cancel, GError **error)
 		g_source_attach(cancellation, context);
 	}
 	g_main_context_push_thread_default(context);
-	gsurf_protocol_fetch_async(uri, pins, "direct://", cancellable, fetched, &result);
+	gsurf_protocol_fetch_async(uri, pins, "direct://", flags, cancellable, fetched, &result);
 	g_main_loop_run(loop);
 	g_main_context_pop_thread_default(context);
 	g_source_destroy(timeout);
@@ -60,6 +61,14 @@ fetch_uri(const gchar *uri, const gchar *pins, gboolean cancel, GError **error)
 	if (result.error != NULL)
 		g_propagate_error(error, result.error);
 	return result.response;
+}
+
+/* The same, as asked for by the user with gsurf's own form. */
+static GsurfProtocolResponse *
+fetch_uri(const gchar *uri, const gchar *pins, gboolean cancel, GError **error)
+{
+	return fetch_uri_flags(uri, pins, GSURF_PROTOCOL_FROM_USER | GSURF_PROTOCOL_FORM_DATA,
+		cancel, error);
 }
 
 /* URI parsing preserves selector bytes and refuses request injection. */
@@ -584,10 +593,148 @@ test_plus_forms(void)
 	html = gsurf_gopher_attributes("+ASK:\n ChooseF: File\n", "gopher://host/0ask");
 	g_assert_null(strstr(html, "<button>Submit</button>"));
 }
+
+/* A resolver that gives every name the addresses of the test. */
+typedef struct { GResolver parent; const gchar *const *answers; guint lookups; } FixedResolver;
+typedef struct { GResolverClass parent; } FixedResolverClass;
+static GType fixed_resolver_get_type(void);
+G_DEFINE_TYPE(FixedResolver, fixed_resolver, G_TYPE_RESOLVER)
+
+static GList *
+fixed_resolver_lookup(GResolver *resolver, const gchar *hostname, GCancellable *cancellable,
+	GError **error)
+{
+	FixedResolver *self = (FixedResolver *)resolver;
+	GList *result = NULL;
+	guint i;
+
+	self->lookups++;
+	for (i = 0; self->answers[i] != NULL; i++)
+		result = g_list_append(result, g_inet_address_new_from_string(self->answers[i]));
+	return result;
+}
+
+static GList *
+fixed_resolver_lookup_with_flags(GResolver *resolver, const gchar *hostname,
+	GResolverNameLookupFlags flags, GCancellable *cancellable, GError **error)
+{
+	return fixed_resolver_lookup(resolver, hostname, cancellable, error);
+}
+
+static void
+fixed_resolver_class_init(FixedResolverClass *klass)
+{
+	GResolverClass *resolver_class = G_RESOLVER_CLASS(klass);
+
+	resolver_class->lookup_by_name = fixed_resolver_lookup;
+	resolver_class->lookup_by_name_with_flags = fixed_resolver_lookup_with_flags;
+}
+
+static void
+fixed_resolver_init(FixedResolver *self)
+{
+}
+
+/* Which addresses a web page may not reach, IPv4 inside IPv6 included. */
+static void
+test_private_addresses(void)
+{
+	const gchar *private_hosts[] = { "0.0.0.0", "10.1.2.3", "100.64.0.1", "100.127.255.255",
+		"127.0.0.1", "127.255.0.1", "169.254.169.254", "172.16.0.1", "172.31.255.1",
+		"192.168.1.1", "198.19.0.1", "224.0.0.1", "255.255.255.255", "::", "::1",
+		"::ffff:127.0.0.1", "::127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1",
+		"2002:c0a8:101::1", "fc00::1", "fd12::1", "fe80::1", "fec0::1", "ff02::1", NULL };
+	const gchar *public_hosts[] = { "1.1.1.1", "9.255.255.255", "11.0.0.1", "100.63.255.255",
+		"100.128.0.1", "172.15.0.1", "172.32.0.1", "192.167.1.1", "198.17.0.1",
+		"198.20.0.1", "223.255.255.1", "::ffff:1.1.1.1", "2002:101:101::1",
+		"2606:4700:4700::1111", NULL };
+	guint i;
+
+	for (i = 0; private_hosts[i] != NULL; i++) {
+		g_autoptr(GInetAddress) address = g_inet_address_new_from_string(private_hosts[i]);
+
+		g_test_message("%s", private_hosts[i]);
+		g_assert_true(gsurf_protocol_address_is_private(address));
+	}
+	for (i = 0; public_hosts[i] != NULL; i++) {
+		g_autoptr(GInetAddress) address = g_inet_address_new_from_string(public_hosts[i]);
+
+		g_test_message("%s", public_hosts[i]);
+		g_assert_false(gsurf_protocol_address_is_private(address));
+	}
+}
+
+/* An address a web page chose: only the standard port, no local host in any
+ * spelling, no name that resolves to one, and no data block. */
+static void
+test_web_origin(void)
+{
+	const gchar *const local[] = { "127.0.0.1", "192.168.1.1", "::1", NULL };
+	const gchar *uris[] = { "gopher://example.org:6379/0x", "gopher://example.org:1965/0x",
+		"gemini://example.org:70/", "gopher://localhost/0x", "gopher://LOCALHOST./0x",
+		"gopher://a.localhost/0x", "gopher://127.0.0.1/0x", "gopher://127.1/0x",
+		"gopher://2130706433/0x", "gopher://0x7f.1/0x", "gopher://local%68ost/0x",
+		"gopher://[::1]/0x", "gopher://[::ffff:127.0.0.1]/0x", "gemini://192.168.1.1/",
+		"gopher://rebound.example/0x", "gemini://rebound.example/", NULL };
+	g_autoptr(GResolver) previous = g_resolver_get_default();
+	FixedResolver *resolver = g_object_new(fixed_resolver_get_type(), NULL);
+	guint i;
+
+	resolver->answers = local;
+	g_resolver_set_default(G_RESOLVER(resolver));
+	for (i = 0; uris[i] != NULL; i++) {
+		g_autoptr(GError) error = NULL;
+		g_autoptr(GsurfProtocolResponse) response = fetch_uri_flags(uris[i], NULL,
+			GSURF_PROTOCOL_FROM_WEB, FALSE, &error);
+
+		g_test_message("%s", uris[i]);
+		g_assert_null(response);
+		g_assert_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
+	}
+	/* Only the two names were looked up, each once. */
+	g_assert_cmpuint(resolver->lookups, ==, 2);
+	g_resolver_set_default(previous);
+	g_object_unref(resolver);
+}
+
+/* The user reaches a local server on any port, but a data block takes the
+ * form: an address that carries one is refused before connecting. */
+static void
+test_form_data_flag(void)
+{
+	ProtocolServer server = { 0 };
+	g_autofree gchar *form = NULL;
+	g_autofree gchar *ask = NULL;
+	g_autofree gchar *plain = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GsurfProtocolResponse) response = NULL;
+
+	protocol_server_start(&server, "hello", 5, NULL);
+	form = g_strdup_printf("gopher://127.0.0.1:%u/0ask%%09%%09%%3F?gsurf-ask-0-a=x", server.port);
+	ask = gsurf_protocol_input_uri(form, &error);
+	g_assert_no_error(error);
+	response = fetch_uri_flags(ask, NULL, GSURF_PROTOCOL_FROM_USER, FALSE, &error);
+	g_assert_null(response);
+	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
+	g_clear_error(&error);
+
+	/* The listener's one connection is still there for this. */
+	plain = g_strdup_printf("gopher://127.0.0.1:%u/0x", server.port);
+	response = fetch_uri_flags(plain, NULL, GSURF_PROTOCOL_FROM_USER, FALSE, &error);
+	protocol_server_stop(&server);
+	g_assert_no_error(error);
+	g_assert_nonnull(response);
+	g_assert_false(response->generated);
+	g_assert_cmpstr(server.request, ==, "x\r\n");
+	g_free(server.request);
+}
 int
 main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
+	g_test_add_func("/protocol/private-addresses", test_private_addresses);
+	g_test_add_func("/protocol/web-origin", test_web_origin);
+	g_test_add_func("/protocol/form-data-flag", test_form_data_flag);
 	g_test_add_func("/protocol/plus-index-ask", test_plus_index_ask);
 	g_test_add_func("/protocol/plus-metadata", test_plus_metadata);
 	g_test_add_func("/protocol/plus-lifecycle", test_plus_lifecycle);

@@ -353,7 +353,7 @@ static void       setup_view(GsurfApplication *app, GsurfWindow *window, GsurfVi
 static GsurfView *make_tab(GsurfWindow *window, GsurfView *opener, const gchar *uri,
                            gboolean related);
 static GsurfView *make_tab_full(GsurfWindow *window, GsurfView *opener, const gchar *uri,
-                                gboolean related, gboolean activate);
+                                gboolean related, gboolean activate, gboolean link);
 static GsurfView *make_tab_popup(GsurfWindow *window, GsurfView *opener,
                                  const gchar *hint);
 
@@ -580,7 +580,7 @@ execute_action(GsurfApplication *app, GsurfWindow *window,
 
 		/* A link opened in a new view is a child of this view in the
 		 * tab tree; a blank new view has no opener. */
-		make_tab(window, link ? view : NULL, uri, FALSE);
+		make_tab_full(window, link ? view : NULL, uri, FALSE, TRUE, link);
 		return TRUE;
 	}
 	case GSURF_ACTION_OPEN_NEW_VIEW_BACKGROUND: {
@@ -588,7 +588,7 @@ execute_action(GsurfApplication *app, GsurfWindow *window,
 
 		/* Only over a link: a child tab of this view, behind it. */
 		if (hovered != NULL && *hovered != '\0')
-			make_tab_full(window, view, hovered, FALSE, FALSE);
+			make_tab_full(window, view, hovered, FALSE, FALSE, TRUE);
 		return TRUE;
 	}
 	case GSURF_ACTION_TOGGLE_FULLSCREEN:
@@ -855,7 +855,7 @@ on_button_press(GsurfWindow *window, guint button, guint state, gpointer user_da
 		/* Either way a child of this view in the tab tree; the
 		 * background variant leaves this view active. */
 		make_tab_full(window, view, hovered, FALSE,
-			action == GSURF_ACTION_OPEN_NEW_VIEW);
+			action == GSURF_ACTION_OPEN_NEW_VIEW, TRUE);
 		return TRUE;
 	}
 
@@ -988,7 +988,7 @@ on_new_view_requested(GsurfView *source, const gchar *uri, gboolean background,
 
 	if (window == NULL || opt_kiosk || uri == NULL || *uri == '\0')
 		return FALSE;
-	return make_tab_full(window, source, uri, FALSE, !background) != NULL;
+	return make_tab_full(window, source, uri, FALSE, !background, FALSE) != NULL;
 }
 
 /* Wire the host-level signals every view needs, regardless of how it was
@@ -1035,15 +1035,16 @@ on_view_added(GsurfWindow *window, GsurfView *view, gpointer user_data)
 static GsurfView *
 make_tab(GsurfWindow *window, GsurfView *opener, const gchar *uri, gboolean related)
 {
-	return make_tab_full(window, opener, uri, related, TRUE);
+	return make_tab_full(window, opener, uri, related, TRUE, FALSE);
 }
 
 /* make_tab(), optionally leaving the active view as it is (@activate
  * FALSE: a background tab; with a window layout such as wmux it stays a
- * background tab instead of taking the active pane). */
+ * background tab instead of taking the active pane). @link: @uri is a
+ * link of @opener's page (gsurf_view_load_link()). */
 static GsurfView *
 make_tab_full(GsurfWindow *window, GsurfView *opener, const gchar *uri, gboolean related,
-              gboolean activate)
+              gboolean activate, gboolean link)
 {
 	GsurfConfig *cfg = gsurf_config_get_default();
 	GsurfView *view = gsurf_view_new_full(opener, NULL, uri, related);
@@ -1058,7 +1059,12 @@ make_tab_full(GsurfWindow *window, GsurfView *opener, const gchar *uri, gboolean
 	if (activate)
 		gsurf_window_set_active_view(window, view);
 
-	if (uri != NULL && *uri != '\0')
+	if (uri != NULL && *uri != '\0' && link) {
+		g_autofree gchar *rewritten = gsurf_module_manager_dispatch_rewrite_uri(
+			gsurf_module_manager_get_default(), uri);
+
+		gsurf_view_load_link(view, opener, rewritten != NULL ? rewritten : uri);
+	} else if (uri != NULL && *uri != '\0')
 		load_uri_rewritten(view, uri);
 
 	g_object_unref(view);                         /* window holds the ref now */

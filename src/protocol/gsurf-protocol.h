@@ -24,7 +24,17 @@ typedef struct {
 	gchar *meta;
 	gchar *uri;
 	gint status;
+	gboolean generated; /* gsurf rendered @body (menu, Gemtext, attributes) */
 } GsurfProtocolResponse;
+
+/* What a fetch may do, by who asked for it. No flag is the safe case: a web
+ * page chose the address, so only the protocol's own port on a public host
+ * is contacted, and never with a Gopher+ data block. */
+typedef enum {
+	GSURF_PROTOCOL_FROM_WEB  = 0,
+	GSURF_PROTOCOL_FROM_USER = 1 << 0, /* any host and port */
+	GSURF_PROTOCOL_FORM_DATA = 1 << 1  /* gsurf's own ASK form was submitted */
+} GsurfProtocolFlags;
 
 void gsurf_protocol_response_free(GsurfProtocolResponse *response);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(GsurfProtocolResponse, gsurf_protocol_response_free)
@@ -32,10 +42,15 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(GsurfProtocolResponse, gsurf_protocol_response_fre
 /* Captures the thread-default context; all socket I/O runs on a GTask worker.
  * trust_directory is a private pin directory, or NULL for the user default.
  * proxy_uri overrides GIO's system proxy resolver; direct:// disables proxies.
+ * flags say who asked for the address; refusals come back as errors.
  * Cancellation interrupts connects, handshakes, reads and writes. */
 void gsurf_protocol_fetch_async(const gchar *uri, const gchar *trust_directory, const gchar *proxy_uri,
-	GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+	GsurfProtocolFlags flags, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
 GsurfProtocolResponse *gsurf_protocol_fetch_finish(GAsyncResult *result, GError **error);
+
+/* Whether an address is no public Internet host: loopback, private,
+ * link-local, multicast, reserved, or IPv6 carrying such an IPv4 address. */
+gboolean gsurf_protocol_address_is_private(GInetAddress *address);
 
 /* Pure parsers/renderers, also used by the transport regression suite. */
 gchar *gsurf_protocol_request(const gchar *uri, gchar **host, guint16 *port,

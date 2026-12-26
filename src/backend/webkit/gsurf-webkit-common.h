@@ -18,6 +18,7 @@
 #endif
 
 #include "core/gsurf-view.h"
+#include "window/gsurf-window.h"
 
 G_BEGIN_DECLS
 
@@ -70,6 +71,16 @@ gboolean gsurf_webkit_common_decide_response(GsurfView *view,
 
 /* Track the hovered link for a #GsurfView. */
 void gsurf_webkit_common_mouse_target(GsurfView *view, WebKitHitTestResult *hit);
+
+/* A view's load_uri: @source is the web view whose page supplied @uri
+ * (gsurf_view_get_link_source()), or %NULL when the user or the host did. */
+void gsurf_webkit_common_load_uri(GsurfView *view, WebKitWebView *webview, const gchar *uri,
+                                  WebKitWebView *source);
+
+/* gsurf_window_emit_key_press() for a toolkit window: the active view is
+ * told of the key first, which its widget may never see. */
+gboolean gsurf_webkit_common_emit_key(GsurfWindow *window, guint keyval, guint keycode,
+                                      guint mods);
 
 /* WebKit's "create" request: let the host create a related view for the
  * popup and return its native widget (or %NULL to block it). */

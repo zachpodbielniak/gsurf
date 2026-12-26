@@ -10,6 +10,7 @@
  */
 
 #include "backend/gtk4/gsurf-gtk4-window.h"
+#include "backend/webkit/gsurf-webkit-common.h"
 #include "boxed/gsurf-keybind-help.h"
 #include "window/gsurf-window-layout.h"
 
@@ -72,7 +73,7 @@ on_key_pressed(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
 	    !gsurf_window_get_key_grab(GSURF_WINDOW(self)))
 		return FALSE;
 
-	return gsurf_window_emit_key_press(GSURF_WINDOW(self), keyval, keycode, mods);
+	return gsurf_webkit_common_emit_key(GSURF_WINDOW(self), keyval, keycode, mods);
 }
 
 /* Bubble phase: a key the focused chrome entry did not handle comes back
@@ -92,7 +93,7 @@ on_key_bubbled(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
 	if (focus == NULL || !GTK_IS_EDITABLE(focus) ||
 	    gsurf_window_get_key_grab(GSURF_WINDOW(self)) || !is_shortcut_key(keyval, mods))
 		return FALSE;
-	return gsurf_window_emit_key_press(GSURF_WINDOW(self), keyval, keycode, mods);
+	return gsurf_webkit_common_emit_key(GSURF_WINDOW(self), keyval, keycode, mods);
 }
 
 /* The toplevel's focus widget moved: a chrome text entry (address bar,

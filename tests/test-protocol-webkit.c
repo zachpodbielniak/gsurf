@@ -2,6 +2,7 @@
 #include <gsurf.h>
 #include "backend/webkit/gsurf-webkit-protocol.h"
 #include "protocol-server.h"
+#include "webkit-test-util.h"
 #include <string.h>
 #include <unistd.h>
 
@@ -68,7 +69,7 @@ wait_load(WebKitWebView *view, const gchar *uri)
 	gulong handler = g_signal_connect(view, "load-changed", G_CALLBACK(loaded), &wait);
 	guint timeout = g_timeout_add_seconds(15, deadline, NULL);
 	if (uri != NULL)
-		webkit_web_view_load_uri(view, uri);
+		gsurf_webkit_protocol_load_uri(view, uri);
 	g_main_loop_run(loop);
 	g_source_remove(timeout);
 	g_signal_handler_disconnect(view, handler);
@@ -353,7 +354,7 @@ test_cancel_navigation(void)
 		protocol_server_start(&server, "", 0, NULL);
 		uri = g_strdup_printf("gopher://127.0.0.1:%u/0pending", server.port);
 		g_signal_connect(native, "load-failed", G_CALLBACK(load_failed), NULL);
-		webkit_web_view_load_uri(native, uri);
+		gsurf_webkit_protocol_load_uri(native, uri);
 		while (g_object_get_data(G_OBJECT(native), "gsurf-protocol-cancellable") == NULL)
 			g_main_context_iteration(NULL, TRUE);
 		cancel = g_object_ref(g_object_get_data(G_OBJECT(native), "gsurf-protocol-cancellable"));
@@ -546,6 +547,387 @@ test_local_file(void)
 	g_assert_cmpstr(webkit_web_view_get_uri(native), ==, expected);
 }
 
+/* --- Who asked for the address (0.11.3) --- */
+
+/* A gopher server on an ephemeral loopback port that answers every request
+ * and counts them: "nothing was contacted" must be observable. */
+typedef struct {
+	GSocketService *service;
+	guint16 port;
+	GMutex lock;
+	GPtrArray *requests;
+	const gchar *body; /* the reply; NULL: a one-link menu */
+} CountingServer;
+
+static gboolean
+counting_run(GThreadedSocketService *service, GSocketConnection *connection, GObject *source,
+	gpointer data)
+{
+	CountingServer *server = data;
+	g_autoptr(GString) line = g_string_new(NULL);
+	g_autofree gchar *menu = NULL;
+	const gchar *reply;
+	gchar byte;
+
+	g_socket_set_timeout(g_socket_connection_get_socket(connection), 5);
+	while (g_input_stream_read(g_io_stream_get_input_stream(G_IO_STREAM(connection)),
+		&byte, 1, NULL, NULL) == 1 && byte != '\n')
+		g_string_append_c(line, byte);
+	g_mutex_lock(&server->lock);
+	g_ptr_array_add(server->requests, g_strchomp(g_strdup(line->str)));
+	g_mutex_unlock(&server->lock);
+	menu = g_strdup_printf("1next\t/next\t127.0.0.1\t%u\r\n.\r\n", server->port);
+	reply = server->body != NULL ? server->body : menu;
+	g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(connection)),
+		reply, strlen(reply), NULL, NULL, NULL);
+	return TRUE;
+}
+
+static void
+counting_start(CountingServer *server, const gchar *body)
+{
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GInetAddress) ip = g_inet_address_new_from_string("127.0.0.1");
+	g_autoptr(GSocketAddress) address = g_inet_socket_address_new(ip, 0);
+	g_autoptr(GSocketAddress) effective = NULL;
+
+	g_mutex_init(&server->lock);
+	server->requests = g_ptr_array_new_with_free_func(g_free);
+	server->body = body;
+	server->service = g_threaded_socket_service_new(4);
+	g_assert_true(g_socket_listener_add_address(G_SOCKET_LISTENER(server->service), address,
+		G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_TCP, NULL, &effective, &error));
+	g_assert_no_error(error);
+	server->port = g_inet_socket_address_get_port(G_INET_SOCKET_ADDRESS(effective));
+	g_signal_connect(server->service, "run", G_CALLBACK(counting_run), server);
+	g_socket_service_start(server->service);
+}
+
+static guint
+counting_count(CountingServer *server)
+{
+	guint count;
+
+	g_mutex_lock(&server->lock);
+	count = server->requests->len;
+	g_mutex_unlock(&server->lock);
+	return count;
+}
+
+static void
+counting_stop(CountingServer *server)
+{
+	g_socket_service_stop(server->service);
+	g_socket_listener_close(G_SOCKET_LISTENER(server->service));
+	g_clear_object(&server->service);
+	g_ptr_array_unref(server->requests);
+	g_mutex_clear(&server->lock);
+}
+
+/* An ordinary web page, on a real http origin. */
+static void
+web_page(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *query,
+	gpointer data)
+{
+	const gchar *html = "<!doctype html><title>web</title><body>web page</body>";
+
+	/* /redirect?URI: an HTTP redirect to anywhere */
+	if (g_str_equal(path, "/redirect")) {
+		soup_server_message_set_redirect(msg, 302,
+			g_uri_get_query(soup_server_message_get_uri(msg)));
+		return;
+	}
+	soup_server_message_set_status(msg, 200, NULL);
+	soup_server_message_set_response(msg, "text/html", SOUP_MEMORY_COPY, html, strlen(html));
+}
+
+/* Wait (bounded) until the view's document contains @text. */
+static void
+wait_text(WebKitWebView *view, const gchar *text)
+{
+	guint i;
+
+	for (i = 0; i < 100; i++) {
+		g_autofree gchar *body = evaluate(view, "document.body ? document.body.textContent : ''");
+
+		if (strstr(body, text) != NULL)
+			return;
+		gsurf_webkit_test_spin(50);
+	}
+	g_error("'%s' did not appear in %s", text, webkit_web_view_get_uri(view));
+}
+
+/* A view showing the web page of @http. */
+static GsurfView *
+view_on_web(SoupServer **http, gchar **page)
+{
+	GsurfView *view = gsurf_view_new();
+
+	*http = soup_server_new(NULL, NULL);
+	soup_server_add_handler(*http, NULL, web_page, NULL, NULL);
+	*page = g_strdup_printf("http://127.0.0.1:%u/", gsurf_webkit_test_listen(*http));
+	wait_load(gsurf_webkit_test_native(view), *page);
+	return view;
+}
+
+/* Every way a web page can go to a gopher address of its choosing: nothing
+ * is contacted. A top-level navigation says why, WebKit itself fails a
+ * redirect to another scheme, and the rest leaves the page as it is. */
+static void
+test_web_page_navigates(gconstpointer data)
+{
+	const gchar *script = data;
+	CountingServer server = { 0 };
+	g_autoptr(SoupServer) http = NULL;
+	g_autoptr(GsurfView) view = NULL;
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *full = NULL;
+	g_autofree gchar *ignored = NULL;
+	gboolean top = strstr(script, "/*top*/") != NULL;
+
+	if (!have_display())
+		return;
+	counting_start(&server, NULL);
+	view = view_on_web(&http, &page);
+	full = g_strdup_printf("{const U='gopher://127.0.0.1:%u/0x', "
+		"A='gopher://127.0.0.1:%u/0x%%09%%09%%2B%%091%%0D%%0A%%2B-1%%0D%%0AFLUSHALL%%0D%%0A.%%0D%%0A';"
+		"%s} 'ran'", server.port, server.port, script);
+	ignored = evaluate(gsurf_webkit_test_native(view), full);
+	if (top)
+		wait_text(gsurf_webkit_test_native(view), "Unable to load page");
+	gsurf_webkit_test_spin(400);
+	g_assert_cmpuint(counting_count(&server), ==, 0);
+	if (!top && strstr(script, "/*error*/") == NULL)
+		g_assert_cmpstr(gsurf_view_get_uri(view), ==, page);
+	counting_stop(&server);
+}
+
+/* What the user asks for reaches a local server: a typed address, a link
+ * in a menu, Back from a web page, reload; and form data in a typed
+ * address does not go out. */
+static void
+test_user_navigates(void)
+{
+	CountingServer server = { 0 };
+	g_autoptr(SoupServer) http = NULL;
+	g_autoptr(GsurfView) view = NULL;
+	WebKitWebView *native;
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *uri = NULL;
+	g_autofree gchar *next = NULL;
+	g_autofree gchar *ask = NULL;
+	g_autofree gchar *ignored = NULL;
+
+	if (!have_display())
+		return;
+	counting_start(&server, NULL);
+	view = view_on_web(&http, &page);
+	native = gsurf_webkit_test_native(view);
+	/* The spelling WebKit changes (an empty path) counts all the same. */
+	uri = g_strdup_printf("gopher://127.0.0.1:%u", server.port);
+	next = g_strdup_printf("gopher://127.0.0.1:%u/1/next", server.port);
+	gsurf_view_load_uri(view, uri);
+	wait_text(native, "next");
+	g_assert_cmpuint(counting_count(&server), ==, 1);
+
+	ignored = evaluate(native, "document.querySelector('a').click(); 'clicked'");
+	wait_load(native, NULL);
+	g_assert_cmpstr(gsurf_view_get_uri(view), ==, next);
+	g_assert_cmpuint(counting_count(&server), ==, 2);
+
+	gsurf_view_reload(view, FALSE);
+	wait_load(native, NULL);
+	g_assert_cmpuint(counting_count(&server), ==, 3);
+	wait_text(native, "next");
+
+	/* Back from a web page, with the page cache and without. */
+	wait_load(native, page);
+	gsurf_view_go_back(view);
+	wait_text(native, "next");
+	g_clear_pointer(&ignored, g_free);
+	ignored = evaluate(native, "document.querySelector('a').click(); 'clicked'");
+	wait_load(native, NULL);
+	wait_text(native, "next");
+	webkit_settings_set_enable_page_cache(webkit_web_view_get_settings(native), FALSE);
+	wait_load(native, page);
+	gsurf_view_go_back(view);
+	wait_text(native, "next");
+
+	g_mutex_lock(&server.lock);
+	g_ptr_array_set_size(server.requests, 0);
+	g_mutex_unlock(&server.lock);
+	ask = g_strdup_printf("gopher://127.0.0.1:%u/0x%%09%%09%%2B%%091%%0D%%0A%%2B-1%%0D%%0Aline%%0D%%0A.%%0D%%0A",
+		server.port);
+	gsurf_view_load_uri(view, ask);
+	wait_text(native, "form answers");
+	g_assert_cmpuint(counting_count(&server), ==, 0);
+	counting_stop(&server);
+}
+
+/* Server HTML is a web page to its links, except a real click: a page that
+ * refreshes itself to a local service, and an image from another server. */
+static void
+test_server_html(void)
+{
+	CountingServer victim = { 0 };
+	CountingServer server = { 0 };
+	g_autoptr(GsurfView) view = NULL;
+	g_autofree gchar *uri = NULL;
+	g_autofree gchar *body = NULL;
+
+	if (!have_display())
+		return;
+	counting_start(&victim, NULL);
+	body = g_strdup_printf("<!doctype html><meta http-equiv=refresh content='1;url=gopher://127.0.0.1:%u/0x'>"
+		"<img src='gopher://127.0.0.1:%u/gx'>server html", victim.port, victim.port);
+	counting_start(&server, body);
+	view = gsurf_view_new();
+	uri = g_strdup_printf("gopher://127.0.0.1:%u/hpage", server.port);
+	gsurf_view_load_uri(view, uri);
+	wait_text(gsurf_webkit_test_native(view), "server html");
+	wait_text(gsurf_webkit_test_native(view), "Unable to load page");
+	g_assert_cmpuint(counting_count(&server), ==, 1);
+	g_assert_cmpuint(counting_count(&victim), ==, 0);
+	counting_stop(&server);
+	counting_stop(&victim);
+}
+
+static GsurfView *popup_view;
+
+static GsurfView *
+make_popup(GsurfView *source, const gchar *uri, gpointer data)
+{
+	popup_view = gsurf_view_new_full(source, NULL, uri, TRUE);
+	return popup_view;
+}
+
+/* The page that opened a view can navigate it, also while it shows a menu
+ * the user opened there. A link the user just clicked in it works. */
+static void
+test_popup(void)
+{
+	CountingServer victim = { 0 };
+	CountingServer server = { 0 };
+	g_autoptr(SoupServer) http = NULL;
+	g_autoptr(GsurfView) view = NULL;
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *uri = NULL;
+	g_autofree gchar *script = NULL;
+	g_autofree gchar *ignored = NULL;
+	WebKitWebView *native, *popup;
+
+	if (!have_display())
+		return;
+	counting_start(&victim, NULL);
+	counting_start(&server, NULL);
+	view = view_on_web(&http, &page);
+	native = gsurf_webkit_test_native(view);
+	webkit_settings_set_javascript_can_open_windows_automatically(
+		webkit_web_view_get_settings(native), TRUE);
+	g_signal_connect(view, "create-view", G_CALLBACK(make_popup), NULL);
+
+	/* 1. The popup's own first address is the page's. */
+	script = g_strdup_printf("var w = window.open('gopher://127.0.0.1:%u/0x', 'w'); String(!!w)",
+		victim.port);
+	ignored = evaluate(native, script);
+	g_assert_cmpstr(ignored, ==, "true");
+	g_assert_nonnull(popup_view);
+	popup = gsurf_webkit_test_native(popup_view);
+	wait_text(popup, "Unable to load page");
+	g_assert_cmpuint(counting_count(&victim), ==, 0);
+
+	/* 2. The user opens a menu there; the opener navigates it away. */
+	uri = g_strdup_printf("gopher://127.0.0.1:%u/", server.port);
+	gsurf_view_load_uri(popup_view, uri);
+	wait_text(popup, "next");
+	g_assert_cmpuint(counting_count(&server), ==, 1);
+	g_clear_pointer(&script, g_free);
+	g_clear_pointer(&ignored, g_free);
+	script = g_strdup_printf("w.location = 'gopher://127.0.0.1:%u/0x'; 'ran'", victim.port);
+	ignored = evaluate(native, script);
+	wait_text(popup, "Unable to load page");
+	g_clear_pointer(&script, g_free);
+	g_clear_pointer(&ignored, g_free);
+	gsurf_view_load_uri(popup_view, uri);
+	wait_text(popup, "next");
+	script = g_strdup_printf("{const a = document.createElement('a'); a.target = 'w'; "
+		"a.href = 'gopher://127.0.0.1:%u/0x'; document.body.append(a); a.click();} 'ran'",
+		victim.port);
+	ignored = evaluate(native, script);
+	wait_text(popup, "Unable to load page");
+	g_assert_cmpuint(counting_count(&victim), ==, 0);
+
+	/* 3. The user's click in the popup. */
+	gsurf_view_load_uri(popup_view, uri);
+	wait_text(popup, "next");
+	g_clear_pointer(&ignored, g_free);
+	gsurf_webkit_protocol_note_input(popup);
+	ignored = evaluate(popup, "document.querySelector('a').click(); 'clicked'");
+	wait_load(popup, NULL);
+	wait_text(popup, "next");
+	g_assert_true(g_str_has_suffix(gsurf_view_get_uri(popup_view), "/1/next"));
+	g_assert_cmpuint(counting_count(&server), ==, 4);
+	g_clear_object(&popup_view);
+	counting_stop(&server);
+	counting_stop(&victim);
+}
+
+static GsurfView *opened_view;
+
+/* A host that knows nothing of links: it loads what it is asked to. */
+static gboolean
+open_requested(GsurfView *source, const gchar *uri, gboolean background, gpointer data)
+{
+	g_clear_object(&opened_view);
+	opened_view = gsurf_view_new_full(source, NULL, uri, FALSE);
+	gsurf_view_load_uri(opened_view, uri);
+	return TRUE;
+}
+
+/* A link opened in a new view keeps the rights of the page it is on; an
+ * address the user typed for a new tab has the user's. */
+static void
+test_link_in_new_view(void)
+{
+	CountingServer server = { 0 };
+	g_autoptr(SoupServer) http = NULL;
+	g_autoptr(GsurfView) view = NULL;
+	g_autoptr(GsurfView) moved = NULL;
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *uri = NULL;
+
+	if (!have_display())
+		return;
+	counting_start(&server, NULL);
+	view = view_on_web(&http, &page);
+	g_signal_connect(view, "new-view-requested", G_CALLBACK(open_requested), NULL);
+	uri = g_strdup_printf("gopher://127.0.0.1:%u/", server.port);
+
+	g_assert_true(gsurf_view_request_link_view(view, uri, TRUE));
+	wait_text(gsurf_webkit_test_native(opened_view), "Unable to load page");
+	g_assert_cmpuint(counting_count(&server), ==, 0);
+	/* The refused load, moved to another view (a container), stays so. */
+	moved = gsurf_view_new();
+	gsurf_view_load_link(moved, opened_view, uri);
+	wait_text(gsurf_webkit_test_native(moved), "Unable to load page");
+	g_assert_cmpuint(counting_count(&server), ==, 0);
+
+	g_assert_true(gsurf_view_request_new_view(view, uri, TRUE));
+	wait_text(gsurf_webkit_test_native(opened_view), "next");
+	g_assert_cmpuint(counting_count(&server), ==, 1);
+
+	/* From a menu, the same link is the user's. */
+	gsurf_view_load_uri(view, uri);
+	wait_text(gsurf_webkit_test_native(view), "next");
+	g_free(uri);
+	uri = g_strdup_printf("gopher://127.0.0.1:%u/1/next", server.port);
+	g_assert_true(gsurf_view_request_link_view(view, uri, TRUE));
+	wait_text(gsurf_webkit_test_native(opened_view), "next");
+	g_assert_cmpuint(counting_count(&server), ==, 3);
+	g_clear_object(&opened_view);
+	counting_stop(&server);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -560,6 +942,33 @@ main(int argc, char **argv)
 	g_test_add_func("/protocol-webkit/local-file", test_local_file);
 	g_test_add_func("/protocol-webkit/gopher-plus-ask", test_gopher_plus_ask);
 	g_test_add_func("/protocol-webkit/menu", test_menu);
+	g_test_add_func("/protocol-webkit/user-navigates", test_user_navigates);
+	g_test_add_func("/protocol-webkit/server-html", test_server_html);
+	g_test_add_func("/protocol-webkit/popup", test_popup);
+	g_test_add_func("/protocol-webkit/link-in-new-view", test_link_in_new_view);
+	g_test_add_data_func("/protocol-webkit/web-page/location",
+		"/*top*/ location = U;", test_web_page_navigates);
+	g_test_add_data_func("/protocol-webkit/web-page/location-again",
+		"/*top*/ location = U; setTimeout(() => location = U, 0); setTimeout(() => location = U, 5);",
+		test_web_page_navigates);
+	g_test_add_data_func("/protocol-webkit/web-page/form-data",
+		"/*top*/ location = A;", test_web_page_navigates);
+	g_test_add_data_func("/protocol-webkit/web-page/link-click",
+		"/*top*/ const a = document.createElement('a'); a.href = A; document.body.append(a); a.click();",
+		test_web_page_navigates);
+	g_test_add_data_func("/protocol-webkit/web-page/form",
+		"/*top*/ const f = document.createElement('form'); f.action = U; "
+		"f.innerHTML = '<input name=gsurf-query value=x>'; document.body.append(f); f.submit();",
+		test_web_page_navigates);
+	g_test_add_data_func("/protocol-webkit/web-page/redirect",
+		"/*error*/ location = '/redirect?' + U;",
+		test_web_page_navigates);
+	g_test_add_data_func("/protocol-webkit/web-page/subresources",
+		"for (const u of [U, A]) { const i = document.createElement('iframe'); i.src = u; "
+		"document.body.append(i); const g = new Image(); g.src = u; document.body.append(g); "
+		"fetch(u, {mode: 'no-cors'}).catch(() => 0); "
+		"const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = u; document.head.append(l); }",
+		test_web_page_navigates);
 	g_test_add_func("/protocol-webkit/search", test_search);
 #ifdef GSURF_BACKEND_GTK3
 	g_test_add_func("/protocol-webkit/scriptless-search", test_scriptless_search);
