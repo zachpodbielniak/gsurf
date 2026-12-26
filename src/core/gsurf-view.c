@@ -588,7 +588,8 @@ gsurf_uri_file_host_is_local(const gchar *host)
 }
 
 /* Canonical file URI. Local forms gain a decoded, dot-segment-free path and
- * percent-encoding, while query and fragment survive (GFile drops both).
+ * percent-encoding, while query and fragment survive as they are written
+ * (GFile drops both; decoded, "?u=a%26b" would become another query).
  * Userinfo, a port, or a non-local host is only encoding-normalized. */
 static gchar *
 gsurf_uri_canonicalize_file(const gchar *input)
@@ -602,7 +603,8 @@ gsurf_uri_canonicalize_file(const gchar *input)
 	const gchar *path;
 	gint port;
 
-	parsed = g_uri_parse(input, G_URI_FLAGS_NONE, &error);
+	const GUriFlags flags = G_URI_FLAGS_ENCODED_QUERY | G_URI_FLAGS_ENCODED_FRAGMENT;
+	parsed = g_uri_parse(input, flags, &error);
 	if (parsed == NULL || g_uri_get_scheme(parsed) == NULL
 	    || g_ascii_strcasecmp(g_uri_get_scheme(parsed), "file") != 0)
 		return g_strdup(input);
@@ -621,7 +623,7 @@ gsurf_uri_canonicalize_file(const gchar *input)
 		return g_uri_to_string(parsed);
 
 	/* An empty host is what produces the three-slash form, file:///path. */
-	built = g_uri_build(G_URI_FLAGS_NONE, "file", NULL, "", -1, local,
+	built = g_uri_build(flags, "file", NULL, "", -1, local,
 		g_uri_get_query(parsed), g_uri_get_fragment(parsed));
 	return g_uri_to_string(built);
 }

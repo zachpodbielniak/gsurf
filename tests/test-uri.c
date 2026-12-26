@@ -309,6 +309,28 @@ test_file_uri_forms(void)
 
 	again = gsurf_view_normalize_uri(query);
 	g_assert_cmpstr(again, ==, query);
+	/* An escaped separator stays one: "a&b" is one value. */
+	g_clear_pointer(&again, g_free);
+	again = gsurf_view_normalize_uri("file:///tmp/x.html?u=a%26b%3Dc%2Bd&n=100%25#s%23t%2Fu");
+	g_assert_cmpstr(again, ==, "file:///tmp/x.html?u=a%26b%3Dc%2Bd&n=100%25#s%23t%2Fu");
+}
+
+/* Text with a word and a colon is no address; what follows the scheme of
+ * a real one may hold blanks. */
+static void
+test_text_with_colon(void)
+{
+	const gchar *same[] = {
+		"error: foo bar", "note:\ttabs", "javascript: alert(1)",
+		"data:text/html,<p>a b", "mailto:a@b.example?subject=x y",
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(same); i++) {
+		g_autofree gchar *got = gsurf_view_normalize_uri(same[i]);
+
+		g_assert_cmpstr(got, ==, same[i]);
+	}
 }
 
 /* Other schemes stay byte-for-byte, apart from surrounding whitespace. */
@@ -353,5 +375,6 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/uri/filesystem-paths", test_filesystem_paths);
 	g_test_add_func("/gsurf/uri/file-forms", test_file_uri_forms);
 	g_test_add_func("/gsurf/uri/other-schemes", test_other_schemes);
+	g_test_add_func("/gsurf/uri/text-with-colon", test_text_with_colon);
 	return g_test_run();
 }
