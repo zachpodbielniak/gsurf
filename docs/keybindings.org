@@ -139,6 +139,10 @@ new view, and =Escape= cancels. Configure the keys/colors under
 =modules.modal= (=hint_key=, =hint_key_newview=, =hint_chars=, =hint_bg=,
 =hint_fg=, =hint_font_size=). Font size is a positive integer in CSS pixels, defaulting to =11=; invalid values retain the previous size and log a warning. Set =hint_font_size: 15= for larger labels in both =f= and =F= sessions.
 
+=hint_chars= is an alphabet of at least two different characters without blanks; letters are taken in lower case and match in either case, and every character of it is typed as itself, digits and punctuation included (=hint_chars: "12345"=). Fewer than two is reported and =asdfghjkl= used (since 0.11.3; before, one character hung the page and digits could not be typed).
+
+=F= opens only what a click in the page could (since 0.11.3): =http=, =https=, =gopher= and =gemini= links, and =file= links from a local page, open in a new view; any other link (=javascript:=, =mailto:=, a =file:= link on a web page) is clicked in the page, whose own rights decide about it.
+
 A =hint_font_size= that is not a whole number is reported by the config loader (=modules.modal.hint_font_size: expected a whole number=) and one below 1 by the module; either way the size stays =11=.
 
 *From C (since 0.8.0).* The modal options are the struct =GsurfModalConfig=, =config->modules.modal= in a C config, one member per key, named like the key: =scroll_step= and =hint_font_size= are =gint=, =normal_keys= a =gboolean=, =start_mode= and the =hint_*= options strings (=GSURF_CONFIG_SET_STRING()=), and =insert_keys= a =NULL=-terminated string list (=GSURF_CONFIG_SET_STRV()=; =NULL= or an empty list leaves only the =enter-insert-mode= action). The module checks them as it checks YAML. A keymap profile's =modules.modal= (=normal_keys=, =start_mode=) is laid over a copy of the struct while the profile is active.

@@ -56,6 +56,13 @@ static const gchar FRAME_PAGE[] =
 static const gchar AUTOFOCUS_PAGE[] =
 	"<!doctype html><html><body><input id=auto autofocus></body></html>";
 
+/* Links for F: a web page, a script, a local file; one link each, so the
+ * labels are known. */
+static const gchar LINKS_PAGE[] =
+	"<!doctype html><html><body><a id=web href='/text'>web</a><br>"
+	"<a id=js href='javascript:void(window.ran=1)'>script</a><br>"
+	"<a id=file href='file:///etc/hostname'>file</a></body></html>";
+
 static const gchar TEXT_PAGE[] = "just text, no fields\n";
 
 static void
@@ -72,6 +79,8 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		body = FRAME_PAGE;
 	else if (g_str_equal(path, "/autofocus"))
 		body = AUTOFOCUS_PAGE;
+	else if (g_str_equal(path, "/links"))
+		body = LINKS_PAGE;
 	else if (g_str_equal(path, "/text")) {
 		body = TEXT_PAGE;
 		type = "text/plain";
@@ -357,6 +366,78 @@ load_main(H *h, const gchar *uri)
 			break;
 		gsurf_webkit_test_spin(30);
 	}
+}
+
+/* F, then the label of the link @id. */
+static void
+follow_link(H *h, const gchar *id)
+{
+	g_autofree gchar *js = g_strdup_printf("(function(){var r='';window.__gh.forEach("
+		"function(o){if(o.e.id==='%s')r=o.l;});return r;})()", id);
+	g_autofree gchar *label = NULL;
+
+	g_assert_true(gsurf_module_manager_dispatch_action(gsurf_module_manager_get_default(),
+		h->view, GSURF_ACTION_FOLLOW_HINTS_NEW_VIEW));
+	g_assert_cmpint(mode(), ==, GSURF_MODE_FOLLOW);
+	label = eval(h, js);
+	g_assert_cmpuint(strlen(label), ==, 1);
+	g_assert_cmpint(label[0], >=, '1');
+	g_assert_cmpint(label[0], <=, '3');
+	press(h, (guint)label[0]);
+	g_assert_cmpint(mode(), ==, GSURF_MODE_NORMAL);
+}
+
+/* F opens what a click in the page could: a web link in a new view; a
+ * script link runs in the page; a web page gets no local file opened, by
+ * a link or by answering for the hints itself. The labels are digits. */
+static void
+check_new_view_hints(H *h, const gchar *base)
+{
+	g_autofree gchar *links = g_strconcat(base, "links", NULL);
+	g_autofree gchar *text = g_strconcat(base, "text", NULL);
+	g_autofree gchar *ran = NULL;
+	g_autoptr(GsurfConfig) digits = gsurf_config_new();
+	GsurfModule *module = gsurf_module_manager_get_module(
+		gsurf_module_manager_get_default(), "modal");
+	GsurfView *opened;
+
+	g_assert_true(gsurf_config_load_from_data(digits,
+		"modules:\n  modal:\n    enabled: true\n    hint_chars: '123'\n", -1, NULL));
+	gsurf_module_configure(module, digits);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(h->view), links);
+
+	/* 1. The web link. */
+	follow_link(h, "web");
+	g_assert_cmpuint(gsurf_window_get_n_views(h->window), ==, 2);
+	opened = gsurf_window_get_active_view(h->window);
+	g_assert_true(opened != h->view);
+	g_assert_cmpstr(gsurf_view_get_initial_uri(opened), ==, text);
+	gsurf_window_set_active_view(h->window, h->view);
+	gsurf_window_remove_view(h->window, opened);
+
+	/* 2. The script and the local file: no new view. */
+	follow_link(h, "js");
+	gsurf_webkit_test_spin(100);
+	ran = eval(h, "String(window.ran)");
+	g_assert_cmpstr(ran, ==, "1");
+	g_assert_cmpuint(gsurf_window_get_n_views(h->window), ==, 1);
+	follow_link(h, "file");
+	gsurf_webkit_test_spin(200);
+	g_assert_cmpuint(gsurf_window_get_n_views(h->window), ==, 1);
+	g_assert_cmpstr(gsurf_view_get_uri(h->view), ==, links);
+
+	/* 3. The page answers instead of the matcher. */
+	g_assert_true(gsurf_module_manager_dispatch_action(gsurf_module_manager_get_default(),
+		h->view, GSURF_ACTION_FOLLOW_HINTS_NEW_VIEW));
+	g_free(eval(h, "window.__gsurf_press=function(){return 'open:file:///etc/hostname';};'x'"));
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*refused to open a link*");
+	press(h, GDK_KEY_1);
+	g_test_assert_expected_messages();
+	g_assert_cmpint(mode(), ==, GSURF_MODE_NORMAL);
+	g_assert_cmpuint(gsurf_window_get_n_views(h->window), ==, 1);
+
+	gsurf_module_configure(module, h->config);
+	load_main(h, base);
 }
 
 static void
@@ -689,6 +770,9 @@ test_modes(void)
 		wait_editing(&h, FALSE);
 		load_main(&h, uri);
 	}
+
+	/* 13. F. */
+	check_new_view_hints(&h, uri);
 
 	gsurf_module_manager_deactivate_all(mgr);
 	gsurf_module_manager_set_application(mgr, NULL);

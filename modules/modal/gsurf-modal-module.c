@@ -33,6 +33,7 @@
 
 #include <gsurf/gsurf.h>
 #include "modules/include/gsurf-sync-wait.h"
+#include <gdk/gdk.h>
 #include <gmodule.h>
 #include <yaml-glib.h>
 #include <stdlib.h>
@@ -276,15 +277,37 @@ run_js_sync(GsurfView *view, const gchar *script)
 	return c.result;
 }
 
+/* @text as a JavaScript string literal. */
+static gchar *
+js_string(const gchar *text)
+{
+	GString *out = g_string_new("\"");
+	const gchar *p;
+
+	for (p = text; *p != '\0'; p++) {
+		if (*p == '"' || *p == '\\')
+			g_string_append_printf(out, "\\%c", *p);
+		else if ((guchar)*p < 0x20)
+			g_string_append_printf(out, "\\x%02x", (guint)(guchar)*p);
+		else
+			g_string_append_c(out, *p);
+	}
+	g_string_append_c(out, '"');
+	return g_string_free(out, FALSE);
+}
+
 /* Build the JS that renders hints and installs window.__gsurf_press /
  * __gsurf_clear. Returns the number of hints rendered. Fixed-length chord
- * labels (length grows with the link count) keep them prefix-free. */
+ * labels (length grows with the link count) keep them prefix-free.
+ * In a new-view session only a link the browser may open for this page
+ * (may_open()) is handed back as "open:<uri>"; any other one is clicked,
+ * so the page's own rights decide about it. */
 static gchar *
 build_show_js(GsurfModalModule *self, gboolean newview)
 {
-	g_autofree gchar *chars_q = g_strdup_printf("\"%s\"", self->hint_chars);
-	g_autofree gchar *bg_q = g_strdup_printf("\"%s\"", self->hint_bg);
-	g_autofree gchar *fg_q = g_strdup_printf("\"%s\"", self->hint_fg);
+	g_autofree gchar *chars_q = js_string(self->hint_chars);
+	g_autofree gchar *bg_q = js_string(self->hint_bg);
+	g_autofree gchar *fg_q = js_string(self->hint_fg);
 
 	return g_strdup_printf(
 		"(function(){"
@@ -302,7 +325,8 @@ build_show_js(GsurfModalModule *self, gboolean newview)
 		"a.forEach(function(o){o.t.style.opacity=(o.l.indexOf(b)===0)?'1':'0.15';});"
 		"if(m.length===0){clr();return 'none';}"
 		"if(m.length===1){var e=m[0].e;var h=(e.tagName==='A'&&e.href)?e.href:null;clr();"
-		"if(window.__gsurfNV&&h)return 'open:'+h;try{e.focus();}catch(x){}e.click();return 'click';}"
+		"if(window.__gsurfNV&&h&&(/^(https?|gopher|gemini):/i.test(h)"
+		"||(/^file:/i.test(h)&&location.protocol==='file:')))return 'open:'+h;try{e.focus();}catch(x){}e.click();return 'click';}"
 		"return 'more';};"
 		"clr();"
 		"var sel='a[href],button,input:not([type=hidden]),textarea,select,[onclick],[role=button],[tabindex]';"
@@ -355,11 +379,51 @@ start_hints(GsurfModalModule *self, GsurfView *view, gboolean newview)
 	return FALSE;
 }
 
-/* Forward a keystroke to the page-side hint matcher and act on the result. */
+/*
+ * may_open:
+ * @view: the page the hints are on
+ * @uri: the address its script answered with
+ *
+ * The page's scripts share a world with the hint matcher, so @uri is the
+ * page's word, and a load asked for by the browser passes WebKit's checks
+ * on where a page may link to. Only what a click in the page could open
+ * is accepted: web addresses, and local files from a local page.
+ *
+ * Returns: whether to open @uri
+ */
+static gboolean
+may_open(GsurfView *view, const gchar *uri)
+{
+	static const gchar *const web[] = { "http", "https", "gopher", "gemini", NULL };
+	g_autofree gchar *scheme = g_uri_parse_scheme(uri);
+	g_autofree gchar *from = NULL;
+	const gchar *page = gsurf_view_get_uri(view);
+
+	if (scheme == NULL)
+		return FALSE;
+	if (g_strv_contains(web, scheme))
+		return TRUE;
+	from = page != NULL ? g_uri_parse_scheme(page) : NULL;
+	return g_strcmp0(scheme, "file") == 0 && g_strcmp0(from, "file") == 0;
+}
+
+/* The hint label character a key types, as the labels have it (lower
+ * case), or 0 when hint_chars has no such character. */
+static gunichar
+hint_char_for_key(GsurfModalModule *self, guint keyval)
+{
+	gunichar ch = g_unichar_tolower(gdk_keyval_to_unicode(keyval));
+
+	return (ch != 0 && g_utf8_strchr(self->hint_chars, -1, ch) != NULL) ? ch : 0;
+}
+
+/* Forward a keystroke (a character or "BackSpace") to the page-side hint
+ * matcher and act on the result. */
 static void
 follow_press(GsurfModalModule *self, GsurfView *view, const gchar *name)
 {
-	g_autofree gchar *press = g_strdup_printf("window.__gsurf_press(\"%s\")", name);
+	g_autofree gchar *name_q = js_string(name);
+	g_autofree gchar *press = g_strdup_printf("window.__gsurf_press(%s)", name_q);
 	g_autofree gchar *res = run_js_sync(view, press);
 
 	if (res == NULL) {
@@ -367,7 +431,16 @@ follow_press(GsurfModalModule *self, GsurfView *view, const gchar *name)
 		return;
 	}
 	if (g_str_has_prefix(res, "open:")) {
-		open_in_new_view(view, res + 5);
+		if (may_open(view, res + 5)) {
+			open_in_new_view(view, res + 5);
+		} else {
+			g_warning("modal: refused to open a link that %s may not open",
+				gsurf_view_get_uri(view));
+			gsurf_keymap_manager_show_message(gsurf_keymap_manager_get_default(),
+				gsurf_module_manager_get_active_window(
+					gsurf_module_manager_get_default()),
+				"This page may not open that link");
+		}
 		set_mode(self, GSURF_MODE_NORMAL);
 	} else if (g_strcmp0(res, "more") != 0) {
 		/* "click" or "none": session is over. */
@@ -414,14 +487,25 @@ gsurf_modal_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 
 	/* FOLLOW (link-hint) mode owns all keys until a match or cancel. */
 	if (self->mode == GSURF_MODE_FOLLOW) {
+		gunichar ch;
+
 		if (g_strcmp0(name, "Escape") == 0) {
 			g_free(run_js_sync(view, CLEAR_HINTS_JS));
 			set_mode(self, GSURF_MODE_NORMAL);
 			return TRUE;
 		}
-		if (g_strcmp0(name, "BackSpace") == 0 ||
-		    (strlen(name) == 1 && g_ascii_isalpha(name[0])))
+		/* A label character (any hint_chars has: digits, punctuation),
+		 * or a letter no label has, which ends the session. */
+		ch = hint_char_for_key(self, keyval);
+		if (ch != 0) {
+			gchar text[7] = { 0 };
+
+			g_unichar_to_utf8(ch, text);
+			follow_press(self, view, text);
+		} else if (g_strcmp0(name, "BackSpace") == 0 ||
+		           (strlen(name) == 1 && g_ascii_isalpha(name[0]))) {
 			follow_press(self, view, name);
+		}
 		return TRUE; /* consume everything while hinting */
 	}
 
@@ -760,19 +844,47 @@ set_key(gchar **field, const gchar *value)
 	*field = (value != NULL && *value != '\0') ? g_strdup(value) : NULL;
 }
 
-/* A string the hint labels need: "" or NULL means the default (an
- * empty alphabet is reported: it could label nothing). */
+/* A color the hint labels need: "" or NULL means the default. */
 static void
-set_hint_string(gchar **field, const gchar *value, const gchar *fallback,
-                const gchar *member, gboolean report_empty)
+set_hint_string(gchar **field, const gchar *value, const gchar *fallback)
 {
-	if (value == NULL || *value == '\0') {
-		if (report_empty)
-			g_warning("modal.%s must not be empty; keeping %s", member, fallback);
+	if (value == NULL || *value == '\0')
 		value = fallback;
-	}
 	g_free(*field);
 	*field = g_strdup(value);
+}
+
+/*
+ * parse_hint_chars:
+ * @value: (nullable): modules.modal.hint_chars
+ *
+ * The alphabet as the labels use it: lower case (labels are matched
+ * without regard to case), each character once. With fewer than two
+ * characters there is no way to tell links apart; a blank, a control
+ * character or one outside the basic plane cannot be a label or a key.
+ *
+ * Returns: (transfer full) (nullable): the alphabet, %NULL if @value is
+ *   none
+ */
+static gchar *
+parse_hint_chars(const gchar *value)
+{
+	g_autoptr(GString) out = g_string_new(NULL);
+	const gchar *p;
+
+	if (value == NULL || !g_utf8_validate(value, -1, NULL))
+		return NULL;
+	for (p = value; *p != '\0'; p = g_utf8_next_char(p)) {
+		gunichar ch = g_unichar_tolower(g_utf8_get_char(p));
+
+		if (!g_unichar_isgraph(ch) || ch > 0xFFFF)
+			return NULL;
+		if (g_utf8_strchr(out->str, -1, ch) == NULL)
+			g_string_append_unichar(out, ch);
+	}
+	if (g_utf8_strlen(out->str, -1) < 2)
+		return NULL;
+	return g_strdup(out->str);
 }
 
 /* Every option back to its default (also the state without a config). */
@@ -811,6 +923,7 @@ gsurf_modal_configure(GsurfModule *module, gpointer config_ptr)
 	GsurfModalModule *self = GSURF_MODAL_MODULE(module);
 	GsurfConfig *config = config_ptr;
 	const GsurfModalConfig *opts;
+	g_autofree gchar *hint_chars = NULL;
 
 	/* 1. The defaults; without a config they are the configuration. */
 	reset_config(self);
@@ -834,10 +947,15 @@ gsurf_modal_configure(GsurfModule *module, gpointer config_ptr)
 	set_key(&self->hint_key_newview, opts->hint_key_newview);
 
 	/* 3. The hint labels' looks. */
-	set_hint_string(&self->hint_chars, opts->hint_chars, DEFAULT_HINT_CHARS,
-		"hint_chars", TRUE);
-	set_hint_string(&self->hint_bg, opts->hint_bg, DEFAULT_HINT_BG, "hint_bg", FALSE);
-	set_hint_string(&self->hint_fg, opts->hint_fg, DEFAULT_HINT_FG, "hint_fg", FALSE);
+	hint_chars = parse_hint_chars(opts->hint_chars);
+	if (hint_chars != NULL)
+		set_key(&self->hint_chars, hint_chars);
+	else
+		g_warning("modal.hint_chars must be at least two different characters, "
+			"without blanks (not \"%s\"); keeping %s",
+			opts->hint_chars != NULL ? opts->hint_chars : "", self->hint_chars);
+	set_hint_string(&self->hint_bg, opts->hint_bg, DEFAULT_HINT_BG);
+	set_hint_string(&self->hint_fg, opts->hint_fg, DEFAULT_HINT_FG);
 	if (opts->hint_font_size >= 1)
 		self->hint_font_size = opts->hint_font_size;
 	else

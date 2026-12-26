@@ -193,6 +193,97 @@ test_hint_invalid(void)
 	}
 }
 
+/* The JS literal the labels are made of in a FOLLOW session's script. */
+static void
+assert_alphabet(GsurfModule *module, const gchar *literal)
+{
+	g_autoptr(GsurfView) view = g_object_new(hint_view_get_type(), NULL);
+	g_autofree gchar *want = g_strdup_printf("var A=%s.split('')", literal);
+
+	g_assert_true(gsurf_input_handler_handle_key_event(
+		GSURF_INPUT_HANDLER(module), view, 'f', 0, 0, GSURF_MODE_NORMAL));
+	g_assert_nonnull(strstr(((HintView *)view)->script, want));
+}
+
+/* hint_chars: lower case, each character once; an alphabet with fewer
+ * than two (the page's label loop never ended) or with a blank is
+ * reported and the default kept; a quote cannot break out of the script. */
+static void
+test_hint_chars(void)
+{
+	static const struct { const gchar *value; const gchar *literal; } good[] = {
+		{ "'12345'", "\"12345\"" },
+		{ "ASDF", "\"asdf\"" },
+		{ "abAB", "\"ab\"" },
+		{ "'ab\"\\'", "\"ab\\\"\\\\\"" },
+	};
+	static const gchar *const bad[] = { "a", "aA", "''", "'a b'", "'\"\"'" };
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(good); i++) {
+		g_autoptr(GsurfModule) module = new_modal();
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
+		g_autofree gchar *yaml = g_strdup_printf(
+			"modules:\n  modal:\n    hint_chars: %s\n", good[i].value);
+
+		g_assert_true(gsurf_config_load_from_data(config, yaml, -1, NULL));
+		gsurf_module_configure(module, config);
+		assert_alphabet(module, good[i].literal);
+	}
+	for (i = 0; i < G_N_ELEMENTS(bad); i++) {
+		g_autoptr(GsurfModule) module = new_modal();
+		g_autoptr(GsurfConfig) config = gsurf_config_new();
+		g_autofree gchar *yaml = g_strdup_printf(
+			"modules:\n  modal:\n    hint_chars: %s\n", bad[i]);
+
+		g_assert_true(gsurf_config_load_from_data(config, yaml, -1, NULL));
+		g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*hint_chars*at least two*");
+		gsurf_module_configure(module, config);
+		g_test_assert_expected_messages();
+		assert_alphabet(module, "\"asdfghjkl\"");
+	}
+}
+
+/* In FOLLOW every character of the alphabet is a key: digits and
+ * punctuation too, a letter in either case; one that is not does nothing,
+ * but a letter ends the session as before. */
+static void
+test_hint_keys(void)
+{
+	g_autoptr(GsurfModule) module = new_modal();
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfView) view = g_object_new(hint_view_get_type(), NULL);
+	HintView *hv = (HintView *)view;
+	static const struct { guint keyval; guint state; const gchar *script; } keys[] = {
+		{ '1', 0, "window.__gsurf_press(\"1\")" },
+		{ 0xffb1 /* KP_1 */, 0, "window.__gsurf_press(\"1\")" },
+		{ ';', 0, "window.__gsurf_press(\";\")" },
+		{ '"', GSURF_MOD_SHIFT, "window.__gsurf_press(\"\\\"\")" },
+		{ 'A', GSURF_MOD_SHIFT, "window.__gsurf_press(\"a\")" },
+		{ 0xff08 /* BackSpace */, 0, "window.__gsurf_press(\"BackSpace\")" },
+		{ '9', 0, NULL },
+		{ 'z', 0, "window.__gsurf_press(\"z\")" },
+	};
+	guint i;
+
+	g_assert_true(gsurf_config_load_from_data(config,
+		"modules:\n  modal:\n    hint_chars: '12;\"A'\n", -1, NULL));
+	gsurf_module_configure(module, config);
+	hv->reply = "3";
+	g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module), view,
+		'f', 0, 0, GSURF_MODE_NORMAL));
+	hv->reply = "more";
+	for (i = 0; i < G_N_ELEMENTS(keys); i++) {
+		g_clear_pointer(&hv->script, g_free);
+		g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module),
+			view, keys[i].keyval, 0, keys[i].state, GSURF_MODE_NORMAL));
+		g_assert_cmpstr(hv->script, ==, keys[i].script);
+	}
+	hv->reply = "none";
+	g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module), view,
+		0xff1b /* Escape */, 0, 0, GSURF_MODE_NORMAL));
+}
+
 /* Exercise the actual crispy compile/load path after a disabled YAML file.
  * Embedded YAML in C is still parsed: ignore_yaml applies per document. */
 static void
@@ -742,6 +833,8 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/modal/hint-invalid", test_hint_invalid);
 	g_test_add_func("/gsurf/modal/hint-c-config", test_hint_c_config);
 	g_test_add_func("/gsurf/modal/hint-struct", test_hint_struct);
+	g_test_add_func("/gsurf/modal/hint-chars", test_hint_chars);
+	g_test_add_func("/gsurf/modal/hint-keys", test_hint_keys);
 	g_test_add_func("/gsurf/modal/insert-keys-field", test_insert_keys_field);
 	g_test_add_func("/gsurf/modal/insert-keys-default", test_insert_keys_default);
 	g_test_add_func("/gsurf/modal/normal-with-field", test_normal_with_field);
