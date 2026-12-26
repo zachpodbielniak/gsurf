@@ -20,6 +20,7 @@
 #include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "test-util.h"
 
@@ -313,6 +314,84 @@ test_externalpipe_yaml_json(void)
 /* ===================================================================
  * bookmarks, playexternal, homepage, inspector: keys and commands
  * =================================================================== */
+
+/* A view with an address. */
+typedef struct { GsurfView parent; } AddressView;
+typedef struct { GsurfViewClass parent; } AddressViewClass;
+
+GType address_view_get_type(void);
+G_DEFINE_TYPE(AddressView, address_view, GSURF_TYPE_VIEW)
+
+static const gchar *
+address_view_get_uri(GsurfView *view)
+{
+	(void)view;
+	return "https://kept.example/";
+}
+
+static void
+address_view_class_init(AddressViewClass *klass)
+{
+	GSURF_VIEW_CLASS(klass)->get_uri = address_view_get_uri;
+}
+
+static void address_view_init(AddressView *self) { (void)self; }
+
+/* A bookmark that cannot be written is reported: the command fails with
+ * the reason, the key warns; one that can is in the file. */
+static void
+test_bookmarks_write_fails(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *dir = g_dir_make_tmp("gsurf-bookmarks-XXXXXX", &error);
+	g_autofree gchar *file = g_build_filename(dir, "bookmarks", NULL);
+	g_autofree gchar *text = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfModuleManager) mgr = NULL;
+	g_autoptr(GsurfView) view = g_object_new(address_view_get_type(), NULL);
+	GsurfModuleManager *commands = gsurf_module_manager_get_default();
+	GsurfModule *module;
+
+	config->modules.bookmarks.enabled = TRUE;
+	GSURF_CONFIG_SET_STRING(config->modules.bookmarks.file, file);
+	mgr = load_with("bookmarks", config);
+	if (mgr == NULL) {
+		gsurf_test_rmtree(dir);
+		return;
+	}
+	module = gsurf_module_manager_get_module(mgr, "bookmarks");
+
+	/* 1. A directory in the file's place. */
+	g_assert_cmpint(g_mkdir(file, 0700), ==, 0);
+	g_assert_false(gsurf_module_manager_execute_command(commands, NULL, view,
+		"bookmark-add", &error));
+	g_assert_nonnull(error);
+	g_assert_nonnull(strstr(error->message, file));
+	g_clear_error(&error);
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*bookmarks: cannot write*");
+	g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module), view,
+		'd', 0, GSURF_MOD_CTRL, GSURF_MODE_NORMAL));
+	g_test_assert_expected_messages();
+
+	/* 2. A full disk, which only the flush sees. */
+	g_assert_cmpint(g_rmdir(file), ==, 0);
+	if (g_file_test("/dev/full", G_FILE_TEST_EXISTS)) {
+		g_assert_cmpint(symlink("/dev/full", file), ==, 0);
+		g_assert_false(gsurf_module_manager_execute_command(commands, NULL, view,
+			"bookmark-add", &error));
+		g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE);
+		g_clear_error(&error);
+		g_assert_cmpint(g_unlink(file), ==, 0);
+	}
+
+	/* 3. And one that works. */
+	g_assert_true(gsurf_module_manager_execute_command(commands, NULL, view,
+		"bookmark-add", &error));
+	g_assert_no_error(error);
+	g_assert_true(g_file_get_contents(file, &text, NULL, NULL));
+	g_assert_cmpstr(text, ==, "https://kept.example/\n");
+	g_assert_true(gsurf_test_rmtree(dir));
+}
 
 static void
 test_bookmarks_from_c(void)
@@ -619,6 +698,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/module-structs/externalpipe", test_externalpipe_from_c);
 	g_test_add_func("/gsurf/module-structs/externalpipe-yaml-json", test_externalpipe_yaml_json);
 	g_test_add_func("/gsurf/module-structs/bookmarks", test_bookmarks_from_c);
+	g_test_add_func("/gsurf/module-structs/bookmarks-write-fails", test_bookmarks_write_fails);
 	g_test_add_func("/gsurf/module-structs/playexternal", test_playexternal_from_c);
 	g_test_add_func("/gsurf/module-structs/homepage-inspector", test_homepage_inspector_from_c);
 	g_test_add_func("/gsurf/module-structs/history", test_history_from_c);

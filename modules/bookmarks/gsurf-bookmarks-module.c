@@ -11,6 +11,7 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -69,17 +70,47 @@ dmenu_pick(GsurfBookmarksModule *self)
 	return g_steal_pointer(&out);
 }
 
-/* Append @view's URI to the bookmarks file. */
-static void
-bookmark_add(GsurfBookmarksModule *self, GsurfView *view)
+/*
+ * bookmark_add:
+ * @self: the module
+ * @view: the view whose page to bookmark
+ * @error: return location for a #GError
+ *
+ * Appends @view's URI to the bookmarks file.
+ *
+ * Returns: whether the bookmark is in the file; %FALSE with @error set
+ *   when the view has no address or the file cannot be written
+ */
+static gboolean
+bookmark_add(GsurfBookmarksModule *self, GsurfView *view, GError **error)
 {
 	const gchar *uri = gsurf_view_get_uri(view);
+	gboolean written;
+	gint err;
 	FILE *f;
 
-	if (uri != NULL && (f = fopen(self->file, "a")) != NULL) {
-		fprintf(f, "%s\n", uri);
-		fclose(f);
+	if (uri == NULL || *uri == '\0') {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			"bookmarks: this tab has no address");
+		return FALSE;
 	}
+	f = fopen(self->file, "a");
+	err = errno;
+	if (f != NULL) {
+		/* A full disk shows at the flush, and some file systems report
+		 * it only at the close: both count. */
+		written = fprintf(f, "%s\n", uri) >= 0 && fflush(f) == 0;
+		err = errno;
+		if (fclose(f) != 0 && written) {
+			written = FALSE;
+			err = errno;
+		}
+		if (written)
+			return TRUE;
+	}
+	g_set_error(error, G_IO_ERROR, g_io_error_from_errno(err),
+		"bookmarks: cannot write '%s': %s", self->file, g_strerror(err));
+	return FALSE;
 }
 
 /* Pick a bookmark with dmenu and load it in @view. */
@@ -102,7 +133,14 @@ gsurf_bookmarks_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 		return FALSE;
 
 	if (self->key_add && gsurf_keys_match(keyval, state, self->key_add)) {
-		bookmark_add(self, view);
+		g_autoptr(GError) error = NULL;
+
+		if (!bookmark_add(self, view, &error)) {
+			g_warning("gsurf %s", error->message);
+			gsurf_keymap_manager_show_message(gsurf_keymap_manager_get_default(),
+				gsurf_module_manager_get_active_window(
+					gsurf_module_manager_get_default()), error->message);
+		}
 		return TRUE;
 	}
 	if (self->key_open && gsurf_keys_match(keyval, state, self->key_open)) {
@@ -127,9 +165,8 @@ cmd_bookmark(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer u
 		return FALSE;
 	}
 	if (add)
-		bookmark_add(self, view);
-	else
-		bookmark_open(self, view);
+		return bookmark_add(self, view, error);
+	bookmark_open(self, view);
 	return TRUE;
 }
 
