@@ -161,13 +161,14 @@ static H *harness_state = NULL;
 
 /* A fake editor: `fake-editor MODE DRAFT`. ok: "edited " before the
  * text; wait: the same once $FAKE_GO exists (it touches $FAKE_STARTED
- * first); fail: exits 3. */
+ * first); wait2: once $FAKE_GO.2 exists; fail: exits 3. */
 static const gchar fake_editor_sh[] =
 	"#!/bin/sh\n"
 	"mode=\"$1\"; draft=\"$2\"\n"
 	"case \"$mode\" in\n"
 	"  wait) : > \"$FAKE_STARTED\"\n"
 	"        while [ ! -e \"$FAKE_GO\" ]; do sleep 0.05; done ;;\n"
+	"  wait2) while [ ! -e \"$FAKE_GO.2\" ]; do sleep 0.05; done ;;\n"
 	"  fail) exit 3 ;;\n"
 	"esac\n"
 	"printf 'edited %s\\n' \"$(cat \"$draft\")\" > \"$draft\"\n";
@@ -587,6 +588,48 @@ test_field_removed(void)
 	assert_no_drafts(h);
 }
 
+/* The page is left while the editor is open, and a field of the next page
+ * is being edited too: the first editor's text goes to the clipboard,
+ * never into that field (tokens once counted from 1 in every document). */
+static void
+test_navigated(void)
+{
+	H *h = harness();
+	g_autofree gchar *clip = NULL;
+	g_autofree gchar *go2 = NULL;
+	Outcome first, second;
+
+	if (h == NULL)
+		return;
+	go2 = g_strconcat(h->go, ".2", NULL);
+	(void)g_unlink(go2);
+	use_editor(h, "wait");
+	focus(h, "document.getElementById('ta')");
+	start_edit(h, &first);
+	wait_started(h);
+
+	load_page(h);
+	use_editor(h, "wait2");
+	focus(h, "document.getElementById('in')");
+	start_edit(h, &second);
+	gsurf_webkit_test_spin(300);
+
+	release_editor(h);
+	wait_edit(&first);
+	g_assert_no_error(first.error);
+	g_assert_true(first.copied);
+	assert_eval(h, "document.getElementById('in').value", "short");
+	clip = gsurf_view_read_clipboard_text(h->view);
+	g_assert_cmpstr(clip, ==, "edited first line\nsecond");
+
+	g_assert_true(g_file_set_contents(go2, "", 0, NULL));
+	wait_edit(&second);
+	g_assert_no_error(second.error);
+	g_assert_false(second.copied);
+	assert_eval(h, "document.getElementById('in').value", "edited short");
+	assert_no_drafts(h);
+}
+
 /* Nothing (editable) focused, read-only and password fields. */
 static void
 test_refusals(void)
@@ -673,6 +716,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/edit-in-editor/webkit/react-like", test_react_like);
 	g_test_add_func("/gsurf/edit-in-editor/webkit/focus-moved", test_focus_moved);
 	g_test_add_func("/gsurf/edit-in-editor/webkit/field-removed", test_field_removed);
+	g_test_add_func("/gsurf/edit-in-editor/webkit/navigated", test_navigated);
 	g_test_add_func("/gsurf/edit-in-editor/webkit/refusals", test_refusals);
 	g_test_add_func("/gsurf/edit-in-editor/webkit/editor-fails", test_editor_fails);
 	status = g_test_run();

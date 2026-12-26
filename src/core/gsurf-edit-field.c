@@ -9,8 +9,8 @@
  *
  *   1. take (script world GSURF_EDIT_FIELD_WORLD): find the focused text
  *      field, refuse what cannot be edited, remember the element under a
- *      fresh token (in the world's own map: the page never sees it) and
- *      return {s, id, text};
+ *      fresh random token (in the world's own map: the page never sees it)
+ *      and return {s, text};
  *   2. the editor (gsurf_editor_edit_async()) on the text;
  *   3. put (same world): write the edited text into the element the token
  *      names, whether or not it still has the focus, or report it gone;
@@ -43,8 +43,10 @@ G_DEFINE_QUARK(gsurf-edit-field-error-quark, gsurf_edit_field_error)
 /* ================================================================== */
 
 /*
- * The state kept in the world's global (non-enumerable): the last token
- * number and token -> element. The element is held strongly, not through
+ * The state kept in the world's global (non-enumerable): token ->
+ * element. A token is a random UUID made for one edit, so an editor
+ * opened on a page never writes into the page the tab shows by then (up
+ * to 0.11.2 every document counted e1, e2, ... from the start). The element is held strongly, not through
  * a WeakRef: a WeakRef names the world's JavaScript wrapper of the node,
  * which the engine may collect while the node itself lives on. Every
  * token is dropped again by put or release, and all of them with the
@@ -52,18 +54,18 @@ G_DEFINE_QUARK(gsurf-edit-field-error-quark, gsurf_edit_field_error)
  */
 #define JS_STATE \
 	"var W=window,K='__gsurfEditInEditor',S=W[K];" \
-	"if(!S){S={n:0,m:new Map()};try{Object.defineProperty(W,K,{value:S});}catch(x){W[K]=S;}}"
+	"if(!S){S={m:new Map()};try{Object.defineProperty(W,K,{value:S});}catch(x){W[K]=S;}}"
 
 /*
- * take: the deepest focused element, through open shadow roots and
+ * take(id): the deepest focused element, through open shadow roots and
  * same-origin frames (a cross-origin frame's document is null from
  * here). Editable: <textarea>, an <input> of a text type (text, search,
  * url, email, tel; never password), or a contenteditable element, whose
  * outermost editing host is taken whole (innerText). Returns JSON:
- * {s:"ok",id,text,kind} or {s:"none"|"busy"|"cross-origin"|"readonly"}.
+ * {s:"ok",text,kind} or {s:"none"|"busy"|"cross-origin"|"readonly"}.
  */
-static const gchar take_js[] =
-	"(function(){" JS_STATE
+static const gchar take_js_format[] =
+	"(function(id){" JS_STATE
 	"function out(o){return JSON.stringify(o);}"
 	"function deep(d){var a=d.activeElement;"
 	"while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;return a;}"
@@ -83,10 +85,9 @@ static const gchar take_js[] =
 	"if(kind!=='editable'&&(el.readOnly||el.disabled))return out({s:'readonly'});"
 	"var busy=false;S.m.forEach(function(e){if(e===el)busy=true;});"
 	"if(busy)return out({s:'busy'});"
-	"var id='e'+(++S.n);"
 	"S.m.set(id,el);"
-	"return out({s:'ok',id:id,kind:kind,text:kind==='editable'?el.innerText:String(el.value)});"
-	"})()";
+	"return out({s:'ok',kind:kind,text:kind==='editable'?el.innerText:String(el.value)});"
+	"})(%s)";
 
 /*
  * put(id, text): the element the token names, if it is still in a
@@ -382,7 +383,6 @@ on_taken(
 	}
 
 	/* 4. Taken: the editor on its text. */
-	edit->id = g_strdup(json_object_get_string_member_with_default(object, "id", ""));
 	start_editor(task, json_object_get_string_member_with_default(object, "text", ""));
 }
 
@@ -392,6 +392,8 @@ take_field(
 	GTask *task
 ){
 	EditField *edit = g_task_get_task_data(task);
+	g_autofree gchar *id = NULL;
+	g_autofree gchar *script = NULL;
 
 	if (edit->view == NULL) {
 		fail(task, g_error_new_literal(GSURF_EDIT_FIELD_ERROR, GSURF_EDIT_FIELD_ERROR_PAGE,
@@ -405,7 +407,9 @@ take_field(
 	 * still there when the editor is done. Nothing posts to it. */
 	if (edit->world != NULL)
 		gsurf_view_register_script_message(edit->view, KEEP_WORLD_HANDLER, edit->world);
-	run_in_page(edit, take_js, on_taken, task);
+	id = js_string(edit->id);
+	script = g_strdup_printf(take_js_format, id);
+	run_in_page(edit, script, on_taken, task);
 }
 
 void
@@ -434,6 +438,7 @@ gsurf_edit_field_in_editor_async(
 	if (window != NULL)
 		g_object_add_weak_pointer(G_OBJECT(window), (gpointer *)&edit->window);
 	edit->world = g_strdup(GSURF_EDIT_FIELD_WORLD);
+	edit->id = g_uuid_string_random();
 	g_task_set_task_data(task, edit, (GDestroyNotify)edit_field_free);
 
 	/* 2. No editor configured: say so before touching the page. */

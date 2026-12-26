@@ -51,7 +51,7 @@ Several fields can be open in editors at once (one editor each); only the same f
 
 ** Remembering the field
 
-When the command starts, a script in gsurf's own *isolated script world* (=gsurf-edit-in-editor=, =GSURF_EDIT_FIELD_WORLD=) finds the field and stores the element in a map in that world under a fresh token (=e1=, =e2=, ...). The page cannot see or change that map: isolated worlds share the DOM with the page but not its JavaScript globals. A named world only lives while something of the view holds it, so gsurf registers a script message handler (=gsurfEditInEditor=) in it once per view; nothing ever posts to it.
+When the command starts, a script in gsurf's own *isolated script world* (=gsurf-edit-in-editor=, =GSURF_EDIT_FIELD_WORLD=) finds the field and stores the element in a map in that world under a fresh random token (a UUID made for this edit; up to 0.11.2 every document counted =e1=, =e2=, ... anew, so an editor opened before a navigation could write into a field being edited on the next page). The page cannot see or change that map: isolated worlds share the DOM with the page but not its JavaScript globals. A named world only lives while something of the view holds it, so gsurf registers a script message handler (=gsurfEditInEditor=) in it once per view; nothing ever posts to it.
 
 The element is held strongly, not through a =WeakRef=: a =WeakRef= in an isolated world names that world's wrapper of the node, which the engine may collect while the node itself is still in the page. Every token is dropped again when the text is written back or the edit fails, and all of them with the world when the page navigates.
 
