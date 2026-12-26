@@ -125,6 +125,17 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		body = tall_page("Editor", "<div id=ed contenteditable>draft: </div>");
 	else if (g_str_equal(path, "/framed"))
 		body = tall_page("Framed", "<iframe id=fr src='/form'></iframe>");
+	else if (g_str_equal(path, "/select"))
+		/* every way a list gets a choice without the user's doing */
+		body = tall_page("Select",
+			"<select id=first><option>a<option>b</select>"
+			"<select id=skip><option disabled>pick<option>b<option>c</select>"
+			"<select id=group><optgroup disabled><option>a</optgroup><option>b</select>"
+			"<select id=last><option selected>a<option selected>b<option>c</select>"
+			"<select id=dead><option disabled>a<option disabled>b</select>"
+			"<select id=none></select>"
+			"<select id=list size=3><option>a<option>b</select>"
+			"<select id=many multiple><option selected>a<option>b</select>");
 	else if (g_str_equal(path, "/unload"))
 		body = tall_page("Unload", "<script>window.addEventListener('beforeunload',"
 			"function (e) { e.preventDefault(); });</script>");
@@ -456,6 +467,53 @@ test_kept(void)
 	host_free(&host);
 }
 
+/* A list the user has not touched is no unsaved input, whatever its markup
+ * leaves chosen; a changed one is. */
+static void
+test_select(void)
+{
+	static const gchar *const modules[] = { "tab_discard", NULL };
+	static const gchar *const changes[] = {
+		"document.getElementById('first').selectedIndex=1;'ok'",
+		"document.getElementById('skip').selectedIndex=2;'ok'",
+		"document.getElementById('group').selectedIndex=1;'ok'",
+		"document.getElementById('last').selectedIndex=0;'ok'",
+		"document.getElementById('list').selectedIndex=0;'ok'",
+		"document.getElementById('many').options[1].selected=true;'ok'",
+	};
+	GsurfView *untouched;
+	GsurfView *changed[G_N_ELEMENTS(changes)];
+	Host host;
+	guint i;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	if (!host_init(&host, modules,
+	    "modules:\n  tab_discard:\n    enabled: true\n    after_minutes: 0\n"))
+		return;
+	gsurf_module_manager_activate_all(host.mgr);
+	untouched = open_tab(&host, "/select");
+	for (i = 0; i < G_N_ELEMENTS(changes); i++) {
+		g_autofree gchar *done = NULL;
+
+		changed[i] = open_tab(&host, "/select");
+		done = gsurf_webkit_test_eval(gsurf_webkit_test_native(changed[i]), changes[i]);
+		g_assert_cmpstr(done, ==, "ok");
+	}
+	open_tab(&host, "/one");
+
+	for (i = 0; i < G_N_ELEMENTS(changes); i++)
+		g_assert_true(discard_by_id(&host, changed[i], NULL));
+	g_assert_true(discard_by_id(&host, untouched, NULL));
+	WAIT_UNTIL(gsurf_view_get_discarded(untouched));
+	gsurf_webkit_test_spin(500);
+	for (i = 0; i < G_N_ELEMENTS(changes); i++) {
+		g_test_message("%s", changes[i]);
+		g_assert_false(gsurf_view_get_discarded(changed[i]));
+	}
+	host_free(&host);
+}
+
 /* ------------------------------------------------------------------ */
 /* 3./4. Scroll positions in the session                               */
 /* ------------------------------------------------------------------ */
@@ -598,6 +656,7 @@ main(int argc, char **argv)
 
 	g_test_add_func("/gsurf/tab-memory/webkit/discard-restore", test_discard_restore);
 	g_test_add_func("/gsurf/tab-memory/webkit/kept", test_kept);
+	g_test_add_func("/gsurf/tab-memory/webkit/select", test_select);
 	g_test_add_func("/gsurf/tab-memory/webkit/session-scroll-saved", test_session_scroll_saved);
 	g_test_add_func("/gsurf/tab-memory/webkit/session-scroll-restored",
 		test_session_scroll_restored);

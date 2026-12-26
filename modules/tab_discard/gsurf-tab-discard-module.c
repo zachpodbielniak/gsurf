@@ -90,6 +90,22 @@ static const gchar edit_tracker_js[] =
  * in any frame of its own origin (a cross-origin frame cannot be read). */
 static const gchar probe_js[] =
 	"(function(){"
+	/* A choice other than the one the markup alone gives (HTML's
+	 * selectedness reset): the options with a `selected` attribute, the
+	 * last one in a single choice; without one a drop-down shows its first
+	 * option that is not disabled, and a list box none. WebKit does not
+	 * look at a disabled optgroup there, so neither does this: the other
+	 * reading would take the user's choice for the default. With every
+	 * option disabled there is nothing the user could have chosen. */
+	"function chosen(e){"
+	"var o=e.options,want=-1,open=false,j;"
+	"if(e.multiple){for(j=0;j<o.length;j++)"
+	"if(o[j].selected!==o[j].defaultSelected)return true;return false;}"
+	"for(j=0;j<o.length;j++){if(!o[j].disabled)open=true;"
+	"if(o[j].defaultSelected)want=j;}"
+	"if(!open)return false;"
+	"if(want<0&&e.size<=1)for(want=0;o[want].disabled;)want++;"
+	"return e.selectedIndex!==want;}"
 	"function scan(w,depth){"
 	"var d;"
 	"try{d=w.document;}catch(err){return false;}"
@@ -99,10 +115,8 @@ static const gchar probe_js[] =
 	"var els=d.querySelectorAll('input,textarea,select');"
 	"for(var i=0;i<els.length;i++){"
 	"var e=els[i],t=String(e.type||'').toLowerCase();"
-	"if(e.tagName==='SELECT'){"
-	"for(var j=0;j<e.options.length;j++)"
-	"if(e.options[j].selected!==e.options[j].defaultSelected)return true;"
-	"}else if(t==='checkbox'||t==='radio'){if(e.checked!==e.defaultChecked)return true;}"
+	"if(e.tagName==='SELECT'){if(chosen(e))return true;}"
+	"else if(t==='checkbox'||t==='radio'){if(e.checked!==e.defaultChecked)return true;}"
 	"else if(t==='file'){if(e.value!=='')return true;}"
 	"else if(t!=='hidden'&&t!=='submit'&&t!=='button'&&t!=='reset'&&t!=='image'){"
 	"if(e.value!==e.defaultValue)return true;}"
