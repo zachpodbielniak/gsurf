@@ -885,6 +885,13 @@ maybe_reassign(GsurfContainersModule *self, GsurfView *view, const gchar *uri)
 	if (gsurf_view_get_related(view))
 		return GSURF_POLICY_USE;
 
+	/* A discarded tab coming back (docs/tab-memory.org) is not going
+	 * anywhere: its page loads again in the container it was in, where
+	 * the user may have put it against the host rules. Moving it would
+	 * leave this tab behind, blank. */
+	if (gsurf_view_get_waking(view))
+		return GSURF_POLICY_USE;
+
 	/* 2. Only hosts assigned to an existing, different container. */
 	target = assigned_container(self, uri);
 	if (target == NULL || gsurf_container_registry_lookup(registry, target) == NULL ||

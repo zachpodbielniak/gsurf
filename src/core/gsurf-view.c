@@ -1782,6 +1782,17 @@ gsurf_view_get_discarded(GsurfView *self)
 }
 
 gboolean
+gsurf_view_get_waking(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
+
+	priv = gsurf_view_get_instance_private(self);
+	return priv->waking;
+}
+
+gboolean
 gsurf_view_get_discarded_scroll(GsurfView *self, gdouble *scroll_x, gdouble *scroll_y)
 {
 	GsurfViewPrivate *priv;
@@ -1879,8 +1890,18 @@ view_wake(GsurfView *self, gboolean load)
 	GsurfViewClass *klass = GSURF_VIEW_GET_CLASS(self);
 	g_autofree gchar *uri = NULL;
 
-	if (!priv->discarded)
+	if (!priv->discarded) {
+		/* Navigating while the page is still on its way back: this load
+		 * replaces that one, so the saved URI and title no longer stand
+		 * in for what comes, nor is its scroll position wanted. */
+		if (priv->waking && !load) {
+			priv->waking = FALSE;
+			priv->scroll_pending = FALSE;
+			g_clear_pointer(&priv->saved_uri, g_free);
+			g_clear_pointer(&priv->saved_title, g_free);
+		}
 		return FALSE;
+	}
 
 	/* 1. Signals flow again: the restore load is the user's business.
 	 *    Restoring the page, the saved URI and title stand in until it

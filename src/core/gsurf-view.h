@@ -756,6 +756,23 @@ gboolean gsurf_view_undiscard(GsurfView *self);
 gboolean gsurf_view_get_discarded(GsurfView *self);
 
 /**
+ * gsurf_view_get_waking:
+ * @self: a #GsurfView
+ *
+ * Whether a discarded view is on its way back: gsurf_view_undiscard()
+ * (or activating the tab, or a reload) started loading its page and
+ * nothing committed yet. A navigation asked for meanwhile
+ * (gsurf_view_load_uri(), back, forward) ends it. A module that moves
+ * navigations elsewhere leaves this load alone: it is the tab's own page
+ * coming back, not the tab going somewhere.
+ *
+ * Returns: whether the view's discarded page is loading again
+ *
+ * Since: 0.11.3
+ */
+gboolean gsurf_view_get_waking(GsurfView *self);
+
+/**
  * gsurf_view_get_discarded_scroll:
  * @self: a #GsurfView
  * @scroll_x: (out) (optional): the saved horizontal offset

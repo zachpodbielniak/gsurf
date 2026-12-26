@@ -463,6 +463,63 @@ test_tabs_reopen_uses_hint(void)
 	clear_window(fx.window);
 }
 
+/* A discarded tab that was put in Work on Media's host wakes where it
+ * was: the host rules do not take its page to a new tab in Media (which
+ * left this one blank). A navigation asked for while it wakes is judged
+ * as ever. */
+static void
+test_waking_stays(void)
+{
+	g_autofree gchar *page = url("localhost", "/page");
+	g_autofree gchar *free_page = url("127.0.0.1", "/page");
+	g_autofree gchar *set = url("localhost", "/set");
+	g_autoptr(GError) error = NULL;
+	GsurfView *front;
+	GsurfView *view;
+	GsurfView *moved;
+	guint i;
+
+	if (!setup())
+		return;
+	clear_window(fx.window);
+	view = add_tab(fx.window, "work", page);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(view), page);
+	front = add_tab(fx.window, GSURF_CONTAINER_DEFAULT, NULL);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(front), "about:blank");
+
+	/* 1. Discard, and show it again. */
+	g_assert_true(gsurf_view_discard(view, 0, 0, &error));
+	g_assert_no_error(error);
+	wait_loaded(view, "about:blank");
+	gsurf_window_set_active_view(fx.window, view);
+	g_assert_true(gsurf_view_get_waking(view));
+	wait_loaded(view, page);
+	gsurf_webkit_test_spin(100);
+	g_assert_false(gsurf_view_get_waking(view));
+	g_assert_cmpuint(gsurf_window_get_n_views(fx.window), ==, 2);
+	g_assert_true(gsurf_window_get_active_view(fx.window) == view);
+	g_assert_cmpstr(gsurf_view_get_container_id(view), ==, "work");
+
+	/* 2. A tab on a free host, woken and sent to Media's host at once:
+	 *    that is a navigation, and moves. */
+	gsurf_webkit_test_load(gsurf_webkit_test_native(view), free_page);
+	gsurf_window_set_active_view(fx.window, front);
+	g_assert_true(gsurf_view_discard(view, 0, 0, &error));
+	g_assert_no_error(error);
+	wait_loaded(view, "about:blank");
+	gsurf_window_set_active_view(fx.window, view);
+	g_assert_true(gsurf_view_get_waking(view));
+	gsurf_view_load_uri(view, set);
+	g_assert_false(gsurf_view_get_waking(view));
+	for (i = 0; i < 200 && gsurf_window_get_active_view(fx.window) == view; i++)
+		gsurf_webkit_test_spin(25);
+	moved = gsurf_window_get_active_view(fx.window);
+	g_assert_true(moved != view);
+	g_assert_cmpstr(gsurf_view_get_container_id(moved), ==, "media");
+	wait_loaded(moved, set);
+	clear_window(fx.window);
+}
+
 /* --- Tab context menu --- */
 
 /* The sidebar row (the widget with the "gsurf-tab-row" class) of the
@@ -902,6 +959,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/containers-module/webkit/actions", test_actions);
 	g_test_add_func("/gsurf/containers-module/webkit/tabs-reopen-uses-hint",
 		test_tabs_reopen_uses_hint);
+	g_test_add_func("/gsurf/containers-module/webkit/waking-stays", test_waking_stays);
 	g_test_add_func("/gsurf/containers-module/webkit/tabs-context-menu",
 		test_tabs_context_menu);
 	g_test_add_func("/gsurf/containers-module/webkit/tabs-strip-menu-rebuild",
