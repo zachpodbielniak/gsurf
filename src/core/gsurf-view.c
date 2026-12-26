@@ -518,7 +518,9 @@ static gboolean view_wake(GsurfView *self, gboolean load);
 /* TRUE if S begins with a real URI scheme ("http:", "about:", "file:", …).
  * Rejects host:port forms ("duckduckgo.com:8080", "localhost:8080") so they
  * are treated as bare addresses: a scheme has no '.' in it and is not followed
- * by a digit (which would be a port). */
+ * by a digit (which would be a port). "error: foo bar" is text to search for:
+ * no address starts with a blank after its scheme, except the JavaScript of
+ * a javascript: URI. */
 static gboolean
 gsurf_uri_has_scheme(const gchar *s)
 {
@@ -536,6 +538,8 @@ gsurf_uri_has_scheme(const gchar *s)
 		return FALSE;                    /* "host.tld:port" */
 	if (g_ascii_isdigit((guchar)p[1]))
 		return FALSE;                    /* "host:port" */
+	if (g_ascii_isspace((guchar)p[1]) && g_ascii_strncasecmp(s, "javascript:", 11) != 0)
+		return FALSE;                    /* "error: foo bar" */
 	return TRUE;
 }
 
@@ -599,11 +603,11 @@ gsurf_uri_canonicalize_file(const gchar *input)
 	g_autoptr(GFile) file = NULL;
 	g_autoptr(GUri) built = NULL;
 	g_autofree gchar *local = NULL;
+	const GUriFlags flags = G_URI_FLAGS_ENCODED_QUERY | G_URI_FLAGS_ENCODED_FRAGMENT;
 	const gchar *host;
 	const gchar *path;
 	gint port;
 
-	const GUriFlags flags = G_URI_FLAGS_ENCODED_QUERY | G_URI_FLAGS_ENCODED_FRAGMENT;
 	parsed = g_uri_parse(input, flags, &error);
 	if (parsed == NULL || g_uri_get_scheme(parsed) == NULL
 	    || g_ascii_strcasecmp(g_uri_get_scheme(parsed), "file") != 0)

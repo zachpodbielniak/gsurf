@@ -41,8 +41,15 @@ static gboolean
 looks_like_url(const gchar *s)
 {
 	g_autofree gchar *normalized = gsurf_view_normalize_uri(s);
+	const gchar *colon;
 
 	if (normalized == NULL)
+		return FALSE;
+	/* "error: foo bar" is no address (gsurf_view_normalize_uri() leaves
+	 * it alone), though it starts like one. */
+	colon = strchr(normalized, ':');
+	if (colon != NULL && g_ascii_isspace((guchar)colon[1]) &&
+	    g_ascii_strncasecmp(normalized, "javascript:", 11) != 0)
 		return FALSE;
 	return g_uri_peek_scheme(normalized) != NULL;
 }

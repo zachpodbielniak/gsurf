@@ -113,6 +113,8 @@ test_search_routing(void)
 		{ "bare words", "https://default.test/?q=bare%20words" },
 		{ "localhost tutorial", "https://default.test/?q=localhost%20tutorial" },
 		{ "localhostish", "https://default.test/?q=localhostish" },
+		{ "error: foo bar", "https://default.test/?q=error%3A%20foo%20bar" },
+		{ "javascript: alert(1)", NULL },
 		{ "hello\tworld.test", "https://default.test/?q=hello%09world.test" },
 		{ "empty cats", "https://default.test/?q=empty%20cats" },
 		{ "example.com", NULL },
