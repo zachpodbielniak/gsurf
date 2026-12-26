@@ -1025,6 +1025,16 @@ test_click_link_index(void)
 	g_free(text);
 	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "clicked") == 0);
 	g_assert_cmpstr(gsurf_view_get_title(second), ==, "second");
+
+	/* a selector is passed on as it was written, not only ASCII */
+	text = call(&h, "execute_javascript", "{\"code\":\"var a=document.createElement('a');"
+		"a.href='/p/cafe';a.title='caf\xc3\xa9';a.textContent='c';"
+		"document.body.appendChild(a);'ok'\"}", FALSE);
+	g_free(text);
+	text = call(&h, "click_link", "{\"selector\":\"a[title=\\\"caf\xc3\xa9\\\"]\"}", FALSE);
+	ASSERT_HAS(text, "/p/cafe");
+	g_free(text);
+	WAIT_UNTIL(g_strcmp0(gsurf_view_get_title(h.first), "cafe") == 0);
 	h_free(&h);
 }
 
@@ -1402,14 +1412,11 @@ test_socket(void)
 	/* Close the client and let the server see the EOF before it stops:
 	 * mcp-glib's transport does not keep itself alive for a pending read,
 	 * so stopping the server with a client still connected runs the
-	 * cancelled read's callback on a finalized transport. The server
-	 * warns about every client that hangs up (mcp-glib logs without a
-	 * domain). */
-	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "Transport error: *closed*");
+	 * cancelled read's callback on a finalized transport. A client that
+	 * hangs up is no warning (since mcp-glib 1.1). */
 	g_io_stream_close(G_IO_STREAM(connection), NULL, NULL);
 	for (i = 0; i < 40; i++)
 		gsurf_webkit_test_spin(25);
-	g_test_assert_expected_messages();
 	h_free(&h);
 }
 

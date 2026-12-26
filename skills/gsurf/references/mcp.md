@@ -30,7 +30,7 @@ modules:
       split_pane: true
 ```
 
-Only `transport: unix-socket` works in-process (other values log a message and start nothing). On activation the module prints the socket path. A dead socket left under the same `socket_name` is replaced (since 0.11.3); a second gsurf with a name in use gets a warning and no MCP server. Reconfiguring applies new tool flags at once and replaces the whole set (a tool no longer listed is off). Restart gsurf after editing the YAML. From a C config: `config->modules.mcp` (`GsurfMcpConfig`); `tools` is a `GHashTable` of tool name to `GINT_TO_POINTER(TRUE)`, e.g. `g_hash_table_replace(config->modules.mcp.tools, g_strdup("navigate"), GINT_TO_POINTER(TRUE))`.
+Only `transport: unix-socket` works in-process (with any other value the module warns and does not start, since 0.11.3; a stdio client can go through `socat - UNIX-CONNECT:SOCKET`). On activation the module prints the socket path. A dead socket left under the same `socket_name` is replaced (since 0.11.3); a second gsurf with a name in use gets a warning and no MCP server. Reconfiguring applies new tool flags at once and replaces the whole set (a tool no longer listed is off). Restart gsurf after editing the YAML. From a C config: `config->modules.mcp` (`GsurfMcpConfig`); `tools` is a `GHashTable` of tool name to `GINT_TO_POINTER(TRUE)`, e.g. `g_hash_table_replace(config->modules.mcp.tools, g_strdup("navigate"), GINT_TO_POINTER(TRUE))`.
 
 ## Tools
 
@@ -69,7 +69,7 @@ Errors are tool error results with a hint: `unknown view 42 (… list_views give
 ## Known issues
 
 - The stdio transport of mcp-glib crashes when the server stops with a client connected; there is no in-process stdio transport anyway.
-- mcp-glib logs `Transport error: Remote end closed connection` whenever a client hangs up: harmless.
+- A reply over 15 MiB is an error result (since 0.11.3): ask for a frame or a part of the page.
 
 ## Embedders and tests
 

@@ -517,7 +517,7 @@ modules:
 
   mcp:
     enabled: false
-    transport: unix-socket          # the only in-process transport
+    transport: unix-socket          # the only transport
     # socket_name: myproject        # gsurf-mcp-NAME.sock (default: PID-based)
 
     # Per-tool enable/disable (all default to false for safety)

@@ -85,7 +85,7 @@ Key strings use the syntax in [keybindings-and-modes.md](keybindings-and-modes.m
 
 ## Automation
 
-- **mcp** (off; built only with `make MCP=1`). MCP server on a Unix socket: `transport` (only `unix-socket` works in-process), `socket_name` (`$XDG_RUNTIME_DIR/gsurf-mcp-NAME.sock`; default `gsurf-mcp-<pid>.sock`), `tools` (one boolean per tool, all `false`; a reconfigure replaces the set). `port` and `host` are not options (reported as unknown). See [mcp.md](mcp.md).
+- **mcp** (off; built only with `make MCP=1`). MCP server on a Unix socket: `transport` (only `unix-socket`; anything else warns and does not start), `socket_name` (`$XDG_RUNTIME_DIR/gsurf-mcp-NAME.sock`; default `gsurf-mcp-<pid>.sock`), `tools` (one boolean per tool, all `false`; a reconfigure replaces the set). `port` and `host` are not options (reported as unknown). See [mcp.md](mcp.md).
 
 ## Checking a module from a shell
 

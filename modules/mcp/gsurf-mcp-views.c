@@ -1026,7 +1026,10 @@ tool_press_keys(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 	g_auto(GStrv) keys = NULL;
 	g_autofree gchar *pending = NULL;
 	GsurfKeymapFeed result = GSURF_KEYMAP_FEED_NONE;
-	GsurfWindow *window = gsurf_mcp_window(&error);
+	GsurfWindow *active = gsurf_mcp_window(&error);
+	/* kept for the whole sequence: a key may close it */
+	g_autoptr(GsurfWindow) window = active != NULL ? g_object_ref(active) : NULL;
+	GsurfApplication *app;
 	GsurfView *view;
 	guint i;
 
@@ -1044,13 +1047,17 @@ tool_press_keys(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 		view = gsurf_window_get_active_view(window);
 		gsurf_keyseq_key_to_event(keys[i], &keyval, &mods);
 		/* As from the keyboard: an open minibuffer prompt first. */
-		if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, mods)) {
+		if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, mods))
 			result = GSURF_KEYMAP_FEED_DONE;
-			continue;
-		}
-		result = gsurf_keymap_manager_feed_key(km, window, view, keyval, mods,
-			view != NULL && gsurf_module_manager_is_typing(mgr, view));
+		else
+			result = gsurf_keymap_manager_feed_key(km, window, view, keyval, mods,
+				view != NULL && gsurf_module_manager_is_typing(mgr, view));
 		if (result == GSURF_KEYMAP_FEED_NONE)
+			break;
+		/* the key closed the window: nothing takes the rest */
+		app = gsurf_module_manager_get_application(mgr);
+		if (app == NULL ||
+		    !g_ptr_array_find(gsurf_application_get_windows(app), window, NULL))
 			break;
 	}
 	pending = gsurf_keymap_manager_get_pending_sequence(km);

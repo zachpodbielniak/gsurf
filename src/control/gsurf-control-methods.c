@@ -199,6 +199,16 @@ get_window(GsurfControlServer *server, GError **error)
 	return window;
 }
 
+/* Whether @window is still one of the application's (it may have closed). */
+static gboolean
+window_is_open(GsurfControlServer *server, GsurfWindow *window)
+{
+	GsurfApplication *app = gsurf_control_server_get_application(server);
+
+	return app != NULL &&
+		g_ptr_array_find(gsurf_application_get_windows(app), window, NULL);
+}
+
 static GsurfView *
 view_by_id(GsurfWindow *window, gint64 id, GError **error)
 {
@@ -1725,7 +1735,8 @@ m_keymap_press(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer
 	g_autofree gchar *pending = NULL;
 	GError *error = NULL;
 	GsurfKeymapFeed result = GSURF_KEYMAP_FEED_NONE;
-	GsurfWindow *window;
+	/* kept for the whole sequence: a key may close it */
+	g_autoptr(GsurfWindow) window = NULL;
 	GsurfView *view;
 	const gchar *text = NULL;
 	gboolean typing = FALSE;
@@ -1738,6 +1749,7 @@ m_keymap_press(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer
 		fail(inv, error);
 		return;
 	}
+	g_object_ref(window);
 	if (text == NULL) {
 		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
 			"missing 'keys' (\"C-x b\")");
@@ -1760,13 +1772,17 @@ m_keymap_press(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer
 		view = gsurf_window_get_active_view(window);
 		gsurf_keyseq_key_to_event(keys[i], &keyval, &mods);
 		/* As from the keyboard: an open minibuffer prompt first. */
-		if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, mods)) {
+		if (gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, mods))
 			result = GSURF_KEYMAP_FEED_DONE;
-			continue;
-		}
-		result = gsurf_keymap_manager_feed_key(km, window, view, keyval, mods, typing);
+		else
+			result = gsurf_keymap_manager_feed_key(km, window, view, keyval, mods, typing);
 		if (result == GSURF_KEYMAP_FEED_NONE)
 			break;
+		/* the key closed the window: nothing takes the rest */
+		if (!window_is_open(server, window)) {
+			i++;
+			break;
+		}
 	}
 	pending = gsurf_keymap_manager_get_pending_sequence(km);
 	b = json_builder_new();
@@ -1774,8 +1790,7 @@ m_keymap_press(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer
 	json_builder_set_member_name(b, "result");
 	json_builder_add_string_value(b, feed_names[result]);
 	json_builder_set_member_name(b, "consumed");
-	json_builder_add_int_value(b, i < g_strv_length(keys) && result == GSURF_KEYMAP_FEED_NONE
-		? (gint64)i : (gint64)g_strv_length(keys));
+	json_builder_add_int_value(b, (gint64)i);
 	add_string_or_null(b, "pending", pending);
 	json_builder_end_object(b);
 	gsurf_control_invocation_return_value(inv, json_builder_get_root(b));
@@ -3151,11 +3166,9 @@ m_modules_toggle(GsurfControlServer *server, GsurfControlInvocation *inv, gpoint
 		return;
 	}
 	gsurf_module_set_enabled(module, enable);
-	if (enable && !gsurf_module_is_active(module))
-		gsurf_module_activate(module);
-	else if (!enable && gsurf_module_is_active(module))
-		gsurf_module_deactivate(module);
-	if (enable != gsurf_module_is_active(module)) {
+	/* sorts the modules again: activate() may have set the priority */
+	if (!gsurf_module_manager_set_module_active(gsurf_module_manager_get_default(), module,
+			enable)) {
 		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_FAILED,
 			"module '%s' did not %s", name, enable ? "activate" : "deactivate");
 		return;

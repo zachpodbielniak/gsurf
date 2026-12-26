@@ -29,10 +29,9 @@ G_BEGIN_DECLS
 /**
  * GsurfMcpConfig:
  * @enabled: run the module (`enabled`, default %FALSE)
- * @transport: (nullable): the in-process transport (`transport`, default
- *   "unix-socket", the only one served in-process; any other value makes
- *   the module listen on nothing and point at the gsurf-mcp relay;
- *   %NULL or "" is "unix-socket")
+ * @transport: (nullable): the transport (`transport`, default
+ *   "unix-socket", the only one; with any other value the module warns
+ *   and does not start; %NULL or "" is "unix-socket")
  * @socket_name: (nullable): the socket is
  *   `$XDG_RUNTIME_DIR/gsurf-mcp-<socket_name>.sock` (`socket_name`,
  *   default %NULL or "": `gsurf-mcp-<pid>.sock`)

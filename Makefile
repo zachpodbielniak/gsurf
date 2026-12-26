@@ -590,7 +590,7 @@ help:
 	@echo "  PREFIX=path        - Set installation prefix"
 	@echo "  GTK_BACKEND=gtk3   - WebKit2GTK 4.1 / GTK3 (default)"
 	@echo "  GTK_BACKEND=gtk4   - WebKitGTK 6.0 / GTK4"
-	@echo "  MCP=1              - Build the MCP server module + relay"
+	@echo "  MCP=1              - Build the MCP server module"
 	@echo "  BUILD_GIR=1        - Generate GObject Introspection data"
 	@echo "  BUILD_TESTS=0      - Disable test building"
 	@echo ""

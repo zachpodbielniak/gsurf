@@ -32,6 +32,7 @@
 #include <json-glib/json-glib.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include <control/gsurf-control-server.h>
 #include "../modules/include/gsurf-sync-wait.h"
 
 /* The module's in-process entry points (G_MODULE_EXPORT in mcp.so). */
@@ -104,12 +105,17 @@ typedef struct { GsurfViewClass parent; } SlowViewClass;
 GType slow_view_get_type(void);
 G_DEFINE_TYPE(SlowView, slow_view, GSURF_TYPE_VIEW)
 
+static const gchar *slow_answer = "late";   /* what its page says */
+static guint        slow_scripts;           /* the scripts it was given */
+static gchar       *slow_script;            /* the last of them */
+static guint        slow_inputs;            /* keys and clicks it was sent */
+
 static gboolean
 slow_view_answer(gpointer data)
 {
 	GTask *task = data;
 
-	g_task_return_pointer(task, g_strdup("late"), g_free);
+	g_task_return_pointer(task, g_strdup(slow_answer), g_free);
 	g_object_unref(task);
 	return G_SOURCE_REMOVE;
 }
@@ -118,7 +124,9 @@ static void
 slow_view_run_javascript_async(GsurfView *view, const gchar *script, GCancellable *cancellable,
                                GAsyncReadyCallback callback, gpointer user_data)
 {
-	(void)script;
+	slow_scripts++;
+	g_free(slow_script);
+	slow_script = g_strdup(script);
 	g_timeout_add(300, slow_view_answer, g_task_new(view, cancellable, callback, user_data));
 }
 
@@ -129,9 +137,19 @@ slow_view_run_javascript_finish(GsurfView *view, GAsyncResult *result, GError **
 	return g_task_propagate_pointer(G_TASK(result), error);
 }
 
+static gboolean
+slow_view_send_input(GsurfView *view, GsurfViewInput kind, gdouble x, gdouble y, guint code,
+                     guint modifiers, const gchar *text, GError **error)
+{
+	g_assert_true(GSURF_IS_VIEW(view));
+	slow_inputs++;
+	return TRUE;
+}
+
 static void
 slow_view_class_init(SlowViewClass *klass)
 {
+	GSURF_VIEW_CLASS(klass)->send_input = slow_view_send_input;
 	GSURF_VIEW_CLASS(klass)->run_javascript_async = slow_view_run_javascript_async;
 	GSURF_VIEW_CLASS(klass)->run_javascript_finish = slow_view_run_javascript_finish;
 }
@@ -372,6 +390,7 @@ struct _TestTreeModule
 	GString    *log;
 	guint64     parent_of_c;   /* what get_parent answers for every view */
 	gboolean    collapsed;
+	gboolean    raise_on_activate;   /* activate() claims the top priority */
 };
 
 static void test_tree_provider_init(GsurfTabTreeProviderInterface *iface);
@@ -458,6 +477,14 @@ t_name(GsurfModule *module)
 	return "test-tree";
 }
 
+static gboolean
+t_activate(GsurfModule *module)
+{
+	if (TEST_TREE_MODULE(module)->raise_on_activate)
+		gsurf_module_set_priority(module, GSURF_PRIORITY_HIGHEST);
+	return TRUE;
+}
+
 static void
 test_tree_module_finalize(GObject *object)
 {
@@ -470,6 +497,7 @@ test_tree_module_class_init(TestTreeModuleClass *klass)
 {
 	G_OBJECT_CLASS(klass)->finalize = test_tree_module_finalize;
 	GSURF_MODULE_CLASS(klass)->get_name = t_name;
+	GSURF_MODULE_CLASS(klass)->activate = t_activate;
 }
 
 static void
@@ -1473,6 +1501,139 @@ test_secret_hold(void)
 	h_free(&h);
 }
 
+/* Adds a SlowView to @h's window (which owns it) and makes it active. */
+static GsurfView *
+h_slow(H *h)
+{
+	GsurfView *slow = g_object_new(slow_view_get_type(), NULL);
+
+	gsurf_window_add_view(h->window, slow);
+	g_object_unref(slow);
+	gsurf_window_set_active_view(h->window, slow);
+	return slow;
+}
+
+/* click and type_text use their view after a wait in which its tab was
+ * closed. */
+static gboolean
+close_active(gpointer data)
+{
+	H *h = data;
+
+	gsurf_window_remove_view(h->window, gsurf_window_get_active_view(h->window));
+	return G_SOURCE_REMOVE;
+}
+
+static void
+test_input_view_closed(void)
+{
+	static const gchar *const calls[][2] = {
+		{ "click", "{\"selector\":\"#x\"}" },
+		{ "type_text", "{\"selector\":\"#x\",\"text\":\"hi\"}" },
+	};
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(TRUE, "      click: true\n      type_text: true\n");
+	guint i;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	slow_answer = "[10,20]";
+	for (i = 0; i < G_N_ELEMENTS(calls); i++) {
+		gpointer weak = h_slow(&h);
+		guint before = slow_inputs;
+
+		g_object_add_weak_pointer(G_OBJECT(weak), &weak);
+		g_timeout_add(20, close_active, &h);
+		g_free(call(&h, calls[i][0], calls[i][1], FALSE));
+		g_assert_cmpuint(slow_inputs, ==, before + 1);
+		g_assert_null(weak);
+	}
+	slow_answer = "late";
+	h_free(&h);
+}
+
+/* A reply larger than mcp-glib can queue is an error, not the end of the
+ * session; escaped, 6 MiB of control characters are 36 MiB. */
+static void
+test_reply_size(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	g_autofree gchar *big = g_strnfill(16 * 1024 * 1024, 'x');
+	g_autofree gchar *escaped = g_strnfill(6 * 1024 * 1024, '\001');
+	g_autofree gchar *fits = g_strnfill(14 * 1024 * 1024, 'x');
+	gchar *text;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	h_slow(&h);
+	slow_answer = big;
+	text = call(&h, "get_page_html", NULL, TRUE);
+	ASSERT_HAS(text, "the reply of get_page_html is 16.0 MiB");
+	g_free(text);
+	slow_answer = escaped;
+	g_free(call(&h, "get_page_text", NULL, TRUE));
+	slow_answer = fits;
+	text = call(&h, "get_page_text", NULL, FALSE);
+	g_assert_cmpuint(strlen(text), ==, strlen(fits));
+	g_free(text);
+	slow_answer = "late";
+	h_free(&h);
+}
+
+/* Models send booleans as strings too; other text is an error. A
+ * selector reaches the page as it was written. */
+static void
+test_argument_forms(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	gchar *text;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	h_tree(&h);
+	text = call(&h, "toggle_module", "{\"name\":\"test-tree\",\"enabled\":\"false\"}", FALSE);
+	g_assert_cmpstr(text, ==, "deactivated");
+	g_free(text);
+	g_assert_false(gsurf_module_is_active(GSURF_MODULE(h.tree)));
+	text = call(&h, "toggle_module", "{\"name\":\"test-tree\",\"enabled\":\"true\"}", FALSE);
+	g_assert_cmpstr(text, ==, "activated");
+	g_free(text);
+	g_assert_true(gsurf_module_is_active(GSURF_MODULE(h.tree)));
+	text = call(&h, "toggle_module", "{\"name\":\"test-tree\",\"enabled\":\"maybe\"}", TRUE);
+	ASSERT_HAS(text, "'enabled'");
+	g_free(text);
+	g_free(call(&h, "reload", "{\"bypass_cache\":\"maybe\"}", TRUE));
+	g_free(call(&h, "find_text", "{\"text\":\"x\",\"backward\":\"maybe\"}", TRUE));
+
+	h_slow(&h);
+	g_free(call(&h, "click_link",
+		"{\"selector\":\"a[title=\\\"caf\xc3\xa9\\\"]\"}", FALSE));
+	ASSERT_HAS(slow_script, "querySelector(\"a[title=\\\"caf\xc3\xa9\\\"]\")");
+	h_free(&h);
+}
+
+/* The only transport is the socket: another one is a failure. */
+static void
+test_transport(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(FALSE, "    transport: stdio\n");
+
+	if (!h_mcp(&h, yaml))
+		return;
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*transport 'stdio' is not supported*");
+	g_assert_false(gsurf_module_activate(h.mcp));
+	g_test_assert_expected_messages();
+	g_assert_false(gsurf_module_is_active(h.mcp));
+	gsurf_config_set_default(NULL);
+	g_clear_object(&h.config);
+}
+
 /* "test-close": closes the view it is given, logging its id. */
 static gboolean
 cmd_test_close(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
@@ -1531,6 +1692,113 @@ test_press_keys_close(void)
 
 	gsurf_keymap_manager_bind(km, "default", "global", "M-q", NULL, NULL);
 	gsurf_module_manager_unregister_command(mgr, "test-close");
+	h_free(&h);
+}
+
+static void
+control_done(GObject *source, GAsyncResult *res, gpointer data)
+{
+	*(gchar **)data = gsurf_control_server_dispatch_finish(GSURF_CONTROL_SERVER(source),
+		res);
+}
+
+/* @method over the control server, in-process: the answer's line. */
+static gchar *
+control(const gchar *method, const gchar *params)
+{
+	g_autoptr(GsurfControlServer) server = gsurf_control_server_new(NULL);
+	g_autofree gchar *request = g_strdup_printf(
+		"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"%s\",\"params\":%s}", method, params);
+	gchar *line = NULL;
+
+	gsurf_control_server_dispatch(server, request, control_done, &line);
+	while (line == NULL)
+		g_main_context_iteration(NULL, TRUE);
+	return line;
+}
+
+/* Activating a module sorts the modules again: its activate() may have
+ * changed its priority. The tool does, and the control method. */
+static void
+test_toggle_sorts(void)
+{
+	H h = { 0 };
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	guint round;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	h_tree(&h);
+	h.tree->raise_on_activate = TRUE;
+	for (round = 0; round < 2; round++) {
+		GPtrArray *modules;
+		guint i;
+
+		/* last in the list until it is activated */
+		gsurf_module_deactivate(GSURF_MODULE(h.tree));
+		gsurf_module_set_priority(GSURF_MODULE(h.tree), G_MAXINT);
+		gsurf_module_manager_set_module_active(mgr, h.mcp, FALSE);
+		if (round == 0)
+			g_free(call(&h, "toggle_module", "{\"name\":\"test-tree\"}", FALSE));
+		else
+			g_free(control("modules.toggle", "{\"name\":\"test-tree\"}"));
+		g_assert_true(gsurf_module_is_active(GSURF_MODULE(h.tree)));
+		modules = gsurf_module_manager_get_modules(mgr);
+		g_assert_cmpuint(modules->len, >=, 2);
+		for (i = 1; i < modules->len; i++)
+			g_assert_cmpint(gsurf_module_get_priority(g_ptr_array_index(modules, i - 1)),
+				<=, gsurf_module_get_priority(g_ptr_array_index(modules, i)));
+		/* the next round starts with it out of place */
+		gsurf_module_set_priority(GSURF_MODULE(h.tree), G_MAXINT);
+	}
+	h_free(&h);
+}
+
+/* "test-gone": the window closes. */
+static gboolean
+cmd_test_gone(GsurfWindow *window, GsurfView *view, const gchar *args, gpointer data,
+              GError **error)
+{
+	(void)view;
+	(void)args;
+	(void)error;
+	(*(guint *)data)++;
+	gsurf_application_remove_window(gsurf_module_manager_get_application(
+		gsurf_module_manager_get_default()), window);
+	return TRUE;
+}
+
+/* Keys after the one that closed the window go nowhere: neither
+ * press_keys nor keymap.press feeds a closed window. */
+static void
+test_press_keys_window_closed(void)
+{
+	H h = { 0 };
+	g_autofree gchar *yaml = config_yaml(TRUE, NULL);
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	GsurfKeymapManager *km = gsurf_keymap_manager_get_default();
+	guint gone = 0;
+	gchar *text;
+
+	if (!h_mcp(&h, yaml))
+		return;
+	h_window(&h);
+	gsurf_module_manager_register_command(mgr, "test-gone", "close the window",
+		GSURF_COMMAND_NONE, cmd_test_gone, &gone, NULL);
+	g_assert_true(gsurf_keymap_manager_bind(km, "default", "global", "M-q", "test-gone", NULL));
+
+	g_free(call(&h, "press_keys", "{\"keys\":\"M-q M-q\"}", FALSE));
+	g_assert_cmpuint(gone, ==, 1);
+	gsurf_application_add_window(h.app, h.window);
+	text = control("keymap.press", "{\"keys\":\"M-q M-q\"}");
+	ASSERT_HAS(text, "\"consumed\":1");
+	g_free(text);
+	g_assert_cmpuint(gone, ==, 2);
+
+	gsurf_keymap_manager_bind(km, "default", "global", "M-q", NULL, NULL);
+	gsurf_module_manager_unregister_command(mgr, "test-gone");
 	h_free(&h);
 }
 
@@ -1900,7 +2168,13 @@ main(int argc, char *argv[])
 	g_test_add_func("/mcp/containers", test_containers);
 	g_test_add_func("/mcp/cookies", test_cookies);
 	g_test_add_func("/mcp/secret-hold", test_secret_hold);
+	g_test_add_func("/mcp/input-view-closed", test_input_view_closed);
+	g_test_add_func("/mcp/reply-size", test_reply_size);
+	g_test_add_func("/mcp/argument-forms", test_argument_forms);
+	g_test_add_func("/mcp/toggle-sorts", test_toggle_sorts);
+	g_test_add_func("/mcp/transport", test_transport);
 	g_test_add_func("/mcp/press-keys-close", test_press_keys_close);
+	g_test_add_func("/mcp/press-keys-window-closed", test_press_keys_window_closed);
 	g_test_add_func("/mcp/nested-wait-view-closed", test_nested_wait_view_closed);
 	g_test_add_func("/mcp/nested-wait-bounded", test_nested_wait_bounded);
 	g_test_add_func("/mcp/frames", test_frames);

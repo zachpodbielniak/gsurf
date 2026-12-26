@@ -34,7 +34,7 @@ struct _GsurfMcpModule
 {
 	GsurfModule parent_instance;
 
-	gchar *transport;     /* "unix-socket" (default), "stdio" */
+	gchar *transport;     /* "unix-socket", the only one */
 	gchar *socket_name;   /* optional custom name */
 
 	McpUnixSocketServer *unix_server;
@@ -258,11 +258,12 @@ tool_reload(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 {
 	g_autoptr(GError) verr = NULL;
 	GsurfView *view = gsurf_mcp_target_view(args, &verr);
-	gboolean bypass = args && json_object_has_member(args, "bypass_cache")
-		? json_object_get_boolean_member(args, "bypass_cache") : FALSE;
+	gboolean bypass = FALSE;
 
 	if (view == NULL)
 		return gsurf_mcp_gerror(verr, "no active view");
+	if (!gsurf_mcp_arg_bool(args, "bypass_cache", &bypass, &verr))
+		return gsurf_mcp_gerror(verr, NULL);
 	gsurf_view_reload(view, bypass);
 	return text_result("ok");
 }
@@ -417,14 +418,15 @@ tool_find_text(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 	GsurfView *view = gsurf_mcp_target_view(args, &verr);
 	const gchar *text = args && json_object_has_member(args, "text")
 		? json_object_get_string_member(args, "text") : NULL;
-	gboolean forward = !(args && json_object_has_member(args, "backward") &&
-		json_object_get_boolean_member(args, "backward"));
+	gboolean backward = FALSE;
 
 	if (view == NULL)
 		return gsurf_mcp_gerror(verr, "no active view");
+	if (!gsurf_mcp_arg_bool(args, "backward", &backward, &verr))
+		return gsurf_mcp_gerror(verr, NULL);
 	if (text == NULL)
 		return error_result("missing 'text'");
-	gsurf_view_find(view, text, FALSE, forward);
+	gsurf_view_find(view, text, FALSE, !backward);
 	return text_result("ok");
 }
 
@@ -445,11 +447,16 @@ tool_click_link(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 		return gsurf_mcp_gerror(verr, "no active view");
 
 	if (args && json_object_has_member(args, "selector")) {
-		const gchar *sel = json_object_get_string_member(args, "selector");
-		g_autofree gchar *esc = g_strescape(sel ? sel : "", NULL);
+		const gchar *sel = gsurf_mcp_arg_string(args, "selector");
+		g_autoptr(JsonNode) node = json_node_new(JSON_NODE_VALUE);
+		g_autofree gchar *literal = NULL;
+
+		/* a JSON string is a JavaScript one, whatever it holds */
+		json_node_set_string(node, sel != NULL ? sel : "");
+		literal = json_to_string(node, FALSE);
 		js = g_strdup_printf(
-			"(function(){var e=document.querySelector(\"%s\");"
-			"if(e){e.click();return e.href||'clicked';}return null;})()", esc);
+			"(function(){var e=document.querySelector(%s);"
+			"if(e){e.click();return e.href||'clicked';}return null;})()", literal);
 	} else {
 		gint64 idx = (args && json_object_has_member(args, "index"))
 			? json_object_get_int_member(args, "index") : 0;
@@ -530,7 +537,9 @@ static McpToolResult *
 tool_click(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 {
 	g_autoptr(GError) verr = NULL;
-	GsurfView *view = gsurf_mcp_target_view(args, &verr);
+	GsurfView *target = gsurf_mcp_target_view(args, &verr);
+	/* kept past the waits, whose loop may close its tab */
+	g_autoptr(GsurfView) view = target != NULL ? g_object_ref(target) : NULL;
 	const gchar *selector = args && json_object_has_member(args, "selector")
 		? json_object_get_string_member(args, "selector") : NULL;
 	gint64 button = args && json_object_has_member(args, "button")
@@ -577,7 +586,9 @@ static McpToolResult *
 tool_type_text(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 {
 	g_autoptr(GError) verr = NULL;
-	GsurfView *view = gsurf_mcp_target_view(args, &verr);
+	GsurfView *target = gsurf_mcp_target_view(args, &verr);
+	/* kept past the waits, whose loop may close its tab */
+	g_autoptr(GsurfView) view = target != NULL ? g_object_ref(target) : NULL;
 	const gchar *text = args && json_object_has_member(args, "text")
 		? json_object_get_string_member(args, "text") : NULL;
 	const gchar *selector = args && json_object_has_member(args, "selector")
@@ -688,6 +699,7 @@ snap_done(GObject *source, GAsyncResult *res, gpointer data)
 static GBytes *
 snapshot_sync(GsurfView *view, GError **error)
 {
+	g_autoptr(GsurfView) kept = g_object_ref(view);
 	SnapCtx c = { 0 };
 
 	gsurf_sync_wait_begin(&c.w, view);
@@ -785,11 +797,11 @@ tool_get_history(McpServer *s, const gchar *name, JsonObject *args, gpointer ud)
 		g_auto(GStrv) lines = g_strsplit(contents, "\n", -1);
 		guint total = g_strv_length(lines);
 		guint start = (limit > 0 && total > limit) ? (guint)(total - limit) : 0;
-		GString *out = g_string_new(NULL);
+		g_autoptr(GString) out = g_string_new(NULL);
 		for (guint i = start; i < total; i++)
 			if (*lines[i] != '\0')
 				g_string_append_printf(out, "%s\n", lines[i]);
-		return text_result(g_string_free_and_steal(out));
+		return text_result(out->str);
 	}
 }
 
@@ -964,8 +976,7 @@ tool_site_settings(McpServer *s, const gchar *name, JsonObject *args, gpointer u
 	const gchar *host_arg = string_arg(args, "host");
 	const gchar *key = string_arg(args, "key");
 	const gchar *value = string_arg(args, "value");
-	gboolean reset = args != NULL && json_object_has_member(args, "reset") &&
-		json_object_get_boolean_member(args, "reset");
+	gboolean reset = FALSE;
 	g_autoptr(JsonBuilder) b = NULL;
 	g_autoptr(JsonGenerator) gen = NULL;
 	g_autoptr(JsonNode) root = NULL;
@@ -980,6 +991,8 @@ tool_site_settings(McpServer *s, const gchar *name, JsonObject *args, gpointer u
 	(void)ud;
 	if (store == NULL)
 		return error_result("this instance keeps no site settings");
+	if (!gsurf_mcp_arg_bool(args, "reset", &reset, &error))
+		return gsurf_mcp_gerror(error, NULL);
 
 	/* 1. The site: 'host', else the target view's. */
 	if (host_arg != NULL) {
@@ -1172,8 +1185,8 @@ tool_toggle_module(McpServer *s, const gchar *name, JsonObject *args, gpointer u
 	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
 	const gchar *mod_name = args && json_object_has_member(args, "name")
 		? json_object_get_string_member(args, "name") : NULL;
-	gboolean enable = !(args && json_object_has_member(args, "enabled") &&
-		!json_object_get_boolean_member(args, "enabled"));
+	g_autoptr(GError) error = NULL;
+	gboolean enable = TRUE;
 	GsurfModule *mod;
 
 	if (mod_name == NULL)
@@ -1181,11 +1194,15 @@ tool_toggle_module(McpServer *s, const gchar *name, JsonObject *args, gpointer u
 	mod = gsurf_module_manager_get_module(mgr, mod_name);
 	if (mod == NULL)
 		return error_result("no such module");
+	if (!gsurf_mcp_arg_bool(args, "enabled", &enable, &error))
+		return gsurf_mcp_gerror(error, NULL);
 
-	if (enable)
-		gsurf_module_activate(mod);
-	else
-		gsurf_module_deactivate(mod);
+	/* set_module_active() sorts the modules again: activate() may have set
+	 * the priority the keys are dispatched by */
+	gsurf_module_set_enabled(mod, enable);
+	if (!gsurf_module_manager_set_module_active(mgr, mod, enable))
+		return gsurf_mcp_error("module '%s' did not %s", mod_name,
+			enable ? "activate" : "deactivate");
 	return text_result(enable ? "activated" : "deactivated");
 }
 
@@ -1329,6 +1346,63 @@ build_schema(const GsurfMcpToolDef *def)
 	return json_builder_get_root(b);
 }
 
+/* mcp-glib closes a session whose queued output reaches 16 MiB
+ * (MCP_STDIO_MAX_QUEUED_BYTES), so a reply has to stay below it, with
+ * room for the envelope and for small messages queued before it. */
+#define MAX_REPLY_BYTES ((gsize)15 << 20)
+
+/*
+ * The size of @result as sent, or a lower one that is certainly small
+ * enough: JSON makes at most six bytes of one, so only a large result is
+ * worth serializing here.
+ */
+static gsize
+result_size(McpToolResult *result)
+{
+	JsonArray *content = mcp_tool_result_get_content(result);
+	g_autoptr(JsonNode) node = NULL;
+	g_autofree gchar *text = NULL;
+	gsize raw = 0;
+	guint i;
+
+	for (i = 0; content != NULL && i < json_array_get_length(content); i++) {
+		JsonObject *item = json_array_get_object_element(content, i);
+		const gchar *part = json_object_get_string_member_with_default(item, "text", NULL);
+
+		if (part == NULL)
+			part = json_object_get_string_member_with_default(item, "data", NULL);
+		raw += part != NULL ? strlen(part) : 0;
+	}
+	if (raw < MAX_REPLY_BYTES / 8)
+		return raw;
+	node = mcp_tool_result_to_json(result);
+	text = json_to_string(node, FALSE);
+	return strlen(text);
+}
+
+/*
+ * Every tool runs through here: @user_data is its definition.
+ */
+static McpToolResult *
+run_tool(McpServer *server, const gchar *name, JsonObject *args, gpointer user_data)
+{
+	const GsurfMcpToolDef *def = user_data;
+	McpToolResult *result;
+	gsize size;
+
+	result = def->handler(server, name, args, NULL);
+
+	size = result != NULL ? result_size(result) : 0;
+	if (size > MAX_REPLY_BYTES) {
+		mcp_tool_result_unref(result);
+		return gsurf_mcp_error("the reply of %s is %.1f MiB; %.0f MiB is the most that can "
+			"be sent (ask for less: one frame, a part of the page with "
+			"execute_javascript, save_screenshot instead of screenshot)", name,
+			(gdouble)size / (1 << 20), (gdouble)MAX_REPLY_BYTES / (1 << 20));
+	}
+	return result;
+}
+
 static void
 register_tools(GsurfMcpModule *self, McpServer *server)
 {
@@ -1349,7 +1423,7 @@ register_tools(GsurfMcpModule *self, McpServer *server)
 			mcp_tool_set_input_schema(tool, schema);
 			json_node_unref(schema);
 
-			mcp_server_add_tool(server, tool, def->handler, self, NULL);
+			mcp_server_add_tool(server, tool, run_tool, (gpointer)def, NULL);
 			g_object_unref(tool);
 		}
 	}
@@ -1580,12 +1654,13 @@ gsurf_mcp_activate(GsurfModule *module)
 	g_autofree gchar *sock = NULL;
 	g_autoptr(GError) error = NULL;
 
-	/* Unix socket is the only transport wired up here; stdio is handled
-	 * by the standalone gsurf-mcp relay. */
+	/* The Unix socket is the only transport: a browser's stdin and stdout
+	 * are not a client's. */
 	if (self->transport != NULL && g_strcmp0(self->transport, "unix-socket") != 0) {
-		g_message("gsurf mcp: transport '%s' not supported in-process; "
-			"use the gsurf-mcp relay", self->transport);
-		return TRUE;
+		g_warning("gsurf mcp: transport '%s' is not supported, only 'unix-socket' is; "
+			"the server is not started (a client that speaks stdio can connect "
+			"with 'socat - UNIX-CONNECT:SOCKET')", self->transport);
+		return FALSE;
 	}
 
 	if (self->socket_name != NULL)

@@ -19,7 +19,7 @@ Since 0.5 every gsurf also has a control socket ([[file:control.org][control.org
 modules:
   mcp:
     enabled: true
-    transport: unix-socket          # in-process transport (default)
+    transport: unix-socket          # the only transport
     # socket_name: myproject        # -> $XDG_RUNTIME_DIR/gsurf-mcp-myproject.sock
                                      #    (default: gsurf-mcp-<pid>.sock)
     tools:
@@ -41,7 +41,7 @@ modules:
       # execute_javascript: true    # powerful; enable deliberately
 #+end_src
 
-On activation the module prints the socket path it is listening on. With a fixed =socket_name=, the socket a finished or crashed gsurf left is removed first (since 0.11.3); when another gsurf still listens on it, the module does not start and says so, and a file of that name that is not a socket is never touched. =data/default-config.yaml= lists every tool (all =false=). A reconfigure (=configure()= again) applies the new flags to the next session and to in-process calls at once; it replaces the whole set, so a tool no longer listed is off. =transport= other than =unix-socket= serves nothing in-process (the module says so and listens on nothing).
+On activation the module prints the socket path it is listening on. The socket is the only transport: with any other =transport= (=stdio=) the module warns and does not start (since 0.11.3; before, it said to use a relay that does not exist and counted as active). A client that speaks MCP over stdio reaches the socket through =socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/gsurf-mcp-NAME.sock=. With a fixed =socket_name=, the socket a finished or crashed gsurf left is removed first (since 0.11.3); when another gsurf still listens on it, the module does not start and says so, and a file of that name that is not a socket is never touched. =data/default-config.yaml= lists every tool (all =false=). A reconfigure (=configure()= again) applies the new flags to the next session and to in-process calls at once; it replaces the whole set, so a tool no longer listed is off. =transport= other than =unix-socket= serves nothing in-process (the module says so and listens on nothing).
 
 ** From C
 
@@ -120,7 +120,7 @@ Tools that change wmux panes or windows return the current wmux window's panes a
 | =set_cookie= | =name=, =value=, =domain=, =path?=, =expires?=, =secure?=, =http_only?=, =same_site?=, =view?= | Store one cookie in the view's session (its container's), HttpOnly too, as a server would set it (since 0.5.11) |
 | =get_config= / =set_config= | (=key=, =value=) | Browser configuration |
 | =set_setting= | =key=, =value= | Web-engine setting, applied to the active view |
-| =list_modules= / =toggle_module= | (=name=, =enabled?=) | Modules |
+| =list_modules= / =toggle_module= | (=name=, =enabled?=) | Modules; a module that does not start or stop is an error (since 0.11.3) |
 | =site_settings= | =host?=, =key?=, =value?=, =reset?=, =view?= | A site's per-site settings as JSON (={host, settings: {key: {value, source}}}=; the site is =host=, else the view's); =key= + =value= sets one (="default"= forgets it), =reset= forgets them all (since 0.11.0, see [[file:site-settings.org][site-settings.org]]) |
 
 Content/scripting tools run JavaScript synchronously via a nested main loop so the MCP handler can return the result.
@@ -501,8 +501,8 @@ gchar *gsurf_mcp_module_list_tools (GsurfModule *module);
 
 * Known issues
 
+- A reply over 15 MiB (as JSON) is an error result that says how large it was (since 0.11.3): mcp-glib ends a session whose queued output reaches 16 MiB. Ask for one frame or a part of the page, or use =save_screenshot=.
 - mcp-glib's stdio transport does not keep itself alive for a pending read: stopping the server (deactivating the module, quitting gsurf) while a client is still connected runs the cancelled read's callback on a finalized transport (a GLib critical, possibly a crash). Disconnect clients before stopping the server. The fix belongs in =deps/mcp-glib= (=read_line_cb= in =mcp-stdio-transport.c=).
-- mcp-glib logs a =Transport error: Remote end closed connection= warning whenever a client hangs up.
 
 * Tests
 
