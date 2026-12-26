@@ -33,11 +33,16 @@ typedef WebKitWebExtension GsurfWebExtension;
 /* The policy of this web process; set once in initialize(). */
 static GsurfHardeningPolicy *policy;
 
+/* Object data on a page: the URI its top-level document was last requested
+ * with, after the rewriting here. */
+#define TOP_REQUEST_KEY "gsurf-hardening-top-request"
+
 /* The host the top-level page lives on: the request's own host when the
  * request is the top-level document (or a redirect of it), else the
  * host of the page that issued it. */
 static gchar *
-top_level_host(WebKitWebPage *page, const gchar *uri, WebKitURIResponse *redirected_response)
+top_level_host(WebKitWebPage *page, const gchar *uri, WebKitURIResponse *redirected_response,
+               gboolean *is_document)
 {
 	const gchar *page_uri = webkit_web_page_get_uri(page);
 	const gchar *source = page_uri;
@@ -50,9 +55,18 @@ top_level_host(WebKitWebPage *page, const gchar *uri, WebKitURIResponse *redirec
 	 * URI. */
 	if (g_strcmp0(uri, page_uri) == 0)
 		source = uri;
-	else if (redirected_response != NULL &&
-	         g_strcmp0(webkit_uri_response_get_uri(redirected_response), page_uri) == 0)
-		source = uri;
+	else if (redirected_response != NULL) {
+		/* The document's request may have left under another URI
+		 * (upgraded, stripped, or an earlier redirect's target), which
+		 * the page does not know yet. */
+		const gchar *from = webkit_uri_response_get_uri(redirected_response);
+
+		if (g_strcmp0(from, page_uri) == 0 ||
+		    (from != NULL && g_strcmp0(from, g_object_get_data(G_OBJECT(page),
+			TOP_REQUEST_KEY)) == 0))
+			source = uri;
+	}
+	*is_document = source == uri;
 	if (source == NULL)
 		return NULL;
 	parsed = g_uri_parse(source, G_URI_FLAGS_ENCODED | G_URI_FLAGS_NON_DNS, NULL);
@@ -107,12 +121,24 @@ on_send_request(WebKitWebPage *page, WebKitURIRequest *request,
 	SoupMessageHeaders *headers = webkit_uri_request_get_http_headers(request);
 	g_autofree gchar *top_host = NULL;
 	g_autofree gchar *rewritten = NULL;
+	gboolean is_document = FALSE;
 	guint features;
 
 	if (uri == NULL || (!g_str_has_prefix(uri, "http:") && !g_str_has_prefix(uri, "https:")))
 		return FALSE;
-	top_host = top_level_host(page, uri, redirected_response);
+	top_host = top_level_host(page, uri, redirected_response, &is_document);
+	if (is_document)
+		g_object_set_data_full(G_OBJECT(page), TOP_REQUEST_KEY, g_strdup(uri), g_free);
 	features = gsurf_hardening_policy_features_for_host(policy, top_host);
+	/* WebKit repeats the headers of a redirected request (in a new web
+	 * process it does not even say so): those of the host it came from are
+	 * not for an exempt one. */
+	if (is_document && headers != NULL) {
+		if (!(features & GSURF_HARDENING_GPC))
+			soup_message_headers_remove(headers, "Sec-GPC");
+		if (!(features & GSURF_HARDENING_DNT))
+			soup_message_headers_remove(headers, "DNT");
+	}
 	if (features == 0)
 		return FALSE;
 
@@ -140,8 +166,12 @@ on_send_request(WebKitWebPage *page, WebKitURIRequest *request,
 			rewritten = stripped;
 		}
 	}
-	if (rewritten != NULL)
+	if (rewritten != NULL) {
 		webkit_uri_request_set_uri(request, rewritten);
+		if (is_document)
+			g_object_set_data_full(G_OBJECT(page), TOP_REQUEST_KEY,
+				g_strdup(rewritten), g_free);
+	}
 
 	/* 4. Headers. Some internal requests carry none. */
 	if (headers == NULL)

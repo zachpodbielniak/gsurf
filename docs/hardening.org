@@ -110,7 +110,7 @@ How the top-level host is known:
 
 | Enforcement point                    | Top-level host                                                                                       |
 |--------------------------------------+------------------------------------------------------------------------------------------------------|
-| =send-request=, top-level document   | the request's own host (WebKit has already set the page URI to it), also for each of its redirects  |
+| =send-request=, top-level document   | the request's own host (WebKit has already set the page URI to it), also for each of its redirects (since 0.11.3 also when the request before was itself rewritten or redirected, and without the =Sec-GPC= and =DNT= of the host it came from) |
 | =send-request=, any other request    | the host of the page URI of the web page that issued it                                              |
 | =window-object-cleared= (GPC script) | the host of the page URI, for the main frame and every iframe                                        |
 | setting provider (WebRTC, prefetch)  | the host of the URI the view is about to load                                                        |

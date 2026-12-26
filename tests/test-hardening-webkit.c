@@ -111,6 +111,16 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 	g_free(hit->dnt);
 	hit->dnt = g_strdup(soup_message_headers_get_one(headers, "DNT"));
 
+	/* /cross redirects to the other (exempt) host, /hop there once more. */
+	if (g_str_equal(path, "/cross") || g_str_equal(path, "/hop")) {
+		g_autofree gchar *target = g_strdup_printf("http://localhost:%u/%s?utm_source=y",
+			ts.http_port, g_str_equal(path, "/hop") ? "landed.html"
+			: g_strcmp0(g_uri_get_query(soup_server_message_get_uri(msg)), "far=1") == 0
+			? "hop" : "landed.html");
+
+		soup_server_message_set_redirect(msg, 302, target);
+		return;
+	}
 	/* /down redirects to its own http:// twin (a downgrade loop under
 	 * https-only); /moved to a different http:// URI (just upgraded). */
 	if (g_str_equal(path, "/down") || g_str_equal(path, "/moved")) {
@@ -347,6 +357,35 @@ run_main_scenario(void)
 	h = hit("/down");
 	g_assert_nonnull(h);
 	g_assert_cmpuint(h->count, ==, 1);
+
+	/* --- a redirect to the exempt host: its rules from there on, also
+	 *     when the first request was rewritten, and over several hops --- */
+	{
+		static const gchar *const ways[] = {
+			"https://127.0.0.1:%u/cross", "http://127.0.0.1:%u/cross?utm_source=x",
+			"https://127.0.0.1:%u/cross?far=1", "http://127.0.0.1:%u/cross?far=1"
+		};
+		guint i;
+
+		for (i = 0; i < G_N_ELEMENTS(ways); i++) {
+			g_autofree gchar **parts = NULL;
+			g_autofree gchar *port = g_strdup_printf("%u", ts.https_port);
+
+			g_hash_table_remove(ts.hits, "/landed.html");
+			parts = g_strsplit(ways[i], "%u", 2);
+			g_free(uri);
+			uri = g_strconcat(parts[0], port, parts[1], NULL);
+			g_free(parts[0]);
+			g_free(parts[1]);
+			load_and_settle(&sc, uri);
+			g_test_message("%s", uri);
+			h = hit("/landed.html");
+			g_assert_nonnull(h);
+			g_assert_cmpstr(h->scheme, ==, "http");
+			g_assert_cmpstr(h->query, ==, "utm_source=y");
+			g_assert_null(h->gpc);
+		}
+	}
 
 	/* --- exempt top-level host: every skipped feature untouched --- */
 	g_clear_pointer(&uri, g_free);
