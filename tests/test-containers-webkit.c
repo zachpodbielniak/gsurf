@@ -18,6 +18,8 @@
  *   - a proxy given to the default session (gsurf_view_set_proxy(), what
  *     proxy_switch does) survives new tabs and containers, and new
  *     default tabs have it.
+ *   - a script or snapshot whose view is disposed meanwhile ends with an
+ *     error.
  * Runs only with GSURF_TEST_GUI=1 (make test-gui).
  */
 
@@ -475,6 +477,62 @@ test_proxy_stays(void)
 	gsurf_config_set_default(NULL);
 }
 
+typedef struct {
+	GsurfView *view;
+	GError    *script;
+	GError    *snapshot;
+	guint      done;
+} Closed;
+
+static void
+on_closed_script(GObject *source, GAsyncResult *result, gpointer data)
+{
+	Closed *closed = data;
+
+	(void)source;
+	g_assert_null(gsurf_view_run_javascript_finish(closed->view, result, &closed->script));
+	closed->done++;
+}
+
+static void
+on_closed_snapshot(GObject *source, GAsyncResult *result, gpointer data)
+{
+	Closed *closed = data;
+
+	(void)source;
+	g_assert_null(gsurf_view_get_snapshot_finish(closed->view, result, &closed->snapshot));
+	closed->done++;
+}
+
+/* A view disposed while a script and a snapshot of it run: both end with
+ * an error, not with nothing. */
+static void
+test_finish_after_dispose(void)
+{
+	Closed closed = { NULL, NULL, NULL, 0 };
+	g_autoptr(GsurfView) view = NULL;
+	g_autoptr(GObject) native = NULL;
+	guint i;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	view = gsurf_view_new();
+	closed.view = view;
+	native = g_object_ref(G_OBJECT(gsurf_webkit_test_native(view)));
+	gsurf_view_load_html(view, "<p>text", "http://closed.test/");
+	gsurf_webkit_test_spin(500);
+	gsurf_view_run_javascript_async(view, "1+1", NULL, on_closed_script, &closed);
+	gsurf_view_get_snapshot_async(view, NULL, on_closed_snapshot, &closed);
+	g_object_run_dispose(G_OBJECT(view));
+	for (i = 0; i < 200 && closed.done < 2; i++)
+		gsurf_webkit_test_spin(25);
+	g_assert_cmpuint(closed.done, ==, 2);
+	g_assert_error(closed.script, G_IO_ERROR, G_IO_ERROR_CLOSED);
+	g_assert_error(closed.snapshot, G_IO_ERROR, G_IO_ERROR_CLOSED);
+	g_clear_error(&closed.script);
+	g_clear_error(&closed.snapshot);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -492,6 +550,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/containers/webkit/script-worlds", test_script_worlds);
 	g_test_add_func("/gsurf/containers/webkit/reopen-view", test_reopen_view);
 	g_test_add_func("/gsurf/containers/webkit/proxy-stays", test_proxy_stays);
+	g_test_add_func("/gsurf/containers/webkit/finish-after-dispose",
+		test_finish_after_dispose);
 	result = g_test_run();
 	gsurf_test_rmtree(home);
 	return result;

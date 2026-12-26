@@ -86,6 +86,11 @@ void gsurf_webkit_common_host_load(GsurfView *view, WebKitWebView *webview, cons
 void gsurf_webkit_common_navigation_accepted(GsurfView *view, WebKitWebView *webview,
                                              WebKitNavigationAction *action);
 
+/* Whether a view's native web view is gone (the wrapper was disposed while
+ * an operation of it ran), with @error set: for the _finish() functions,
+ * since WebKit's would return nothing and no error. */
+gboolean gsurf_webkit_common_is_closed(WebKitWebView *webview, GError **error);
+
 /* Dispatch a permission request to permission-handler modules. Returns
  * %TRUE when a module allowed or denied it. */
 gboolean gsurf_webkit_common_handle_permission(GsurfView *view,

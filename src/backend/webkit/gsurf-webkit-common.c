@@ -892,6 +892,15 @@ gsurf_webkit_common_track_settings(GsurfView *view, WebKitWebView *webview)
 }
 
 gboolean
+gsurf_webkit_common_is_closed(WebKitWebView *webview, GError **error)
+{
+	if (webview != NULL)
+		return FALSE;
+	g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_CLOSED, "the view was closed");
+	return TRUE;
+}
+
+gboolean
 gsurf_webkit_common_handle_permission(GsurfView *view, WebKitPermissionRequest *req)
 {
 	const gchar *type = "other";

@@ -478,6 +478,8 @@ lrg_view_run_javascript_finish(GsurfView *view, GAsyncResult *result, GError **e
 	JSCValue *value;
 	gchar *str;
 
+	if (gsurf_webkit_common_is_closed(self->webview, error))
+		return NULL;
 	value = webkit_web_view_evaluate_javascript_finish(self->webview, result, error);
 	if (value == NULL)
 		return NULL;
@@ -599,6 +601,8 @@ lrg_view_get_snapshot_finish(GsurfView *view, GAsyncResult *result, GError **err
 	cairo_surface_t *surface;
 	GByteArray *png;
 
+	if (gsurf_webkit_common_is_closed(self->webview, error))
+		return NULL;
 	surface = webkit_web_view_get_snapshot_finish(self->webview, result, error);
 	if (surface == NULL)
 		return NULL;

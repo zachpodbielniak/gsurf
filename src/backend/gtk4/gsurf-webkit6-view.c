@@ -254,10 +254,13 @@ gsurf_webkit6_view_run_js_async(GsurfView *v, const gchar *script, GCancellable 
 static gchar *
 gsurf_webkit6_view_run_js_finish(GsurfView *v, GAsyncResult *res, GError **error)
 {
-	JSCValue *value = webkit_web_view_evaluate_javascript_finish(
-		GSURF_WEBKIT6_VIEW(v)->webview, res, error);
+	JSCValue *value;
 	gchar *str;
 
+	if (gsurf_webkit_common_is_closed(GSURF_WEBKIT6_VIEW(v)->webview, error))
+		return NULL;
+	value = webkit_web_view_evaluate_javascript_finish(GSURF_WEBKIT6_VIEW(v)->webview,
+		res, error);
 	if (value == NULL)
 		return NULL;
 	str = jsc_value_is_string(value) ? jsc_value_to_string(value) : jsc_value_to_json(value, 0);
@@ -438,9 +441,12 @@ gsurf_webkit6_view_get_snapshot_async(GsurfView *v, GCancellable *cancellable,
 static GBytes *
 gsurf_webkit6_view_get_snapshot_finish(GsurfView *v, GAsyncResult *result, GError **error)
 {
-	g_autoptr(GdkTexture) texture = webkit_web_view_get_snapshot_finish(
-		GSURF_WEBKIT6_VIEW(v)->webview, result, error);
+	g_autoptr(GdkTexture) texture = NULL;
 
+	if (gsurf_webkit_common_is_closed(GSURF_WEBKIT6_VIEW(v)->webview, error))
+		return NULL;
+	texture = webkit_web_view_get_snapshot_finish(GSURF_WEBKIT6_VIEW(v)->webview,
+		result, error);
 	if (texture == NULL)
 		return NULL;
 	return gdk_texture_save_to_png_bytes(texture);
