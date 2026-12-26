@@ -51,7 +51,6 @@ static RuleIndex            cosmetics;
 static GHashTable          *library;          /* fn -> source */
 static gchar               *helpers;
 static gchar               *engine;
-static gchar              **allowed_sites;
 static gchar              **cosmetic_off_sites;
 static WebKitScriptWorld   *cosmetic_world;
 
@@ -112,6 +111,19 @@ host_in(const gchar *host, gchar **domains)
 		if (gsurf_adblock_host_matches_domain(host, domains[i]))
 			return TRUE;
 	return FALSE;
+}
+
+/* Whether filtering is off for @frame: on allowlisted pages (the user's
+ * whitelist, "@@...$document"), judged by the page the tab shows and by
+ * the frame's own URL. */
+static gboolean
+frame_allowed(WebKitWebPage *page, WebKitFrame *frame)
+{
+	if (matcher == NULL)
+		return FALSE;
+	return gsurf_adblock_matcher_page_allowed(matcher, webkit_frame_get_uri(frame)) ||
+		(!webkit_frame_is_main_frame(frame) &&
+		 gsurf_adblock_matcher_page_allowed(matcher, webkit_web_page_get_uri(page)));
 }
 
 static gboolean
@@ -266,7 +278,7 @@ on_window_object_cleared(WebKitScriptWorld *world, WebKitWebPage *page, WebKitFr
 {
 	g_autofree gchar *host = frame_host(frame);
 
-	if (host == NULL || host_in(host, allowed_sites))
+	if (host == NULL || frame_allowed(page, frame))
 		return;
 	inject_scriptlets(frame, world, host);
 	inject_cosmetics(frame, host);
@@ -349,8 +361,6 @@ load_page_data(GVariant *page)
 		helpers = g_strdup("");
 	if (!g_variant_dict_lookup(&dict, "cosmetic-engine", "s", &engine))
 		engine = NULL;
-	if (!g_variant_dict_lookup(&dict, "allowed-sites", "^as", &allowed_sites))
-		allowed_sites = NULL;
 	if (!g_variant_dict_lookup(&dict, "cosmetic-off-sites", "^as", &cosmetic_off_sites))
 		cosmetic_off_sites = NULL;
 	g_variant_dict_clear(&dict);

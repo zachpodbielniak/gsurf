@@ -73,12 +73,19 @@ typedef enum {
 
 /**
  * GsurfAdblockAction:
- * @GSURF_ADBLOCK_ACTION_REDIRECT: serve a named stand-in resource
+ * @GSURF_ADBLOCK_ACTION_REDIRECT: block, and serve a named stand-in resource
+ *   (`$redirect=`); on an exception, no stand-in (the block stays)
  * @GSURF_ADBLOCK_ACTION_REMOVEPARAM: strip query parameters
+ * @GSURF_ADBLOCK_ACTION_REDIRECT_RULE: the stand-in for a request another
+ *   rule blocks (`$redirect-rule=`); does nothing alone
+ * @GSURF_ADBLOCK_ACTION_ALLOW: a plain `@@` exception: no block, so no
+ *   stand-in either
  */
 typedef enum {
 	GSURF_ADBLOCK_ACTION_REDIRECT,
-	GSURF_ADBLOCK_ACTION_REMOVEPARAM
+	GSURF_ADBLOCK_ACTION_REMOVEPARAM,
+	GSURF_ADBLOCK_ACTION_REDIRECT_RULE,
+	GSURF_ADBLOCK_ACTION_ALLOW
 } GsurfAdblockAction;
 
 typedef struct _GsurfAdblockMatcher GsurfAdblockMatcher;
@@ -105,6 +112,7 @@ void gsurf_adblock_matcher_free(GsurfAdblockMatcher *self);
  *   rule on the always-checked list
  * @match_case: match @regex case-sensitively
  * @exception: this is an `@@` exception rule
+ * @important: the rule's block holds against %GSURF_ADBLOCK_ACTION_ALLOW rules
  * @action: what the rule does
  * @arg: (nullable): resource name (redirect) or parameter spec
  *   (removeparam); "" / %NULL on an exception means "every"
@@ -123,7 +131,8 @@ void gsurf_adblock_matcher_free(GsurfAdblockMatcher *self);
  */
 gboolean gsurf_adblock_matcher_add(GsurfAdblockMatcher *self, const gchar *regex,
                                    const gchar *token, gboolean match_case,
-                                   gboolean exception, GsurfAdblockAction action,
+                                   gboolean exception, gboolean important,
+                                   GsurfAdblockAction action,
                                    const gchar *arg, const gchar *const *if_domains,
                                    const gchar *const *unless_domains,
                                    GsurfAdblockParty party, guint types, gint priority,
@@ -137,6 +146,24 @@ gboolean gsurf_adblock_matcher_add(GsurfAdblockMatcher *self, const gchar *regex
 void gsurf_adblock_matcher_add_allowed_site(GsurfAdblockMatcher *self, const gchar *host);
 
 /**
+ * gsurf_adblock_matcher_add_allowed_url:
+ * @self: a matcher
+ * @regex: PCRE pattern for the URL of pages on which nothing is rewritten;
+ *   one that does not compile is ignored
+ */
+void gsurf_adblock_matcher_add_allowed_url(GsurfAdblockMatcher *self, const gchar *regex);
+
+/**
+ * gsurf_adblock_matcher_page_allowed:
+ * @self: a matcher
+ * @page_url: (nullable): the URL of a page
+ *
+ * Returns: %TRUE when @page_url is on an allowed site or matches an allowed
+ *   URL: no filter applies on it
+ */
+gboolean gsurf_adblock_matcher_page_allowed(GsurfAdblockMatcher *self, const gchar *page_url);
+
+/**
  * gsurf_adblock_matcher_get_size:
  * @self: a matcher
  *
@@ -148,7 +175,7 @@ guint gsurf_adblock_matcher_get_size(GsurfAdblockMatcher *self);
  * gsurf_adblock_matcher_serialize:
  * @self: a matcher
  *
- * Returns: (transfer full): the rules and allowed sites as a non-floating
+ * Returns: (transfer full): the rules, allowed sites and allowed URLs as a non-floating
  *   #GVariant for gsurf_adblock_matcher_new_from_variant()
  */
 GVariant *gsurf_adblock_matcher_serialize(GsurfAdblockMatcher *self);
@@ -168,8 +195,9 @@ GsurfAdblockMatcher *gsurf_adblock_matcher_new_from_variant(GVariant *variant);
  * @url: the request URL
  * @page_url: (nullable): the URL of the page making the request
  * @type: the request's #GsurfAdblockType, or 0 when unknown
- * @blocked: (out) (optional): set to %TRUE when a redirect matched but its
- *   resource is unknown, so the request should be cancelled instead
+ * @blocked: (out) (optional): set to %TRUE when a redirect rule blocks the
+ *   request but no stand-in can be served (its resource is unknown, or an
+ *   exception turned the stand-in off), so the request should be cancelled
  *
  * Applies every matching rule. A redirect wins over parameter removal.
  *

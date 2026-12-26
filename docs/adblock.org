@@ -52,7 +52,7 @@ Refresh lists by re-running =make adblock-lists= (or =modules/adblock/fetch-list
 | =filters=               | (none)  | Inline filters in the same syntax ("My filters"); always trusted                               |
 | =cosmetic=              | =true=  | Element hiding and procedural cosmetics                                                         |
 | =scriptlets=            | =true=  | =##+js(...)= injections                                                                         |
-| =redirects=             | =true=  | =$redirect= / =$redirect-rule= / =$removeparam= (off: redirects become plain blocks)            |
+| =redirects=             | =true=  | =$redirect= / =$redirect-rule= / =$removeparam= (off: =$redirect= becomes a plain block, the others do nothing) |
 | =whitelist=             | =[]=    | Sites (and subdomains) where nothing is filtered by any layer                                   |
 | =host_files=, =block_lists= | =[]= | Hosts-format lists: every request to those hosts and their subdomains is blocked, see [[*Hosts files][Hosts files]] |
 | =content_filters=       | =[]=    | Pre-built WebKit content-blocker JSON files, applied verbatim                                   |
@@ -94,9 +94,14 @@ Before 0.11.3 the ruleset matched the page instead of the request, so a listed h
 - Bare hostnames and hosts-file lines inside filter lists are =||host^= filters, as in uBO.
 - Types: =script=, =image=, =stylesheet=/=css=, =font=, =media=, =xmlhttprequest=/=xhr=, =subdocument=/=frame=, =document=/=doc=, =websocket=, =ping=/=beacon=, =other=, =popup=, =object=, =all=, and their =~= negations.
 - Options: =third-party=/=3p=, =first-party=/=1p= (and =strict*=), =domain==/=from== (including =~= exclusions and =example.*= entities), =to== on an empty pattern, =match-case=, =important=, =badfilter=, =redirect==, =redirect-rule==, =empty=, =mp4=, =removeparam==/=queryprune==.
-- Exceptions: =@@= filters; =@@...$document= disables everything on a site; =$generichide=, =$specifichide=, =$elemhide= turn off cosmetic filtering on a site.
+- Exceptions: =@@= filters; =@@...$document= disables everything on a site (network filters, cosmetics, redirects, parameter stripping, scriptlets); =$generichide=, =$specifichide=, =$elemhide= turn off cosmetic filtering on a site.
 - A filter without a type option blocks sub-resources and frames but not the top-level page, unless it is a pure =||host^= filter (uBO's "strict blocking").
 - Precedence matches uBO: exceptions beat blocks, =$important= beats exceptions, and site allowances (=whitelist:=, =$document=) beat everything.
+- =$redirect== is a block plus a stand-in, =$redirect-rule== only the stand-in: it does nothing to a request that no other filter blocks. A plain =@@= exception lifts the block of a =$redirect== filter (not with =$important=), so the real resource loads; =@@...$redirect= or =@@...$redirect-rule= only takes the stand-in away and the request stays blocked.
+- =~type= means every other sub-resource type, never the page itself. In =@@...$script,document= the site is switched off *and* its scripts are allowed on other sites.
+- A site switch may name its sites by domain alone: =@@*$generichide,domain=example.com=.
+
+These rules hold since 0.11.3. Before, =$redirect-rule== replaced requests nothing blocked (and became a block with =redirects: false=), =@@...$redirect= let the request load, plain exceptions did not reach redirects, =@@...$document= left redirects, =$removeparam= and scriptlets on, =@@||host^$~image= switched filtering off on all of that host's pages, and a site switch with only =domain== applied to every site.
 
 ** Cosmetic filters
 - =##selector=, =domain##selector=, =~domain= exclusions, =example.*= entities, =#@#= exceptions (generic or per site), =:-abp-has()= (native =:has()=).
@@ -127,6 +132,7 @@ These are skipped and counted as "unsupported" in the startup log line rather th
 - =/regex/= network filters using alternation, counted repetition, lookaround or backreferences (outside =$redirect=/=$removeparam=, which use full PCRE).
 - Procedural =:others()=, =:shadow()=, =:matches-prop()=.
 - AdGuard JavaScript rules (=#%#=).
+- *=$redirect-rule== with a plain block.* WebKit's content blocker drops a request before the web-process extension sees it, so a request blocked by a filter without =$redirect== is blocked with no stand-in. =$redirect-rule== takes effect on requests blocked by a =$redirect== filter, where its priority counts. These filters are not in the count.
 - uBO's dynamic filtering matrix, element picker and request logger (no UI yet).
 
 With EasyList, EasyPrivacy and uBO's default lists (about 190k lines) roughly 1% of filters land here.
@@ -135,7 +141,7 @@ With EasyList, EasyPrivacy and uBO's default lists (about 190k lines) roughly 1%
 
 ** Startup
 1. =configure()= parses every list (about 150 ms for the default set) and compiles three content-blocker rulesets: =gsurf-adblock-net=, =gsurf-adblock-cosmetic-generic=, =gsurf-adblock-cosmetic-specific=. Cosmetic exceptions and =$generichide=-style site switches are applied at compile time; =ignore-previous-rules= gives uBO's precedence inside each ruleset.
-2. It locates =adblock-webext/gsurf-adblock-webext.so= next to itself and builds the =GVariant= it is handed: the redirect/removeparam rules and the per-page scriptlet and cosmetic tables. =activate()= registers it with =gsurf_web_process_extension_register()= (a reconfigure while running re-registers it); a module configured but not running registers nothing.
+2. It locates =adblock-webext/gsurf-adblock-webext.so= next to itself and builds the =GVariant= it is handed: the redirect/removeparam rules with the exceptions that apply to them, the switched-off sites, and the per-page scriptlet and cosmetic tables. =activate()= registers it with =gsurf_web_process_extension_register()= (a reconfigure while running re-registers it); a module configured but not running registers nothing.
 3. Each view gets the rulesets through the =GsurfScriptInjector= hook. The WebKit backends compile a ruleset once per process (the default lists take WebKit about 5 s the first time) and keep it in =$XDG_CACHE_HOME/gsurf/filters/= keyed by a checksum, so later launches load it from disk and recompile only rulesets whose content changed. Pages that load before the first compilation finishes are not yet filtered.
 
 ** Switching it off and on at run time

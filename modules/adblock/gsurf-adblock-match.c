@@ -14,17 +14,20 @@
 #include <libsoup/soup.h>
 #include <string.h>
 
-/* Serialized rule: regex, token, match_case, exception, action, arg,
- * if_domains, unless_domains, party, types, priority. */
-#define RULE_VARIANT_TYPE "(ssbbusasasuui)"
-#define MATCHER_VARIANT_TYPE "(a" RULE_VARIANT_TYPE "as)"
+/* Serialized rule: regex, token, match_case, exception, important, action,
+ * arg, if_domains, unless_domains, party, types, priority. */
+#define RULE_VARIANT_TYPE "(ssbbbusasasuui)"
+/* The rules, the allowed sites and the allowed URLs. */
+#define MATCHER_VARIANT_TYPE "(a" RULE_VARIANT_TYPE "asas)"
 
 typedef struct {
 	gchar             *regex_source;
-	GRegex            *regex;
+	GRegex            *regex;          /* compiled on first use */
+	gboolean           regex_failed;
 	gchar             *token;
 	gboolean           match_case;
 	gboolean           exception;
+	gboolean           important;
 	GsurfAdblockAction action;
 	gchar             *arg;
 	gchar            **if_domains;
@@ -40,6 +43,7 @@ struct _GsurfAdblockMatcher
 	GHashTable *by_token;       /* token -> GPtrArray of MatchRule* (borrowed) */
 	GPtrArray  *untokenized;    /* MatchRule* (borrowed) */
 	GPtrArray  *allowed_sites;  /* gchar* */
+	GPtrArray  *allowed_urls;   /* GRegex* */
 };
 
 static void
@@ -66,6 +70,7 @@ gsurf_adblock_matcher_new(void)
 		(GDestroyNotify)g_ptr_array_unref);
 	self->untokenized = g_ptr_array_new();
 	self->allowed_sites = g_ptr_array_new_with_free_func(g_free);
+	self->allowed_urls = g_ptr_array_new_with_free_func((GDestroyNotify)g_regex_unref);
 	return self;
 }
 
@@ -78,6 +83,7 @@ gsurf_adblock_matcher_free(GsurfAdblockMatcher *self)
 	g_hash_table_unref(self->by_token);
 	g_ptr_array_unref(self->rules);
 	g_ptr_array_unref(self->allowed_sites);
+	g_ptr_array_unref(self->allowed_urls);
 	g_free(self);
 }
 
@@ -90,32 +96,24 @@ copy_domains(const gchar *const *domains)
 	return g_strdupv((gchar **)domains);
 }
 
-gboolean
-gsurf_adblock_matcher_add(GsurfAdblockMatcher *self, const gchar *regex, const gchar *token,
-                          gboolean match_case, gboolean exception, GsurfAdblockAction action,
-                          const gchar *arg, const gchar *const *if_domains,
-                          const gchar *const *unless_domains, GsurfAdblockParty party,
-                          guint types, gint priority, GError **error)
+/* Add a rule without compiling its regex: most rules of a big list never
+ * meet a URL with their token, and every web process loads them all. */
+static void
+add_rule(GsurfAdblockMatcher *self, const gchar *regex, const gchar *token,
+         gboolean match_case, gboolean exception, gboolean important,
+         GsurfAdblockAction action, const gchar *arg, const gchar *const *if_domains,
+         const gchar *const *unless_domains, GsurfAdblockParty party,
+         guint types, gint priority)
 {
 	MatchRule *rule;
-	GRegex *compiled;
 	GPtrArray *bucket;
-
-	g_return_val_if_fail(self != NULL, FALSE);
-	g_return_val_if_fail(regex != NULL, FALSE);
-
-	compiled = g_regex_new(regex,
-		G_REGEX_OPTIMIZE | (match_case ? 0 : G_REGEX_CASELESS),
-		G_REGEX_MATCH_DEFAULT, error);
-	if (compiled == NULL)
-		return FALSE;
 
 	rule = g_new0(MatchRule, 1);
 	rule->regex_source = g_strdup(regex);
-	rule->regex = compiled;
 	rule->token = g_strdup(token != NULL ? token : "");
 	rule->match_case = match_case;
 	rule->exception = exception;
+	rule->important = important;
 	rule->action = action;
 	rule->arg = g_strdup(arg != NULL ? arg : "");
 	rule->if_domains = copy_domains(if_domains);
@@ -128,7 +126,7 @@ gsurf_adblock_matcher_add(GsurfAdblockMatcher *self, const gchar *regex, const g
 	/* Index under the rule's token, or check it for every request. */
 	if (*rule->token == '\0') {
 		g_ptr_array_add(self->untokenized, rule);
-		return TRUE;
+		return;
 	}
 	bucket = g_hash_table_lookup(self->by_token, rule->token);
 	if (bucket == NULL) {
@@ -136,6 +134,26 @@ gsurf_adblock_matcher_add(GsurfAdblockMatcher *self, const gchar *regex, const g
 		g_hash_table_insert(self->by_token, g_strdup(rule->token), bucket);
 	}
 	g_ptr_array_add(bucket, rule);
+}
+
+gboolean
+gsurf_adblock_matcher_add(GsurfAdblockMatcher *self, const gchar *regex, const gchar *token,
+                          gboolean match_case, gboolean exception, gboolean important,
+                          GsurfAdblockAction action, const gchar *arg,
+                          const gchar *const *if_domains, const gchar *const *unless_domains,
+                          GsurfAdblockParty party, guint types, gint priority, GError **error)
+{
+	g_autoptr(GRegex) valid = NULL;
+
+	g_return_val_if_fail(self != NULL, FALSE);
+	g_return_val_if_fail(regex != NULL, FALSE);
+
+	/* Report a bad pattern now, not when a request first meets it. */
+	valid = g_regex_new(regex, match_case ? 0 : G_REGEX_CASELESS, G_REGEX_MATCH_DEFAULT, error);
+	if (valid == NULL)
+		return FALSE;
+	add_rule(self, regex, token, match_case, exception, important, action, arg, if_domains,
+		unless_domains, party, types, priority);
 	return TRUE;
 }
 
@@ -145,6 +163,18 @@ gsurf_adblock_matcher_add_allowed_site(GsurfAdblockMatcher *self, const gchar *h
 	g_return_if_fail(self != NULL);
 	if (host != NULL && *host != '\0')
 		g_ptr_array_add(self->allowed_sites, g_ascii_strdown(host, -1));
+}
+
+void
+gsurf_adblock_matcher_add_allowed_url(GsurfAdblockMatcher *self, const gchar *regex)
+{
+	GRegex *compiled;
+
+	g_return_if_fail(self != NULL);
+	g_return_if_fail(regex != NULL);
+	compiled = g_regex_new(regex, G_REGEX_CASELESS, G_REGEX_MATCH_DEFAULT, NULL);
+	if (compiled != NULL)
+		g_ptr_array_add(self->allowed_urls, compiled);
 }
 
 guint
@@ -161,7 +191,7 @@ static const gchar *const empty_strv[] = { NULL };
 GVariant *
 gsurf_adblock_matcher_serialize(GsurfAdblockMatcher *self)
 {
-	GVariantBuilder rules, sites;
+	GVariantBuilder rules, sites, urls;
 	guint i;
 
 	g_return_val_if_fail(self != NULL, NULL);
@@ -170,8 +200,8 @@ gsurf_adblock_matcher_serialize(GsurfAdblockMatcher *self)
 	for (i = 0; i < self->rules->len; i++) {
 		MatchRule *r = g_ptr_array_index(self->rules, i);
 
-		g_variant_builder_add(&rules, "(ssbbus^as^asuui)", r->regex_source, r->token,
-			r->match_case, r->exception, (guint32)r->action, r->arg,
+		g_variant_builder_add(&rules, "(ssbbbus^as^asuui)", r->regex_source, r->token,
+			r->match_case, r->exception, r->important, (guint32)r->action, r->arg,
 			r->if_domains != NULL ? (const gchar *const *)r->if_domains : empty_strv,
 			r->unless_domains != NULL ? (const gchar *const *)r->unless_domains : empty_strv,
 			(guint32)r->party, (guint32)r->types, (gint32)r->priority);
@@ -179,8 +209,12 @@ gsurf_adblock_matcher_serialize(GsurfAdblockMatcher *self)
 	g_variant_builder_init(&sites, G_VARIANT_TYPE_STRING_ARRAY);
 	for (i = 0; i < self->allowed_sites->len; i++)
 		g_variant_builder_add(&sites, "s", (const gchar *)g_ptr_array_index(self->allowed_sites, i));
+	g_variant_builder_init(&urls, G_VARIANT_TYPE_STRING_ARRAY);
+	for (i = 0; i < self->allowed_urls->len; i++)
+		g_variant_builder_add(&urls, "s",
+			g_regex_get_pattern(g_ptr_array_index(self->allowed_urls, i)));
 
-	return g_variant_ref_sink(g_variant_new("(" "a" RULE_VARIANT_TYPE "as)", &rules, &sites));
+	return g_variant_ref_sink(g_variant_new(MATCHER_VARIANT_TYPE, &rules, &sites, &urls));
 }
 
 GsurfAdblockMatcher *
@@ -189,9 +223,10 @@ gsurf_adblock_matcher_new_from_variant(GVariant *variant)
 	GsurfAdblockMatcher *self;
 	g_autoptr(GVariantIter) rules = NULL;
 	g_autoptr(GVariantIter) sites = NULL;
-	const gchar *regex, *token, *arg, *site;
+	g_autoptr(GVariantIter) urls = NULL;
+	const gchar *regex, *token, *arg, *site, *url;
 	const gchar **if_domains, **unless_domains;
-	gboolean match_case, exception;
+	gboolean match_case, exception, important;
 	guint32 action, party, types;
 	gint32 priority;
 
@@ -199,22 +234,21 @@ gsurf_adblock_matcher_new_from_variant(GVariant *variant)
 		return NULL;
 
 	self = gsurf_adblock_matcher_new();
-	g_variant_get(variant, "(a" RULE_VARIANT_TYPE "as)", &rules, &sites);
-	while (g_variant_iter_next(rules, "(&s&sbbu&s^a&s^a&suui)", &regex, &token, &match_case,
-	                           &exception, &action, &arg, &if_domains, &unless_domains,
+	g_variant_get(variant, MATCHER_VARIANT_TYPE, &rules, &sites, &urls);
+	while (g_variant_iter_next(rules, "(&s&sbbbu&s^a&s^a&suui)", &regex, &token, &match_case,
+	                           &exception, &important, &action, &arg, &if_domains, &unless_domains,
 	                           &party, &types, &priority)) {
-		g_autoptr(GError) error = NULL;
-
-		if (!gsurf_adblock_matcher_add(self, regex, token, match_case, exception,
-		                               (GsurfAdblockAction)action, arg, if_domains,
-		                               unless_domains, (GsurfAdblockParty)party,
-		                               types, priority, &error))
-			g_debug("gsurf adblock: dropped rule /%s/: %s", regex, error->message);
+		/* gsurf_adblock_matcher_add() checked the pattern already */
+		add_rule(self, regex, token, match_case, exception, important,
+			(GsurfAdblockAction)action, arg, if_domains, unless_domains,
+			(GsurfAdblockParty)party, types, priority);
 		g_free(if_domains);
 		g_free(unless_domains);
 	}
 	while (g_variant_iter_next(sites, "&s", &site))
 		gsurf_adblock_matcher_add_allowed_site(self, site);
+	while (g_variant_iter_next(urls, "&s", &url))
+		gsurf_adblock_matcher_add_allowed_url(self, url);
 	return self;
 }
 
@@ -291,6 +325,25 @@ url_host(const gchar *url)
 	return g_ascii_strdown(host, -1);
 }
 
+gboolean
+gsurf_adblock_matcher_page_allowed(GsurfAdblockMatcher *self, const gchar *page_url)
+{
+	g_autofree gchar *host = NULL;
+	guint i;
+
+	g_return_val_if_fail(self != NULL, FALSE);
+	if (page_url == NULL)
+		return FALSE;
+	host = url_host(page_url);
+	for (i = 0; host != NULL && i < self->allowed_sites->len; i++)
+		if (gsurf_adblock_host_matches_domain(host, g_ptr_array_index(self->allowed_sites, i)))
+			return TRUE;
+	for (i = 0; i < self->allowed_urls->len; i++)
+		if (g_regex_match(g_ptr_array_index(self->allowed_urls, i), page_url, 0, NULL))
+			return TRUE;
+	return FALSE;
+}
+
 /* --- matching --- */
 
 typedef struct {
@@ -301,16 +354,35 @@ typedef struct {
 	guint        type;
 } RequestInfo;
 
+/* The URL regex of @rule, compiled when it is first needed. */
+static gboolean
+rule_regex_match(MatchRule *rule, const gchar *url)
+{
+	if (rule->regex == NULL && !rule->regex_failed) {
+		rule->regex = g_regex_new(rule->regex_source,
+			G_REGEX_OPTIMIZE | (rule->match_case ? 0 : G_REGEX_CASELESS),
+			G_REGEX_MATCH_DEFAULT, NULL);
+		rule->regex_failed = rule->regex == NULL;
+	}
+	return rule->regex != NULL && g_regex_match(rule->regex, url, 0, NULL);
+}
+
 /* Everything but the URL regex: type, party and page-domain conditions. */
 static gboolean
 rule_conditions_match(MatchRule *rule, RequestInfo *req)
 {
+	gboolean redirects = rule->action == GSURF_ADBLOCK_ACTION_REDIRECT ||
+		rule->action == GSURF_ADBLOCK_ACTION_REDIRECT_RULE;
+
+	/* An untyped filter is about sub-resources, not the page itself. */
+	if (redirects && rule->types == 0 && req->type == GSURF_ADBLOCK_TYPE_DOCUMENT)
+		return FALSE;
 	if (rule->types != 0 && req->type != 0 && (rule->types & req->type) == 0)
 		return FALSE;
-	/* A typed rule cannot be confirmed for a request of unknown type; the
-	 * only exception is a removeparam rule, whose worst case is a cleaner
-	 * URL rather than a broken resource. */
-	if (rule->types != 0 && req->type == 0 && rule->action == GSURF_ADBLOCK_ACTION_REDIRECT)
+	/* A typed rule cannot be confirmed for a request of unknown type. Only
+	 * a redirect needs that: the worst case of a removeparam rule is a
+	 * cleaner URL, and of an exception a request that loads. */
+	if (rule->types != 0 && req->type == 0 && redirects)
 		return FALSE;
 	if (rule->party != GSURF_ADBLOCK_PARTY_ANY) {
 		if (!req->party_known)
@@ -339,7 +411,7 @@ collect_matches(GPtrArray *candidates, RequestInfo *req, GPtrArray *out)
 			continue;
 		if (!rule_conditions_match(rule, req))
 			continue;
-		if (g_regex_match(rule->regex, req->url, 0, NULL))
+		if (rule_regex_match(rule, req->url))
 			g_ptr_array_add(out, rule);
 	}
 }
@@ -463,6 +535,28 @@ remove_params(const gchar *url, GPtrArray *specs)
 	return g_string_free(out, FALSE);
 }
 
+/* Is the request blocked, as far as the matcher's rules go? As in uBO,
+ * "$redirect=" is a block of its own while "$redirect-rule=" is not, and a
+ * plain exception lifts a block unless it is $important. */
+static gboolean
+is_blocked(GPtrArray *matches)
+{
+	gboolean blocked = FALSE, important = FALSE, allowed = FALSE;
+	guint i;
+
+	for (i = 0; i < matches->len; i++) {
+		MatchRule *rule = g_ptr_array_index(matches, i);
+
+		if (rule->action == GSURF_ADBLOCK_ACTION_ALLOW) {
+			allowed = TRUE;
+		} else if (rule->action == GSURF_ADBLOCK_ACTION_REDIRECT && !rule->exception) {
+			blocked = TRUE;
+			important = important || rule->important;
+		}
+	}
+	return blocked && (important || !allowed);
+}
+
 gchar *
 gsurf_adblock_matcher_process(GsurfAdblockMatcher *self, const gchar *url,
                               const gchar *page_url, guint type, gboolean *blocked)
@@ -484,12 +578,11 @@ gsurf_adblock_matcher_process(GsurfAdblockMatcher *self, const gchar *url,
 	    !g_str_has_prefix(url, "ws:") && !g_str_has_prefix(url, "wss:"))
 		return NULL;
 
-	/* Nothing is rewritten on allowlisted sites. */
+	/* Nothing is rewritten on allowlisted pages. */
+	if (gsurf_adblock_matcher_page_allowed(self, page_url))
+		return NULL;
 	page_host = url_host(page_url);
 	req_host = url_host(url);
-	for (i = 0; page_host != NULL && i < self->allowed_sites->len; i++)
-		if (gsurf_adblock_host_matches_domain(page_host, g_ptr_array_index(self->allowed_sites, i)))
-			return NULL;
 
 	req.url = url;
 	req.page_host = page_host;
@@ -503,20 +596,24 @@ gsurf_adblock_matcher_process(GsurfAdblockMatcher *self, const gchar *url,
 	}
 	matches = find_matching_rules(self, &req);
 
-	/* The highest-priority redirect that no exception disables wins. */
-	for (i = 0; i < matches->len; i++) {
-		MatchRule *rule = g_ptr_array_index(matches, i);
+	/* A blocked request gets the highest-priority stand-in that no
+	 * exception disables; without one it stays blocked. */
+	if (is_blocked(matches)) {
+		gchar *target = NULL;
 
-		if (rule->exception || rule->action != GSURF_ADBLOCK_ACTION_REDIRECT)
-			continue;
-		if (is_excepted(matches, GSURF_ADBLOCK_ACTION_REDIRECT, rule->arg))
-			continue;
-		if (redirect == NULL || rule->priority > redirect->priority)
-			redirect = rule;
-	}
-	if (redirect != NULL) {
-		gchar *target = gsurf_adblock_resource_get_uri(redirect->arg);
+		for (i = 0; i < matches->len; i++) {
+			MatchRule *rule = g_ptr_array_index(matches, i);
 
+			if (rule->exception || (rule->action != GSURF_ADBLOCK_ACTION_REDIRECT &&
+			                        rule->action != GSURF_ADBLOCK_ACTION_REDIRECT_RULE))
+				continue;
+			if (is_excepted(matches, GSURF_ADBLOCK_ACTION_REDIRECT, rule->arg))
+				continue;
+			if (redirect == NULL || rule->priority > redirect->priority)
+				redirect = rule;
+		}
+		if (redirect != NULL)
+			target = gsurf_adblock_resource_get_uri(redirect->arg);
 		if (target == NULL && blocked != NULL)
 			*blocked = TRUE;
 		return target;

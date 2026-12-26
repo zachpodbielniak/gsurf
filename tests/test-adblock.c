@@ -391,9 +391,11 @@ test_request_filter(void)
 	/* An unknown resource cannot be served, so the request is blocked. */
 	g_assert_cmpint(filter_request(manager, "https://news.example/", "https://cdn.example/unknown.png", &out),
 		==, GSURF_FILTER_BLOCK);
-	/* An exception disables the redirect. */
+	/* An exception to the redirect takes the stand-in away, not the block
+	 * (uBO: "does not affect blocking filters"). */
 	g_assert_cmpint(filter_request(manager, "https://news.example/", "https://cdn.example/kept.js", &out),
-		==, GSURF_FILTER_ALLOW);
+		==, GSURF_FILTER_BLOCK);
+	g_assert_null(out);
 
 	/* removeparam: names and /regex/ specs; other parameters survive. */
 	g_assert_cmpint(filter_request(manager, "https://news.example/",
@@ -408,6 +410,74 @@ test_request_filter(void)
 	/* Nothing is rewritten on allowlisted sites. */
 	g_assert_cmpint(filter_request(manager, "https://www.mine.example/",
 		"https://cdn.example/ads.js", &out), ==, GSURF_FILTER_ALLOW);
+}
+
+/* "$redirect-rule=" only names the stand-in for a request some other
+ * filter blocks; a plain exception lifts the block of "$redirect=", unless
+ * that is $important. */
+static void
+test_redirect_rule_and_exceptions(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autofree gchar *yaml = NULL;
+	const gchar *page = "https://news.example/";
+	gchar *out = NULL;
+
+	if (!have_module())
+		return;
+	yaml = yaml_with_filters(
+		"*$script,redirect-rule=noop.js,domain=news.example\n"
+		"||cdn.example/both.js$script,redirect=noop.js\n"
+		"||cdn.example/both.js$script,redirect-rule=noop.txt:9\n"
+		"||cdn.example/lifted.js$script,redirect=noop.js\n"
+		"@@||cdn.example/lifted.js$script\n"
+		"||cdn.example/firm.js$script,redirect=noop.js,important\n"
+		"@@||cdn.example/firm.js$script\n"
+		"||cdn.example/typed.js$script,redirect=noop.js\n"
+		"@@||cdn.example/typed.js$image\n", NULL);
+	manager = load_adblock(yaml);
+
+	/* Nothing blocks this script: it loads. */
+	g_assert_cmpint(filter_request(manager, page, "https://cdn.example/app.js", &out),
+		==, GSURF_FILTER_ALLOW);
+	g_assert_null(out);
+	/* Blocked by "$redirect=": the rule of higher priority names the stand-in. */
+	g_assert_cmpint(filter_request(manager, page, "https://cdn.example/both.js", &out),
+		==, GSURF_FILTER_REDIRECT);
+	g_assert_true(g_str_has_prefix(out, "data:text/plain;base64,"));
+	g_clear_pointer(&out, g_free);
+	/* Exceptions. */
+	g_assert_cmpint(filter_request(manager, page, "https://cdn.example/lifted.js", &out),
+		==, GSURF_FILTER_ALLOW);
+	g_assert_cmpint(filter_request(manager, page, "https://cdn.example/firm.js", &out),
+		==, GSURF_FILTER_REDIRECT);
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(filter_request(manager, page, "https://cdn.example/typed.js", &out),
+		==, GSURF_FILTER_REDIRECT);
+	g_clear_pointer(&out, g_free);
+}
+
+/* With redirects off, "$redirect=" is a plain block and "$redirect-rule="
+ * is nothing. */
+static void
+test_redirects_off(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = test_filter_view_new("https://news.example/");
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *yaml = NULL;
+	JsonArray *rules;
+
+	if (!have_module())
+		return;
+	yaml = yaml_with_filters(
+		"||cdn.example/a.js$script,redirect=noop.js\n"
+		"||cdn.example/b.js$script,redirect-rule=noop.js\n", "    redirects: false\n");
+	manager = load_adblock(yaml);
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	rules = ruleset(view, parser, "gsurf-adblock-net");
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?cdn\\.example/a\\.js", "block"), >=, 0);
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?cdn\\.example/b\\.js", "block"), ==, -1);
 }
 
 /* Does a ruleset switch everything off on pages of @domain ("*host")? */
@@ -426,6 +496,95 @@ site_is_ignored(JsonArray *rules, const gchar *domain)
 			return TRUE;
 	}
 	return FALSE;
+}
+
+/* The types of an exception: a negated one is every other sub-resource,
+ * never the page, and "document" next to others keeps those. */
+static void
+test_exception_types(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = test_filter_view_new("https://news.example/");
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autoptr(JsonParser) generic_parser = json_parser_new();
+	g_autofree gchar *yaml = NULL;
+	JsonArray *rules, *generic;
+	JsonObject *trigger;
+	JsonArray *types;
+	gint i;
+
+	if (!have_module())
+		return;
+	yaml = yaml_with_filters(
+		"||cdn.example^\n"
+		"##.ad\n"
+		"@@||cdn.example^$~image\n"
+		"@@||both.example^$script,document\n"
+		"@@||page.example^$document\n"
+		"@@*$ghide,domain=quiet.example\n", NULL);
+	manager = load_adblock(yaml);
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	rules = ruleset(view, parser, "gsurf-adblock-net");
+
+	g_assert_false(site_is_ignored(rules, "*cdn.example"));
+	i = find_rule(rules, "^[^:]+://([^/]+\\.)?cdn\\.example[:/]", "ignore-previous-rules");
+	g_assert_cmpint(i, >=, 0);
+	trigger = json_object_get_object_member(json_array_get_object_element(rules, i), "trigger");
+	types = json_object_get_array_member(trigger, "resource-type");
+	g_assert_true(array_has_string(types, "script"));
+	g_assert_false(array_has_string(types, "image"));
+
+	g_assert_true(site_is_ignored(rules, "*both.example"));
+	i = find_rule(rules, "^[^:]+://([^/]+\\.)?both\\.example[:/]", "ignore-previous-rules");
+	g_assert_cmpint(i, >=, 0);
+	trigger = json_object_get_object_member(json_array_get_object_element(rules, i), "trigger");
+	types = json_object_get_array_member(trigger, "resource-type");
+	g_assert_cmpuint(json_array_get_length(types), ==, 1);
+	g_assert_true(array_has_string(types, "script"));
+
+	/* "document" alone is no network exception for other pages. */
+	g_assert_true(site_is_ignored(rules, "*page.example"));
+	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?page\\.example[:/]",
+		"ignore-previous-rules"), ==, -1);
+
+	/* A site switch that names its pages by domain= only is about them, not
+	 * about every page. */
+	generic = ruleset(view, generic_parser, "gsurf-adblock-cosmetic-generic");
+	g_assert_true(site_is_ignored(generic, "*quiet.example"));
+	for (i = 0; i < (gint)json_array_get_length(generic); i++) {
+		trigger = json_object_get_object_member(
+			json_array_get_object_element(generic, i), "trigger");
+		g_assert_false(json_object_has_member(trigger, "if-top-url"));
+	}
+}
+
+/* "@@...$document" switches off redirects and removeparam as well, by site
+ * and by page URL. */
+static void
+test_document_exception_everywhere(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autofree gchar *yaml = NULL;
+	gchar *out = NULL;
+
+	if (!have_module())
+		return;
+	yaml = yaml_with_filters(
+		"||cdn.example/ads.js$script,redirect=noop.js\n"
+		"$removeparam=utm_source\n"
+		"@@||off.example^$document\n"
+		"@@||news.example/open/$document\n", NULL);
+	manager = load_adblock(yaml);
+	g_assert_cmpint(filter_request(manager, "https://www.off.example/", "https://cdn.example/ads.js",
+		&out), ==, GSURF_FILTER_ALLOW);
+	g_assert_cmpint(filter_request(manager, "https://off.example/",
+		"https://shop.example/?utm_source=x", &out), ==, GSURF_FILTER_ALLOW);
+	g_assert_cmpint(filter_request(manager, "https://news.example/open/1",
+		"https://cdn.example/ads.js", &out), ==, GSURF_FILTER_ALLOW);
+	g_assert_null(out);
+	g_assert_cmpint(filter_request(manager, "https://news.example/closed/1",
+		"https://cdn.example/ads.js", &out), ==, GSURF_FILTER_REDIRECT);
+	g_clear_pointer(&out, g_free);
 }
 
 /* host_files: one rule per host, on the URL of the request; a host under a
@@ -985,6 +1144,10 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/network-rules", test_network_rules);
 	g_test_add_func("/gsurf/adblock/cosmetic-rules", test_cosmetic_rules);
 	g_test_add_func("/gsurf/adblock/request-filter", test_request_filter);
+	g_test_add_func("/gsurf/adblock/redirect-rule-and-exceptions", test_redirect_rule_and_exceptions);
+	g_test_add_func("/gsurf/adblock/redirects-off", test_redirects_off);
+	g_test_add_func("/gsurf/adblock/exception-types", test_exception_types);
+	g_test_add_func("/gsurf/adblock/document-exception-everywhere", test_document_exception_everywhere);
 	g_test_add_func("/gsurf/adblock/hosts-ruleset", test_hosts_ruleset);
 	g_test_add_func("/gsurf/adblock/web-process-data", test_web_process_data);
 	g_test_add_func("/gsurf/adblock/web-process-registry", test_web_process_registry);

@@ -29,7 +29,8 @@
 
 typedef enum {
 	RUNTIME_NONE,
-	RUNTIME_REDIRECT,
+	RUNTIME_REDIRECT,        /* "$redirect=": a block with a stand-in */
+	RUNTIME_REDIRECT_RULE,   /* "$redirect-rule=": the stand-in only */
 	RUNTIME_REMOVEPARAM
 } RuntimeKind;
 
@@ -55,6 +56,8 @@ typedef struct {
 	gboolean          important;
 	gboolean          match_case;
 	guint             types;         /* explicit type mask, 0 = default */
+	gboolean          site_only;     /* @@ that is no network exception, only
+	                                  * doc_exception / cosmetic_off */
 	GsurfAdblockParty party;
 	DomainSet         domains;
 	gboolean          doc_exception; /* @@...$document: the whole site */
@@ -747,7 +750,10 @@ parse_network(GsurfAdblockCompiler *self, const gchar *line)
 				rule->priority = (gint)g_ascii_strtoll(colon + 1, NULL, 10);
 				*colon = '\0';
 			}
-			rule->runtime = RUNTIME_REDIRECT;
+			/* "@@...$redirect" is an exception to the stand-in, like
+			 * "@@...$redirect-rule". */
+			rule->runtime = !exception && g_str_equal(bare, "redirect-rule")
+				? RUNTIME_REDIRECT_RULE : RUNTIME_REDIRECT;
 			g_free(rule->runtime_arg);
 			rule->runtime_arg = g_steal_pointer(&res);
 		} else if (g_str_equal(bare, "empty") || g_str_equal(bare, "mp4")) {
@@ -793,12 +799,20 @@ parse_network(GsurfAdblockCompiler *self, const gchar *line)
 		net_rule_free(rule);
 		return;
 	}
+	/* "~type" is every other sub-resource; the page itself takes an
+	 * explicit "document". */
 	if (any_type_option)
-		rule->types = negated_types ? ((types != 0 ? types : DEFAULT_TYPES | GSURF_ADBLOCK_TYPE_DOCUMENT) & ~not_types)
+		rule->types = negated_types ? ((types != 0 ? types : DEFAULT_TYPES) & ~not_types)
 		                            : types;
-	if (rule->types & GSURF_ADBLOCK_TYPE_DOCUMENT && exception) {
-		/* "@@...$document": nothing at all is filtered on matching pages. */
-		rule->doc_exception = TRUE;
+	if (exception && rule->runtime == RUNTIME_NONE) {
+		/* "@@...$document": nothing at all is filtered on matching pages.
+		 * The other types of the same filter ("$script,document") are an
+		 * ordinary network exception. */
+		if (rule->types & GSURF_ADBLOCK_TYPE_DOCUMENT) {
+			rule->doc_exception = TRUE;
+			rule->types &= ~GSURF_ADBLOCK_TYPE_DOCUMENT;
+		}
+		rule->site_only = (rule->doc_exception || rule->cosmetic_off != 0) && rule->types == 0;
 	}
 
 	/* "$to=a.com|b.com" on an empty pattern becomes one "||a.com^" rule
@@ -1980,6 +1994,30 @@ append_copies(GPtrArray *dest, GPtrArray *src)
 		g_ptr_array_add(dest, g_strdup(g_ptr_array_index(src, i)));
 }
 
+/* Collect the pages of a site-level exception: a host, or a regex for the
+ * page's URL. "@@*$ghide,domain=a.com" names its pages by domain only. */
+static void
+add_exception_pages(NetRule *r, GPtrArray *hosts, GPtrArray *regexes)
+{
+	if (r->host != NULL)
+		g_ptr_array_add(hosts, g_strdup(r->host));
+	else if (g_strcmp0(r->regex, ".*") == 0 && r->domains.pos->len > 0)
+		append_copies(hosts, r->domains.pos);
+	else if (r->regex != NULL)
+		g_ptr_array_add(regexes, g_strdup(r->regex));
+}
+
+/* Give the request matcher one filter; FALSE when it is not usable. */
+static gboolean
+add_to_matcher(GsurfAdblockMatcher *matcher, NetRule *r, GsurfAdblockAction action)
+{
+	g_autofree const gchar **pos = borrowed_strv(r->domains.pos);
+	g_autofree const gchar **neg = borrowed_strv(r->domains.neg);
+
+	return gsurf_adblock_matcher_add(matcher, r->pcre, r->token, r->match_case, r->exception,
+		r->important, action, r->runtime_arg, pos, neg, r->party, r->types, r->priority, NULL);
+}
+
 /* --- compile --- */
 
 GsurfAdblockResult *
@@ -2025,29 +2063,16 @@ gsurf_adblock_compiler_compile(GsurfAdblockCompiler *self, GsurfAdblockCompileFl
 				continue;
 
 			/* Site-level exceptions are collected, not emitted inline. */
-			if (r->exception && (r->doc_exception || r->cosmetic_off != 0)) {
-				if (pass != 0)
-					continue;
-				if (r->doc_exception) {
-					if (r->host != NULL)
-						g_ptr_array_add(doc_hosts, g_strdup(r->host));
-					else if (r->regex != NULL)
-						g_ptr_array_add(doc_regexes, g_strdup(r->regex));
-				}
-				if (r->cosmetic_off & COSMETIC_OFF_GENERIC) {
-					if (r->host != NULL)
-						g_ptr_array_add(generic_off_hosts, g_strdup(r->host));
-					else if (r->regex != NULL)
-						g_ptr_array_add(generic_off_regexes, g_strdup(r->regex));
-				}
-				if (r->cosmetic_off & COSMETIC_OFF_SPECIFIC) {
-					if (r->host != NULL)
-						g_ptr_array_add(specific_off_hosts, g_strdup(r->host));
-					else if (r->regex != NULL)
-						g_ptr_array_add(specific_off_regexes, g_strdup(r->regex));
-				}
-				continue;
+			if (r->exception && pass == 0) {
+				if (r->doc_exception)
+					add_exception_pages(r, doc_hosts, doc_regexes);
+				if (r->cosmetic_off & COSMETIC_OFF_GENERIC)
+					add_exception_pages(r, generic_off_hosts, generic_off_regexes);
+				if (r->cosmetic_off & COSMETIC_OFF_SPECIFIC)
+					add_exception_pages(r, specific_off_hosts, specific_off_regexes);
 			}
+			if (r->site_only)
+				continue;
 
 			/* $redirect / $removeparam go to the request matcher when the
 			 * web process can apply them. A redirect without that falls
@@ -2056,25 +2081,20 @@ gsurf_adblock_compiler_compile(GsurfAdblockCompiler *self, GsurfAdblockCompileFl
 				if (pass != 0)
 					continue;
 				if (want_redirects) {
-					g_autoptr(GError) error = NULL;
-					g_autofree const gchar **pos = borrowed_strv(r->domains.pos);
-					g_autofree const gchar **neg = borrowed_strv(r->domains.neg);
+					GsurfAdblockAction action =
+						r->runtime == RUNTIME_REDIRECT ? GSURF_ADBLOCK_ACTION_REDIRECT :
+						r->runtime == RUNTIME_REDIRECT_RULE ? GSURF_ADBLOCK_ACTION_REDIRECT_RULE :
+						GSURF_ADBLOCK_ACTION_REMOVEPARAM;
 
-					if (gsurf_adblock_matcher_add(result->matcher, r->pcre, r->token,
-					        r->match_case, r->exception,
-					        r->runtime == RUNTIME_REDIRECT ? GSURF_ADBLOCK_ACTION_REDIRECT
-					                                       : GSURF_ADBLOCK_ACTION_REMOVEPARAM,
-					        r->runtime_arg, pos, neg, r->party, r->types, r->priority, &error)) {
-						if (r->runtime == RUNTIME_REDIRECT)
-							result->stats.redirects++;
-						else
-							result->stats.removeparams++;
-					} else {
+					if (!add_to_matcher(result->matcher, r, action))
 						result->stats.invalid++;
-					}
+					else if (r->runtime == RUNTIME_REMOVEPARAM)
+						result->stats.removeparams++;
+					else
+						result->stats.redirects++;
 					continue;
 				}
-				if (r->runtime == RUNTIME_REMOVEPARAM || r->exception || r->regex == NULL) {
+				if (r->runtime != RUNTIME_REDIRECT || r->exception || r->regex == NULL) {
 					result->stats.unsupported++;
 					continue;
 				}
@@ -2096,6 +2116,20 @@ gsurf_adblock_compiler_compile(GsurfAdblockCompiler *self, GsurfAdblockCompileFl
 			}
 		}
 	}
+	/* A plain exception lifts the block of a "$redirect=" filter too, and
+	 * that one is in the matcher, not in the ruleset. */
+	for (i = 0; result->stats.redirects > 0 && i < self->net->len; i++) {
+		NetRule *r = g_ptr_array_index(self->net, i);
+
+		if (r->exception && !r->site_only && r->runtime == RUNTIME_NONE &&
+		    !g_hash_table_contains(self->badfilters, r->key))
+			add_to_matcher(result->matcher, r, GSURF_ADBLOCK_ACTION_ALLOW);
+	}
+	/* Whole-site exceptions hold for redirects, removeparam and scriptlets. */
+	for (i = 0; i < doc_hosts->len; i++)
+		gsurf_adblock_matcher_add_allowed_site(result->matcher, g_ptr_array_index(doc_hosts, i));
+	for (i = 0; i < doc_regexes->len; i++)
+		gsurf_adblock_matcher_add_allowed_url(result->matcher, g_ptr_array_index(doc_regexes, i));
 	/* Whole-site exceptions and the user's allowlist come last. */
 	{
 		g_autoptr(GPtrArray) sites = g_ptr_array_new_with_free_func(g_free);
@@ -2196,7 +2230,6 @@ gsurf_adblock_compiler_compile(GsurfAdblockCompiler *self, GsurfAdblockCompileFl
 		g_variant_dict_insert_value(&dict, "cosmetic", g_variant_builder_end(&cosmetic));
 		g_variant_dict_insert(&dict, "cosmetic-engine", "s",
 			self->cosmetic_engine != NULL ? self->cosmetic_engine : "");
-		g_variant_dict_insert_value(&dict, "allowed-sites", strv_variant(allowed));
 		g_variant_dict_insert_value(&dict, "cosmetic-off-sites", strv_variant(specific_off_hosts));
 		result->page_data = g_variant_ref_sink(g_variant_dict_end(&dict));
 	} else {

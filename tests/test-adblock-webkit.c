@@ -21,6 +21,7 @@ static const gchar *PAGE =
 	"<!DOCTYPE html><html><head><title>adblock</title>"
 	"<script>window.adConfig = { enabled: true };</script>"
 	"<script src=\"/ads/banner.js\"></script>"
+	"<script src=\"/lib/wanted.js\"></script>"
 	"<script src=\"/lib/tracker.js\" onload=\"window.trackerOnload = 1\"></script>"
 	"</head><body>"
 	"<div class=\"ad-generic\">generic</div>"
@@ -35,6 +36,10 @@ static const gchar *PAGE =
 
 static const gchar *FILTERS =
 	"/ads/banner.js\n"
+	/* a stand-in for a blocked request only: this script is not blocked */
+	"/lib/wanted.js$script,redirect-rule=noop.js\n"
+	"@@||off.localhost^$document\n"
+	"off.localhost##+js(set, adConfig.enabled, false)\n"
 	"/lib/tracker.js$script,redirect=noop.js\n"
 	"$removeparam=utm_source\n"
 	"##.ad-generic\n"
@@ -84,6 +89,9 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 	} else if (g_str_has_prefix(path, "/host/")) {
 		body = made = g_strdup_printf("(window.hosts = window.hosts || []).push('%s');",
 			path + strlen("/host/"));
+		type = "text/javascript";
+	} else if (g_str_equal(path, "/lib/wanted.js")) {
+		body = "window.wantedLoaded = 1;";
 		type = "text/javascript";
 	} else if (g_str_equal(path, "/ads/banner.js")) {
 		body = "window.bannerLoaded = 1;";
@@ -219,13 +227,14 @@ test_filters_enforced(void)
 	TestServer ts = { 0 };
 	WebKitWebView *native;
 	const gchar *expected =
-		"{\"banner\":false,\"tracker\":false,\"trackerOnload\":true,"
+		"{\"banner\":false,\"wanted\":true,\"tracker\":false,\"trackerOnload\":true,"
 		"\"generic\":\"none\",\"specific\":\"none\",\"sponsored\":\"none\","
 		"\"normal\":\"block\",\"kid\":\"none\",\"outside\":\"inline\","
 		"\"scriptlet\":false}";
 	const gchar *probe =
 		"JSON.stringify({"
 		"banner: !!window.bannerLoaded,"
+		"wanted: !!window.wantedLoaded,"
 		"tracker: !!window.trackerLoaded,"
 		"trackerOnload: !!window.trackerOnload,"
 		"generic: getComputedStyle(document.querySelector('.ad-generic')).display,"
@@ -345,6 +354,19 @@ test_filters_enforced(void)
 	result = evaluate(native, "String(window.hosts)");
 	g_assert_cmpstr(result, ==, "direct.js,sub.js,other.js");
 	g_free(result);
+
+	/* "@@||off.localhost^$document": no block, redirect, removeparam or
+	 * scriptlet on that site. */
+	g_free(uri);
+	uri = g_strdup_printf("http://off.localhost:%u/page.html", ts.port);
+	ts.tracker_hit = FALSE;
+	wait_load(native, uri);
+	result = evaluate(native, "[!!window.bannerLoaded, !!window.trackerLoaded,"
+		"window.adConfig.enabled].join()");
+	g_assert_cmpstr(result, ==, "true,true,true");
+	g_free(result);
+	g_assert_true(ts.tracker_hit);
+	g_assert_cmpstr(ts.pixel_query, ==, "utm_source=test&keep=1");
 
 	g_free(ts.pixel_query);
 	g_object_unref(ts.server);
