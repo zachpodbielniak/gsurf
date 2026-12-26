@@ -44,6 +44,7 @@ struct _GsurfFindBarModule
 	gchar    *key_prev;
 	gboolean  match_case;
 	gboolean  active;   /* a search is in progress: n/N step through it */
+	GWeakRef  searched; /* the view whose matches the last search highlights */
 };
 
 static void gsurf_find_bar_input_init(GsurfInputHandlerInterface *iface);
@@ -62,6 +63,19 @@ active_view(void)
 	return gsurf_module_manager_get_active_view(gsurf_module_manager_get_default());
 }
 
+/* Remember @view as the one with highlighted matches (%NULL: none),
+ * taking the highlight off the one that had it before: the user may have
+ * switched tabs since. */
+static void
+find_bar_set_searched(GsurfFindBarModule *self, GsurfView *view)
+{
+	g_autoptr(GsurfView) old = g_weak_ref_get(&self->searched);
+
+	if (old != NULL && old != view)
+		gsurf_view_find(old, "", self->match_case, TRUE);
+	g_weak_ref_set(&self->searched, view);
+}
+
 static void
 find_bar_search(GsurfFindBarModule *self, gboolean forward)
 {
@@ -72,6 +86,7 @@ find_bar_search(GsurfFindBarModule *self, gboolean forward)
 		return;
 	text = gsurf_chrome_editable_get_text(self->entry);
 	self->active = *text != '\0';
+	find_bar_set_searched(self, self->active ? view : NULL);
 	gsurf_view_find(view, text, self->match_case, forward);
 }
 
@@ -83,6 +98,8 @@ find_bar_close(GsurfFindBarModule *self)
 	if (self->entry != NULL)
 		gsurf_chrome_editable_set_text(self->entry, NULL);
 	self->active = FALSE;
+	/* The tab that was searched may not be the active one any more. */
+	find_bar_set_searched(self, NULL);
 	if (view != NULL) {
 		/* Empty search clears the highlight, then return focus to the page. */
 		gsurf_view_find(view, "", self->match_case, TRUE);
@@ -272,6 +289,7 @@ gsurf_find_bar_deactivate(GsurfModule *module)
 	GsurfFindBarModule *self = GSURF_FIND_BAR_MODULE(module);
 
 	self->active = FALSE;
+	g_weak_ref_set(&self->searched, NULL);
 	if (self->entry != NULL) {
 		gsurf_chrome_disconnect_key_press(self->entry, self);
 		g_signal_handlers_disconnect_by_data(self->entry, self);
@@ -336,6 +354,7 @@ gsurf_find_bar_module_finalize(GObject *object)
 	g_clear_pointer(&self->key_open, g_free);
 	g_clear_pointer(&self->key_next, g_free);
 	g_clear_pointer(&self->key_prev, g_free);
+	g_weak_ref_clear(&self->searched);
 	G_OBJECT_CLASS(gsurf_find_bar_module_parent_class)->finalize(object);
 }
 
@@ -361,6 +380,7 @@ gsurf_find_bar_module_init(GsurfFindBarModule *self)
 	self->key_next = g_strdup(DEFAULT_KEY_NEXT);
 	self->key_prev = g_strdup(DEFAULT_KEY_PREV);
 	self->match_case = FALSE;
+	g_weak_ref_init(&self->searched, NULL);
 }
 
 G_MODULE_EXPORT GType

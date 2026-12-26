@@ -841,6 +841,18 @@ test_find_bar_keys(void)
 	g_assert_false(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module),
 		c.first, GDK_KEY_n, 0, GSURF_MOD_NONE, GSURF_MODE_NORMAL));
 
+	/* A search in the first tab, closed with the second in front: the
+	 * highlights go from the first, and the second is not touched. */
+	g_assert_true(gsurf_action_handler_handle_action(GSURF_ACTION_HANDLER(module),
+		c.first, GSURF_ACTION_FIND));
+	set_entry_text(entry, "needle");
+	g_signal_emit_by_name(entry, "activate");
+	g_assert_cmpstr(first->find_text, ==, "needle");
+	gsurf_window_set_active_view(c.window, c.second);
+	g_assert_true(send_key(entry, GDK_KEY_Escape, 0));
+	g_assert_cmpstr(first->find_text, ==, "");
+	gsurf_window_set_active_view(c.window, c.first);
+
 	/* With no view at all Shift+Enter is still consumed, without a call. */
 	gsurf_window_remove_view(c.window, c.first);
 	gsurf_window_remove_view(c.window, c.second);
