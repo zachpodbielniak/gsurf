@@ -148,7 +148,7 @@ This is the seam between the =tabs= module (the sidebar's grouping and drags) an
 
 ** Tab tree provider
 
-The tab tree lives in the =tabs= module; since 0.4.4 it is reachable through the =GsurfTabTreeProvider= interface (=src/interfaces/gsurf-tab-tree-provider.h=): =get_parent=, =get_collapsed=, =set_collapsed= and =move_view= (=GsurfTabTreePosition=: before, after, child; a =NULL= target makes a root at the end). Every vfunc is optional (root, expanded, "cannot"). Code finds the provider by walking the module manager's active modules; see [[file:tabs.org][tabs.org]].
+The tab tree lives in the =tabs= module; since 0.4.4 it is reachable through the =GsurfTabTreeProvider= interface (=src/interfaces/gsurf-tab-tree-provider.h=): =get_parent=, =get_collapsed=, =set_collapsed= and =move_view= (=GsurfTabTreePosition=: before, after, child; a =NULL= target makes a root at the end). Every vfunc is optional (root, expanded, "cannot"). The =tree-changed= signal (since 0.11.3) tells about moves that leave the window's order as it was. Code finds the provider by walking the module manager's active modules; see [[file:tabs.org][tabs.org]].
 
 ** Code shared by the WebKit backends
 

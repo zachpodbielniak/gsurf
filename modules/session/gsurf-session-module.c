@@ -381,6 +381,32 @@ view_scroll(GsurfView *view, gint *x, gint *y)
 	}
 }
 
+/* The active module that keeps a tab tree (the tabs module), or %NULL. */
+static GsurfTabTreeProvider *
+tree_provider(void)
+{
+	GPtrArray *modules = gsurf_module_manager_get_modules(gsurf_module_manager_get_default());
+	guint i;
+
+	for (i = 0; modules != NULL && i < modules->len; i++) {
+		GsurfModule *module = g_ptr_array_index(modules, i);
+
+		if (gsurf_module_is_active(module) && GSURF_IS_TAB_TREE_PROVIDER(module))
+			return GSURF_TAB_TREE_PROVIDER(module);
+	}
+	return NULL;
+}
+
+/* The tab @view is under: in the tab tree of @tree when there is one,
+ * else its opener. %NULL for a root. */
+static GsurfView *
+parent_of(GsurfTabTreeProvider *tree, GsurfWindow *window, GsurfView *view)
+{
+	if (tree != NULL)
+		return gsurf_view_lookup(gsurf_tab_tree_provider_get_parent(tree, window, view));
+	return gsurf_view_get_opener(view);
+}
+
 /* Append @window's saveable tabs (and its layout, if any) to @session;
  * with @scroll, each tab's scroll position too. */
 static void
@@ -390,6 +416,7 @@ capture_window(GsurfWindow *window, GHashTable *temps, GPtrArray *session, gbool
 	g_autoptr(GPtrArray) saved = g_ptr_array_new();
 	SessionWindow *out = session_window_new();
 	GsurfView *active = gsurf_window_get_active_view(window);
+	GsurfTabTreeProvider *tree = tree_provider();
 	guint i, n = gsurf_window_get_n_views(window);
 
 	/* 1. Number the tabs that will be saved, in window order. */
@@ -410,23 +437,23 @@ capture_window(GsurfWindow *window, GHashTable *temps, GPtrArray *session, gbool
 	}
 
 	/* 2. Containers and parents. A parent is the nearest saved ancestor
-	 *    in this window: an opener that was skipped (a blank tab) or
+	 *    in this window: a parent that was skipped (a blank tab) or
 	 *    lives elsewhere is passed over; a closed opener ends the chain. */
 	for (i = 0; i < saved->len; i++) {
 		GsurfView *view = g_ptr_array_index(saved, i);
 		SessionTab *tab = g_ptr_array_index(out->tabs, i);
-		GsurfView *opener = gsurf_view_get_opener(view);
+		GsurfView *parent = parent_of(tree, window, view);
 		guint hops = 0;
 
 		tab->container = container_token(view, temps);
-		while (opener != NULL && opener != view && hops++ < n) {
+		while (parent != NULL && parent != view && hops++ < n) {
 			gpointer index;
 
-			if (g_hash_table_lookup_extended(index_of, opener, NULL, &index)) {
+			if (g_hash_table_lookup_extended(index_of, parent, NULL, &index)) {
 				tab->parent = (gint)GPOINTER_TO_UINT(index);
 				break;
 			}
-			opener = gsurf_view_get_opener(opener);
+			parent = parent_of(tree, window, parent);
 		}
 		if (view == active)
 			out->active = (gint)i;
@@ -1473,6 +1500,16 @@ on_visible_views_changed(GsurfWindow *window, gpointer data)
 	schedule_save(data);
 }
 
+/* A tab was moved in the tab tree. Its place in the window may be the
+ * same (dropped on the tab right above it), so no ::view-moved tells. */
+static void
+on_tree_changed(GsurfTabTreeProvider *provider, GsurfWindow *window, gpointer data)
+{
+	(void)provider;
+	(void)window;
+	schedule_save(data);
+}
+
 /* Another tab is active: save which (`active`), coalesced like the
  * layout's signal it often comes with. */
 static void
@@ -1555,6 +1592,25 @@ on_window_added(GsurfApplication *app, GsurfWindow *window, gpointer data)
 	watch_window(GSURF_SESSION_MODULE(data), window);
 }
 
+/* Follow (@follow) or leave the modules that keep a tab tree. */
+static void
+watch_trees(GsurfSessionModule *self, gboolean follow)
+{
+	GPtrArray *modules = gsurf_module_manager_get_modules(gsurf_module_manager_get_default());
+	guint i;
+
+	for (i = 0; modules != NULL && i < modules->len; i++) {
+		GObject *module = g_ptr_array_index(modules, i);
+
+		if (!GSURF_IS_TAB_TREE_PROVIDER(module))
+			continue;
+		g_signal_handlers_disconnect_by_data(module, self);
+		if (follow)
+			g_signal_connect_object(module, "tree-changed",
+				G_CALLBACK(on_tree_changed), self, 0);
+	}
+}
+
 static void
 watch_host(GsurfSessionModule *self)
 {
@@ -1569,6 +1625,7 @@ watch_host(GsurfSessionModule *self)
 		g_signal_handlers_disconnect_by_data(app, self);
 		g_signal_connect_object(app, "window-added", G_CALLBACK(on_window_added), self, 0);
 	}
+	watch_trees(self, TRUE);
 	self->connected = TRUE;
 }
 
@@ -1588,6 +1645,7 @@ unwatch_host(GsurfSessionModule *self)
 		g_signal_handlers_disconnect_by_data(g_ptr_array_index(windows, i), self);
 	if (app != NULL)
 		g_signal_handlers_disconnect_by_data(app, self);
+	watch_trees(self, FALSE);
 	self->connected = FALSE;
 }
 

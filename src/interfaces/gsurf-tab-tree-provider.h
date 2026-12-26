@@ -135,6 +135,18 @@ gboolean gsurf_tab_tree_provider_move_view(GsurfTabTreeProvider *self, GsurfWind
                                            GsurfView *view, GsurfView *target,
                                            GsurfTabTreePosition position);
 
+/**
+ * gsurf_tab_tree_provider_notify_changed:
+ * @self: a #GsurfTabTreeProvider
+ * @window: the window whose tree changed
+ *
+ * For providers: emits #GsurfTabTreeProvider::tree-changed.
+ *
+ * Since: 0.11.3
+ */
+void     gsurf_tab_tree_provider_notify_changed(GsurfTabTreeProvider *self,
+                                                GsurfWindow *window);
+
 G_END_DECLS
 
 #endif /* GSURF_TAB_TREE_PROVIDER_H */

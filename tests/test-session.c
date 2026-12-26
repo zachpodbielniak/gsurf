@@ -239,6 +239,58 @@ add_view(GsurfWindow *window, GsurfView *opener, const gchar *container, const g
 	return view;
 }
 
+/* --- a module that keeps a tab tree (as tabs does) --- */
+
+typedef struct {
+	GsurfModule parent;
+	GHashTable *parents;   /* view -> parent view; a view not in it is a root */
+} TreeModule;
+typedef struct { GsurfModuleClass parent; } TreeModuleClass;
+
+static void tree_module_iface_init(GsurfTabTreeProviderInterface *iface);
+GType tree_module_get_type(void);
+G_DEFINE_TYPE_WITH_CODE(TreeModule, tree_module, GSURF_TYPE_MODULE,
+	G_IMPLEMENT_INTERFACE(GSURF_TYPE_TAB_TREE_PROVIDER, tree_module_iface_init))
+
+static guint64
+tree_get_parent(GsurfTabTreeProvider *self, GsurfWindow *window, GsurfView *view)
+{
+	GsurfView *parent = g_hash_table_lookup(((TreeModule *)self)->parents, view);
+
+	(void)window;
+	return parent != NULL ? gsurf_view_get_id(parent) : 0;
+}
+
+static void
+tree_module_iface_init(GsurfTabTreeProviderInterface *iface)
+{
+	iface->get_parent = tree_get_parent;
+}
+
+static gboolean tree_activate(GsurfModule *module) { (void)module; return TRUE; }
+static const gchar *tree_name(GsurfModule *module) { (void)module; return "test-tree"; }
+
+static void
+tree_module_finalize(GObject *object)
+{
+	g_hash_table_unref(((TreeModule *)object)->parents);
+	G_OBJECT_CLASS(tree_module_parent_class)->finalize(object);
+}
+
+static void
+tree_module_class_init(TreeModuleClass *klass)
+{
+	GSURF_MODULE_CLASS(klass)->activate = tree_activate;
+	GSURF_MODULE_CLASS(klass)->get_name = tree_name;
+	G_OBJECT_CLASS(klass)->finalize = tree_module_finalize;
+}
+
+static void
+tree_module_init(TreeModule *self)
+{
+	self->parents = g_hash_table_new(NULL, NULL);
+}
+
 /* --- host and module --- */
 
 typedef struct {
@@ -1045,6 +1097,75 @@ test_kiosk(void)
 	host_free(&host);
 }
 
+/* ===== headless: the tab tree ===== */
+
+/* The saved parents are the tab tree's, not the openers': a moved tab
+ * comes back where it was put. A move that leaves the window's order as
+ * it is saves by itself; without an active tree the openers count. */
+static void
+test_tree_parents(void)
+{
+	GsurfModuleManager *global = gsurf_module_manager_get_default();
+	g_autofree gchar *yaml = NULL;
+	TreeModule *tree;
+	Host host;
+	Saved saved = { 0 };
+	GsurfView *a, *b, *c, *blank, *d;
+
+	host_init(&host, g_object_new(test_window_get_type(), NULL));
+	tree = g_object_new(tree_module_get_type(), NULL);
+	gsurf_module_set_enabled(GSURF_MODULE(tree), TRUE);
+	gsurf_module_manager_add_module(global, GSURF_MODULE(tree));
+	g_assert_true(gsurf_module_activate(GSURF_MODULE(tree)));
+	yaml = section(&host, FALSE, "    autosave_interval: 0\n");
+	if (!host_load(&host, yaml)) {
+		gsurf_module_deactivate(GSURF_MODULE(tree));
+		g_object_unref(tree);
+		host_free(&host);
+		return;
+	}
+
+	/* 1. b was opened from a but moved out to a root; c, a root by its
+	 *    opener, under b; d under a blank tab (not saved) under a. */
+	a = add_view(host.window, NULL, NULL, "https://a.example/");
+	b = add_view(host.window, a, NULL, "https://b.example/");
+	c = add_view(host.window, NULL, NULL, "https://c.example/");
+	blank = add_view(host.window, NULL, NULL, "about:blank");
+	d = add_view(host.window, NULL, NULL, "https://d.example/");
+	g_hash_table_insert(tree->parents, c, b);
+	g_hash_table_insert(tree->parents, d, blank);
+	g_hash_table_insert(tree->parents, blank, a);
+	g_assert_true(press_save(&host));
+	saved_load(&saved, host.file);
+	g_assert_cmpuint(saved_n_tabs(&saved, 0), ==, 4);
+	g_assert_cmpint(tab_parent(saved_tab(&saved, 0, 0)), ==, -1);
+	g_assert_cmpint(tab_parent(saved_tab(&saved, 0, 1)), ==, -1);
+	g_assert_cmpint(tab_parent(saved_tab(&saved, 0, 2)), ==, 1);
+	g_assert_cmpint(tab_parent(saved_tab(&saved, 0, 3)), ==, 0);
+	saved_clear(&saved);
+
+	/* 2. Another parent, the same order: the tree's word is enough. */
+	drain_idles();
+	g_hash_table_insert(tree->parents, b, a);
+	gsurf_tab_tree_provider_notify_changed(GSURF_TAB_TREE_PROVIDER(tree), host.window);
+	drain_idles();
+	saved_load(&saved, host.file);
+	g_assert_cmpint(tab_parent(saved_tab(&saved, 0, 1)), ==, 0);
+	saved_clear(&saved);
+
+	/* 3. The tree's module off: openers. */
+	g_hash_table_remove_all(tree->parents);
+	gsurf_module_deactivate(GSURF_MODULE(tree));
+	g_assert_true(press_save(&host));
+	saved_load(&saved, host.file);
+	g_assert_cmpint(tab_parent(saved_tab(&saved, 0, 1)), ==, 0);
+	g_assert_cmpint(tab_parent(saved_tab(&saved, 0, 2)), ==, -1);
+	saved_clear(&saved);
+
+	host_free(&host);
+	g_object_unref(tree);
+}
+
 /* ===== headless: autosave ===== */
 
 /* The timer saves what no signal announces (a page changing its URL in
@@ -1739,6 +1860,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/session/bad-files", test_bad_files);
 	g_test_add_func("/gsurf/session/slots", test_slots);
 	g_test_add_func("/gsurf/session/kiosk", test_kiosk);
+	g_test_add_func("/gsurf/session/tree-parents", test_tree_parents);
 	g_test_add_func("/gsurf/session/autosave", test_autosave);
 	g_test_add_func("/gsurf/session/active-tab", test_active_tab);
 	g_test_add_func("/gsurf/session/reconfigure", test_reconfigure);

@@ -12,10 +12,36 @@
 
 G_DEFINE_INTERFACE(GsurfTabTreeProvider, gsurf_tab_tree_provider, G_TYPE_OBJECT)
 
+enum { SIG_TREE_CHANGED, N_SIGNALS };
+static guint signals[N_SIGNALS];
+
 static void
 gsurf_tab_tree_provider_default_init(GsurfTabTreeProviderInterface *iface)
 {
-	(void)iface;
+	/**
+	 * GsurfTabTreeProvider::tree-changed:
+	 * @self: the provider
+	 * @window: the window whose tree changed
+	 *
+	 * Emitted after a tab got another parent or place in the tree by a
+	 * move (a drop in the sidebar, gsurf_tab_tree_provider_move_view()).
+	 * The window's view order may be the same as before, so
+	 * #GsurfWindow::view-moved does not always tell.
+	 *
+	 * Since: 0.11.3
+	 */
+	signals[SIG_TREE_CHANGED] = g_signal_new("tree-changed",
+		G_TYPE_FROM_INTERFACE(iface), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+		G_TYPE_NONE, 1, GSURF_TYPE_WINDOW);
+}
+
+void
+gsurf_tab_tree_provider_notify_changed(GsurfTabTreeProvider *self, GsurfWindow *window)
+{
+	g_return_if_fail(GSURF_IS_TAB_TREE_PROVIDER(self));
+	g_return_if_fail(GSURF_IS_WINDOW(window));
+
+	g_signal_emit(self, signals[SIG_TREE_CHANGED], 0, window);
 }
 
 guint64

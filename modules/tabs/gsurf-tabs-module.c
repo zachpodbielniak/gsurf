@@ -478,6 +478,7 @@ gsurf_tabs_drop(GsurfTabsModule *self, guint64 target, GsurfTabTreeDrop where)
 		return FALSE;
 	apply_tree_order(self);
 	gsurf_tabs_ui_sync(self);
+	gsurf_tab_tree_provider_notify_changed(GSURF_TAB_TREE_PROVIDER(self), self->window);
 	return TRUE;
 }
 
@@ -968,6 +969,7 @@ gsurf_tabs_provider_move_view(GsurfTabTreeProvider *provider, GsurfWindow *windo
 		return FALSE;
 	apply_tree_order(self);
 	gsurf_tabs_ui_sync(self);
+	gsurf_tab_tree_provider_notify_changed(provider, window);
 	return TRUE;
 }
 

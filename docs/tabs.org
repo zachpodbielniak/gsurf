@@ -96,6 +96,8 @@ Since 0.4.4 the module implements the core interface =GsurfTabTreeProvider= (=sr
 | =gsurf_tab_tree_provider_set_collapsed()= | collapse or expand like a twisty click (=gsurf_tabs_toggle_collapse()=, so collapsing a subtree holding the active tab activates the collapsed one); =FALSE= for a leaf |
 | =gsurf_tab_tree_provider_move_view()= | a sidebar drop without the drag: =GSURF_TAB_TREE_POSITION_BEFORE= / =_AFTER= / =_CHILD= of a target (=gsurf_tab_tree_move_to()=), or, with a =NULL= target, a root after the last root's subtree; the window order follows. =FALSE= into its own subtree |
 
+Since 0.11.3 the interface has a signal, =tree-changed (window)=, emitted after a drop in the sidebar and after =move_view()=: such a move can leave the window's order as it was (a tab dropped on the row above it), so =view-moved= alone does not tell. A provider emits it with =gsurf_tab_tree_provider_notify_changed()=. The =session= module saves on it.
+
 Each answers only for the module's window and tabs it tracks. The MCP tools =get_tab_tree= (also grouped by wmux window, as the sidebar shows it), =move_view=, =set_collapsed= and the =parent_id= of every view object use it; see [[file:mcp.org][mcp.org]], "Tab tree".
 
 ** Depth cap

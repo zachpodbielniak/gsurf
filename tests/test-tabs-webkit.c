@@ -417,6 +417,14 @@ t_drag_row(T *t, GsurfView *view, GsurfView *target, gdouble frac)
 	return accepted;
 }
 
+static void
+count_tree_change(GsurfTabTreeProvider *provider, GsurfWindow *window, gpointer user_data)
+{
+	(void)provider;
+	(void)window;
+	(*(guint *)user_data)++;
+}
+
 /* Rows re-parent by drag and drop: upper quarter before, lower quarter
  * after, middle under; never into the dragged tab's own subtree. */
 static void
@@ -424,6 +432,8 @@ test_row_drag_drop(void)
 {
 	T t;
 	GsurfView *a, *b, *c, *d;
+	GsurfModule *tabs;
+	guint changes = 0;
 
 	if (!gsurf_webkit_test_init() || !t_init(&t))
 		return;
@@ -432,6 +442,9 @@ test_row_drag_drop(void)
 	c = t_tab(&t, NULL, "c");
 	d = t_tab(&t, c, "d");
 	t_activate(&t);
+	tabs = gsurf_module_manager_get_module(gsurf_module_manager_get_default(), "tabs");
+	g_assert_nonnull(tabs);
+	g_signal_connect(tabs, "tree-changed", G_CALLBACK(count_tree_change), &changes);
 	gsurf_window_set_active_view(t.window, a);
 	ASSERT_ORDER(&t, "a b c d");
 
@@ -439,9 +452,15 @@ test_row_drag_drop(void)
 	g_assert_true(t_drag_row(&t, c, b, 0.5));
 	ASSERT_ORDER(&t, "a b c d");
 	g_assert_cmpuint(gsurf_view_get_opener_id(c), ==, 0);
+	/*    The order is the same, so only the tree tells (the session
+	 *    module saves on it). */
+	g_assert_cmpuint(changes, ==, 1);
+	g_assert_cmpuint(gsurf_tab_tree_provider_get_parent(GSURF_TAB_TREE_PROVIDER(tabs),
+		t.window, c), ==, gsurf_view_get_id(b));
 	/* 2. a into its own subtree (onto d) is refused. */
 	g_assert_false(t_drag_row(&t, a, d, 0.5));
 	ASSERT_ORDER(&t, "a b c d");
+	g_assert_cmpuint(changes, ==, 1);
 	/* 3. d before a: a root first. */
 	g_assert_true(t_drag_row(&t, d, a, 0.1));
 	ASSERT_ORDER(&t, "d a b c");

@@ -169,6 +169,26 @@ test_delegation(void)
 	g_assert_cmpstr(provider->log->str, ==, want);
 }
 
+static void
+on_changed(GsurfTabTreeProvider *provider, GsurfWindow *window, gpointer user_data)
+{
+	(void)provider;
+	*(GsurfWindow **)user_data = window;
+}
+
+/* A provider tells about a move with its window. */
+static void
+test_changed(void)
+{
+	g_autoptr(TestProvider) provider = g_object_new(test_provider_get_type(), NULL);
+	g_autoptr(GsurfWindow) window = g_object_new(test_window_get_type(), NULL);
+	GsurfWindow *seen = NULL;
+
+	g_signal_connect(provider, "tree-changed", G_CALLBACK(on_changed), &seen);
+	gsurf_tab_tree_provider_notify_changed(GSURF_TAB_TREE_PROVIDER(provider), window);
+	g_assert_true(seen == window);
+}
+
 /* Without vfuncs: root, expanded, cannot collapse, cannot move. */
 static void
 test_defaults(void)
@@ -221,6 +241,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/tab-tree-provider/delegation", test_delegation);
 	g_test_add_func("/tab-tree-provider/defaults", test_defaults);
 	g_test_add_func("/tab-tree-provider/guards", test_guards);
+	g_test_add_func("/tab-tree-provider/changed", test_changed);
 
 	return g_test_run();
 }

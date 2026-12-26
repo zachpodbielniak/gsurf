@@ -289,7 +289,7 @@ windows:
         scroll_y: 1840             # scroll position in CSS px (optional, since 0.10.0)
       - uri: https://www.youtube.com/watch?v=1
         container: media           # a persistent container id; absent = default
-        parent: 0                  # index of the tab that opened it (optional)
+        parent: 0                  # index of the tab above it in the tree (optional)
       - uri: https://news.example/
         container: temporary:0     # temporary container group 0
       - uri: https://news.example/article
@@ -302,6 +302,7 @@ windows:
 - =version= is 2 since 0.10.0, which added =scroll_x= / =scroll_y=: the top document's scroll position in whole CSS pixels, written only when not 0 (a discarded tab writes the position it will restore). The version is not checked: a =version: 1= file loads as before (its tabs come back at the top), and gsurf 0.9 and older ignore the two keys. A value that is not a whole number of pixels, 0 or more, is reported and ignored. See [[file:tab-memory.org][tab-memory.org]].
 - =container= is absent for the default container, the id for a persistent container, and =temporary:<n>= for a temporary one: tabs that shared a temporary container share a group number, which is all that survives (temporary data is never saved).
 - =parent= is the index of the tab's opener in the same window — its parent in the tab tree. When the opener itself is not saved (a blank tab), the nearest saved ancestor is used; an opener that was closed leaves the tab without a parent.
+- =parent= is the tab's place in the tab tree of the =tabs= module when that is on (since 0.11.3: a tab dragged or moved under another one, or out to a root, comes back there); without it, the tab that opened it. A parent that is not saved (a blank tab) is passed over for its own parent.
 - =layout= is present only when the window has a window layout (=gsurf_window_get_layout()=, the =wmux= module) that can describe its arrangement. It is a single YAML string, opaque to the session module, produced by =gsurf_window_layout_serialize()=: the module hands the layout a function that maps each view to its saved tab index — the same numbering =parent= and =active= use (the position in this window's =tabs= list) — and -1 for a tab that is not saved (blank), which the layout leaves out of its state. A layout that cannot serialize (=NULL=) or returns an empty string writes no field. The format of the string belongs to the layout (=wmux.org= documents wmux's). It needed no new version: readers that do not know =layout= (gsurf 0.3 and older) ignore it like any unknown key.
 
 ** Restore
