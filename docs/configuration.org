@@ -278,6 +278,8 @@ gsurf runs one window per process. With one file, every process would overwrite 
 
 A process started with =--kiosk= (every =--pwa= launcher is one) does not use the session at all: it claims no slot, restores nothing and never saves, not even on =key_save=. An installed web app is a separate thing from the browsing session, and it cannot overwrite a slot.
 
+Nor does a private browser (=config->ephemeral = TRUE= in a C config; since 0.11.3): the session would put the address of every open page on the disk. A session an earlier run saved is neither restored nor touched.
+
 ** Format
 
 #+begin_src yaml

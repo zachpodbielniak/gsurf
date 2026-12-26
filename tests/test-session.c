@@ -1166,6 +1166,70 @@ test_tree_parents(void)
 	g_object_unref(tree);
 }
 
+/* ===== headless: a private browser has no session ===== */
+
+/* ephemeral: the last session is neither restored nor written over, and
+ * no page address reaches the disk. */
+static void
+test_ephemeral(void)
+{
+	static const gchar before[] =
+		"version: 1\nwindows:\n  - tabs:\n      - uri: https://saved.example/\n";
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *body = NULL;
+	g_autofree gchar *now = NULL;
+	g_autoptr(GDir) dir = NULL;
+	g_autoptr(GsurfConfig) config = NULL;
+	Host host;
+
+	host_init(&host, g_object_new(test_window_get_type(), NULL));
+	g_assert_true(g_file_set_contents(host.file, before, -1, NULL));
+	host.config->ephemeral = TRUE;                 /* a C config sets it */
+	yaml = g_strdup_printf("modules:\n  session:\n"
+		"    enabled: true\n    auto_restore: true\n    autosave_interval: 1\n"
+		"    slots: false\n    file: '%s'\n", host.file);
+	if (!host_load(&host, yaml)) {
+		host_free(&host);
+		return;
+	}
+	g_assert_cmpuint(gsurf_window_get_n_views(host.window), ==, 0);
+	g_assert_null(g_object_get_data(G_OBJECT(host.app), "gsurf-startup-handled"));
+
+	add_view(host.window, NULL, NULL, "https://private.example/");
+	gsurf_navigation_hook_after_navigate(GSURF_NAVIGATION_HOOK(host.module), NULL, NULL);
+	press_save(&host);
+	spin_ms(1300);                                 /* no autosave either */
+	dir = g_dir_open(host.dir, 0, NULL);
+	g_assert_cmpstr(g_dir_read_name(dir), ==, "session.yaml");  /* the fixture only */
+	g_assert_null(g_dir_read_name(dir));
+	g_assert_true(g_file_get_contents(host.file, &now, NULL, NULL));
+	g_assert_cmpstr(now, ==, before);
+	gsurf_module_deactivate(host.module);          /* the save at exit */
+	g_clear_pointer(&now, g_free);
+	g_assert_true(g_file_get_contents(host.file, &now, NULL, NULL));
+	g_assert_cmpstr(now, ==, before);
+
+	/* The configuration handed to the module counts too: a reconfigure
+	 * to a private one lets go of the file. */
+	host.config->ephemeral = FALSE;
+	g_clear_pointer(&yaml, g_free);
+	yaml = section(&host, FALSE, "    autosave_interval: 0\n");
+	config = config_from(yaml);
+	gsurf_module_configure(host.module, config);
+	gsurf_module_activate(host.module);
+	config->ephemeral = TRUE;
+	gsurf_module_configure(host.module, config);
+	g_clear_pointer(&now, g_free);
+	g_assert_true(g_file_get_contents(host.file, &now, NULL, NULL));
+	press_save(&host);
+	g_clear_pointer(&body, g_free);
+	g_assert_true(g_file_get_contents(host.file, &body, NULL, NULL));
+	g_assert_cmpstr(body, ==, now);
+	g_assert_null(strstr(body, "https://private.example/"));
+
+	host_free(&host);
+}
+
 /* ===== headless: autosave ===== */
 
 /* The timer saves what no signal announces (a page changing its URL in
@@ -1861,6 +1925,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/session/slots", test_slots);
 	g_test_add_func("/gsurf/session/kiosk", test_kiosk);
 	g_test_add_func("/gsurf/session/tree-parents", test_tree_parents);
+	g_test_add_func("/gsurf/session/ephemeral", test_ephemeral);
 	g_test_add_func("/gsurf/session/autosave", test_autosave);
 	g_test_add_func("/gsurf/session/active-tab", test_active_tab);
 	g_test_add_func("/gsurf/session/reconfigure", test_reconfigure);

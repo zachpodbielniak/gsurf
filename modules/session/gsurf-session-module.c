@@ -60,7 +60,13 @@
  * session (<stem>.yaml) of earlier versions.
  *
  * Kiosk windows (gsurf --kiosk, the --pwa launchers) neither claim a slot
- * nor restore nor save: a PWA is not part of the browsing session.
+ * nor restore nor save: a PWA is not part of the browsing session. Nor
+ * does an ephemeral (private) browser, config->ephemeral: the session
+ * names every open page (since 0.11.3).
+ *
+ * The tree: a tab's `parent` comes from the active #GsurfTabTreeProvider
+ * (the tabs module) when there is one, so a tab moved in the tree comes
+ * back where it was put; without one it is the tab's opener.
  *
  * Scroll positions (since 0.10.0, `restore_scroll`): a small script in
  * an isolated world reports the top document's scroll position as the
@@ -143,6 +149,7 @@ struct _GsurfSessionModule
 	gboolean  restoring;    /* suppress saves while restore builds tabs */
 	gboolean  connected;    /* window/application signals connected */
 	gboolean  kiosk;        /* kiosk/PWA process: no session at all */
+	gboolean  ephemeral;    /* the config's: a private browser saves nothing */
 	guint     save_idle;    /* pending coalesced save, 0 = none */
 	guint     autosave_id;  /* autosave timer, 0 = none */
 
@@ -882,13 +889,25 @@ claim_slot(GsurfSessionModule *self)
 	return FALSE;
 }
 
+/* Whether this browser is private: the configuration given to the
+ * module, or the running one (`ephemeral` may be switched at runtime). */
+static gboolean
+is_ephemeral(GsurfSessionModule *self)
+{
+	GsurfConfig *config = gsurf_config_get_default();
+
+	return self->ephemeral || (config != NULL && config->ephemeral);
+}
+
 /* Choose the file this process saves to: a slot of its own, or the
- * configured file without slots. A kiosk/PWA process gets none. */
+ * configured file without slots. A kiosk/PWA process gets none, nor does
+ * a private browser: it neither saves a session nor touches the one an
+ * earlier run left. */
 static void
 session_bind(GsurfSessionModule *self)
 {
 	release_slot(self);
-	if (self->kiosk)
+	if (self->kiosk || is_ephemeral(self))
 		return;
 	if (!self->slots)
 		self->path = g_strdup(self->file);
@@ -921,7 +940,7 @@ session_save(GsurfSessionModule *self, gboolean force)
 	g_autofree gchar *data = NULL;
 	guint i, n_views = 0;
 
-	if (self->path == NULL || self->restoring)
+	if (self->path == NULL || self->restoring || is_ephemeral(self))
 		return;
 	windows = host_windows();
 	for (i = 0; i < windows->len; i++)
@@ -1677,12 +1696,14 @@ gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
 	const GsurfSessionConfig *opts = (config != NULL) ? &config->modules.session : NULL;
 	g_autofree gchar *old_file = g_strdup(self->file);
 	gboolean old_slots = self->slots;
+	gboolean old_ephemeral = self->ephemeral;
 
 	/* 1. Every configure() starts from the defaults. */
 	set_file(self, NULL);
 	self->auto_restore = FALSE;
 	self->restore_scroll = TRUE;
 	self->slots = TRUE;
+	self->ephemeral = (config != NULL && config->ephemeral);
 	self->autosave_interval = DEFAULT_AUTOSAVE;
 	g_free(self->key_save);
 	self->key_save = g_strdup(DEFAULT_KEY_SAVE);
@@ -1711,7 +1732,8 @@ gsurf_session_configure(GsurfModule *module, gpointer config_ptr)
 	 *    effect now (the lowest free slot of the new file; nothing is
 	 *    restored), and the timer follows the new interval. */
 	if (gsurf_module_is_active(module) && !self->kiosk) {
-		if (g_strcmp0(old_file, self->file) != 0 || old_slots != self->slots)
+		if (g_strcmp0(old_file, self->file) != 0 || old_slots != self->slots ||
+		    old_ephemeral != self->ephemeral)
 			session_bind(self);
 		start_autosave(self);
 	}
