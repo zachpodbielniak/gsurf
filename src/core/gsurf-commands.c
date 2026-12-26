@@ -23,6 +23,7 @@
 #include "window/gsurf-window.h"
 #include "window/gsurf-window-layout.h"
 #include "util/gsurf-keyseq.h"
+#include "util/gsurf-runtime-dir.h"
 
 #include <gio/gio.h>
 #include <string.h>
@@ -304,20 +305,43 @@ gsurf_commands_is_path(const gchar *input)
 	       g_str_has_prefix(input, "../") || g_str_has_prefix(input, "file://");
 }
 
-/* @input with "~" and "file://" resolved to an absolute file name. */
+/* @input with "~" and "file://" resolved to an absolute file name (a
+ * relative one from the directory gsurf was launched in, as everywhere:
+ * the process itself works in its runtime directory). NULL for a file://
+ * address that names no local file ("file://", another host). */
 static gchar *
 expand_path(const gchar *input)
 {
-	if (g_str_has_prefix(input, "file://"))
-		return g_filename_from_uri(input, NULL, NULL);
-	if (input[0] == '~' && (input[1] == '/' || input[1] == '\0'))
-		return g_build_filename(g_get_home_dir(), input + 1, NULL);
-	if (!g_path_is_absolute(input)) {
-		g_autofree gchar *cwd = g_get_current_dir();
+	if (g_str_has_prefix(input, "file://")) {
+		g_autofree gchar *host = NULL;
+		g_autofree gchar *file = g_filename_from_uri(input, &host, NULL);
 
-		return g_build_filename(cwd, input, NULL);
+		if (host != NULL && g_ascii_strcasecmp(host, "localhost") != 0)
+			return NULL;
+		return g_steal_pointer(&file);
 	}
-	return g_strdup(input);
+	return gsurf_resolve_path(input);
+}
+
+/* The partial name of a file:// address, decoded. Completion may have
+ * ended the input inside an escape or a character ("caf%C3"): that part
+ * is left out. */
+static gchar *
+decode_partial(const gchar *escaped)
+{
+	g_autofree gchar *raw = g_strdup(escaped);
+	gchar *name = g_uri_unescape_string(raw, NULL);
+	const gchar *end = NULL;
+
+	if (name == NULL && strrchr(raw, '%') != NULL) {
+		*strrchr(raw, '%') = '\0';
+		name = g_uri_unescape_string(raw, NULL);
+	}
+	if (name == NULL)
+		return g_strdup(escaped);
+	if (!g_utf8_validate(name, -1, &end))
+		name[end - name] = '\0';
+	return name;
 }
 
 /* A directory entry and how well it matched the partial name. */
@@ -350,6 +374,7 @@ gsurf_commands_complete_file(const gchar *input)
 	g_autofree gchar *base = NULL;         /* the partial name after it */
 	g_autofree gchar *dir_path = NULL;
 	g_autoptr(GArray) found = g_array_new(FALSE, FALSE, sizeof(ScoredEntry));
+	gboolean uri;
 	const gchar *slash;
 	guint i;
 	const gchar *name;
@@ -372,6 +397,15 @@ gsurf_commands_complete_file(const gchar *input)
 		base = g_strdup(slash + 1);
 	}
 	dir_path = expand_path(typed_dir);
+	if (dir_path == NULL)
+		return out;     /* "file://", or a file of another host */
+	/* A file:// address stays one: its names are percent-encoded. */
+	uri = g_str_has_prefix(input, "file://");
+	if (uri) {
+		g_autofree gchar *escaped = g_steal_pointer(&base);
+
+		base = decode_partial(escaped);
+	}
 
 	/* 2. The entries the partial name matches fuzzily ("dl" finds
 	 * Downloads); hidden ones only, once it starts with ".". */
@@ -394,7 +428,14 @@ gsurf_commands_complete_file(const gchar *input)
 		full = g_build_filename(dir_path, name, NULL);
 		is_dir = g_file_test(full, G_FILE_TEST_IS_DIR);
 		label = is_dir ? g_strconcat(name, "/", NULL) : g_strdup(name);
-		value = g_strconcat(typed_dir, label, NULL);
+		if (uri) {
+			g_autofree gchar *escaped = g_uri_escape_string(label,
+				G_URI_RESERVED_CHARS_ALLOWED_IN_PATH, FALSE);
+
+			value = g_strconcat(typed_dir, escaped, NULL);
+		} else {
+			value = g_strconcat(typed_dir, label, NULL);
+		}
 		entry.candidate = gsurf_prompt_candidate_new(label, NULL, value,
 			is_dir ? "#89b4fa" : NULL);
 		g_array_append_val(found, entry);
@@ -576,8 +617,9 @@ on_find_file(GsurfPromptRequest *request, const gchar *value, gpointer user_data
 	(void)request;
 	if (value == NULL || *value == '\0' || ctx->view == NULL)
 		return;
-	/* A file by its path; anything else as the address bar reads it. */
-	if (gsurf_commands_is_path(value)) {
+	/* A file by its path; anything else, file:// addresses with their
+	 * query and fragment too, as the address bar reads it. */
+	if (gsurf_commands_is_path(value) && !g_str_has_prefix(value, "file://")) {
 		g_autofree gchar *file = expand_path(value);
 
 		uri = g_filename_to_uri(file, NULL, NULL);
@@ -871,26 +913,80 @@ on_exported(GObject *source, GAsyncResult *result, gpointer user_data)
 	ctx_free(ctx);
 }
 
+/* Writes the view to @path (an absolute file name; NULL: the printer),
+ * shown to the user as @shown. */
 static void
-export_to(Ctx *ctx, GsurfViewExport kind, const gchar *path)
+export_to(Ctx *ctx, GsurfViewExport kind, const gchar *path, const gchar *shown)
 {
-	g_autofree gchar *expanded = path != NULL ? expand_path(path) : NULL;
 	Ctx *copy = ctx_new(ctx->window, ctx->view, ctx->action);
 
-	copy->path = g_strdup(path);
-	gsurf_view_export_async(ctx->view, kind, expanded, NULL, on_exported, copy);
+	copy->path = g_strdup(shown);
+	gsurf_view_export_async(ctx->view, kind, path, NULL, on_exported, copy);
+}
+
+static void
+export_file(Ctx *ctx, const gchar *path, const gchar *shown)
+{
+	export_to(ctx, ctx->action == GSURF_ACTION_SAVE_PAGE ? GSURF_VIEW_EXPORT_MHTML
+	                                                     : GSURF_VIEW_EXPORT_PDF,
+		path, shown);
+}
+
+/* The answer to "overwrite?": the file's name is on the request. */
+static void
+on_overwrite(GsurfPromptRequest *request, const gchar *value, gpointer user_data)
+{
+	Ctx *ctx = user_data;
+
+	if (ctx->view == NULL)
+		return;
+	if (g_strcmp0(value, "yes") == 0)
+		export_file(ctx, g_object_get_data(G_OBJECT(request), "gsurf-path"), ctx->path);
+	else
+		say(ctx, "Not written");
+}
+
+/* Asks before the existing @path (shown as @shown) is replaced. Nothing
+ * waits: like the file name, the answer arrives whenever it is given. */
+static void
+confirm_overwrite(Ctx *ctx, const gchar *path, const gchar *shown)
+{
+	g_autofree gchar *prompt = g_strdup_printf("%s exists; overwrite it? ", shown);
+	g_autoptr(GsurfPromptRequest) req = gsurf_prompt_request_new(prompt,
+		GSURF_PROMPT_CATEGORY_TEXT);
+	Ctx *copy = ctx_new(ctx->window, ctx->view, ctx->action);
+
+	copy->path = g_strdup(shown);
+	g_object_set_data_full(G_OBJECT(req), "gsurf-path", g_strdup(path), g_free);
+	/* "no" is what a bare RET answers. */
+	gsurf_prompt_request_add_candidate(req, gsurf_prompt_candidate_new("no", NULL, NULL, NULL));
+	gsurf_prompt_request_add_candidate(req, gsurf_prompt_candidate_new("yes", NULL, NULL, NULL));
+	gsurf_prompt_request_set_require_match(req, TRUE);
+	g_signal_connect_data(req, "finished", G_CALLBACK(on_overwrite), copy,
+		ctx_closure_free, 0);
+	gsurf_prompt_read(ctx->window, req);
 }
 
 static void
 on_export_file(GsurfPromptRequest *request, const gchar *value, gpointer user_data)
 {
 	Ctx *ctx = user_data;
+	g_autofree gchar *path = NULL;
 
 	(void)request;
 	if (value == NULL || *value == '\0' || ctx->view == NULL)
 		return;
-	export_to(ctx, ctx->action == GSURF_ACTION_SAVE_PAGE ? GSURF_VIEW_EXPORT_MHTML
-	                                                     : GSURF_VIEW_EXPORT_PDF, value);
+	path = expand_path(value);
+	if (path == NULL || g_file_test(path, G_FILE_TEST_IS_DIR)) {
+		g_autofree gchar *text = g_strdup_printf("%s is %s; not written", value,
+			path == NULL ? "no local file" : "a directory");
+
+		say(ctx, text);
+	} else if (g_file_test(path, G_FILE_TEST_EXISTS)) {
+		confirm_overwrite(ctx, path, value);
+	} else {
+		export_file(ctx, path, value);
+	}
 }
 
 static GPtrArray *
@@ -939,7 +1035,7 @@ export_page(GsurfWindow *window, GsurfView *view, gint action)
 	if (action == GSURF_ACTION_PRINT) {
 		Ctx *ctx = ctx_new(window, view, action);
 
-		export_to(ctx, GSURF_VIEW_EXPORT_PRINT, NULL);
+		export_to(ctx, GSURF_VIEW_EXPORT_PRINT, NULL, NULL);
 		ctx_free(ctx);
 		return;
 	}
@@ -949,6 +1045,8 @@ export_page(GsurfWindow *window, GsurfView *view, gint action)
 	initial = default_file(view, action == GSURF_ACTION_SAVE_PAGE ? "mhtml" : "pdf");
 	gsurf_prompt_request_set_initial(req, initial);
 	gsurf_prompt_request_set_completer(req, file_complete, NULL, NULL);
+	/* The name as written: a match is another, existing file. */
+	gsurf_prompt_request_set_prefer_input(req, TRUE);
 	g_signal_connect_data(req, "finished", G_CALLBACK(on_export_file),
 		ctx_new(window, view, action), ctx_closure_free, 0);
 	gsurf_prompt_read(window, req);

@@ -371,6 +371,7 @@ struct _GsurfPromptRequest
 	GsurfPromptCategory  category;
 	gchar               *initial;
 	gboolean             require_match;
+	gboolean             prefer_input; /* RET takes the text (0.11.3) */
 	gboolean             list_mode;
 	gboolean             no_marks;     /* list without d/u/x marking (0.11.0) */
 	guint                selected;
@@ -562,6 +563,20 @@ gsurf_prompt_request_get_require_match(GsurfPromptRequest *self)
 {
 	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), FALSE);
 	return self->require_match;
+}
+
+void
+gsurf_prompt_request_set_prefer_input(GsurfPromptRequest *self, gboolean prefer_input)
+{
+	g_return_if_fail(GSURF_IS_PROMPT_REQUEST(self));
+	self->prefer_input = prefer_input;
+}
+
+gboolean
+gsurf_prompt_request_get_prefer_input(GsurfPromptRequest *self)
+{
+	g_return_val_if_fail(GSURF_IS_PROMPT_REQUEST(self), FALSE);
+	return self->prefer_input;
 }
 
 void

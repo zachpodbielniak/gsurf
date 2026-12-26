@@ -448,7 +448,10 @@ update_matches(GsurfMinibuffer *self, gboolean keep_selection)
 				g_ptr_array_index(all, g_array_index(hits, guint, i))));
 	}
 
-	self->selected = self->matches->len > 0 ? 0 : -1;
+	/* Where the text itself is the answer (a file to write), no match is
+	 * selected before the user moves to one. */
+	self->selected = self->matches->len > 0 &&
+		!gsurf_prompt_request_get_prefer_input(self->request) ? 0 : -1;
 	for (i = 0; was != NULL && i < self->matches->len; i++) {
 		if (g_strcmp0(((GsurfPromptCandidate *)g_ptr_array_index(self->matches, i))->value,
 		              was) == 0) {
@@ -594,7 +597,7 @@ gsurf_minibuffer_read(GsurfMinibuffer *self, GsurfPromptRequest *request)
 	self->candidates_handler = g_signal_connect(request, "candidates-changed",
 		G_CALLBACK(on_candidates_changed), self);
 	set_input(self, gsurf_prompt_request_get_initial(request));
-	if (self->matches->len > 0)
+	if (self->matches->len > 0 && !gsurf_prompt_request_get_prefer_input(request))
 		self->selected = (gint)MIN(gsurf_prompt_request_get_selected(request),
 			self->matches->len - 1);
 
@@ -696,20 +699,22 @@ static void
 move_selection(GsurfMinibuffer *self, gint delta)
 {
 	gint n = (gint)self->matches->len;
+	gint first = gsurf_prompt_request_get_prefer_input(self->request) ? -1 : 0;
 
 	if (n == 0)
 		return;
-	self->selected = CLAMP(self->selected + delta, 0, n - 1);
+	self->selected = CLAMP(self->selected + delta, first, n - 1);
 }
 
 /* TAB: the only match; else the longest common prefix of the matches'
  * values when it extends the input; else (fuzzy matches rarely share
- * one) the selected match, as vertico's insert: TAB on a directory in
- * find-file descends into it. */
+ * one) the selected match (the first one when none is selected), as
+ * vertico's insert: TAB on a directory in find-file descends into it. */
 static void
 complete(GsurfMinibuffer *self)
 {
 	g_autofree gchar *prefix = NULL;
+	GsurfPromptCandidate *c;
 	guint i;
 
 	if (self->matches->len == 0) {
@@ -736,9 +741,10 @@ complete(GsurfMinibuffer *self)
 		set_input(self, prefix);
 		return;
 	}
-	if (selected_match(self) != NULL &&
-	    g_strcmp0(selected_match(self)->value, self->input->str) != 0)
-		set_input(self, selected_match(self)->value);
+	c = selected_match(self) != NULL ? selected_match(self)
+	                                 : g_ptr_array_index(self->matches, 0);
+	if (g_strcmp0(c->value, self->input->str) != 0)
+		set_input(self, c->value);
 }
 
 /* RET in a prompt: the selected match, else the input when allowed. */

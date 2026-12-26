@@ -201,6 +201,33 @@ void     gsurf_prompt_request_set_require_match(GsurfPromptRequest *self, gboole
 gboolean gsurf_prompt_request_get_require_match(GsurfPromptRequest *self);
 
 /**
+ * gsurf_prompt_request_set_prefer_input:
+ * @self: a #GsurfPromptRequest
+ * @prefer_input: whether RET answers with the text as it is written
+ *   until the user selects a candidate (the name of a file to write);
+ *   %FALSE by default: RET answers with the best match
+ *
+ * With it no candidate is selected at first or after an edit; C-n and
+ * C-p select one (and C-p above the first goes back to the text), TAB
+ * completes the text as ever. An embedder that asks with a completing
+ * read of its own should not let a match replace the text either.
+ *
+ * Since: 0.11.3
+ */
+void     gsurf_prompt_request_set_prefer_input(GsurfPromptRequest *self, gboolean prefer_input);
+
+/**
+ * gsurf_prompt_request_get_prefer_input:
+ * @self: a #GsurfPromptRequest
+ *
+ * Returns: whether RET answers with the written text unless a candidate
+ *   was selected (gsurf_prompt_request_set_prefer_input())
+ *
+ * Since: 0.11.3
+ */
+gboolean gsurf_prompt_request_get_prefer_input(GsurfPromptRequest *self);
+
+/**
  * gsurf_prompt_request_set_list_mode:
  * @self: a #GsurfPromptRequest
  * @list_mode: whether this is a buffer list (ibuffer): no input line;

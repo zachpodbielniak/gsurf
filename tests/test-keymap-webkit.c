@@ -626,6 +626,85 @@ check_export(const Row *row)
 	g_assert_true(g_str_has_prefix(data, "%PDF"));
 }
 
+/* Opens save-page and answers it with @file as typed. */
+static void
+save_page_to(const gchar *file)
+{
+	open_with(NULL, GSURF_ACTION_SAVE_PAGE);
+	press("C-u");
+	type_text(file);
+	press("RET");
+}
+
+/* save-page: RET writes the typed name though another file matches it,
+ * and an existing file is only replaced after a "yes". */
+static void
+test_save_overwrite(void)
+{
+	g_autofree gchar *other = NULL;
+	g_autofree gchar *file = NULL;
+	g_autofree gchar *data = NULL;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	harness();
+	reset("doom");
+	other = g_build_filename(h.tmp, "report-final.mhtml", NULL);
+	file = g_build_filename(h.tmp, "report.mhtml", NULL);
+	g_remove(file);
+	g_assert_true(g_file_set_contents(other, "mine", -1, NULL));
+
+	/* 1. The new name, not the file it matches. */
+	save_page_to(file);
+	spin_until(file_ready, file, "the saved page");
+	g_assert_true(g_file_get_contents(other, &data, NULL, NULL));
+	g_assert_cmpstr(data, ==, "mine");
+	g_clear_pointer(&data, g_free);
+
+	/* 2. An existing file asks; RET alone, C-g and "no" keep it. */
+	{
+		const gchar *no[] = { "RET", "C-g", "n" };
+		guint i;
+
+		for (i = 0; i < G_N_ELEMENTS(no); i++) {
+			save_page_to(other);
+			g_assert_cmpint(state(), ==, GSURF_MINIBUFFER_PROMPT);
+			g_assert_nonnull(strstr(gsurf_prompt_request_get_prompt(
+				gsurf_minibuffer_get_request(mb())), "exists; overwrite it?"));
+			press(no[i]);
+			if (g_strcmp0(no[i], "n") == 0)
+				press("RET");
+			gsurf_webkit_test_spin(200);
+			g_assert_true(g_file_get_contents(other, &data, NULL, NULL));
+			g_assert_cmpstr(data, ==, "mine");
+			g_clear_pointer(&data, g_free);
+		}
+	}
+
+	/* 3. "y" and RET replace it. */
+	save_page_to(other);
+	press("y");
+	press("RET");
+	{
+		guint i;
+
+		for (i = 0; i < 400; i++) {
+			g_clear_pointer(&data, g_free);
+			if (g_file_get_contents(other, &data, NULL, NULL) &&
+			    strstr(data, "MIME-Version") != NULL)
+				break;
+			gsurf_webkit_test_spin(25);
+		}
+		g_assert_nonnull(strstr(data, "MIME-Version"));
+	}
+
+	/* 4. A directory is never a file to write. */
+	save_page_to(h.tmp);
+	g_assert_cmpint(state(), !=, GSURF_MINIBUFFER_PROMPT);
+	g_assert_nonnull(strstr(gsurf_minibuffer_get_message(mb()), "is a directory"));
+	reset(GSURF_KEYMAP_DEFAULT_PROFILE);
+}
+
 /* The print dialog's toplevel, cancelled by a timeout while the dialog's
  * own loop runs. */
 static gboolean dialog_seen;
@@ -1552,6 +1631,7 @@ main(int argc, char *argv[])
 #endif
 	g_test_add_func("/gsurf/keymap/webkit/overlay", test_overlay);
 	g_test_add_func("/gsurf/keymap/webkit/overlay-lookalike", test_overlay_lookalike);
+	g_test_add_func("/gsurf/keymap/webkit/save-overwrite", test_save_overwrite);
 	g_test_add_func("/gsurf/keymap/webkit/entry-chord-first", test_entry_chord_first);
 	g_test_add_func("/gsurf/keymap/webkit/help-dialog-with-window", test_help_dialog_with_window);
 	g_test_add_func("/gsurf/keymap/webkit/wmux", test_wmux);

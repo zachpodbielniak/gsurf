@@ -727,6 +727,44 @@ test_minibuffer_completion(void)
 }
 
 /* One prompt at a time; an answer from elsewhere closes it. */
+/* A request that prefers its text (save-page, since 0.11.3): RET answers
+ * as typed though a file matches; a candidate only when it was selected,
+ * or completed with TAB. */
+static void
+test_minibuffer_prefer_input(void)
+{
+	g_autoptr(GsurfMinibuffer) mb = gsurf_minibuffer_new(NULL);
+	g_autoptr(GPtrArray) files = candidates("~/page-old.pdf", NULL, "~/page-older.pdf", NULL, NULL);
+	Answer a = { 0 };
+	const struct { const gchar *keys; const gchar *want; } cases[] = {
+		{ "RET", "~/page.pdf" },
+		{ "C-n RET", "~/page-old.pdf" },
+		{ "C-n C-n C-p RET", "~/page-old.pdf" },
+		{ "C-n C-p RET", "~/page.pdf" },
+		{ "C-p RET", "~/page.pdf" },
+		{ "TAB RET", "~/page-old.pdf" },
+		{ "C-n DEL f RET", "~/page.pdf" },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(GsurfPromptRequest) req = request_with(&a, "Save page to: ", files);
+		g_auto(GStrv) keys = g_strsplit(cases[i].keys, " ", -1);
+		guint k;
+
+		gsurf_prompt_request_set_prefer_input(req, TRUE);
+		gsurf_prompt_request_set_initial(req, "~/page.pdf");
+		gsurf_minibuffer_read(mb, req);
+		/* the files do match, fuzzily */
+		g_assert_cmpuint(gsurf_minibuffer_get_matches(mb)->len, ==, 2);
+		g_assert_cmpint(gsurf_minibuffer_get_selected(mb), ==, -1);
+		for (k = 0; keys[k] != NULL; k++)
+			key(mb, keys[k]);
+		g_assert_cmpstr(a.value, ==, cases[i].want);
+		answer_clear(&a);
+	}
+}
+
 static void
 test_minibuffer_replace(void)
 {
@@ -1120,6 +1158,39 @@ test_complete_file(void)
 		g_assert_cmpstr(le, ==, "dog.txt,Documents/");
 	}
 	g_clear_pointer(&e, g_ptr_array_unref);
+	/* A file:// address stays one: names percent-encoded, what is
+	 * typed decoded, a half escape left out. */
+	{
+		g_autofree gchar *odd = g_build_filename(docs, "100% \303\251?#.txt", NULL);
+		g_autofree gchar *base = g_strdup_printf("file://%s/Documents/", home_dir);
+		const gchar *typed[] = { "", "100%25%20", "100%2", "100", "100%25%20%C3" };
+		guint i;
+
+		g_assert_true(g_file_set_contents(odd, "", -1, NULL));
+		for (i = 0; i < G_N_ELEMENTS(typed); i++) {
+			g_autofree gchar *input = g_strconcat(base, typed[i], NULL);
+			g_autofree gchar *want = g_strconcat(base, "100%25%20%C3%A9%3F%23.txt", NULL);
+			g_autofree gchar *back = NULL;
+			GsurfPromptCandidate *c;
+
+			e = gsurf_commands_complete_file(input);
+			g_assert_cmpuint(e->len, ==, 1);
+			c = g_ptr_array_index(e, 0);
+			g_assert_cmpstr(c->label, ==, "100% \303\251?#.txt");
+			g_assert_cmpstr(c->value, ==, want);
+			back = g_filename_from_uri(c->value, NULL, NULL);
+			g_assert_cmpstr(back, ==, odd);
+			g_clear_pointer(&e, g_ptr_array_unref);
+		}
+		g_assert_cmpint(g_remove(odd), ==, 0);
+	}
+	/* Addresses that name no local file. */
+	e = gsurf_commands_complete_file("file://");
+	g_assert_cmpuint(e->len, ==, 0);
+	g_clear_pointer(&e, g_ptr_array_unref);
+	e = gsurf_commands_complete_file("file://other.example/tmp/x");
+	g_assert_cmpuint(e->len, ==, 0);
+	g_clear_pointer(&e, g_ptr_array_unref);
 	/* Not a path, or no such directory: nothing. */
 	e = gsurf_commands_complete_file("example.com");
 	g_assert_cmpuint(e->len, ==, 0);
@@ -1233,6 +1304,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/prompt/provider-chain", test_provider_chain);
 	g_test_add_func("/gsurf/prompt/minibuffer/editing", test_minibuffer_editing);
 	g_test_add_func("/gsurf/prompt/minibuffer/completion", test_minibuffer_completion);
+	g_test_add_func("/gsurf/prompt/minibuffer/prefer-input", test_minibuffer_prefer_input);
 	g_test_add_func("/gsurf/prompt/minibuffer/replace", test_minibuffer_replace);
 	g_test_add_func("/gsurf/prompt/minibuffer/list", test_minibuffer_list);
 	g_test_add_func("/gsurf/prompt/minibuffer/live-candidates", test_minibuffer_live_candidates);
