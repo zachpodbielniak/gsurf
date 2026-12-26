@@ -470,6 +470,18 @@ test_proxy(gconstpointer data)
 		gsurf_config_set_default(saved_config);
 	} else if (GPOINTER_TO_INT(data) == 0) {
 		gsurf_view_set_proxy(view, proxy);
+	} else if (GPOINTER_TO_INT(data) == 3) {
+		/* a proxy given at run time, then another tab of the session */
+		if (gsurf_config_get_default() != NULL)
+			saved_config = g_object_ref(gsurf_config_get_default());
+		config = gsurf_config_new();
+		g_free(config->proxy_mode);
+		config->proxy_mode = g_strdup("none");
+		gsurf_config_set_default(config);
+		g_object_unref(gsurf_view_new());
+		gsurf_view_set_proxy(view, proxy);
+		g_object_unref(gsurf_view_new());
+		gsurf_config_set_default(saved_config);
 	}
 	wait_load(native, "gopher://gsurf-proxy-test.invalid/0text");
 	protocol_server_stop(&server);
@@ -1065,6 +1077,7 @@ main(int argc, char **argv)
 	g_test_add_data_func("/protocol-webkit/proxy", GINT_TO_POINTER(0), test_proxy);
 	g_test_add_data_func("/protocol-webkit/config-proxy", GINT_TO_POINTER(1), test_proxy);
 	g_test_add_data_func("/protocol-webkit/container-proxy", GINT_TO_POINTER(2), test_proxy);
+	g_test_add_data_func("/protocol-webkit/proxy-stays", GINT_TO_POINTER(3), test_proxy);
 	result = g_test_run();
 	if (g_file_test(pins, G_FILE_TEST_IS_DIR)) {
 		protocol_remove_directory(pins);

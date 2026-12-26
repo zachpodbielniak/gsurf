@@ -75,6 +75,8 @@ const char *gsurf_lrg_engine_get_ui_font_path(void);
 /**
  * gsurf_lrg_engine_new:
  * @owner: the #GsurfView that owns this engine (for signal emission)
+ * @related: (nullable): the native web view of the opener a popup shares
+ *   its session with, or %NULL for a view in @owner's container
  * @error: (out) (optional): location for an error
  *
  * Creates a per-view engine: the native web view + its offscreen surface. The
@@ -83,7 +85,7 @@ const char *gsurf_lrg_engine_get_ui_font_path(void);
  *
  * Returns: (transfer full) (nullable): a new engine, or %NULL on error.
  */
-GsurfLrgEngine *gsurf_lrg_engine_new(GsurfView *owner, GError **error);
+GsurfLrgEngine *gsurf_lrg_engine_new(GsurfView *owner, gpointer related, GError **error);
 
 /**
  * gsurf_lrg_engine_free:

@@ -274,42 +274,6 @@ on_focus_message(WebKitUserContentManager *ucm, WebKitJavascriptResult *result,
 }
 
 static void
-lrg_view_apply_context_config(GsurfLrgView *self)
-{
-	GsurfConfig *cfg = gsurf_config_get_default();
-	WebKitWebContext *ctx = webkit_web_view_get_context(self->webview);
-
-	if (cfg == NULL)
-		return;
-
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	webkit_web_context_set_tls_errors_policy(ctx,
-		cfg->tls_strict ? WEBKIT_TLS_ERRORS_POLICY_FAIL : WEBKIT_TLS_ERRORS_POLICY_IGNORE);
-	webkit_web_context_set_cache_model(ctx,
-		cfg->enable_disk_cache ? WEBKIT_CACHE_MODEL_WEB_BROWSER
-		                       : WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
-
-	if (!cfg->ephemeral && cfg->cookie_jar != NULL && *cfg->cookie_jar != '\0') {
-		WebKitCookieManager *cm = webkit_web_context_get_cookie_manager(ctx);
-		g_autofree gchar *dir = g_path_get_dirname(cfg->cookie_jar);
-		g_mkdir_with_parents(dir, 0755);
-		webkit_cookie_manager_set_persistent_storage(cm, cfg->cookie_jar,
-			WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
-	}
-
-	if (g_strcmp0(cfg->proxy_mode, "none") == 0) {
-		webkit_web_context_set_network_proxy_settings(ctx,
-			WEBKIT_NETWORK_PROXY_MODE_NO_PROXY, NULL);
-	} else if (g_strcmp0(cfg->proxy_mode, "custom") == 0 &&
-	           cfg->proxy_uri != NULL && *cfg->proxy_uri != '\0') {
-		WebKitNetworkProxySettings *ps = webkit_network_proxy_settings_new(cfg->proxy_uri, NULL);
-		webkit_web_context_set_network_proxy_settings(ctx, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, ps);
-		webkit_network_proxy_settings_free(ps);
-	}
-	G_GNUC_END_IGNORE_DEPRECATIONS
-}
-
-static void
 lrg_view_wire_signals(GsurfLrgView *self)
 {
 	WebKitUserContentManager *ucm;
@@ -966,11 +930,17 @@ static void
 gsurf_lrg_view_constructed(GObject *object)
 {
 	GsurfLrgView *self = GSURF_LRG_VIEW(object);
+	GsurfView *opener;
 	g_autoptr(GError) error = NULL;
 
 	G_OBJECT_CLASS(gsurf_lrg_view_parent_class)->constructed(object);
 
-	self->engine = gsurf_lrg_engine_new(GSURF_VIEW(self), &error);
+	/* A popup shares its opener's session and web process. */
+	opener = gsurf_view_get_related(GSURF_VIEW(self))
+		? gsurf_view_get_opener(GSURF_VIEW(self)) : NULL;
+	self->engine = gsurf_lrg_engine_new(GSURF_VIEW(self),
+		opener != NULL && GSURF_IS_LRG_VIEW(opener) ? GSURF_LRG_VIEW(opener)->webview : NULL,
+		&error);
 	if (self->engine == NULL) {
 		g_warning("gsurf LRG: engine init failed: %s",
 		          error ? error->message : "unknown");
@@ -979,7 +949,6 @@ gsurf_lrg_view_constructed(GObject *object)
 	self->webview = gsurf_lrg_engine_get_webview(self->engine);
 
 	lrg_view_wire_signals(self);
-	lrg_view_apply_context_config(self);
 
 	gsurf_module_manager_dispatch_inject_scripts(
 		gsurf_module_manager_get_default(), GSURF_VIEW(self), NULL);
@@ -1030,6 +999,10 @@ gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 {
 	GObjectClass *object_class = G_OBJECT_CLASS(klass);
 	GsurfViewClass *view_class = GSURF_VIEW_CLASS(klass);
+
+	/* The container registry creates sessions through this backend; it
+	 * must be in place before the first view resolves its container. */
+	gsurf_webkit_session_install();
 
 	object_class->constructed = gsurf_lrg_view_constructed;
 	object_class->dispose = gsurf_lrg_view_dispose;

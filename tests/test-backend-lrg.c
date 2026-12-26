@@ -11,6 +11,9 @@
 
 #include <gsurf.h>
 #include <glib.h>
+#include <string.h>
+
+#include "test-util.h"
 
 #ifdef GSURF_HAVE_LRG_BACKEND
 #include "backend/lrg/gsurf-lrg-view.h"
@@ -523,11 +526,98 @@ test_lrg_view_free_during_snapshot(void)
 	while (g_get_monotonic_time() < until)
 		g_main_context_iteration(NULL, FALSE);
 }
+
+typedef struct {
+	GsurfView *view;
+	gchar     *out;
+} LrgScript;
+
+/* The page's answer to a script. */
+static void
+on_lrg_script(GObject *source, GAsyncResult *result, gpointer user_data)
+{
+	LrgScript *script = user_data;
+
+	(void)source;
+	script->out = gsurf_view_run_javascript_finish(script->view, result, NULL);
+	if (script->out == NULL)
+		script->out = g_strdup("(failed)");
+}
+
+/* Load a page of http://box.test into @view and run @script there. */
+static gchar *
+lrg_eval(GsurfView *view, const gchar *script)
+{
+	LrgScript run = { view, NULL };
+	gint64 until = g_get_monotonic_time() + 20 * G_USEC_PER_SEC;
+
+	gsurf_view_load_html(view, "<title>ready</title>", "http://box.test/");
+	while (g_strcmp0(gsurf_view_get_title(view), "ready") != 0 &&
+	       g_get_monotonic_time() < until)
+		g_main_context_iteration(NULL, FALSE);
+	gsurf_view_run_javascript_async(view, script, NULL, on_lrg_script, &run);
+	while (run.out == NULL && g_get_monotonic_time() < until)
+		g_main_context_iteration(NULL, FALSE);
+	g_assert_nonnull(run.out);
+	return run.out;
+}
+
+/* A container's tab has the container's storage, a popup its opener's. */
+static void
+test_lrg_containers(void)
+{
+	g_autoptr(GsurfView) plain = NULL;
+	g_autoptr(GsurfView) box = NULL;
+	g_autoptr(GsurfView) same = NULL;
+	g_autoptr(GsurfView) popup = NULL;
+	g_autoptr(GError) error = NULL;
+	GsurfView *views[4];
+	static const gchar *const want[] = { "none", "in", "in", "in" };
+	GsurfBackendType before = gsurf_backend_get_default_type();
+	guint i;
+
+	if (g_getenv("DISPLAY") == NULL && g_getenv("WAYLAND_DISPLAY") == NULL) {
+		g_test_skip("no display (headless)");
+		return;
+	}
+	if (!gsurf_backend_init_backend(GSURF_BACKEND_LRG, NULL, NULL, &error)) {
+		g_test_skip("LRG backend init failed (no usable display)");
+		return;
+	}
+	gsurf_backend_set_default_type(GSURF_BACKEND_LRG);
+	box = gsurf_view_new_full(NULL, GSURF_CONTAINER_TEMPORARY, NULL, FALSE);
+	g_assert_true(GSURF_IS_LRG_VIEW(box));
+	g_assert_nonnull(gsurf_view_get_container_id(box));
+	g_assert_nonnull(gsurf_view_get_session(box));
+	same = gsurf_view_new_full(NULL, gsurf_view_get_container_id(box), NULL, FALSE);
+	popup = gsurf_view_new_full(box, NULL, NULL, TRUE);
+	plain = gsurf_view_new_full(NULL, GSURF_CONTAINER_DEFAULT, NULL, FALSE);
+	g_free(lrg_eval(box, "localStorage.setItem('where','in');'set'"));
+	views[0] = plain;
+	views[1] = box;
+	views[2] = same;
+	views[3] = popup;
+	for (i = 0; i < G_N_ELEMENTS(views); i++) {
+		g_autofree gchar *got = lrg_eval(views[i], "localStorage.getItem('where')||'none'");
+
+		g_test_message("view %u", i);
+		g_assert_nonnull(strstr(got, want[i]));
+	}
+	gsurf_backend_set_default_type(before);
+}
 #endif /* GSURF_HAVE_LRG_BACKEND */
 
 int
 main(int argc, char *argv[])
 {
+	g_autofree gchar *home = g_dir_make_tmp("gsurf-lrg-home-XXXXXX", NULL);
+	g_autofree gchar *data = g_build_filename(home, "data", NULL);
+	g_autofree gchar *cache = g_build_filename(home, "cache", NULL);
+	gint result;
+
+	/* Keep web data out of the user's directories. */
+	g_setenv("XDG_DATA_HOME", data, TRUE);
+	g_setenv("XDG_CACHE_HOME", cache, TRUE);
 	/* Before any message: GLib takes the writer only once. */
 	g_log_set_writer_func(tolerate_system_gtk, NULL, NULL);
 	g_test_init(&argc, &argv, NULL);
@@ -542,6 +632,7 @@ main(int argc, char *argv[])
 #ifdef GSURF_HAVE_LRG_BACKEND
 	g_test_add_func("/gsurf/lrg/view/create", test_lrg_view_create);
 	g_test_add_func("/gsurf/lrg/view/free-during-snapshot", test_lrg_view_free_during_snapshot);
+	g_test_add_func("/gsurf/lrg/view/containers", test_lrg_containers);
 #endif
 #ifdef GSURF_HAVE_LRG_3D
 	g_test_add_func("/gsurf/lrg/scene/refresh-interval", test_scene_refresh_interval);
@@ -549,5 +640,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/lrg/scene/double-click", test_scene_double_click);
 	g_test_add_func("/gsurf/lrg/scene/live", test_scene_live);
 #endif
-	return g_test_run();
+	result = g_test_run();
+	gsurf_test_rmtree(home);
+	return result;
 }

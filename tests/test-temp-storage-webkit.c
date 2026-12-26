@@ -19,6 +19,8 @@
  *   - the containers' data lives under the runtime directory, owner-only;
  *   - temporary containers do not see each other's IndexedDB data;
  *   - the directory is removed when the container is cleaned up.
+ * With config->ephemeral the default container's tabs do the same: their
+ * data is in the runtime directory, nothing in the data or cache one.
  * Runs only with GSURF_TEST_GUI=1 (make test-gui).
  */
 
@@ -208,6 +210,82 @@ test_temporary_blobs(void)
 	g_assert_cmpuint(count_blobs(cwd), ==, 0);
 }
 
+/* Names of the files below @dir, for the assertion's message. */
+static void
+list_files(const gchar *dir, GString *out)
+{
+	g_autoptr(GDir) d = g_dir_open(dir, 0, NULL);
+	const gchar *name;
+
+	while (d != NULL && (name = g_dir_read_name(d)) != NULL) {
+		g_autofree gchar *path = g_build_filename(dir, name, NULL);
+
+		if (g_file_test(path, G_FILE_TEST_IS_DIR))
+			list_files(path, out);
+		else if (strstr(path, "mesa_shader_cache") == NULL &&
+		         strstr(path, "fontconfig") == NULL)
+			g_string_append_printf(out, "%s\n", path);
+	}
+}
+
+/* A private browser (config->ephemeral): the default container. */
+static void
+test_ephemeral_default(void)
+{
+	g_autoptr(SoupServer) server = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfView) first = NULL;
+	g_autoptr(GsurfView) second = NULL;
+	g_autoptr(GsurfView) kept = NULL;
+	g_autoptr(GString) files = g_string_new(NULL);
+	g_autofree gchar *uri = NULL;
+	g_autofree gchar *cwd = g_get_current_dir();
+	g_autofree gchar *private_dir = NULL;
+	g_autofree gchar *got = NULL;
+	g_autofree gchar *seen = NULL;
+	g_autofree gchar *other = NULL;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	g_free(config->cookie_jar);
+	config->cookie_jar = g_build_filename(g_get_user_data_dir(), "cookies.sqlite", NULL);
+	config->ephemeral = TRUE;
+	gsurf_config_set_default(config);
+	server = soup_server_new(NULL, NULL);
+	soup_server_add_handler(server, NULL, serve, NULL, NULL);
+	uri = g_strdup_printf("http://127.0.0.1:%u/", gsurf_webkit_test_listen(server));
+
+	/* 1. Works, and tabs share it. */
+	first = gsurf_view_new();
+	gsurf_webkit_test_load(gsurf_webkit_test_native(first), uri);
+	got = settle(first, "put('private','k','x')");
+	g_assert_cmpstr(got, ==, "ok:x");
+	g_free(gsurf_webkit_test_eval(gsurf_webkit_test_native(first),
+		"localStorage.setItem('a','b');document.cookie='c=d;max-age=9999';'done'"));
+	second = gsurf_view_new();
+	gsurf_webkit_test_load(gsurf_webkit_test_native(second), uri);
+	seen = settle(second, "count('private')");
+	g_assert_cmpstr(seen, ==, "ok:1");
+
+	/* 2. In the runtime directory only (WebKit writes late). */
+	gsurf_webkit_test_spin(1500);
+	private_dir = gsurf_runtime_dir_get_temp_container_dir(GSURF_CONTAINER_DEFAULT);
+	g_assert_true(g_file_test(private_dir, G_FILE_TEST_IS_DIR));
+	list_files(g_get_user_data_dir(), files);
+	list_files(g_get_user_cache_dir(), files);
+	g_assert_cmpstr(files->str, ==, "");
+	g_assert_cmpuint(count_blobs(cwd), ==, 0);
+
+	/* 3. Off at run time: new tabs use the usual session, which has seen
+	 *    none of it. */
+	config->ephemeral = FALSE;
+	kept = gsurf_view_new();
+	gsurf_webkit_test_load(gsurf_webkit_test_native(kept), uri);
+	other = settle(kept, "count('private')");
+	g_assert_cmpstr(other, ==, "ok:0");
+	gsurf_config_set_default(NULL);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -238,6 +316,7 @@ main(int argc, char *argv[])
 
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/gsurf/temp-storage/webkit/indexeddb-blobs", test_temporary_blobs);
+	g_test_add_func("/gsurf/temp-storage/webkit/ephemeral-default", test_ephemeral_default);
 	result = g_test_run();
 	g_chdir(origin);
 	gsurf_test_rmtree(home);

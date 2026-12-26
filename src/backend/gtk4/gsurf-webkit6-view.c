@@ -635,7 +635,7 @@ create_native_view(GsurfWebkit6View *self)
 	}
 	return g_object_new(WEBKIT_TYPE_WEB_VIEW,
 		"web-context", gsurf_webkit_session_get_context(session),
-		"network-session", session != NULL ? session : webkit_network_session_get_default(),
+		"network-session", gsurf_webkit_session_get_native(session),
 		"user-content-manager", ucm,
 		"settings", settings,
 		"website-policies", policies,

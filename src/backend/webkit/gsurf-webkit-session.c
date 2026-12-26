@@ -12,6 +12,7 @@
 #include "config/gsurf-config.h"
 #include "core/gsurf-container-registry.h"
 #include "util/gsurf-private-file.h"
+#include "util/gsurf-runtime-dir.h"
 #include "util/gsurf-languages.h"
 #include "core/gsurf-spell-check.h"
 
@@ -24,6 +25,94 @@ cookie_policy_from_int(gint policy)
 	case 2:  return WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY;
 	default: return WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS;
 	}
+}
+
+/* Whether @value differs from what @session got under @key the last time
+ * (always the first time); remembers it. What gsurf sets from the config
+ * is set again only when the config changed: every new view comes by
+ * here, and a proxy chosen since (gsurf_view_set_proxy(), proxy_switch)
+ * must stay. */
+static gboolean
+changed_for(gpointer session, const gchar *key, const gchar *value)
+{
+	const gchar *last = g_object_get_data(G_OBJECT(session), key);
+
+	if (value == NULL)
+		value = "";
+	if (g_strcmp0(last, value) == 0)
+		return FALSE;
+	g_object_set_data_full(G_OBJECT(session), key, g_strdup(value), g_free);
+	return TRUE;
+}
+
+/* The same for the config's proxy. */
+static gboolean
+config_proxy_changed_for(gpointer session)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+	g_autofree gchar *value = g_strdup_printf("%s %s",
+		cfg != NULL && cfg->proxy_mode != NULL ? cfg->proxy_mode : "",
+		cfg != NULL && cfg->proxy_uri != NULL ? cfg->proxy_uri : "");
+
+	return changed_for(session, "gsurf-config-proxy", value);
+}
+
+/* --- The default container's session (config->ephemeral, since 0.11.3) --- */
+
+/* The registry's policy as last given for the default session, for a
+ * private one made later. */
+static gboolean default_policy_set = FALSE;
+static gboolean default_itp = FALSE;
+static gint     default_cookie_policy = -1;
+/* Given while a private session stood in for the engine's default. */
+static gboolean default_policy_pending = FALSE;
+
+/* The default container's session while config->ephemeral is set; made on
+ * first use and kept. */
+static gpointer private_session = NULL;
+
+static void session_apply_policy(gpointer native, gboolean itp, gint cookie_policy);
+static gpointer session_create(const gchar *id, const gchar *data_dir, const gchar *cache_dir);
+static void apply_policy_to(gpointer session, gboolean itp, gint cookie_policy);
+
+static gboolean
+is_private(void)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+
+	return cfg != NULL && cfg->ephemeral;
+}
+
+/* A session that leaves nothing behind: a normal one over directories in
+ * this process's runtime directory, like a temporary container's (WebKit's
+ * own ephemeral sessions cannot store Blobs in IndexedDB and drop them in
+ * the working directory; see docs/containers.org). Cookies stay in
+ * memory. Without a runtime directory, WebKit's ephemeral session. */
+static gpointer
+get_private_session(void)
+{
+	g_autofree gchar *root = NULL;
+	g_autofree gchar *data = NULL;
+	g_autofree gchar *cache = NULL;
+	g_autoptr(GError) error = NULL;
+
+	if (private_session != NULL)
+		return private_session;
+	/* "default" is never a container's id. */
+	root = gsurf_runtime_dir_get_temp_container_dir(GSURF_CONTAINER_DEFAULT);
+	if (root != NULL) {
+		data = g_build_filename(root, "data", NULL);
+		cache = g_build_filename(root, "cache", NULL);
+		if (!gsurf_private_mkdir(data, &error) || !gsurf_private_mkdir(cache, &error)) {
+			g_warning("gsurf: private session: %s; using WebKit's ephemeral one",
+				error->message);
+			g_clear_pointer(&data, g_free);
+		}
+	}
+	private_session = session_create(NULL, data, cache);
+	if (default_policy_set)
+		apply_policy_to(private_session, default_itp, default_cookie_policy);
+	return private_session;
 }
 
 /* Point a cookie manager at an SQLite store, creating its directory
@@ -162,9 +251,11 @@ prepare_session(WebKitNetworkSession *ns, const gchar *cookie_path)
 		return;
 	webkit_network_session_set_tls_errors_policy(ns,
 		cfg->tls_strict ? WEBKIT_TLS_ERRORS_POLICY_FAIL : WEBKIT_TLS_ERRORS_POLICY_IGNORE);
-	set_cookie_storage(webkit_network_session_get_cookie_manager(ns), cookie_path);
+	if (changed_for(ns, "gsurf-config-cookies", cookie_path))
+		set_cookie_storage(webkit_network_session_get_cookie_manager(ns), cookie_path);
 	/* The global proxy; a container with its own gets apply_proxy next. */
-	session_set_proxy(ns, NULL, NULL);
+	if (config_proxy_changed_for(ns))
+		session_set_proxy(ns, NULL, NULL);
 }
 
 static void
@@ -189,21 +280,17 @@ session_create(const gchar *id, const gchar *data_dir, const gchar *cache_dir)
 		ns = webkit_network_session_new_ephemeral();
 	} else {
 		ns = webkit_network_session_new(data_dir, cache_dir);
-		cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
+		if (id != NULL)
+			cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
 	}
 	prepare_session(ns, cookies);
 	return ns;
 }
 
 static void
-session_apply_policy(gpointer native, gboolean itp, gint cookie_policy)
+apply_policy_to(gpointer session, gboolean itp, gint cookie_policy)
 {
-	WebKitNetworkSession *ns;
-
-	/* The first touch of WebKit may start a subprocess: give the sandbox
-	 * its paths before (gsurf_webkit_content_attach_context()). */
-	gsurf_webkit_content_attach_context(webkit_web_context_get_default());
-	ns = native != NULL ? native : webkit_network_session_get_default();
+	WebKitNetworkSession *ns = session;
 
 	webkit_network_session_set_itp_enabled(ns, itp);
 	if (cookie_policy >= 0)
@@ -228,8 +315,21 @@ gsurf_webkit_session_prepare_default(void)
 	/* One web context in 6.0: containers differ in network sessions. */
 	gsurf_webkit_session_apply_languages(ctx);
 	gsurf_webkit_session_apply_spelling(ctx);
-	prepare_session(webkit_network_session_get_default(),
+	/* A private session got its setup when it was made; its proxy and
+	 * TLS policy follow the config like the default one's. */
+	prepare_session(gsurf_webkit_session_get_native(NULL),
 		cfg->ephemeral ? NULL : cfg->cookie_jar);
+	/* The engine's default session is used after all (ephemeral off again). */
+	if (default_policy_pending && !cfg->ephemeral)
+		session_apply_policy(NULL, default_itp, default_cookie_policy);
+}
+
+gpointer
+gsurf_webkit_session_get_native(gpointer native)
+{
+	if (native != NULL)
+		return native;
+	return is_private() ? get_private_session() : webkit_network_session_get_default();
 }
 
 WebKitWebContext *
@@ -275,10 +375,12 @@ prepare_context(WebKitWebContext *ctx, const gchar *cookie_path)
 	webkit_web_context_set_cache_model(ctx,
 		cfg->enable_disk_cache ? WEBKIT_CACHE_MODEL_WEB_BROWSER
 		                       : WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
-	set_cookie_storage(webkit_web_context_get_cookie_manager(ctx), cookie_path);
+	if (changed_for(ctx, "gsurf-config-cookies", cookie_path))
+		set_cookie_storage(webkit_web_context_get_cookie_manager(ctx), cookie_path);
 	G_GNUC_END_IGNORE_DEPRECATIONS
 	/* The global proxy; a container with its own gets apply_proxy next. */
-	context_set_proxy(ctx, NULL, NULL);
+	if (config_proxy_changed_for(ctx))
+		context_set_proxy(ctx, NULL, NULL);
 	gsurf_webkit_session_apply_languages(ctx);
 	gsurf_webkit_session_apply_spelling(ctx);
 }
@@ -308,7 +410,8 @@ session_create(const gchar *id, const gchar *data_dir, const gchar *cache_dir)
 			NULL);
 
 		ctx = webkit_web_context_new_with_website_data_manager(mgr);
-		cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
+		if (id != NULL)
+			cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
 	}
 	/* Web-process extensions (adblock, hardening) must reach this
 	 * context's processes too, and its sandbox (browser.sandbox) is
@@ -319,9 +422,9 @@ session_create(const gchar *id, const gchar *data_dir, const gchar *cache_dir)
 }
 
 static void
-session_apply_policy(gpointer native, gboolean itp, gint cookie_policy)
+apply_policy_to(gpointer session, gboolean itp, gint cookie_policy)
 {
-	WebKitWebContext *ctx = native != NULL ? native : webkit_web_context_get_default();
+	WebKitWebContext *ctx = session;
 
 	/* The first touch of a context may start a subprocess: set its
 	 * sandbox before (gsurf_webkit_content_attach_context()). */
@@ -340,20 +443,60 @@ gsurf_webkit_session_prepare_default(void)
 	GsurfConfig *cfg = gsurf_config_get_default();
 
 	/* The sandbox and the extension directory before anything here can
-	 * start a subprocess of the default context. */
-	gsurf_webkit_content_attach_context(webkit_web_context_get_default());
+	 * start a subprocess of the context. */
+	gsurf_webkit_content_attach_context(gsurf_webkit_session_get_native(NULL));
 	if (cfg == NULL)
 		return;
-	prepare_context(webkit_web_context_get_default(),
+	/* A private context got its setup when it was made; its proxy and TLS
+	 * policy follow the config like the default one's. */
+	prepare_context(gsurf_webkit_session_get_native(NULL),
 		cfg->ephemeral ? NULL : cfg->cookie_jar);
+	/* The engine's default session is used after all (ephemeral off again). */
+	if (default_policy_pending && !cfg->ephemeral)
+		session_apply_policy(NULL, default_itp, default_cookie_policy);
 }
 
 WebKitWebContext *
 gsurf_webkit_session_get_context(gpointer native)
 {
-	return native != NULL ? WEBKIT_WEB_CONTEXT(native) : webkit_web_context_get_default();
+	return WEBKIT_WEB_CONTEXT(gsurf_webkit_session_get_native(native));
+}
+
+gpointer
+gsurf_webkit_session_get_native(gpointer native)
+{
+	if (native != NULL)
+		return native;
+	return is_private() ? get_private_session() : (gpointer)webkit_web_context_get_default();
 }
 #endif
+
+/* The registry's policy, for one session or (@native NULL) the default
+ * container's: the engine's default and a private one, made or to come. */
+static void
+session_apply_policy(gpointer native, gboolean itp, gint cookie_policy)
+{
+	if (native != NULL) {
+		apply_policy_to(native, itp, cookie_policy);
+		return;
+	}
+	default_policy_set = TRUE;
+	default_itp = itp;
+	default_cookie_policy = cookie_policy;
+	if (private_session != NULL)
+		apply_policy_to(private_session, itp, cookie_policy);
+	default_policy_pending = is_private();
+	if (default_policy_pending)
+		return;
+#ifdef GSURF_BACKEND_GTK4
+	/* The first touch of WebKit may start a subprocess: give the sandbox
+	 * its paths before (gsurf_webkit_content_attach_context()). */
+	gsurf_webkit_content_attach_context(webkit_web_context_get_default());
+	apply_policy_to(webkit_network_session_get_default(), itp, cookie_policy);
+#else
+	apply_policy_to(webkit_web_context_get_default(), itp, cookie_policy);
+#endif
+}
 
 static void
 on_download_started(GObject *session, WebKitDownload *download, gpointer user_data)

@@ -15,6 +15,9 @@
  *     messages to GsurfView::script-message;
  *   - gsurf_window_reopen_view() moves a page to another container in
  *     place (index, opener, activation, signal order, the new jar).
+ *   - a proxy given to the default session (gsurf_view_set_proxy(), what
+ *     proxy_switch does) survives new tabs and containers, and new
+ *     default tabs have it.
  * Runs only with GSURF_TEST_GUI=1 (make test-gui).
  */
 
@@ -432,6 +435,46 @@ test_reopen_view(void)
 		gsurf_window_remove_view(window, gsurf_window_get_nth_view(window, 0));
 }
 
+/* A proxy chosen at run time stays when another tab opens. */
+static void
+test_proxy_stays(void)
+{
+	g_autoptr(SoupServer) server = NULL;
+	g_autoptr(GsurfConfig) config = gsurf_config_new();
+	g_autoptr(GsurfView) first = NULL;
+	g_autoptr(GsurfView) boxed = NULL;
+	g_autoptr(GsurfView) second = NULL;
+	g_autofree gchar *proxy = NULL;
+	GsurfView *views[2];
+	guint i;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	gsurf_config_set_default(config);
+	/* The server is the proxy: it answers for any host. */
+	server = soup_server_new(NULL, NULL);
+	soup_server_add_handler(server, NULL, serve, NULL, NULL);
+	proxy = g_strdup_printf("http://127.0.0.1:%u", gsurf_webkit_test_listen(server));
+
+	first = gsurf_view_new();
+	gsurf_view_set_proxy(first, proxy);
+	boxed = gsurf_view_new_full(NULL, GSURF_CONTAINER_TEMPORARY, NULL, FALSE);
+	second = gsurf_view_new();
+	views[0] = first;
+	views[1] = second;
+	for (i = 0; i < G_N_ELEMENTS(views); i++) {
+		g_autofree gchar *uri = g_strdup_printf("http://proxied-%u.invalid/", i);
+		g_autofree gchar *text = NULL;
+
+		gsurf_webkit_test_load(gsurf_webkit_test_native(views[i]), uri);
+		text = gsurf_webkit_test_eval(gsurf_webkit_test_native(views[i]),
+			"String(window.pageSecret)");
+		g_assert_cmpstr(text, ==, "42");
+	}
+	gsurf_view_set_proxy(first, NULL);
+	gsurf_config_set_default(NULL);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -448,6 +491,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/containers/webkit/popup-inherits", test_popup_inherits_container);
 	g_test_add_func("/gsurf/containers/webkit/script-worlds", test_script_worlds);
 	g_test_add_func("/gsurf/containers/webkit/reopen-view", test_reopen_view);
+	g_test_add_func("/gsurf/containers/webkit/proxy-stays", test_proxy_stays);
 	result = g_test_run();
 	gsurf_test_rmtree(home);
 	return result;

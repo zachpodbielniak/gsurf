@@ -24,13 +24,25 @@
 G_BEGIN_DECLS
 
 /* Install the WebKit session backend into the default container
- * registry. Idempotent; WebKit views call it before construction. */
+ * registry. Idempotent; the WebKit view classes (LRG's too) call it
+ * before construction. */
 void gsurf_webkit_session_install(void);
 
-/* (Re)apply the active config to the engine's default session (cookie
- * jar from `cookie_jar:` unless `ephemeral`). Called for every new view
- * so config changes made at runtime reach later views. */
+/* Apply the active config to the default container's session
+ * (gsurf_webkit_session_get_native()): the cookie jar from `cookie_jar:`
+ * unless `ephemeral`, TLS policy, cache model, proxy. Called for every new
+ * view so config changes made at runtime reach later views; the proxy and
+ * the jar are set only when the config's changed, so a proxy chosen since
+ * (gsurf_view_set_proxy()) stays. */
 void gsurf_webkit_session_prepare_default(void);
+
+/* The native session (WebKitNetworkSession on 6.0, WebKitWebContext on
+ * 4.1) of a view whose gsurf_view_get_session() is @native: @native, or for
+ * the default container the engine's default session, or, while
+ * config->ephemeral is set, a private one whose data lives in the runtime
+ * directory and goes at exit (since 0.11.3). Asked for each new view:
+ * open views keep the session they were made in. */
+gpointer gsurf_webkit_session_get_native(gpointer native);
 
 /* Tell @ctx which languages pages see (navigator.language,
  * Accept-Language): `browser.languages`, else the locale's, en-US under

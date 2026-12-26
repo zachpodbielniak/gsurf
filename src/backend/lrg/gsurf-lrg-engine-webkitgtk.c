@@ -19,8 +19,8 @@
 
 #include "backend/webkit/gsurf-webkit-protocol.h"
 #include "backend/webkit/gsurf-webkit-content.h"
-#include "core/gsurf-spell-check.h"
 #include "backend/webkit/gsurf-webkit-session.h"
+#include "backend/webkit/gsurf-webkit-common.h"
 
 #include "backend/lrg/gsurf-lrg-engine.h"
 #include "backend/gtk3/gsurf-gtk3-input.h"
@@ -409,11 +409,50 @@ gsurf_lrg_engine_set_focus(GsurfLrgEngine *self, gboolean focused)
 
 /* --- lifecycle --- */
 
+/* The web view in @owner's container, like the GTK3 backend's: a popup is
+ * a related view of its opener (WebKit requires it, and it shares the
+ * opener's session) with settings and user content of its own. */
+static WebKitWebView *
+create_native_view(GsurfView *owner, WebKitWebView *related)
+{
+	g_autoptr(WebKitUserContentManager) ucm = webkit_user_content_manager_new();
+	g_autoptr(WebKitSettings) settings = webkit_settings_new();
+	g_autoptr(WebKitWebsitePolicies) policies = gsurf_webkit_common_new_website_policies();
+	WebKitWebContext *ctx;
+
+	/* Render into the cairo/system surface (not a GL compositor) so the
+	 * offscreen window's surface contains the page pixels. */
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	webkit_settings_set_hardware_acceleration_policy(settings,
+		WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+
+	/* The default container's session, languages and spelling. */
+	gsurf_webkit_session_prepare_default();
+	if (related != NULL) {
+		return g_object_new(WEBKIT_TYPE_WEB_VIEW,
+			"related-view", related,
+			"user-content-manager", ucm,
+			"settings", settings,
+			"website-policies", policies,
+			NULL);
+	}
+	/* Web-process extensions must be wired before the context launches
+	 * its first web process. */
+	ctx = gsurf_webkit_session_get_context(gsurf_view_get_session(owner));
+	gsurf_webkit_content_attach_context(ctx);
+	return g_object_new(WEBKIT_TYPE_WEB_VIEW,
+		"web-context", ctx,
+		"user-content-manager", ucm,
+		"settings", settings,
+		"website-policies", policies,
+		NULL);
+}
+
 GsurfLrgEngine *
-gsurf_lrg_engine_new(GsurfView *owner, GError **error)
+gsurf_lrg_engine_new(GsurfView *owner, gpointer related, GError **error)
 {
 	GsurfLrgEngine *self;
-	WebKitSettings *ws;
 
 	self = g_new0(GsurfLrgEngine, 1);
 	self->snapshot_cancel = g_cancellable_new();
@@ -425,22 +464,8 @@ gsurf_lrg_engine_new(GsurfView *owner, GError **error)
 	self->offscreen = gtk_offscreen_window_new();
 	g_object_ref_sink(self->offscreen);
 
-	gsurf_webkit_content_attach_context(webkit_web_context_get_default());
-	/* Languages too: under the C locale WebKit would report "C". */
-	gsurf_webkit_session_apply_languages(webkit_web_context_get_default());
-	/* And spell checking (since 0.9.0), as for the GTK views. */
-	gsurf_webkit_session_apply_spelling(webkit_web_context_get_default());
-	gsurf_spell_check_set_apply_func(gsurf_webkit_session_apply_spelling_all);
-	self->webview = WEBKIT_WEB_VIEW(webkit_web_view_new());
+	self->webview = create_native_view(owner, related);
 	gsurf_webkit_protocol_attach(self->webview);
-
-	/* Render into the cairo/system surface (not a GL compositor) so the
-	 * offscreen window's surface contains the page pixels. */
-	ws = webkit_web_view_get_settings(self->webview);
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	webkit_settings_set_hardware_acceleration_policy(ws,
-		WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
-	G_GNUC_END_IGNORE_DEPRECATIONS
 
 	gtk_container_add(GTK_CONTAINER(self->offscreen),
 	                  GTK_WIDGET(self->webview));

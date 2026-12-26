@@ -124,7 +124,7 @@ modules:
 #+end_src
 
 - *Proxy kinds.* The value is a URL whose scheme picks the protocol: =http= (a plain HTTP proxy; HTTPS sites go through it with =CONNECT=), =https= (the connection to the proxy itself is TLS), =socks4=, =socks4a=, =socks5= and =socks=. WebKit hands the URL to GIO, which implements all of them. =socks4= needs the client to resolve host names, so DNS queries leave the machine directly; =socks4a= and =socks5= send the host name to the proxy, so they don't. Credentials go in the URL (=user:password@=); GIO passes them to a SOCKS5 proxy. Proxy authentication was not covered by the local tests below, so check it against your proxy.
-- *Precedence.* A container's =proxy= replaces the global =network.proxy= for that container only; =none= forces a direct connection; leaving it out follows =network.proxy= (=default= = the system's proxy settings). The =proxy_switch= module's key changes the proxy of the active tab's session, which is its container's: the switch lasts until the next reconfigure or restart.
+- *Precedence.* A container's =proxy= replaces the global =network.proxy= for that container only; =none= forces a direct connection; leaving it out follows =network.proxy= (=default= = the system's proxy settings). The =proxy_switch= module's key changes the proxy of the active tab's session, which is its container's: the switch lasts until the next reconfigure or restart. Opening another tab or container does not undo it (since 0.11.3; before, any new view put the default session back on =network.proxy=).
 - *When it applies.* A container's session gets its proxy when it is created; changing the config (a reload) switches a live session at once, and removing the key goes back to the global proxy.
 - *User agent.* A container's =user_agent= is sent from the tab's first request on, in place of the global user agent. The =useragent= module's per-site =rules= still win over it, and the container's beats that module's =default=. Order: per-site rule, container, =useragent= default, =settings.user_agent=, the engine's.
 - *Temporary containers* take =temp_proxy=, =temp_proxy_ignore= and =temp_user_agent=, however they are created (=new_tab: temporary=, =container-new-temp=, =gsurf --container temporary=).
@@ -202,7 +202,7 @@ To pick a specific container for a tab instead of cycling, right-click the tab i
 |------------------------------+-------|
 | persistent container profile | =<storage.data_dir>/containers/<id>/= (0700; before 0.11.2 always =$XDG_DATA_HOME/gsurf/containers/<id>/=): cookies in =cookies.sqlite=, local storage, IndexedDB, …; nothing on disk with =config->ephemeral= |
 | persistent container cache   | =$XDG_CACHE_HOME/gsurf/containers/<id>/= (0700) |
-| default container            | the engine default, with cookies in the =cookie_jar:= file |
+| default container            | the engine default, with cookies in the =cookie_jar:= file; with =config->ephemeral= in =$XDG_RUNTIME_DIR/gsurf/<pid>-XXXXXX/temp/default/=, cookies in memory, deleted at exit (since 0.11.3) |
 | temporary containers         | =$XDG_RUNTIME_DIR/gsurf/<pid>-XXXXXX/temp/<id>/= (0700), deleted with the container and at exit |
 
 Removing a container from the configuration keeps its directories; delete them by hand to forget its data.

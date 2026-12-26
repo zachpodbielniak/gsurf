@@ -658,11 +658,20 @@ gsurf_webkit_protocol_attach(WebKitWebView *view)
 	if (g_object_get_data(G_OBJECT(view), "gsurf-protocol-attached") != NULL)
 		return;
 	if (config != NULL) {
+		const gchar *proxy = "";
+		const gchar *last = g_object_get_data(proxy_owner(view), "gsurf-protocol-config-proxy");
+
 		if (g_strcmp0(config->proxy_mode, "none") == 0)
-			gsurf_webkit_protocol_set_proxy(view, "direct://");
-		else if (g_strcmp0(config->proxy_mode, "custom") == 0 &&
-		    config->proxy_uri != NULL && *config->proxy_uri != '\0')
-			gsurf_webkit_protocol_set_proxy(view, config->proxy_uri);
+			proxy = "direct://";
+		else if (g_strcmp0(config->proxy_mode, "custom") == 0 && config->proxy_uri != NULL)
+			proxy = config->proxy_uri;
+		/* Once per session and config value: another view of it may have
+		 * been given a proxy since (gsurf_view_set_proxy()). */
+		if (g_strcmp0(last, proxy) != 0) {
+			g_object_set_data_full(proxy_owner(view), "gsurf-protocol-config-proxy",
+				g_strdup(proxy), g_free);
+			gsurf_webkit_protocol_set_proxy(view, *proxy != '\0' ? proxy : NULL);
+		}
 	}
 	g_object_set_data(G_OBJECT(view), "gsurf-protocol-attached", GINT_TO_POINTER(1));
 	state = g_new0(ViewState, 1);
