@@ -33,6 +33,7 @@
 #include <fcntl.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 
 /* Where downloads go when `dir` is not set. */
@@ -57,7 +58,7 @@ typedef struct {
 	GsurfDownload        *download;    /* owned */
 	GsurfDownloadState    last_state;  /* to see transitions in notify::state */
 	gulong                notify_id;   /* notify handler on @download, or 0 */
-	gboolean              stored;      /* written to the persist file */
+	gchar                *line;        /* its line in the persist file, or NULL */
 } Entry;
 
 struct _GsurfDownloadsModule
@@ -358,6 +359,53 @@ entry_line(Entry *e)
 		state_nick(gsurf_download_get_state(e->download)), dest, uri);
 }
 
+/* The fields of the persist line @line (EPOCH \t STATE \t DEST \t URI,
+ * the last two still escaped) and its state, one that is over; NULL when
+ * it is no such line. */
+static gchar **
+line_fields(const gchar *line, gint64 *epoch, GsurfDownloadState *state)
+{
+	g_auto(GStrv) fields = g_strsplit(line, "\t", 4);
+	GEnumClass *klass;
+	GEnumValue *value;
+
+	if (g_strv_length(fields) != 4 ||
+	    !g_ascii_string_to_signed(fields[0], 10, 0, G_MAXINT64, epoch, NULL))
+		return NULL;
+	klass = g_type_class_ref(GSURF_TYPE_DOWNLOAD_STATE);
+	value = g_enum_get_value_by_nick(klass, fields[1]);
+	g_type_class_unref(klass);
+	if (value == NULL || value->value == GSURF_DOWNLOAD_ACTIVE)
+		return NULL;
+	*state = (GsurfDownloadState)value->value;
+	return g_steal_pointer(&fields);
+}
+
+/* An exclusive lock on the persist file's directory, or -1: a rewrite
+ * replaces the file, so an append of another gsurf must not fall between
+ * its read and its rename. (The history module locks the same way; the
+ * two share the directory and never hold the lock for long.) */
+static gint
+lock_persist_dir(const gchar *dir)
+{
+	gint fd = g_open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+
+	while (fd >= 0 && flock(fd, LOCK_EX) != 0) {
+		if (errno != EINTR) {
+			close(fd);
+			return -1;
+		}
+	}
+	return fd;
+}
+
+static void
+unlock_persist_dir(gint fd)
+{
+	if (fd >= 0)
+		close(fd);   /* releases the lock */
+}
+
 /* Append @e's line to the persist file (created 0600 in a 0700
  * directory). */
 static void
@@ -368,6 +416,7 @@ persist_append(GsurfDownloadsModule *self, Entry *e)
 	g_autoptr(GError) error = NULL;
 	gsize len;
 	gssize n;
+	gint lock;
 	gint fd;
 
 	if (!self->persist || self->persist_file == NULL)
@@ -377,10 +426,12 @@ persist_append(GsurfDownloadsModule *self, Entry *e)
 		g_warning("gsurf downloads: cannot create '%s': %s", dir, error->message);
 		return;
 	}
+	lock = lock_persist_dir(dir);
 	fd = g_open(self->persist_file, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
 	if (fd < 0) {
 		g_warning("gsurf downloads: cannot open '%s' for appending: %s",
 			self->persist_file, g_strerror(errno));
+		unlock_persist_dir(lock);
 		return;
 	}
 	/* An older file with looser permissions is tightened. */
@@ -390,37 +441,63 @@ persist_append(GsurfDownloadsModule *self, Entry *e)
 	line = entry_line(e);
 	len = strlen(line);
 	n = write(fd, line, len);
-	if (n < 0 || (gsize)n != len)
+	if (n < 0 || (gsize)n != len) {
 		g_warning("gsurf downloads: cannot append to '%s': %s", self->persist_file,
 			n < 0 ? g_strerror(errno) : "short write");
-	else
-		e->stored = TRUE;
+	} else {
+		line[len - 1] = '\0';   /* kept without its newline */
+		g_free(e->line);
+		e->line = g_steal_pointer(&line);
+	}
 	close(fd);
+	unlock_persist_dir(lock);
 }
 
-/* Rewrite the persist file atomically from the stored entries (after
- * forgetting or trimming some). */
+/* Take the lines @gone (forgotten or trimmed downloads) out of the
+ * persist file. The file is read again under the lock, so the lines other
+ * gsurf processes appended stay; malformed ones go. */
 static void
-persist_rewrite(GsurfDownloadsModule *self)
+persist_remove(GsurfDownloadsModule *self, GPtrArray *gone)
 {
-	g_autoptr(GString) text = g_string_new(NULL);
+	g_autoptr(GString) kept = g_string_new(NULL);
 	g_autoptr(GError) error = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *text = NULL;
+	g_auto(GStrv) lines = NULL;
+	gint lock;
 	guint i;
 
-	if (!self->persist || self->persist_file == NULL)
+	if (gone->len == 0 || !self->persist || self->persist_file == NULL)
 		return;
-	for (i = 0; i < self->entries->len; i++) {
-		Entry *e = g_ptr_array_index(self->entries, i);
-		g_autofree gchar *line = NULL;
-
-		if (!e->stored)
-			continue;
-		line = entry_line(e);
-		g_string_append(text, line);
+	dir = g_path_get_dirname(self->persist_file);
+	lock = lock_persist_dir(dir);
+	if (!g_file_get_contents(self->persist_file, &text, NULL, &error)) {
+		if (!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT))
+			g_warning("gsurf downloads: cannot read '%s': %s", self->persist_file,
+				error->message);
+		unlock_persist_dir(lock);
+		return;
 	}
-	if (!gsurf_private_write(self->persist_file, text->str, (gssize)text->len, &error))
+	lines = g_strsplit(text, "\n", -1);
+	for (i = 0; lines[i] != NULL; i++) {
+		g_auto(GStrv) fields = NULL;
+		GsurfDownloadState state;
+		gint64 epoch;
+		guint at;
+
+		/* each of @gone takes one line, should two be the same */
+		if (g_ptr_array_find_with_equal_func(gone, lines[i], g_str_equal, &at)) {
+			g_ptr_array_remove_index(gone, at);
+			continue;
+		}
+		fields = line_fields(lines[i], &epoch, &state);
+		if (fields != NULL)
+			g_string_append_printf(kept, "%s\n", lines[i]);
+	}
+	if (!gsurf_private_write(self->persist_file, kept->str, (gssize)kept->len, &error))
 		g_warning("gsurf downloads: cannot rewrite '%s': %s", self->persist_file,
 			error->message);
+	unlock_persist_dir(lock);
 }
 
 /* ------------------------------------------------------------------ */
@@ -438,6 +515,7 @@ entry_free(gpointer data)
 	if (e->notify_id != 0)
 		g_signal_handler_disconnect(e->download, e->notify_id);
 	g_object_unref(e->download);
+	g_free(e->line);
 	g_free(e);
 }
 
@@ -474,12 +552,11 @@ entry_lookup(GsurfDownloadsModule *self, guint64 id)
 }
 
 /* Drop the oldest downloads that are over (never an active one) until
- * at most max_entries remain. Returns whether a stored one went, i.e.
- * whether the persist file needs a rewrite. */
-static gboolean
+ * at most max_entries remain, from the persist file, too. */
+static void
 trim(GsurfDownloadsModule *self)
 {
-	gboolean stored_gone = FALSE;
+	g_autoptr(GPtrArray) gone = g_ptr_array_new_with_free_func(g_free);
 	guint i = 0;
 
 	while (self->entries->len > self->max_entries && i < self->entries->len) {
@@ -489,10 +566,11 @@ trim(GsurfDownloadsModule *self)
 			i++;
 			continue;
 		}
-		stored_gone = stored_gone || e->stored;
+		if (e->line != NULL)
+			g_ptr_array_add(gone, g_steal_pointer(&e->line));
 		g_ptr_array_remove_index(self->entries, i);
 	}
-	return stored_gone;
+	persist_remove(self, gone);
 }
 
 /* Say @text in the echo area, when `notify` is on. */
@@ -524,19 +602,10 @@ entry_ended(GsurfDownloadsModule *self, Entry *e)
 	}
 	say(self, text);
 
-	/* 2. The persist file: appended, or rewritten when trimming dropped a
-	 * stored line. */
-	if (self->persist) {
-		e->stored = TRUE;
-		if (trim(self))
-			persist_rewrite(self);
-		else {
-			e->stored = FALSE;
-			persist_append(self, e);
-		}
-	} else {
-		trim(self);
-	}
+	/* 2. The persist file: appended, then rewritten when trimming drops
+	 * a stored line. */
+	persist_append(self, e);
+	trim(self);
 }
 
 /* Any property of a followed download changed: a state transition ends
@@ -610,8 +679,7 @@ persist_load(GsurfDownloadsModule *self)
 		g_autoptr(GsurfDownload) download = NULL;
 		g_autofree gchar *dest = NULL;
 		g_autofree gchar *uri = NULL;
-		GEnumClass *klass;
-		GEnumValue *value;
+		GsurfDownloadState state = GSURF_DOWNLOAD_ACTIVE;
 		gint64 epoch = 0;
 		GStatBuf st;
 		Entry *e;
@@ -619,16 +687,8 @@ persist_load(GsurfDownloadsModule *self)
 		/* 1. EPOCH \t STATE \t DEST \t URI, the state one that is over. */
 		if (*lines[i] == '\0')
 			continue;
-		fields = g_strsplit(lines[i], "\t", 4);
-		if (g_strv_length(fields) != 4 ||
-		    !g_ascii_string_to_signed(fields[0], 10, 0, G_MAXINT64, &epoch, NULL)) {
-			bad++;
-			continue;
-		}
-		klass = g_type_class_ref(GSURF_TYPE_DOWNLOAD_STATE);
-		value = g_enum_get_value_by_nick(klass, fields[1]);
-		g_type_class_unref(klass);
-		if (value == NULL || value->value == GSURF_DOWNLOAD_ACTIVE) {
+		fields = line_fields(lines[i], &epoch, &state);
+		if (fields == NULL) {
 			bad++;
 			continue;
 		}
@@ -648,17 +708,16 @@ persist_load(GsurfDownloadsModule *self)
 				gsurf_download_set_received_bytes(download, (guint64)st.st_size);
 			}
 		}
-		if (value->value == GSURF_DOWNLOAD_FINISHED)
+		if (state == GSURF_DOWNLOAD_FINISHED)
 			gsurf_download_set_progress(download, 1.0);
-		gsurf_download_set_state(download, (GsurfDownloadState)value->value);
+		gsurf_download_set_state(download, state);
 		e = entry_add(self, download, epoch, FALSE);
-		e->stored = TRUE;
+		e->line = g_strdup(lines[i]);
 	}
 	if (bad > 0)
 		g_warning("gsurf downloads: skipped %u malformed line%s of '%s'", bad,
 			bad == 1 ? "" : "s", self->persist_file);
-	if (trim(self))
-		persist_rewrite(self);
+	trim(self);
 }
 
 /* ------------------------------------------------------------------ */
@@ -777,15 +836,16 @@ open_entry(GsurfDownloadsModule *self, Entry *e)
 }
 
 /* Cancel @e when running, else forget it. Returns TRUE when it was
- * forgotten (@e is freed then). */
+ * forgotten (@e is freed then), its persist line added to @gone. */
 static gboolean
-cancel_or_forget(GsurfDownloadsModule *self, Entry *e, gboolean *stored_gone)
+cancel_or_forget(GsurfDownloadsModule *self, Entry *e, GPtrArray *gone)
 {
 	if (gsurf_download_get_state(e->download) == GSURF_DOWNLOAD_ACTIVE) {
 		gsurf_download_cancel(e->download);
 		return FALSE;
 	}
-	*stored_gone = *stored_gone || e->stored;
+	if (e->line != NULL)
+		g_ptr_array_add(gone, g_steal_pointer(&e->line));
 	g_ptr_array_remove(self->entries, e);
 	return TRUE;
 }
@@ -813,7 +873,7 @@ on_list_action(GsurfPromptRequest *request, const gchar *action, gchar **values,
 {
 	GsurfDownloadsModule *self = GSURF_DOWNLOADS_MODULE(user_data);
 	g_autoptr(GPtrArray) left = NULL;
-	gboolean stored_gone = FALSE;
+	g_autoptr(GPtrArray) gone = g_ptr_array_new_with_free_func(g_free);
 	guint cancelled = 0, forgotten = 0;
 	guint i;
 
@@ -824,13 +884,12 @@ on_list_action(GsurfPromptRequest *request, const gchar *action, gchar **values,
 
 		if (e == NULL)
 			continue;
-		if (cancel_or_forget(self, e, &stored_gone))
+		if (cancel_or_forget(self, e, gone))
 			forgotten++;
 		else
 			cancelled++;
 	}
-	if (stored_gone)
-		persist_rewrite(self);
+	persist_remove(self, gone);
 	left = list_candidates(self);
 	gsurf_prompt_request_set_candidates(request, left);
 	if (cancelled + forgotten > 0) {

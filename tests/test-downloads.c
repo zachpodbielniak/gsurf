@@ -27,8 +27,11 @@
 #include <gsurf.h>
 #include <control/gsurf-control.h>
 
+#include <fcntl.h>
+#include <glib/gstdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "test-util.h"
 
@@ -642,6 +645,55 @@ test_persist(void)
 	g_assert_false(g_file_test(persist_path, G_FILE_TEST_EXISTS));
 }
 
+/* Another gsurf shares the persist file: what it appended stays when this
+ * one forgets or trims downloads of its own. */
+static void
+test_persist_shared(void)
+{
+	static const gchar *theirs = "7\tfinished\t/x/theirs\thttps://e/theirs\n";
+	g_autofree gchar *text = NULL;
+	guint i;
+	gint fd;
+
+	/* 1. Reloaded lines plus one the other appends afterwards. */
+	restart(NULL, FALSE);
+	g_assert_true(gsurf_private_write(persist_path,
+		"5\tfinished\t/x/mine\thttps://e/mine\n"
+		"6\tfinished\t/x/kept\thttps://e/kept\n", -1, NULL));
+	restart("    notify: false\n    max_entries: 3\n", TRUE);
+	fd = g_open(persist_path, O_WRONLY | O_APPEND, 0600);
+	g_assert_cmpint(fd, >=, 0);
+	g_assert_cmpint(write(fd, theirs, strlen(theirs)), ==, (gssize)strlen(theirs));
+	close(fd);
+
+	/* 2. x on one: its line goes, no other. */
+	open_list();
+	{
+		g_autofree gchar *id = id_of("mine");
+		const gchar *const marked[] = { id, NULL };
+
+		gsurf_prompt_request_act(prompt->request, "kill", marked);
+	}
+	gsurf_prompt_request_cancel(prompt->request);
+	text = read_persist();
+	g_assert_cmpstr(text, ==, "6\tfinished\t/x/kept\thttps://e/kept\n"
+		"7\tfinished\t/x/theirs\thttps://e/theirs\n");
+
+	/* 3. Trimming: "kept" goes after three more, "theirs" stays. */
+	for (i = 0; i < 3; i++) {
+		g_autofree gchar *name = g_strdup_printf("n%u.bin", i);
+		g_autofree gchar *uri = g_strdup_printf("https://example.org/%s", name);
+		g_autoptr(GsurfDownload) d = announce(uri, name);
+
+		gsurf_download_set_state(d, GSURF_DOWNLOAD_FINISHED);
+	}
+	g_free(text);
+	text = read_persist();
+	g_assert_null(strstr(text, "/x/kept"));
+	g_assert_nonnull(strstr(text, theirs));
+	g_assert_cmpuint(count_lines(text), ==, 4);
+}
+
 /* ------------------------------------------------------------------ */
 /* The list's keys: x and RET                                          */
 /* ------------------------------------------------------------------ */
@@ -987,6 +1039,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/downloads/registry-text", test_registry_text);
 	g_test_add_func("/gsurf/downloads/notify", test_notify);
 	g_test_add_func("/gsurf/downloads/persist", test_persist);
+	g_test_add_func("/gsurf/downloads/persist-shared", test_persist_shared);
 	g_test_add_func("/gsurf/downloads/list-actions", test_list_actions);
 	g_test_add_func("/gsurf/downloads/live-refresh", test_live_refresh);
 	g_test_add_func("/gsurf/downloads/commands", test_commands);
