@@ -117,6 +117,22 @@ site_view_reload(GsurfView *view, gboolean bypass)
 	((SiteView *)view)->reloads++;
 }
 
+static gboolean
+site_view_discard(GsurfView *view, GError **error)
+{
+	(void)view;
+	(void)error;
+	return TRUE;
+}
+
+static gboolean
+site_view_undiscard(GsurfView *view, gboolean load)
+{
+	(void)view;
+	(void)load;
+	return TRUE;
+}
+
 static void
 site_view_finalize(GObject *object)
 {
@@ -134,6 +150,8 @@ site_view_class_init(SiteViewClass *klass)
 	view_class->set_zoom_level = site_view_set_zoom;
 	view_class->get_zoom_level = site_view_get_zoom;
 	view_class->reload = site_view_reload;
+	view_class->discard = site_view_discard;
+	view_class->undiscard = site_view_undiscard;
 }
 
 static void
@@ -901,6 +919,45 @@ answer_dark(GsurfSiteSettings *store, const gchar *host, const gchar *key, gpoin
 	if (g_strcmp0(key, "dark_mode") != 0)
 		return NULL;
 	return g_strdup(g_str_has_suffix(host, "night.org") ? "true" : "false");
+}
+
+typedef struct { GsurfWindow parent; } SiteWindow;
+typedef struct { GsurfWindowClass parent; } SiteWindowClass;
+
+GType site_window_get_type(void);
+G_DEFINE_TYPE(SiteWindow, site_window, GSURF_TYPE_WINDOW)
+
+static void site_window_class_init(SiteWindowClass *klass) { (void)klass; }
+static void site_window_init(SiteWindow *self) { (void)self; }
+
+/* A change that needs a reload leaves a discarded tab asleep: it loads
+ * with the new settings when it is shown. */
+static void
+test_apply_live_discarded(void)
+{
+	g_autoptr(GsurfSiteSettings) store = gsurf_site_settings_new(NULL);
+	g_autoptr(GsurfConfig) config = config_with(NULL);
+	g_autoptr(GsurfApplication) app = gsurf_application_new(config);
+	g_autoptr(GsurfWindow) window = g_object_new(site_window_get_type(), NULL);
+	g_autoptr(GsurfView) loaded = view_at("https://live.org/a");
+	g_autoptr(GsurfView) asleep = view_at("https://live.org/b");
+	g_autoptr(GError) error = NULL;
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+
+	gsurf_window_add_view(window, loaded);
+	gsurf_window_add_view(window, asleep);
+	gsurf_window_set_active_view(window, loaded);
+	gsurf_application_add_window(app, window);
+	gsurf_module_manager_set_application(mgr, app);
+	g_assert_true(gsurf_view_discard(asleep, 0, 0, &error));
+	g_assert_no_error(error);
+
+	g_assert_true(gsurf_site_settings_set(store, "live.org", "images", "off", &error));
+	g_assert_cmpuint(gsurf_site_settings_apply_live(store, "live.org", "images"), ==, 1);
+	g_assert_cmpuint(((SiteView *)loaded)->reloads, ==, 1);
+	g_assert_cmpuint(((SiteView *)asleep)->reloads, ==, 0);
+	g_assert_true(gsurf_view_get_discarded(asleep));
+	gsurf_module_manager_set_application(mgr, NULL);
 }
 
 /* The store applies over the modules' settings (uri_params loses), user
@@ -1742,6 +1799,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/site-settings/changed-signal", test_changed_signal);
 	g_test_add_func("/gsurf/site-settings/zoom", test_zoom);
 	g_test_add_func("/gsurf/site-settings/apply", test_apply);
+	g_test_add_func("/gsurf/site-settings/apply-live-discarded", test_apply_live_discarded);
 	g_test_add_func("/gsurf/site-settings/permissions", test_permissions);
 	g_test_add_func("/gsurf/site-settings/permission-module", test_permission_module);
 	g_test_add_func("/gsurf/site-settings/dark-mode", test_dark_mode);

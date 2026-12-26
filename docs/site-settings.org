@@ -109,7 +109,7 @@ Booleans also take =on=/=off=, =yes=/=no= and =1=/=0=; they are stored as =true=
 
 The engine switches and =user_agent= go through the same path as =uri_params= and =useragent=: before every load of a page (when gsurf loads a URI, when a load starts and after a redirect), the backend takes the global settings, lets the setting-provider modules change them for the URI, then applies the per-site settings over them (=gsurf_site_settings_apply_settings()=) and hands the result to the tab. Applying before the load is what makes =javascript: false= really stop the page's scripts, including inline ones, and what puts the site's user agent on the page's own request. A link followed inside the page starts its load before gsurf sees it: its scripts, images and switches follow the site, but its very first request still carries the previous page's user agent (the subresources carry the new one).
 
-A change made at run time reloads the site's open tabs (the commands, =site.set= and the MCP tool do it), and the echo area says how many.
+A change made at run time reloads the site's open tabs (the commands, =site.set= and the MCP tool do it), and the echo area says how many. A discarded tab ([[file:tab-memory.org][tab-memory.org]]) is left asleep and not counted (since 0.11.3): it loads with the new settings when it is shown.
 
 A container's own user agent (=containers=) replaces only the global user agent: a per-site =user_agent= is kept.
 

@@ -1572,8 +1572,11 @@ gsurf_site_settings_apply_live(GsurfSiteSettings *self, const gchar *pattern,
 				gsurf_view_set_zoom_level(view, level);
 		}
 
-		/* 2. What the page only sees when it loads again. */
-		if (key == NULL || gsurf_site_settings_key_needs_reload(key)) {
+		/* 2. What the page only sees when it loads again. A discarded tab
+		 *    has no page to reload: it loads with the new settings when it
+		 *    is shown again, and reloading it now would wake it. */
+		if ((key == NULL || gsurf_site_settings_key_needs_reload(key)) &&
+		    !gsurf_view_get_discarded(view)) {
 			gsurf_view_reload(view, FALSE);
 			reloaded++;
 		}
