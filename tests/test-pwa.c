@@ -427,6 +427,19 @@ test_fetch_favicon(void)
 	g_clear_error(&error);
 	assert_png_size(icon, 48);
 	pwa_test_server_set_favicon(server, TRUE);
+	g_clear_pointer(&url, g_free);
+
+	/* 5. An empty page and an empty manifest have no links and crash
+	 *    nothing: /favicon.ico. */
+	url = pwa_test_server_url(server, "empty/");
+	g_assert_true(gsurf_pwa_fetch_favicon(url, icon, &error));
+	g_assert_no_error(error);
+	assert_png_size(icon, 48);
+	g_clear_pointer(&url, g_free);
+	url = pwa_test_server_url(server, "hollow/");
+	g_assert_true(gsurf_pwa_fetch_favicon(url, icon, &error));
+	g_assert_no_error(error);
+	assert_png_size(icon, 48);
 
 	g_assert_cmpint(g_unlink(icon), ==, 0);
 	g_clear_pointer(&icon, g_free);

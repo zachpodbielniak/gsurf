@@ -13,6 +13,8 @@
  *                   query) and a manifest whose icon is 512x512
  *   /touch/         the 404 icon and the 180x180 apple-touch-icon only
  *   /plain/         no links; an undecodable icon; /favicon.ico (48x48)
+ *   /empty/         200 with no body at all
+ *   /hollow/        a link to a manifest that is 200 with no body
  *   /favicon.ico    48x48, or a redirect to /login (an HTML page) while
  *                   pwa_test_server_set_favicon(FALSE)
  */
@@ -88,6 +90,12 @@ pwa_test_handler(SoupServer *server, SoupServerMessage *msg, const gchar *path,
 		pwa_test_text(msg, "text/html",
 			"<html><head><link rel=\"icon\" sizes=\"64x64\" href=\"garbage.png\">"
 			"</head><body>no icons here</body></html>");
+	} else if (g_strcmp0(path, "/empty/") == 0 ||
+	           g_strcmp0(path, "/empty.webmanifest") == 0) {
+		soup_server_message_set_status(msg, SOUP_STATUS_OK, NULL);
+	} else if (g_strcmp0(path, "/hollow/") == 0) {
+		pwa_test_text(msg, "text/html",
+			"<html><head><link rel=\"manifest\" href=\"/empty.webmanifest\"></head></html>");
 	} else if (g_strcmp0(path, "/plain/garbage.png") == 0) {
 		pwa_test_text(msg, "image/png", "this is not a PNG");
 	} else if (g_strcmp0(path, "/app.webmanifest") == 0) {

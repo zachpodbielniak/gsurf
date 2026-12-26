@@ -350,6 +350,9 @@ scan_manifest(SoupSession *session, const gchar *url, GPtrArray *out)
 	if (body == NULL)
 		return;
 	data = g_bytes_get_data(body, &length);
+	/* An empty manifest: NULL. */
+	if (data == NULL)
+		return;
 	if (!json_parser_load_from_data(parser, data, (gssize)length, NULL))
 		return;
 	root = json_parser_get_root(parser);
@@ -525,7 +528,9 @@ gsurf_pwa_fetch_favicon(const gchar *uri, const gchar *destination, GError **err
 		gsize length;
 		const gchar *html = g_bytes_get_data(page, &length);
 
-		manifest = scan_page(html, length, base, candidates);
+		/* An empty page has no data at all (NULL), and no links. */
+		if (html != NULL)
+			manifest = scan_page(html, length, base, candidates);
 		if (manifest != NULL)
 			scan_manifest(session, manifest, candidates);
 	} else {
