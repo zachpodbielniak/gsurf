@@ -648,20 +648,38 @@ is_plain_hostname(const gchar *line)
 	return dot && alpha_tld && p[-1] != '-';
 }
 
-/* Where do the options begin? At the last '$' ("$removeparam=x" has an
- * empty pattern), unless the whole filter is a "/regex/" whose own '$' is
- * an anchor. */
+/* Does @text start like an option list: "name", "~name" or "name=...",
+ * then ',' or the end? */
+static gboolean
+looks_like_options(const gchar *text)
+{
+	const gchar *p = *text == '~' ? text + 1 : text;
+	const gchar *start = p;
+
+	while (g_ascii_isalnum(*p) || *p == '-' || *p == '_')
+		p++;
+	return p > start && (*p == '\0' || *p == ',' || *p == '=');
+}
+
+/* Where do the options begin? At the last '$' that an option name follows
+ * ("$removeparam=x" has an empty pattern): the '$' of a regex value, as in
+ * "$removeparam=/^ref$/", is none. A filter that is a "/regex/" as a whole
+ * has no options; its own '$' is an anchor (uBO reads it so too, and has
+ * the "_" option to tell "/x/$removeparam=/y/,_" apart). */
 static const gchar *
 find_options(const gchar *filter)
 {
-	const gchar *dollar = strrchr(filter, '$');
 	gsize len = strlen(filter);
+	const gchar *p;
 
-	if (dollar == NULL || dollar[1] == '\0')
-		return NULL;
 	if (len > 1 && filter[0] == '/' && filter[len - 1] == '/')
 		return NULL;
-	return dollar;
+	for (p = filter + len; p > filter; ) {
+		p--;
+		if (*p == '$' && looks_like_options(p + 1))
+			return p;
+	}
+	return NULL;
 }
 
 static void
@@ -969,6 +987,13 @@ parse_cosmetic(GsurfAdblockCompiler *self, const gchar *domains_text, const gcha
 		add_exception(self->cosmetic_exceptions, selector, &domains);
 		domain_set_clear(&domains);
 		return;
+	}
+	/* As in uBO, "~a.com##.ad" is an exception for a.com that holds for
+	 * every filter with this selector, not only for this line. */
+	if (domains.neg->len > 0) {
+		DomainSet excluded = { domains.neg, domains.neg };
+
+		add_exception(self->cosmetic_exceptions, selector, &excluded);
 	}
 
 	/* Operators the engine does not implement. */
@@ -1630,21 +1655,66 @@ gsurf_adblock_compiler_free(GsurfAdblockCompiler *self)
 
 /* --- compilation: exceptions --- */
 
-/* Is @host equal to, or a subdomain of, some entry of @domains? */
+/* Can @excluded take sites away from @domain (either may be an entity)?
+ * "sub.example.com" and "example.com" can from "example.com" and
+ * "example.*", "shop.example.*" can from "example.com". */
 static gboolean
-covered_by(const gchar *host, GPtrArray *domains)
+excludes_from(const gchar *excluded, const gchar *domain)
 {
-	guint i;
+	g_autofree gchar *stem = NULL;
+	const gchar *p;
 
-	for (i = 0; i < domains->len; i++)
-		if (gsurf_adblock_host_matches_domain(host, g_ptr_array_index(domains, i)))
+	if (!is_entity(excluded))
+		return gsurf_adblock_host_matches_domain(excluded, domain);
+	stem = g_strndup(excluded, strlen(excluded) - 2);
+	if (is_entity(domain)) {
+		g_autofree gchar *domain_stem = g_strndup(domain, strlen(domain) - 2);
+
+		return gsurf_adblock_host_matches_domain(stem, domain_stem);
+	}
+	for (p = stem; p != NULL; p = strchr(p, '.'), p = p != NULL ? p + 1 : NULL)
+		if (g_str_has_prefix(domain, p) && domain[strlen(p)] == '.')
 			return TRUE;
 	return FALSE;
 }
 
+/* Does @excluded matter to any of @domains? */
+static gboolean
+excludes_from_any(const gchar *excluded, GPtrArray *domains)
+{
+	guint i;
+
+	for (i = 0; i < domains->len; i++)
+		if (excludes_from(excluded, g_ptr_array_index(domains, i)))
+			return TRUE;
+	return FALSE;
+}
+
+/* Does exception domain @ex cover all of @domain (either may be an entity)?
+ * "example.com" covers "sub.example.com", "example.*" both and "example.com",
+ * but "example.com" does not cover "example.*". */
+static gboolean
+exception_covers(const gchar *ex, const gchar *domain)
+{
+	if (g_str_equal(ex, domain))
+		return TRUE;
+	if (is_entity(domain)) {
+		g_autofree gchar *ex_stem = NULL;
+		g_autofree gchar *stem = NULL;
+
+		if (!is_entity(ex))
+			return FALSE;
+		ex_stem = g_strndup(ex, strlen(ex) - 2);
+		stem = g_strndup(domain, strlen(domain) - 2);
+		return gsurf_adblock_host_matches_domain(stem, ex_stem);
+	}
+	return gsurf_adblock_host_matches_domain(domain, ex);
+}
+
 /* Apply the exception domains recorded for one filter to its domain set:
  *   - a generic exception ("") disables the filter (returns FALSE);
- *   - an exception naming one of the filter's own domains removes it;
+ *   - an exception naming one of the filter's own domains, or a parent of
+ *     it, removes that domain;
  *   - an exception for a subdomain (or any site, for a generic filter)
  *     becomes a negated domain.
  * Returns FALSE when nothing is left of the filter. */
@@ -1662,14 +1732,17 @@ apply_exceptions(DomainSet *domains, GPtrArray *exceptions)
 
 		if (*ex == '\0')
 			return FALSE;
-		for (j = 0; j < domains->pos->len; j++) {
-			if (g_str_equal(g_ptr_array_index(domains->pos, j), ex)) {
-				g_ptr_array_remove_index(domains->pos, j);
-				removed = TRUE;
-				break;
+		for (j = 0; j < domains->pos->len; ) {
+			const gchar *pos = g_ptr_array_index(domains->pos, j);
+
+			if (!exception_covers(ex, pos)) {
+				j++;
+				continue;
 			}
+			removed = removed || g_str_equal(pos, ex);
+			g_ptr_array_remove_index(domains->pos, j);
 		}
-		if (!removed && (!had_pos || covered_by(ex, domains->pos)) &&
+		if (!removed && (!had_pos || excludes_from_any(ex, domains->pos)) &&
 		    !g_ptr_array_find_with_equal_func(domains->neg, ex, g_str_equal, NULL))
 			g_ptr_array_add(domains->neg, g_strdup(ex));
 	}
@@ -1687,7 +1760,7 @@ prune_negations(DomainSet *domains)
 	for (i = 0; i < domains->neg->len; ) {
 		const gchar *neg = g_ptr_array_index(domains->neg, i);
 
-		if (!is_entity(neg) && !covered_by(neg, domains->pos))
+		if (!excludes_from_any(neg, domains->pos))
 			g_ptr_array_remove_index(domains->neg, i);
 		else
 			i++;
@@ -2154,19 +2227,20 @@ gsurf_adblock_compiler_compile(GsurfAdblockCompiler *self, GsurfAdblockCompileFl
 		prune_negations(&r->domains);
 
 		if (r->domains.pos->len == 0) {
-			/* Generic hiding: one native rule per distinct selector. */
-			if (g_hash_table_contains(seen_generic, r->selector) && r->domains.neg->len == 0)
+			/* Generic hiding: one native rule per distinct selector
+			 * (its exclusions are the same in every filter). */
+			if (!g_hash_table_add(seen_generic, r->selector))
 				continue;
-			g_hash_table_add(seen_generic, r->selector);
 			emit_css_rule(&generic, r->selector, &r->domains);
 			result->stats.cosmetic_generic++;
 			continue;
 		}
 		/* Specific hiding is native unless it needs the engine or has
-		 * negated subdomains WebKit cannot combine with if-domain. An
-		 * entity rule keeps its (top-url) native form either way. */
-		if (r->kind == COSMETIC_HIDE &&
-		    (r->domains.neg->len == 0 || has_entity(r->domains.pos) || !web_process)) {
+		 * exclusions: a WebKit trigger takes one page condition, so
+		 * "google.*,~google.com" cannot be said there. Without the
+		 * extension such a filter is left out rather than applied on
+		 * the sites it excludes. */
+		if (r->kind == COSMETIC_HIDE && r->domains.neg->len == 0) {
 			emit_css_rule(&specific, r->selector, &r->domains);
 			result->stats.cosmetic_specific++;
 			continue;

@@ -480,6 +480,123 @@ test_redirects_off(void)
 	g_assert_cmpint(find_rule(rules, "^[^:]+://([^/]+\\.)?cdn\\.example/b\\.js", "block"), ==, -1);
 }
 
+/* The options start at the '$' an option name follows: the '$' of a regex
+ * value (or of a path) does not. */
+static void
+test_option_split(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = test_filter_view_new("https://news.example/");
+	g_autoptr(JsonParser) parser = json_parser_new();
+	g_autofree gchar *yaml = NULL;
+	gchar *out = NULL;
+
+	if (!have_module())
+		return;
+	yaml = yaml_with_filters(
+		"$removeparam=/^utm_[a-z]+=x$/\n"
+		"||shop.example^$removeparam=/^ref=.*$/,~third-party\n"
+		"||cdn.example/a$b/c\n", NULL);
+	manager = load_adblock(yaml);
+	g_assert_cmpint(filter_request(manager, "https://news.example/",
+		"https://any.example/?utm_source=x&utm_id=xy&k=1", &out), ==, GSURF_FILTER_REDIRECT);
+	g_assert_cmpstr(out, ==, "https://any.example/?utm_id=xy&k=1");
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(filter_request(manager, "https://shop.example/",
+		"https://shop.example/?ref=abc", &out), ==, GSURF_FILTER_REDIRECT);
+	g_assert_cmpstr(out, ==, "https://shop.example/");
+	g_clear_pointer(&out, g_free);
+	g_assert_cmpint(filter_request(manager, "https://news.example/",
+		"https://shop.example/?ref=abc", &out), ==, GSURF_FILTER_ALLOW);
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	g_assert_cmpint(find_rule(ruleset(view, parser, "gsurf-adblock-net"),
+		"^[^:]+://([^/]+\\.)?cdn\\.example/a\\$b/c", "block"), >=, 0);
+}
+
+/* Which sites a cosmetic filter is left on: an exception covers the
+ * subdomains of its site, and an excluded domain ("~a.com") is one for
+ * every filter with the selector, in whatever order they come. */
+static void
+test_cosmetic_domains(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(TestFilterView) view = test_filter_view_new("https://news.example/");
+	g_autoptr(JsonParser) generic_parser = json_parser_new();
+	g_autoptr(JsonParser) specific_parser = json_parser_new();
+	g_autoptr(GVariant) all = NULL;
+	g_autoptr(GVariant) adblock = NULL;
+	g_autoptr(GVariant) page = NULL;
+	g_autoptr(GVariant) cosmetic = NULL;
+	g_autofree gchar *yaml = NULL;
+	g_autofree gchar *table = NULL;
+	JsonArray *generic, *specific;
+	JsonObject *trigger;
+	JsonArray *unless;
+	guint i, hits = 0;
+
+	if (!have_module())
+		return;
+	yaml = yaml_with_filters(
+		"sub.site.example##.covered\n"
+		"sub.site.example,other.example##.partly\n"
+		"site.example#@#.covered\n"
+		"site.example#@#.partly\n"
+		"shop.brand.*##.entity\n"
+		"brand.*#@#.entity\n"
+		"google.*,~google.com##.mixed\n"
+		"plain.example##.native\n"
+		"unrelated.*#@#.native\n"
+		"~a.example##.twice\n"
+		"##.twice\n"
+		"~b.example##.twice\n", NULL);
+	manager = load_adblock(yaml);
+	gsurf_module_manager_dispatch_inject_scripts(manager, GSURF_VIEW(view), NULL);
+	generic = ruleset(view, generic_parser, "gsurf-adblock-cosmetic-generic");
+	specific = ruleset(view, specific_parser, "gsurf-adblock-cosmetic-specific");
+
+	g_assert_cmpint(find_selector(specific, ".covered"), ==, -1);
+	g_assert_cmpint(find_selector(specific, ".entity"), ==, -1);
+	i = (guint)find_selector(specific, ".partly");
+	g_assert_cmpuint(i, <, json_array_get_length(specific));
+	trigger = json_object_get_object_member(json_array_get_object_element(specific, i), "trigger");
+	g_assert_cmpuint(json_array_get_length(json_object_get_array_member(trigger, "if-domain")), ==, 1);
+	g_assert_true(array_has_string(json_object_get_array_member(trigger, "if-domain"),
+		"*other.example"));
+
+	/* An exception for other sites leaves a filter native. */
+	g_assert_cmpint(find_selector(specific, ".native"), >=, 0);
+
+	/* One generic rule that spares both excluded sites. */
+	for (i = 0; i < json_array_get_length(generic); i++) {
+		JsonObject *rule = json_array_get_object_element(generic, i);
+
+		if (g_strcmp0(json_object_get_string_member_with_default(
+		        json_object_get_object_member(rule, "action"), "selector", NULL), ".twice") != 0)
+			continue;
+		hits++;
+		unless = json_object_get_array_member(
+			json_object_get_object_member(rule, "trigger"), "unless-domain");
+		g_assert_true(array_has_string(unless, "*a.example"));
+		g_assert_true(array_has_string(unless, "*b.example"));
+	}
+	g_assert_cmpuint(hits, ==, 1);
+
+	/* Entity with an exclusion: not native (it would hide on google.com),
+	 * but in the web process's table when the extension was built. */
+	g_assert_cmpint(find_selector(specific, ".mixed"), ==, -1);
+	all = gsurf_web_process_extension_get_user_data();
+	adblock = g_variant_lookup_value(all, "adblock", G_VARIANT_TYPE_VARDICT);
+	if (adblock != NULL) {
+		page = g_variant_lookup_value(adblock, "page", G_VARIANT_TYPE_VARDICT);
+		g_assert_nonnull(page);
+		cosmetic = g_variant_lookup_value(page, "cosmetic", G_VARIANT_TYPE("a(asass)"));
+		table = g_variant_print(cosmetic, FALSE);
+		g_assert_cmpstr(table, ==, "[(['google.*'], ['google.com'], '.mixed')]");
+	}
+	g_clear_object(&manager);
+	gsurf_web_process_extension_unregister("adblock");
+}
+
 /* Does a ruleset switch everything off on pages of @domain ("*host")? */
 static gboolean
 site_is_ignored(JsonArray *rules, const gchar *domain)
@@ -1148,6 +1265,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/adblock/redirects-off", test_redirects_off);
 	g_test_add_func("/gsurf/adblock/exception-types", test_exception_types);
 	g_test_add_func("/gsurf/adblock/document-exception-everywhere", test_document_exception_everywhere);
+	g_test_add_func("/gsurf/adblock/option-split", test_option_split);
+	g_test_add_func("/gsurf/adblock/cosmetic-domains", test_cosmetic_domains);
 	g_test_add_func("/gsurf/adblock/hosts-ruleset", test_hosts_ruleset);
 	g_test_add_func("/gsurf/adblock/web-process-data", test_web_process_data);
 	g_test_add_func("/gsurf/adblock/web-process-registry", test_web_process_registry);

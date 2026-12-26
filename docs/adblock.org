@@ -94,6 +94,7 @@ Before 0.11.3 the ruleset matched the page instead of the request, so a listed h
 - Bare hostnames and hosts-file lines inside filter lists are =||host^= filters, as in uBO.
 - Types: =script=, =image=, =stylesheet=/=css=, =font=, =media=, =xmlhttprequest=/=xhr=, =subdocument=/=frame=, =document=/=doc=, =websocket=, =ping=/=beacon=, =other=, =popup=, =object=, =all=, and their =~= negations.
 - Options: =third-party=/=3p=, =first-party=/=1p= (and =strict*=), =domain==/=from== (including =~= exclusions and =example.*= entities), =to== on an empty pattern, =match-case=, =important=, =badfilter=, =redirect==, =redirect-rule==, =empty=, =mp4=, =removeparam==/=queryprune==.
+- The options begin at the last =$= that an option name follows, so a =$= inside a regex value is part of the value: =$removeparam=/^ref=.*$/= (since 0.11.3). A parameter regex is tested against =name=value=. As in uBO, a filter that begins and ends with =/= is one regex; write =/path/$removeparam=/re/,_=.
 - Exceptions: =@@= filters; =@@...$document= disables everything on a site (network filters, cosmetics, redirects, parameter stripping, scriptlets); =$generichide=, =$specifichide=, =$elemhide= turn off cosmetic filtering on a site.
 - A filter without a type option blocks sub-resources and frames but not the top-level page, unless it is a pure =||host^= filter (uBO's "strict blocking").
 - Precedence matches uBO: exceptions beat blocks, =$important= beats exceptions, and site allowances (=whitelist:=, =$document=) beat everything.
@@ -105,6 +106,8 @@ These rules hold since 0.11.3. Before, =$redirect-rule== replaced requests nothi
 
 ** Cosmetic filters
 - =##selector=, =domain##selector=, =~domain= exclusions, =example.*= entities, =#@#= exceptions (generic or per site), =:-abp-has()= (native =:has()=).
+- An exception for a site covers its subdomains too: =example.com#@#.ad= also undoes =sub.example.com##.ad= (since 0.11.3). As in uBO, =~example.com##.ad= is an exception for =example.com= that holds for every filter with the selector =.ad=, in whatever order the filters come (since 0.11.3; before, it depended on the order).
+- A filter for some sites with exclusions among them (=google.*,~google.com##.ad=) is applied by the web-process extension, because a WebKit rule takes only one page condition; without the extension it is skipped. Before 0.11.3 the exclusion was ignored when an entity (=google.*=) was involved.
 - Procedural operators: =:has-text()=, =:-abp-contains()=, =:upward()=, =:nth-ancestor()=, =:xpath()=, =:matches-css()= (and =-before=/=-after=), =:min-text-length()=, =:matches-attr()=, =:matches-path()=, =:matches-media()=, =:if()=, =:if-not()=, and =:has()=/=:not()= wrapping procedural selectors.
 - Actions: =:style(declarations)= (no =url()=), =:remove()=, =:remove-attr()=, =:remove-class()=.
 - AdGuard =#$#selector { style }= becomes =:style()=; ABP =#$#= snippets map onto the scriptlets with the same behaviour.
