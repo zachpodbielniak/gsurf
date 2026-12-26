@@ -241,6 +241,10 @@ GsurfModule *gsurf_module_manager_get_module(GsurfModuleManager *self, const gch
  * gsurf_module_manager_get_modules:
  * @self: a #GsurfModuleManager
  *
+ * The modules in dispatch order. Activating, switching or adding a module
+ * replaces the list: get it again afterwards, or hold a reference
+ * (g_ptr_array_ref()) while a module may be switched.
+ *
  * Returns: (transfer none) (element-type GsurfModule): the manager-owned modules
  */
 GPtrArray   *gsurf_module_manager_get_modules(GsurfModuleManager *self);

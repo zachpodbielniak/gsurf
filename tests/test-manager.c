@@ -642,6 +642,8 @@ test_priority_extremes(void)
 
 	gsurf_module_set_priority(second, G_MAXINT);
 	gsurf_module_manager_activate_all(mgr);
+	/* the sort replaced the list */
+	modules = gsurf_module_manager_get_modules(mgr);
 	g_assert_true(g_ptr_array_index(modules, 0) == first);
 	g_assert_true(g_ptr_array_index(modules, 1) == second);
 
@@ -649,6 +651,8 @@ test_priority_extremes(void)
 	gsurf_module_set_priority(first, G_MAXINT);
 	gsurf_module_set_priority(second, G_MININT);
 	gsurf_module_manager_activate_all(mgr);
+	/* the sort replaced the list */
+	modules = gsurf_module_manager_get_modules(mgr);
 	g_assert_true(g_ptr_array_index(modules, 0) == second);
 }
 
