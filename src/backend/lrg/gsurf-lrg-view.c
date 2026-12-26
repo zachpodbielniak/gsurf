@@ -55,9 +55,6 @@ on_load_changed(WebKitWebView *wv, WebKitLoadEvent event, gpointer user_data)
 {
 	GsurfLrgView *self = user_data;
 
-	if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED)
-		gsurf_webkit_common_apply_uri_settings(GSURF_VIEW(self), webkit_web_view_get_uri(wv));
-
 	gsurf_view_emit_load_changed(GSURF_VIEW(self), (GsurfLoadEvent)event);
 }
 
@@ -231,7 +228,7 @@ on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decision,
 	 * assignment in the containers module); see
 	 * gsurf_navigation_hook_decide_main_response(). */
 	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE)
-		return gsurf_webkit_common_decide_response(GSURF_VIEW(self), decision);
+		return gsurf_webkit_common_decide_response(GSURF_VIEW(self), wv, decision);
 
 	if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION &&
 	    type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION)
@@ -248,6 +245,8 @@ on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decision,
 		webkit_policy_decision_ignore(decision);
 		return TRUE;
 	}
+	if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION)
+		gsurf_webkit_common_navigation_accepted(GSURF_VIEW(self), wv, action);
 	return FALSE;
 }
 
@@ -351,6 +350,7 @@ lrg_view_wire_signals(GsurfLrgView *self)
 	/* Mute and playing-audio (since 0.9.0): the offscreen web view plays
 	 * sound like any other. */
 	gsurf_webkit_common_track_audio(GSURF_VIEW(self), self->webview);
+	gsurf_webkit_common_track_settings(GSURF_VIEW(self), self->webview);
 	g_signal_connect(self->webview, "notify::uri", G_CALLBACK(on_notify_uri), self);
 	g_signal_connect(self->webview, "notify::estimated-load-progress",
 		G_CALLBACK(on_notify_progress), self);
@@ -396,6 +396,8 @@ lrg_view_load_uri(GsurfView *view, const gchar *uri)
 static void
 lrg_view_load_html(GsurfView *view, const gchar *html, const gchar *base_uri)
 {
+	/* No response to wait for: the page's settings now. */
+	gsurf_webkit_common_host_load(view, GSURF_LRG_VIEW(view)->webview, base_uri);
 	webkit_web_view_load_html(GSURF_LRG_VIEW(view)->webview, html, base_uri);
 }
 
@@ -403,6 +405,10 @@ static void
 lrg_view_reload(GsurfView *view, gboolean bypass_cache)
 {
 	GsurfLrgView *self = GSURF_LRG_VIEW(view);
+
+	/* A changed setting (the user agent) goes with the request. */
+	gsurf_webkit_common_host_load(view, self->webview,
+		webkit_web_view_get_uri(self->webview));
 	if (bypass_cache)
 		webkit_web_view_reload_bypass_cache(self->webview);
 	else

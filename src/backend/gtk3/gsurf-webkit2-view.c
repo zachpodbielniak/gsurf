@@ -36,12 +36,6 @@ on_load_changed(WebKitWebView *wv, WebKitLoadEvent event, gpointer user_data)
 {
 	GsurfWebkit2View *self = user_data;
 
-	/* Apply per-URI setting overrides (uri-params, useragent, then the
-	 * per-site settings) at the start of each navigation and again after a
-	 * redirect, which may lead to another site. */
-	if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED)
-		gsurf_webkit_common_apply_uri_settings(GSURF_VIEW(self), webkit_web_view_get_uri(wv));
-
 	/* WebKitLoadEvent and GsurfLoadEvent share the same ordering. */
 	gsurf_view_emit_load_changed(GSURF_VIEW(self), (GsurfLoadEvent)event);
 }
@@ -124,7 +118,7 @@ on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decision,
 	 * assignment in the containers module); see
 	 * gsurf_navigation_hook_decide_main_response(). */
 	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE)
-		return gsurf_webkit_common_decide_response(GSURF_VIEW(self), decision);
+		return gsurf_webkit_common_decide_response(GSURF_VIEW(self), wv, decision);
 
 	if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION &&
 	    type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION)
@@ -141,6 +135,8 @@ on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decision,
 		webkit_policy_decision_ignore(decision);
 		return TRUE;
 	}
+	if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION)
+		gsurf_webkit_common_navigation_accepted(GSURF_VIEW(self), wv, action);
 	return FALSE;
 }
 
@@ -159,6 +155,9 @@ static void
 gsurf_webkit2_view_load_html(GsurfView *view, const gchar *html, const gchar *base_uri)
 {
 	GsurfWebkit2View *self = GSURF_WEBKIT2_VIEW(view);
+
+	/* No response to wait for: the page's settings now. */
+	gsurf_webkit_common_host_load(view, self->webview, base_uri);
 	webkit_web_view_load_html(self->webview, html, base_uri);
 }
 
@@ -166,6 +165,10 @@ static void
 gsurf_webkit2_view_reload(GsurfView *view, gboolean bypass_cache)
 {
 	GsurfWebkit2View *self = GSURF_WEBKIT2_VIEW(view);
+
+	/* A changed setting (the user agent) goes with the request. */
+	gsurf_webkit_common_host_load(view, self->webview,
+		webkit_web_view_get_uri(self->webview));
 	if (bypass_cache)
 		webkit_web_view_reload_bypass_cache(self->webview);
 	else
@@ -819,6 +822,7 @@ gsurf_webkit2_view_constructed(GObject *object)
 		G_CALLBACK(on_notify_progress), self);
 	gsurf_webkit_common_track_fullscreen(GSURF_VIEW(self), self->webview);
 	gsurf_webkit_common_track_audio(GSURF_VIEW(self), self->webview);
+	gsurf_webkit_common_track_settings(GSURF_VIEW(self), self->webview);
 	g_signal_connect(self->webview, "web-process-terminated",
 		G_CALLBACK(on_web_process_terminated), self);
 	g_signal_connect(self->webview, "decide-policy",

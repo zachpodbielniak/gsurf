@@ -386,6 +386,24 @@ gboolean     gsurf_view_can_go_forward(GsurfView *self);
 
 /* --- State --- */
 const gchar *gsurf_view_get_uri(GsurfView *self);
+
+/**
+ * gsurf_view_get_committed_uri:
+ * @self: a #GsurfView
+ *
+ * The URI of the document the view shows, as it was committed. Unlike
+ * gsurf_view_get_uri() it never names a page that is still loading (the
+ * target of a redirect, or an address just asked for), so a decision
+ * about what the current document may do uses this one. A URI change
+ * without a new document (a fragment, history.pushState()) is not
+ * followed; the origin is the same.
+ *
+ * Returns: (transfer none) (nullable): the URI, or %NULL before the first
+ *   document (a popup's initial empty one included)
+ *
+ * Since: 0.11.3
+ */
+const gchar *gsurf_view_get_committed_uri(GsurfView *self);
 const gchar *gsurf_view_get_title(GsurfView *self);
 gdouble      gsurf_view_get_estimated_load_progress(GsurfView *self);
 
@@ -395,6 +413,50 @@ gdouble      gsurf_view_get_zoom_level(GsurfView *self);
 
 /* --- Settings --- */
 void         gsurf_view_apply_settings(GsurfView *self, GsurfSettings *settings);
+
+/**
+ * gsurf_view_compose_settings:
+ * @self: a #GsurfView
+ * @uri: (nullable): the page the settings are for
+ *
+ * The engine settings of a page: the default config's, then the
+ * setting-provider modules' rules for @uri (uri_params, useragent,
+ * hardening), then its site's own settings
+ * (gsurf_site_settings_apply_settings()).
+ *
+ * Returns: (transfer full) (nullable): the settings, or %NULL without a
+ *   default config
+ *
+ * Since: 0.11.3
+ */
+GsurfSettings *gsurf_view_compose_settings(GsurfView *self, const gchar *uri);
+
+/**
+ * gsurf_view_apply_uri_settings:
+ * @self: a #GsurfView
+ * @uri: (nullable): the page the settings are for
+ *
+ * Applies gsurf_view_compose_settings() of @uri. The backends call it
+ * when a page is about to replace the current one. Without a default
+ * config nothing is applied.
+ *
+ * Since: 0.11.3
+ */
+void         gsurf_view_apply_uri_settings(GsurfView *self, const gchar *uri);
+
+/**
+ * gsurf_view_reapply_settings:
+ * @self: a #GsurfView
+ *
+ * Applies the engine settings again for the page @self shows (or is about
+ * to show), after the configuration or a module's rules changed: what
+ * gsurf_view_apply_uri_settings() composes, so the page keeps its
+ * per-site settings, unlike gsurf_view_apply_settings() with the
+ * config's.
+ *
+ * Since: 0.11.3
+ */
+void         gsurf_view_reapply_settings(GsurfView *self);
 
 /**
  * gsurf_view_get_container_user_agent:

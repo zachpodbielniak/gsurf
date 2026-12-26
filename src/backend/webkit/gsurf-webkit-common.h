@@ -48,13 +48,43 @@ gboolean gsurf_webkit_common_handle_tls_error(WebKitWebView *webview,
                                               GTlsCertificate *certificate,
                                               GTlsCertificateFlags errors);
 
-/* The engine settings for @uri applied to @view: the config's, then the
- * setting-provider modules (uri_params, useragent), then the per-site
- * settings (gsurf_site_settings_apply_settings()). Called before a load
- * the host asks for (so the main request already carries the site's user
- * agent), when a load starts and after a redirect. Without a default
- * config nothing is applied. */
-void gsurf_webkit_common_apply_uri_settings(GsurfView *view, const gchar *uri);
+/* Which page's engine settings are in force in a view (since 0.11.3).
+ *
+ * WebKit reads them in three places: the web process of the current
+ * document, a new web process when WebKit makes one for the next document
+ * (a snapshot of the settings of that moment; later changes reach it only
+ * once it is committed), and the request (the user agent). So:
+ *
+ *  - a load the host asks for has its target's settings at once
+ *    (gsurf_webkit_common_host_load()): its first request carries the
+ *    site's user agent, and so does a redirect of it;
+ *  - a load the page starts has them when the main frame's response is
+ *    accepted (gsurf_webkit_common_decide_response()): WebKit commits, and
+ *    runs the first script, only after that answer. Not at the navigation
+ *    decision, which does not say whether it is about the main frame or a
+ *    subframe, and not before the response: until then they are in force
+ *    for the OLD document, which could start a load of a trusted site to
+ *    get that site's rights. Where
+ *    sites have different settings WebKitGTK 6 is kept from changing the
+ *    web process for such a load, and a main frame's load takes away at
+ *    its start what the target may not do, for the new process a
+ *    Cross-Origin-Opener-Policy response gets all the same;
+ *  - a commit without a response (the back/forward cache, about:blank)
+ *    has them at the commit (gsurf_view_emit_load_changed());
+ *  - a load that ends without a new document (a download, a 204, a
+ *    failure, a stop, an ignored navigation) gives the page its own back.
+ *
+ * gsurf_webkit_common_track_settings() sets it up for @webview; the
+ * handlers go with the backend's (by data). */
+void gsurf_webkit_common_track_settings(GsurfView *view, WebKitWebView *webview);
+
+/* The host is about to load @uri (an address, a reload, HTML with that
+ * base). */
+void gsurf_webkit_common_host_load(GsurfView *view, WebKitWebView *webview, const gchar *uri);
+
+/* A navigation decision, of any frame, that will go ahead. */
+void gsurf_webkit_common_navigation_accepted(GsurfView *view, WebKitWebView *webview,
+                                             WebKitNavigationAction *action);
 
 /* Dispatch a permission request to permission-handler modules. Returns
  * %TRUE when a module allowed or denied it. */
@@ -63,10 +93,11 @@ gboolean gsurf_webkit_common_handle_permission(GsurfView *view,
 
 /* A RESPONSE policy decision: when it is the main frame's main resource
  * and displayable, ask navigation-hook modules
- * (gsurf_module_manager_dispatch_main_response()). Returns %TRUE when a
+ * (gsurf_module_manager_dispatch_main_response()), then put the page's
+ * settings in force (gsurf_webkit_common_track_settings()). Returns %TRUE when a
  * module vetoed it and the decision was ignored; %FALSE leaves the
  * decision to the caller (and WebKit's default handler). */
-gboolean gsurf_webkit_common_decide_response(GsurfView *view,
+gboolean gsurf_webkit_common_decide_response(GsurfView *view, WebKitWebView *webview,
                                              WebKitPolicyDecision *decision);
 
 /* Track the hovered link for a #GsurfView. */

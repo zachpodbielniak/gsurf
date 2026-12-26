@@ -170,6 +170,8 @@ The JavaScript =document.referrer= of the target page is computed by WebKit and 
 
 The setting provider sets =GsurfSettings.webrtc= to =false= at the start of every navigation of a non-exempt page. The module runs with a high priority value (1000), after every default-priority setting provider, so a =uri_params= rule cannot turn WebRTC back on; use an exemption (=skip: [webrtc]=) for a video-call site.
 
+A page reached by a link or redirect gets its own site's answer too (since 0.11.3): leaving an exempt site turns WebRTC off again before the next page's first script (see [[file:site-settings.org][site-settings.org]]).
+
 * When changes take effect
 
 - The setting provider and the session policy follow a reconfigure immediately (the next navigation, and every session).

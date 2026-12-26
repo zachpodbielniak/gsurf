@@ -17,7 +17,11 @@
  *     changed at run time;
  *   - site-toggle-javascript at run time reloads the tab without
  *     scripts, is written to site-settings.yaml, and a new store and view
- *     (a restart) still run none.
+ *     (a restart) still run none;
+ *   - a page's own navigation (a link, location=, a redirect, history)
+ *     gets the settings of the site it leads to, both ways; a subframe, a
+ *     target=_blank link, a 204, a download, a failed or refused load
+ *     leave the page's as they are.
  * Runs only with GSURF_TEST_GUI=1 (make test-gui).
  */
 
@@ -34,6 +38,7 @@ static guint16 server_port;
 static GHashTable *beacons;      /* host -> GUINT count of /beacon */
 static GHashTable *images;       /* host -> GUINT count of /img.png */
 static gchar *last_agent;        /* User-Agent of the last /page */
+static SoupServerMessage *held;  /* the /hang request not answered yet */
 
 /* A 1x1 transparent PNG. */
 static const guchar png[] = {
@@ -73,9 +78,32 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		"</body></html>";
 
 	(void)server;
-	(void)query;
 	(void)data;
+	/* /to?HOST redirects to HOST's /page; /none has no content; /file is
+	 * a download; /hang waits for release_held(). */
+	if (g_str_equal(path, "/to")) {
+		const gchar *target = g_uri_get_query(soup_server_message_get_uri(msg));
+		g_autofree gchar *location = g_strdup_printf("http://%s:%u/page", target, server_port);
+
+		soup_server_message_set_redirect(msg, 302, location);
+		return;
+	}
+	if (g_str_equal(path, "/none")) {
+		soup_server_message_set_status(msg, 204, NULL);
+		return;
+	}
 	soup_server_message_set_status(msg, 200, NULL);
+	if (g_str_equal(path, "/hang")) {
+		held = g_object_ref(msg);
+		soup_server_message_pause(msg);
+		return;
+	}
+	if (g_str_equal(path, "/file")) {
+		soup_server_message_set_response(msg, "application/octet-stream", SOUP_MEMORY_STATIC,
+			"data", 4);
+		return;
+	}
+	(void)query;
 	if (g_str_equal(path, "/img.png")) {
 		count(images, host);
 		soup_server_message_set_response(msg, "image/png", SOUP_MEMORY_STATIC,
@@ -86,6 +114,15 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 		count(beacons, host);
 		soup_server_message_set_response(msg, "text/plain", SOUP_MEMORY_STATIC, "ok", 2);
 		return;
+	}
+	/* /coop: the page in a browsing context group of its own, which
+	 * makes WebKit change the web process on both toolkits. */
+	if (g_str_equal(path, "/coop")) {
+		SoupMessageHeaders *headers = soup_server_message_get_response_headers(msg);
+
+		soup_message_headers_append(headers, "Cross-Origin-Opener-Policy", "same-origin");
+		soup_message_headers_append(headers, "Cross-Origin-Embedder-Policy",
+			"require-corp");
 	}
 	g_free(last_agent);
 	last_agent = g_strdup(soup_message_headers_get_one(
@@ -414,6 +451,203 @@ test_toggle_persists(void)
 	host_free(&host);
 }
 
+/* Whether the engine runs scripts in @view now (the native switch). */
+static gboolean
+scripts_on(GsurfView *view)
+{
+	return webkit_settings_get_enable_javascript(
+		webkit_web_view_get_settings(gsurf_webkit_test_native(view)));
+}
+
+/* The same for WebGL. */
+static gboolean
+webgl_on(GsurfView *view)
+{
+	return webkit_settings_get_enable_webgl(
+		webkit_web_view_get_settings(gsurf_webkit_test_native(view)));
+}
+
+/* Run @script in @view's page and wait until its host is @host_name and
+ * the page is loaded. */
+static void
+follow(GsurfView *view, const gchar *script, const gchar *host_name)
+{
+	WebKitWebView *native = gsurf_webkit_test_native(view);
+	guint i;
+
+	webkit_web_view_evaluate_javascript(native, script, -1, NULL, NULL, NULL, NULL, NULL);
+	for (i = 0; i < 200; i++) {
+		g_autofree gchar *site =
+			gsurf_site_settings_site_for_uri(gsurf_view_get_committed_uri(view));
+
+		if (g_strcmp0(site, host_name) == 0 && !webkit_web_view_is_loading(native))
+			break;
+		gsurf_webkit_test_spin(50);
+	}
+	if (i == 200)
+		g_test_message("waited for %s: committed %s, uri %s, loading %d", host_name,
+			gsurf_view_get_committed_uri(view), gsurf_view_get_uri(view),
+			webkit_web_view_is_loading(native));
+	g_assert_cmpuint(i, <, 200);
+	settle();
+}
+
+/* A link to @host_name's @path, clicked. */
+static gchar *
+click(const gchar *host_name, const gchar *path)
+{
+	return g_strdup_printf("(function(){var a=document.createElement('a');"
+		"a.href='http://%s:%u%s';document.body.appendChild(a);a.click();})()",
+		host_name, server_port, path);
+}
+
+#define NAV_YAML \
+	"sites:\n  nojs.localhost:\n    javascript: false\n    user_agent: 'NoJs/1.0'\n" \
+	"    webgl: true\n  yes.localhost:\n    webgl: false\n"
+
+/* A link in a page, location=, a redirect and history lead to a site
+ * with scripts off and away from it again: each page gets its own
+ * site's settings before its first script. */
+static void
+test_page_navigation(void)
+{
+	static const gchar *const none[] = { NULL };
+	g_autofree gchar *link = click("nojs.localhost", "/page");
+	g_autofree gchar *coop = click("nojs.localhost", "/coop");
+	g_autofree gchar *redirect = click("other.localhost", "/to?nojs.localhost");
+	g_autofree gchar *location = g_strdup_printf(
+		"location = 'http://nojs.localhost:%u/page'", server_port);
+	const gchar *const ways[] = { link, location, redirect, coop };
+	Host host;
+	GsurfView *view;
+	guint i, on;
+
+	if (!host_init(&host, none, NAV_YAML))
+		return;
+	for (i = 0; i < G_N_ELEMENTS(ways); i++) {
+		view = open_tab(&host, "yes.localhost");
+		settle();
+		g_assert_cmpstr(title_of(view), ==, "ran");
+		g_assert_true(scripts_on(view));
+
+		g_test_message("way %u", i);
+		/* 1. To the site without scripts. */
+		follow(view, ways[i], "nojs.localhost");
+		g_assert_cmpstr(title_of(view), ==, "plain");
+		g_assert_cmpuint(seen(beacons, "nojs.localhost"), ==, 0);
+		g_assert_false(scripts_on(view));
+
+		/* (WebKitGTK 4.1 stays "loading" after a way back from /coop.) */
+		if (ways[i] == coop) {
+			gsurf_window_remove_view(host.window, view);
+			continue;
+		}
+		g_test_message("way %u: back", i);
+		/* 2. Back, and forward again. */
+		on = seen(beacons, "yes.localhost");
+		gsurf_view_go_back(view);
+		follow(view, "", "yes.localhost");
+		g_assert_cmpstr(title_of(view), ==, "ran");
+		g_assert_true(scripts_on(view));
+		g_assert_cmpuint(seen(beacons, "yes.localhost"), >=, on);
+		g_test_message("way %u: forward", i);
+		follow(view, "history.forward()", "nojs.localhost");
+		g_assert_cmpstr(title_of(view), ==, "plain");
+		g_assert_cmpuint(seen(beacons, "nojs.localhost"), ==, 0);
+		gsurf_window_remove_view(host.window, view);
+	}
+
+	/* 3. From the site without scripts, to one with them: a
+	 *    typed address redirects there. */
+	view = open_tab(&host, "nojs.localhost");
+	g_assert_cmpstr(last_agent, ==, "NoJs/1.0");
+	{
+		g_autofree gchar *uri = url("nojs.localhost", "/to?yes.localhost");
+
+		/* The redirect's target is asked for with its own user agent. */
+		load(view, uri);
+	}
+	settle();
+	g_assert_cmpstr(title_of(view), ==, "ran");
+	g_assert_cmpstr(last_agent, !=, "NoJs/1.0");
+	g_assert_true(scripts_on(view));
+	host_free(&host);
+}
+
+/* What does not replace the page leaves its settings alone: a subframe
+ * on another site, a target=_blank link, loads without a new document. */
+static void
+test_page_keeps_settings(void)
+{
+	static const gchar *const none[] = { NULL };
+	static const gchar *const paths[] = { "/none", "/file", "/hang" };
+	Host host;
+	GsurfView *view;
+	guint i, n, way;
+
+	if (!host_init(&host, none, NAV_YAML))
+		return;
+	view = open_tab(&host, "yes.localhost");
+	settle();
+
+	/* 1. A subframe, and a link for a new window. */
+	{
+		g_autofree gchar *frame = g_strdup_printf("(function(){"
+			"var f=document.createElement('iframe');f.src='http://nojs.localhost:%u/page';"
+			"document.body.appendChild(f);})()", server_port);
+		g_autofree gchar *blank = g_strdup_printf("(function(){"
+			"var a=document.createElement('a');a.href='http://nojs.localhost:%u/page';"
+			"a.target='_blank';document.body.appendChild(a);a.click();})()", server_port);
+
+		follow(view, frame, "yes.localhost");
+		g_assert_true(scripts_on(view));
+		follow(view, blank, "yes.localhost");
+		g_assert_true(scripts_on(view));
+	}
+
+	/* 2. Loads that end without a document, the page's own and the
+	 *    host's: no content, a download, one that is stopped. */
+	for (way = 0; way < 2; way++) {
+		for (i = 0; i < G_N_ELEMENTS(paths); i++) {
+			g_autofree gchar *script = click("nojs.localhost", paths[i]);
+			g_autofree gchar *uri = url("nojs.localhost", paths[i]);
+
+			if (way == 0)
+				webkit_web_view_evaluate_javascript(gsurf_webkit_test_native(view),
+					script, -1, NULL, NULL, NULL, NULL, NULL);
+			else
+				gsurf_view_load_uri(view, uri);
+			/* 2a. Under way (the server holds it). When the page
+			 *     asked, it gets none of the target's rights; what
+			 *     the target may not do is off. Then stop. */
+			if (g_str_equal(paths[i], "/hang")) {
+				for (n = 0; held == NULL && n < 100; n++)
+					gsurf_webkit_test_spin(50);
+				g_assert_nonnull(held);
+				g_assert_cmpint(webgl_on(view), ==, way == 1);
+				g_assert_false(scripts_on(view));
+				g_assert_cmpstr(gsurf_view_get_committed_uri(view), !=, uri);
+				gsurf_view_stop_loading(view);
+				settle();
+				soup_server_message_unpause(held);
+				g_clear_object(&held);
+			}
+			/* 2b. Over. */
+			settle();
+			for (n = 0; n < 200 && webkit_web_view_is_loading(
+					gsurf_webkit_test_native(view)); n++)
+				gsurf_webkit_test_spin(50);
+			g_assert_cmpuint(n, <, 200);
+			g_test_message("%s, way %u", paths[i], way);
+			g_assert_true(scripts_on(view));
+			g_assert_false(webgl_on(view));
+			g_assert_true(g_str_has_prefix(gsurf_view_get_committed_uri(view),
+				"http://yes.localhost:"));
+		}
+	}
+	host_free(&host);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -439,6 +673,9 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/site-settings/webkit/user-agent", test_user_agent);
 	g_test_add_func("/gsurf/site-settings/webkit/dark-mode-and-zoom", test_dark_mode_and_zoom);
 	g_test_add_func("/gsurf/site-settings/webkit/toggle-persists", test_toggle_persists);
+	g_test_add_func("/gsurf/site-settings/webkit/page-navigation", test_page_navigation);
+	g_test_add_func("/gsurf/site-settings/webkit/page-keeps-settings",
+		test_page_keeps_settings);
 	result = g_test_run();
 	g_hash_table_unref(beacons);
 	g_hash_table_unref(images);

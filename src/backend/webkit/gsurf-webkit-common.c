@@ -13,6 +13,8 @@
 #include "config/gsurf-config.h"
 #include "core/gsurf-site-settings.h"
 
+#include <string.h>
+
 /* --- focus tracking --- */
 
 /*
@@ -604,22 +606,289 @@ gsurf_webkit_common_handle_tls_error(WebKitWebView *wv, const gchar *failing_uri
 	return TRUE;
 }
 
-void
-gsurf_webkit_common_apply_uri_settings(GsurfView *view, const gchar *uri)
-{
-	GsurfConfig *cfg = gsurf_config_get_default();
-	GsurfSiteSettings *sites = gsurf_site_settings_get_default();
-	g_autoptr(GsurfSettings) s = NULL;
+/* --- which page's settings are in force (see the header) --- */
 
-	if (cfg == NULL || cfg->settings == NULL)
+/* Object data on a web view. */
+#define SETTINGS_STATE_KEY "gsurf-settings-state"
+
+typedef struct {
+	gchar    *host_uri;   /* the host's load under way, or NULL */
+	gboolean  unsettled;  /* the committed page's may not be in force */
+} SettingsState;
+
+static void
+settings_state_free(gpointer data)
+{
+	SettingsState *state = data;
+
+	g_free(state->host_uri);
+	g_free(state);
+}
+
+static SettingsState *
+settings_state(WebKitWebView *webview)
+{
+	SettingsState *state = g_object_get_data(G_OBJECT(webview), SETTINGS_STATE_KEY);
+
+	if (state == NULL) {
+		state = g_new0(SettingsState, 1);
+		g_object_set_data_full(G_OBJECT(webview), SETTINGS_STATE_KEY, state,
+			settings_state_free);
+	}
+	return state;
+}
+
+/* What a page may do, as offsets into #GsurfSettings. */
+static const gsize rights[] = {
+	G_STRUCT_OFFSET(GsurfSettings, javascript),
+	G_STRUCT_OFFSET(GsurfSettings, images),
+	G_STRUCT_OFFSET(GsurfSettings, webgl),
+	G_STRUCT_OFFSET(GsurfSettings, webaudio),
+	G_STRUCT_OFFSET(GsurfSettings, media_stream),
+	G_STRUCT_OFFSET(GsurfSettings, webrtc),
+	G_STRUCT_OFFSET(GsurfSettings, js_can_open_windows),
+	G_STRUCT_OFFSET(GsurfSettings, js_can_access_clipboard),
+};
+
+#define RIGHT(settings, i) G_STRUCT_MEMBER(gboolean, (settings), rights[i])
+
+/* Whether @uri names the page @other names (the fragment aside). */
+static gboolean
+same_page(const gchar *uri, const gchar *other)
+{
+	gsize n;
+
+	if (uri == NULL || other == NULL)
+		return FALSE;
+	n = strcspn(uri, "#");
+	return n == strcspn(other, "#") && strncmp(uri, other, n) == 0;
+}
+
+/* Let WebKit choose a new web process for a cross-site navigation (its
+ * default), or not. WebKitGTK 4.1 never does. */
+static void
+set_process_swap(WebKitWebView *webview, gboolean enabled)
+{
+#ifdef GSURF_BACKEND_GTK4
+	static WebKitFeature *feature = NULL;
+	static gboolean looked = FALSE;
+	WebKitSettings *settings = webkit_web_view_get_settings(webview);
+
+	if (!looked) {
+		g_autoptr(WebKitFeatureList) all = webkit_settings_get_all_features();
+		gsize i;
+
+		looked = TRUE;
+		for (i = 0; i < webkit_feature_list_get_length(all); i++) {
+			WebKitFeature *f = webkit_feature_list_get(all, i);
+
+			if (g_strcmp0(webkit_feature_get_identifier(f),
+					"ProcessSwapOnCrossSiteNavigation") == 0)
+				feature = webkit_feature_ref(f);
+		}
+		if (feature == NULL)
+			g_warning("gsurf: WebKit has no ProcessSwapOnCrossSiteNavigation switch: "
+				"per-site settings may miss the first scripts after a followed link");
+	}
+	if (feature != NULL &&
+	    webkit_settings_get_feature_enabled(settings, feature) != enabled)
+		webkit_settings_set_feature_enabled(settings, feature, enabled);
+#else
+	(void)webview;
+	(void)enabled;
+#endif
+}
+
+/* A load the page started goes to @uri: what @uri may not do is off from
+ * here on, for the old document too; nothing is added. */
+static void
+take_rights(GsurfView *view, SettingsState *state, const gchar *uri)
+{
+	g_autoptr(GsurfSettings) now = gsurf_view_compose_settings(view,
+		gsurf_view_get_committed_uri(view));
+	g_autoptr(GsurfSettings) next = gsurf_view_compose_settings(view, uri);
+	gboolean less = FALSE;
+	guint i;
+
+	if (now == NULL || next == NULL)
 		return;
-	s = gsurf_settings_copy(cfg->settings);
-	gsurf_module_manager_dispatch_apply_settings(gsurf_module_manager_get_default(), view, s,
-		uri);
-	/* Per-site settings win over the modules' rules (since 0.11.0). */
-	if (sites != NULL)
-		gsurf_site_settings_apply_settings(sites, s, uri);
-	gsurf_view_apply_settings(view, s);
+	for (i = 0; i < G_N_ELEMENTS(rights); i++) {
+		if (RIGHT(now, i) && !RIGHT(next, i)) {
+			RIGHT(now, i) = FALSE;
+			less = TRUE;
+		}
+	}
+	if (less) {
+		state->unsettled = TRUE;
+		gsurf_view_apply_settings(view, now);
+	}
+}
+
+#ifdef GSURF_BACKEND_GTK4
+/* Whether any rule gives sites different rights: `sites:` and the user's
+ * choices, uri_params, hardening's WebRTC exemptions. */
+static gboolean
+rights_vary_by_site(void)
+{
+	static const gchar *const keys[] = {
+		"javascript", "images", "webgl", "webaudio", "media_stream", "webrtc"
+	};
+	GsurfSiteSettings *sites = gsurf_site_settings_get_default();
+	GsurfConfig *cfg = gsurf_config_get_default();
+	guint i;
+
+	for (i = 0; sites != NULL && i < G_N_ELEMENTS(keys); i++) {
+		g_autoptr(GPtrArray) rules = gsurf_site_settings_list_rules(sites, keys[i]);
+
+		if (rules->len > 0)
+			return TRUE;
+	}
+	if (cfg == NULL)
+		return FALSE;
+	if (cfg->modules.uri_params.enabled && cfg->modules.uri_params.rules != NULL &&
+	    cfg->modules.uri_params.rules->len > 0)
+		return TRUE;
+	if (!cfg->modules.hardening.enabled || cfg->modules.hardening.webrtc ||
+	    cfg->modules.hardening.exempt == NULL)
+		return FALSE;
+	for (i = 0; i < cfg->modules.hardening.exempt->len; i++) {
+		const GsurfHardeningConfigExemption *rule =
+			g_ptr_array_index(cfg->modules.hardening.exempt, i);
+
+		/* Without `skip:` the site is exempt from everything. */
+		if (rule != NULL && (rule->skip == NULL ||
+		    g_strv_contains((const gchar * const *)rule->skip, "webrtc") ||
+		    g_strv_contains((const gchar * const *)rule->skip, "all")))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* Whether @uri's settings differ from the page's (a rule of a module not
+ * named above, a user agent). */
+static gboolean
+settings_differ(GsurfView *view, const gchar *uri)
+{
+	g_autoptr(GsurfSettings) now = gsurf_view_compose_settings(view,
+		gsurf_view_get_committed_uri(view));
+	g_autoptr(GsurfSettings) next = gsurf_view_compose_settings(view, uri);
+	guint i;
+
+	if (now == NULL || next == NULL)
+		return FALSE;
+	for (i = 0; i < G_N_ELEMENTS(rights); i++)
+		if (RIGHT(now, i) != RIGHT(next, i))
+			return TRUE;
+	return g_strcmp0(now->user_agent, next->user_agent) != 0;
+}
+#endif
+
+void
+gsurf_webkit_common_host_load(GsurfView *view, WebKitWebView *webview, const gchar *uri)
+{
+	SettingsState *state = settings_state(webview);
+
+	g_free(state->host_uri);
+	state->host_uri = g_strdup(uri);
+	state->unsettled = TRUE;
+	set_process_swap(webview, TRUE);
+	gsurf_view_apply_uri_settings(view, uri);
+}
+
+void
+gsurf_webkit_common_navigation_accepted(GsurfView *view, WebKitWebView *webview,
+                                        WebKitNavigationAction *action)
+{
+	SettingsState *state = settings_state(webview);
+	const gchar *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+
+	/* 1. A redirect of the main frame (only then is the view's URI the
+	 *    redirect's target). The host's load: the target's settings, so
+	 *    that the next request carries the right user agent. The page's
+	 *    own: the target may get a new web process with a copy of the
+	 *    present settings, which must not allow more than its own. */
+	if (webkit_navigation_action_is_redirect(action) &&
+	    g_strcmp0(uri, webkit_web_view_get_uri(webview)) == 0) {
+		if (state->host_uri != NULL)
+			gsurf_webkit_common_host_load(view, webview, uri);
+		else
+			take_rights(view, state, uri);
+		return;
+	}
+
+#ifdef GSURF_BACKEND_GTK4
+	/* 2. The page's own: the new document has to come to this web
+	 *    process, which a change reaches at the response, when sites have
+	 *    different settings. A new process starts with a copy of the
+	 *    present ones, and where a redirect leads is not known yet.
+	 *    Undone at the next commit; for a subframe it changes nothing. */
+	if (!same_page(uri, state->host_uri) &&
+	    (rights_vary_by_site() || settings_differ(view, uri)))
+		set_process_swap(webview, FALSE);
+#endif
+}
+
+/* A request of the page or of a load under way. The main frame's: the
+ * load of a new document has started. */
+static void
+on_settings_resource_started(WebKitWebView *webview, WebKitWebResource *resource,
+                             WebKitURIRequest *request, gpointer user_data)
+{
+	GsurfView *view = GSURF_VIEW(user_data);
+	SettingsState *state = settings_state(webview);
+	const gchar *uri = webkit_uri_request_get_uri(request);
+
+	if (resource != webkit_web_view_get_main_resource(webview))
+		return;
+	if (same_page(uri, state->host_uri) ||
+	    (state->host_uri != NULL && same_page(uri, webkit_web_view_get_uri(webview))))
+		return;
+	if (state->host_uri != NULL) {
+		/* The page went elsewhere before the host's load got anywhere. */
+		g_clear_pointer(&state->host_uri, g_free);
+		gsurf_view_apply_uri_settings(view, gsurf_view_get_committed_uri(view));
+	}
+	take_rights(view, state, uri);
+}
+
+/* A new document: gsurf_view_emit_load_changed() has seen to its
+ * settings, or does so next. */
+static void
+on_settings_load_changed(WebKitWebView *webview, WebKitLoadEvent event, gpointer user_data)
+{
+	SettingsState *state = settings_state(webview);
+
+	(void)user_data;
+	if (event != WEBKIT_LOAD_COMMITTED)
+		return;
+	g_clear_pointer(&state->host_uri, g_free);
+	state->unsettled = FALSE;
+	set_process_swap(webview, TRUE);
+}
+
+/* A load is over; without a commit the page gets its settings back. */
+static void
+on_settings_is_loading(WebKitWebView *webview, GParamSpec *pspec, gpointer user_data)
+{
+	GsurfView *view = GSURF_VIEW(user_data);
+	SettingsState *state = settings_state(webview);
+
+	(void)pspec;
+	if (webkit_web_view_is_loading(webview) || !state->unsettled)
+		return;
+	g_clear_pointer(&state->host_uri, g_free);
+	state->unsettled = FALSE;
+	if (gsurf_view_get_committed_uri(view) != NULL)
+		gsurf_view_apply_uri_settings(view, gsurf_view_get_committed_uri(view));
+}
+
+void
+gsurf_webkit_common_track_settings(GsurfView *view, WebKitWebView *webview)
+{
+	g_signal_connect(webview, "resource-load-started",
+		G_CALLBACK(on_settings_resource_started), view);
+	g_signal_connect(webview, "load-changed", G_CALLBACK(on_settings_load_changed), view);
+	g_signal_connect(webview, "notify::is-loading", G_CALLBACK(on_settings_is_loading), view);
 }
 
 gboolean
@@ -662,7 +931,7 @@ gsurf_webkit_common_load_uri(GsurfView *view, WebKitWebView *webview, const gcha
                              WebKitWebView *source)
 {
 	/* The site's settings before the request goes out (user agent). */
-	gsurf_webkit_common_apply_uri_settings(view, uri);
+	gsurf_webkit_common_host_load(view, webview, uri);
 	if (source != NULL)
 		gsurf_webkit_protocol_load_link(webview, source, uri);
 	else
@@ -705,7 +974,8 @@ gsurf_webkit_common_create(GsurfView *view, WebKitNavigationAction *action)
 /* --- main-frame response policy --- */
 
 gboolean
-gsurf_webkit_common_decide_response(GsurfView *view, WebKitPolicyDecision *decision)
+gsurf_webkit_common_decide_response(GsurfView *view, WebKitWebView *webview,
+                                    WebKitPolicyDecision *decision)
 {
 	WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
 	const gchar *uri;
@@ -718,8 +988,13 @@ gsurf_webkit_common_decide_response(GsurfView *view, WebKitPolicyDecision *decis
 
 	uri = webkit_uri_request_get_uri(webkit_response_policy_decision_get_request(response));
 	if (gsurf_module_manager_dispatch_main_response(gsurf_module_manager_get_default(),
-			view, uri) != GSURF_POLICY_IGNORE)
+			view, uri) != GSURF_POLICY_IGNORE) {
+		/* The page is about to be committed: its settings, before the
+		 * answer lets WebKit go on. */
+		settings_state(webview)->unsettled = TRUE;
+		gsurf_view_apply_uri_settings(view, uri);
 		return FALSE;
+	}
 
 	webkit_policy_decision_ignore(decision);
 	return TRUE;

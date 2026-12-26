@@ -12,7 +12,9 @@
 #include "core/gsurf-remote.h"
 #include "core/gsurf-prompt.h"
 #include "core/gsurf-container-registry.h"
+#include "core/gsurf-site-settings.h"
 #include "config/gsurf-config.h"
+#include "module/gsurf-module-manager.h"
 
 #include <errno.h>
 #include <math.h>
@@ -43,6 +45,11 @@ typedef struct {
 	 * makes sound, kept in step by the backend (docs/media.org). */
 	gboolean   muted;          /* the page's audio is muted */
 	gboolean   playing_audio;  /* the page is playing audio */
+
+	/* Whose settings are in force (since 0.11.3): normally the committed
+	 * document's, the target's while a load the host asked for runs. */
+	gchar     *committed_uri;  /* the document shown, NULL before the first */
+	gchar     *settings_uri;   /* gsurf_view_apply_uri_settings()'s last one */
 
 	/* Tab memory (since 0.10.0, docs/tab-memory.org). While discarded
 	 * the backend shows a blank page, so the URI, title and history
@@ -167,6 +174,8 @@ gsurf_view_finalize(GObject *object)
 	g_clear_pointer(&priv->initial_uri, g_free);
 	g_clear_pointer(&priv->saved_uri, g_free);
 	g_clear_pointer(&priv->saved_title, g_free);
+	g_clear_pointer(&priv->committed_uri, g_free);
+	g_clear_pointer(&priv->settings_uri, g_free);
 	G_OBJECT_CLASS(gsurf_view_parent_class)->finalize(object);
 }
 
@@ -988,6 +997,17 @@ gsurf_view_get_uri(GsurfView *self)
 }
 
 const gchar *
+gsurf_view_get_committed_uri(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), NULL);
+
+	priv = gsurf_view_get_instance_private(self);
+	return priv->committed_uri;
+}
+
+const gchar *
 gsurf_view_get_title(GsurfView *self)
 {
 	GsurfViewPrivate *priv;
@@ -1094,6 +1114,58 @@ gsurf_view_apply_settings(GsurfView *self, GsurfSettings *settings)
 		}
 	}
 	klass->apply_settings(self, settings);
+}
+
+GsurfSettings *
+gsurf_view_compose_settings(GsurfView *self, const gchar *uri)
+{
+	GsurfConfig *cfg = gsurf_config_get_default();
+	GsurfSiteSettings *sites = gsurf_site_settings_get_default();
+	GsurfSettings *s;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(self), NULL);
+
+	if (cfg == NULL || cfg->settings == NULL)
+		return NULL;
+	s = gsurf_settings_copy(cfg->settings);
+	gsurf_module_manager_dispatch_apply_settings(gsurf_module_manager_get_default(), self, s,
+		uri);
+	/* Per-site settings win over the modules' rules (since 0.11.0). */
+	if (sites != NULL)
+		gsurf_site_settings_apply_settings(sites, s, uri);
+	return s;
+}
+
+void
+gsurf_view_apply_uri_settings(GsurfView *self, const gchar *uri)
+{
+	GsurfViewPrivate *priv;
+	g_autoptr(GsurfSettings) s = NULL;
+	g_autofree gchar *target = g_strdup(uri);   /* @uri may be settings_uri */
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	s = gsurf_view_compose_settings(self, target);
+	if (s == NULL)
+		return;
+	gsurf_view_apply_settings(self, s);
+	priv = gsurf_view_get_instance_private(self);
+	g_free(priv->settings_uri);
+	priv->settings_uri = g_steal_pointer(&target);
+}
+
+void
+gsurf_view_reapply_settings(GsurfView *self)
+{
+	GsurfViewPrivate *priv;
+
+	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	/* A view that has not loaded anything yet (a restored tab waiting to
+	 * be shown) answers with the page it will load. */
+	priv = gsurf_view_get_instance_private(self);
+	gsurf_view_apply_uri_settings(self,
+		priv->settings_uri != NULL ? priv->settings_uri : gsurf_view_get_uri(self));
 }
 
 /* --- Scripting / capture --- */
@@ -2611,6 +2683,21 @@ gsurf_view_emit_load_changed(GsurfView *self, GsurfLoadEvent event)
 	GsurfViewPrivate *priv;
 
 	g_return_if_fail(GSURF_IS_VIEW(self));
+
+	/* The document changed: whatever judges the current page (permission
+	 * requests, form filling) judges this one from now on. The engine's
+	 * own answer, also for a discarded view's blank page; when it is not
+	 * the page the settings in force are for (a page out of the
+	 * back/forward cache, about:blank), they follow. */
+	if (event == GSURF_LOAD_COMMITTED) {
+		GsurfViewClass *klass = GSURF_VIEW_GET_CLASS(self);
+
+		priv = gsurf_view_get_instance_private(self);
+		g_free(priv->committed_uri);
+		priv->committed_uri = g_strdup(klass->get_uri != NULL ? klass->get_uri(self) : NULL);
+		if (g_strcmp0(priv->committed_uri, priv->settings_uri) != 0)
+			gsurf_view_apply_uri_settings(self, priv->committed_uri);
+	}
 
 	/* Tab memory: a discarded view's blank page is nobody's business
 	 * (no history entry, no session save, no address bar). A restored
