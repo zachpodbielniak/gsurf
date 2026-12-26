@@ -345,7 +345,10 @@ TYPELIB_FILE := $(GIR_NAMESPACE)-$(GIR_VERSION).typelib
 # gio-unix-2.0: test-pwa uses GDesktopAppInfo; GTK3 pulls the header path in
 # transitively, GTK4 does not.
 TEST_CFLAGS := $(CFLAGS) $(shell $(PKG_CONFIG) --cflags glib-2.0 gio-unix-2.0)
-TEST_LDFLAGS := $(LDFLAGS) -L$(OUTDIR) -lgsurf -Wl,-rpath,$(OUTDIR)
+# libgsurf before LDFLAGS, as gsurf itself is linked: in an LRG build LDFLAGS
+# holds libregnum's archive, whose own (older) yaml-glib would otherwise be
+# linked into the test and take the place of libgsurf's at run time.
+TEST_LDFLAGS := -L$(OUTDIR) -lgsurf $(LDFLAGS) -Wl,-rpath,$(OUTDIR)
 
 # Module flags (absolute include paths for out-of-tree compilation).
 # The build/include/gsurf symlink lets modules use <gsurf/gsurf.h> exactly
