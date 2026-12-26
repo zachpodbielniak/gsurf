@@ -490,6 +490,42 @@ test_site_rules(void)
 	gsurf_config_set_default(NULL);
 }
 
+/* 7. autoplay denied for a site while every page was allowed: the open
+ *    view follows from its next load, and back. */
+static void
+test_deny_open_view(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autoptr(GsurfSiteSettings) store = NULL;
+	g_autoptr(GError) error = NULL;
+	Shown shown;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	store = gsurf_site_settings_new(NULL);
+	gsurf_site_settings_set_default(store);
+	manager = manager_with("    autoplay: allow\n");
+	shown_new(&shown, manager);
+	load(shown.view, "127.0.0.1", "/autoplay");
+	g_assert_cmpstr(wait_title(shown.view, "done:"), ==, "{\"paused\":false,\"muted\":false}");
+
+	g_assert_true(gsurf_site_settings_set(store, "127.0.0.1", "autoplay", "deny", &error));
+	g_assert_no_error(error);
+	load(shown.view, "127.0.0.1", "/blank");
+	load(shown.view, "127.0.0.1", "/autoplay");
+	g_assert_cmpstr(wait_title(shown.view, "done:"), ==, "{\"paused\":true,\"muted\":false}");
+
+	g_assert_true(gsurf_site_settings_set(store, "127.0.0.1", "autoplay", NULL, &error));
+	g_assert_no_error(error);
+	load(shown.view, "127.0.0.1", "/blank");
+	load(shown.view, "127.0.0.1", "/autoplay");
+	g_assert_cmpstr(wait_title(shown.view, "done:"), ==, "{\"paused\":false,\"muted\":false}");
+	shown_free(&shown);
+	g_clear_object(&manager);
+	gsurf_site_settings_set_default(NULL);
+	gsurf_config_set_default(NULL);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -515,6 +551,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/media/webkit/deny", test_deny);
 	g_test_add_func("/gsurf/media/webkit/no-sound", test_no_sound);
 	g_test_add_func("/gsurf/media/webkit/site-rules", test_site_rules);
+	g_test_add_func("/gsurf/media/webkit/deny-open-view", test_deny_open_view);
 	result = g_test_run();
 
 	g_clear_object(&server);

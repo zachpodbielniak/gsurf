@@ -130,7 +130,7 @@ The zoom level keeps its own file: the site layer of =zoom= is the =GsurfSiteZoo
 
 ** Autoplay and muting
 
-=autoplay= and =muted= come before =media.sites=. The =media= module decides autoplay in the page at document start; its script carries the site rules first (=hosts=, matched on the top-level host), then =sites= (regexes on the URI). When the options change, every tab that has the script gets a newer one; each script registers a generation with a token only the module's scripts know, and an older one steps aside, so the newest decides from the tab's next load on. =muted= mutes the site's tabs at once; =muted: false= keeps a =media.sites= mute off for the site. A tab the user muted stays muted, as before.
+=autoplay= and =muted= come before =media.sites=. The =media= module decides autoplay in the page at document start; its script carries the site rules first (=hosts=, matched on the top-level host), then =sites= (regexes on the URI). When the options change, every open tab gets a newer script (since 0.11.3 also a tab opened while every page was allowed, which has none); each script registers a generation with a token only the module's scripts know, and an older one steps aside, so the newest decides from the tab's next load on. =muted= mutes the site's tabs at once; =muted: false= keeps a =media.sites= mute off for the site. A tab the user muted stays muted, as before.
 
 ** Reader mode
 

@@ -292,8 +292,9 @@ build_script(GsurfMediaModule *self, gboolean always)
 		self->generation);
 }
 
-/* Give every view that has a page script the current one (it applies
- * from the view's next load), and use it for new views. */
+/* Give the open views the current page script (it applies from a view's
+ * next load), and use it for new views. A view without one gets its first
+ * only when some page is not allowed. */
 static void
 refresh_script(GsurfMediaModule *self)
 {
@@ -307,8 +308,12 @@ refresh_script(GsurfMediaModule *self)
 		return;
 	pushed = self->script != NULL ? g_strdup(self->script) : build_script(self, TRUE);
 	g_hash_table_iter_init(&iter, self->views);
-	while (g_hash_table_iter_next(&iter, &view, NULL))
+	while (g_hash_table_iter_next(&iter, &view, NULL)) {
+		if (self->script == NULL && g_object_get_data(view, INJECTED_KEY) == NULL)
+			continue;
+		g_object_set_data(view, INJECTED_KEY, GINT_TO_POINTER(1));
 		gsurf_view_add_user_script(GSURF_VIEW(view), pushed, FALSE);
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -438,14 +443,17 @@ gsurf_media_inject(GsurfScriptInjector *injector, GsurfView *view, const gchar *
 	GsurfMediaModule *self = GSURF_MEDIA_MODULE(injector);
 
 	(void)uri;
-	/* Once per view, at document start in every frame; nothing when every
-	 * page is allowed. A view keeps the options it was made with. */
-	if (view == NULL || self->script == NULL ||
-	    g_object_get_data(G_OBJECT(view), INJECTED_KEY) != NULL)
+	if (view == NULL)
+		return;
+	/* Every view is known, with a script or not: an autoplay setting made
+	 * later has to reach it (refresh_script()). */
+	track_view(self, view);
+	/* Once per view, at document start in every frame; nothing while every
+	 * page is allowed. */
+	if (self->script == NULL || g_object_get_data(G_OBJECT(view), INJECTED_KEY) != NULL)
 		return;
 	g_object_set_data(G_OBJECT(view), INJECTED_KEY, GINT_TO_POINTER(1));
 	gsurf_view_add_user_script(view, self->script, FALSE);
-	track_view(self, view);
 }
 
 static void
