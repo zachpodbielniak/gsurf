@@ -17,7 +17,7 @@
  *     album and artwork; Next and PlayPause call the page's own action
  *     handlers, not the element;
  *   - a cross-origin frame: its media is the player, and a command
- *     reaches it through the top page.
+ *     reaches it through the top page, past frames without media.
  *
  * Pages report through their titles. Runs only with GSURF_TEST_GUI=1
  * (make test-gui); each case opens its own window, so on GTK4 make runs
@@ -167,6 +167,18 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 			"Object.defineProperty(window, 'frames', { value: { length: 1, 0: fake } });"
 			"Object.defineProperty(window, 'length', { value: 1 });</script>"
 			"<iframe src='http://%s:%u/child'></iframe></body></html>", other, server_port);
+	else if (g_str_equal(path, "/later-frame"))
+		/* frames without media first: of the page's origin, of another
+		 * one, and one that holds a frame itself */
+		body = g_strdup_printf("<!DOCTYPE html><html><head><title>wait</title></head><body>"
+			"<script>window.addEventListener('message', function (e) {"
+			"if (typeof e.data === 'string') document.title = e.data; });</script>"
+			"<iframe src='/blank'></iframe><iframe src='http://%s:%u/blank'></iframe>"
+			"<iframe src='/nest'></iframe><iframe src='/child'></iframe></body></html>",
+			other, server_port);
+	else if (g_str_equal(path, "/nest"))
+		body = g_strdup_printf("<!DOCTYPE html><html><body>"
+			"<iframe src='http://%s:%u/blank'></iframe></body></html>", other, server_port);
 	else if (g_str_equal(path, "/frame"))
 		body = g_strdup_printf("<!DOCTYPE html><html><head><title>wait</title></head><body>"
 			"<script>window.addEventListener('message', function (e) {"
@@ -496,6 +508,25 @@ test_cross_origin_frame(void)
 	host_free(&host);
 }
 
+/* The player is the last of several frames: the ones before it do not
+ * swallow the command. */
+static void
+test_later_frame(void)
+{
+	Host host;
+
+	if (!host_init(&host))
+		return;
+	load(&host, "127.0.0.1", "/later-frame");
+	WAIT_UNTIL(title_is(&host, "frame:paused"));
+	WAIT_UNTIL(status_is("Paused"));
+	player_call("Play");
+	WAIT_UNTIL(title_is(&host, "frame:playing"));
+	player_call("Pause");
+	WAIT_UNTIL(title_is(&host, "frame:paused"));
+	host_free(&host);
+}
+
 /* The command token never reaches the page: a page that replaces
  * window.frames and window.length gets nothing posted to its fake
  * frame, and the real frame still gets the command (#534). */
@@ -555,6 +586,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/mpris/webkit/element", test_element);
 	g_test_add_func("/gsurf/mpris/webkit/media-session", test_media_session);
 	g_test_add_func("/gsurf/mpris/webkit/cross-origin-frame", test_cross_origin_frame);
+	g_test_add_func("/gsurf/mpris/webkit/later-frame", test_later_frame);
 	g_test_add_func("/gsurf/mpris/webkit/frames-spoofed", test_frames_spoofed);
 	result = g_test_run();
 
