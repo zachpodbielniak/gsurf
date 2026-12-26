@@ -62,26 +62,8 @@ static gboolean
 on_permission_request(WebKitWebView *wv, WebKitPermissionRequest *req,
                       gpointer user_data)
 {
-	GsurfLrgView *self = user_data;
-	const gchar *type = "other";
-	GsurfPermissionVerdict v;
-
-	if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(req))
-		type = "geolocation";
-	else if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(req))
-		type = "notification";
-
-	v = gsurf_module_manager_dispatch_permission(gsurf_module_manager_get_default(),
-		GSURF_VIEW(self), type, NULL);
-	if (v == GSURF_PERMISSION_ALLOW) {
-		webkit_permission_request_allow(req);
-		return TRUE;
-	}
-	if (v == GSURF_PERMISSION_DENY) {
-		webkit_permission_request_deny(req);
-		return TRUE;
-	}
-	return FALSE;
+	(void)wv;
+	return gsurf_webkit_common_handle_permission(GSURF_VIEW(user_data), req);
 }
 
 static void

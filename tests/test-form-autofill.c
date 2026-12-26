@@ -323,6 +323,7 @@ fake_view_new(const gchar *uri)
 	FakeView *view = g_object_new(fake_view_get_type(), NULL);
 
 	view->uri = g_strdup(uri);
+	gsurf_view_emit_load_changed(GSURF_VIEW(view), GSURF_LOAD_COMMITTED);
 	return view;
 }
 
@@ -1063,10 +1064,12 @@ test_pick_address(void)
 	wait_guard();
 	g_free(view->uri);
 	view->uri = g_strdup("http://other.example/");
+	gsurf_view_emit_load_changed(GSURF_VIEW(view), GSURF_LOAD_COMMITTED);
 	answer(rec, "home");
 	g_assert_cmpuint(view->scripts->len, ==, 0);
 	g_free(view->uri);
 	view->uri = g_strdup("http://shop.example/");
+	gsurf_view_emit_load_changed(GSURF_VIEW(view), GSURF_LOAD_COMMITTED);
 
 	/* A choice in the prompt fills. */
 	post(view, "{\"type\":\"pick\",\"nonce\":\"" NONCE "\",\"label\":\"home\",\"kind\":\"address\"}");
@@ -1142,6 +1145,7 @@ test_pick_card(void)
 	/* http: card refused, the user is told, and the log says why. */
 	g_free(view->uri);
 	view->uri = g_strdup("http://shop.example/pay");
+	gsurf_view_emit_load_changed(GSURF_VIEW(view), GSURF_LOAD_COMMITTED);
 	post(view, "{\"type\":\"pick\",\"nonce\":\"" NONCE "\",\"label\":\"home\",\"kind\":\"card\"}");
 	arg = last_call(view, "fill", parser);
 	g_assert_cmpstr(json_object_get_string_member(arg, "refused"), ==, "insecure");
@@ -1243,6 +1247,7 @@ test_excluded_and_disabled(void)
 	/* Not excluded: the subdomain rule does not match a lookalike. */
 	g_free(view->uri);
 	view->uri = g_strdup("https://notpaypal.com.example/");
+	gsurf_view_emit_load_changed(GSURF_VIEW(view), GSURF_LOAD_COMMITTED);
 	post(view, "{\"type\":\"ready\",\"nonce\":\"" NONCE "\"}");
 	g_assert_cmpuint(view->scripts->len, ==, 1);
 
@@ -1257,6 +1262,7 @@ test_excluded_and_disabled(void)
 	gsurf_module_deactivate(m);
 	g_free(view->uri);
 	view->uri = g_strdup("https://shop.example/");
+	gsurf_view_emit_load_changed(GSURF_VIEW(view), GSURF_LOAD_COMMITTED);
 	post(view, "{\"type\":\"ready\",\"nonce\":\"" NONCE "\"}");
 	g_assert_cmpuint(view->scripts->len, ==, 1);
 

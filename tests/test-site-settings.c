@@ -166,6 +166,8 @@ view_at(const gchar *uri)
 	SiteView *view = g_object_new(site_view_get_type(), NULL);
 
 	view->uri = g_strdup(uri);
+	/* The page is there, not only on its way. */
+	gsurf_view_emit_load_changed(GSURF_VIEW(view), GSURF_LOAD_COMMITTED);
 	return GSURF_VIEW(view);
 }
 
@@ -1091,6 +1093,31 @@ test_permissions(void)
 	gsurf_site_settings_set_default(NULL);
 }
 
+/* A page on its way to another site (a redirect makes that site the
+ * view's URI) is still judged as the page it is, until the commit. */
+static void
+test_permission_provisional(void)
+{
+	g_autoptr(GsurfSiteSettings) store = gsurf_site_settings_new(NULL);
+	g_autoptr(GsurfModuleManager) mgr = gsurf_module_manager_new();
+	g_autoptr(GsurfView) view = view_at("https://evil.test/");
+	SiteView *site = (SiteView *)view;
+
+	gsurf_site_settings_set_default(store);
+	g_assert_true(gsurf_site_settings_set(store, "maps.example.org", "geolocation", "allow",
+		NULL));
+	g_free(site->uri);
+	site->uri = g_strdup("https://maps.example.org/");
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_REDIRECTED);
+	g_assert_cmpstr(gsurf_view_get_committed_uri(view), ==, "https://evil.test/");
+	g_assert_cmpint(gsurf_module_manager_dispatch_permission(mgr, view, "geolocation", NULL),
+		==, GSURF_PERMISSION_PROMPT);
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_COMMITTED);
+	g_assert_cmpint(gsurf_module_manager_dispatch_permission(mgr, view, "geolocation", NULL),
+		==, GSURF_PERMISSION_ALLOW);
+	gsurf_site_settings_set_default(NULL);
+}
+
 /* The geolocation module's policy decides without a site setting and
  * answers query-default; the site setting wins over it. */
 static void
@@ -1801,6 +1828,8 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/site-settings/apply", test_apply);
 	g_test_add_func("/gsurf/site-settings/apply-live-discarded", test_apply_live_discarded);
 	g_test_add_func("/gsurf/site-settings/permissions", test_permissions);
+	g_test_add_func("/gsurf/site-settings/permission-provisional",
+		test_permission_provisional);
 	g_test_add_func("/gsurf/site-settings/permission-module", test_permission_module);
 	g_test_add_func("/gsurf/site-settings/dark-mode", test_dark_mode);
 	g_test_add_func("/gsurf/site-settings/dark-mode-ephemeral", test_dark_mode_ephemeral);

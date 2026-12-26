@@ -1165,11 +1165,14 @@ gsurf_module_manager_dispatch_permission(GsurfModuleManager *self, GsurfView *vi
 
 	/* 1. A per-site setting (since 0.11.0) answers before the modules'
 	 *    policies: the top-level page's site decides, for its frames too
-	 *    (the engine does not say which frame asks). "ask" leaves the
-	 *    request to the host's prompt, or the engine's default. */
+	 *    (the engine does not say which frame asks). The page is the one
+	 *    shown, not one still loading: the view's URI is a redirect's
+	 *    target before anything of it is there. "ask" leaves the request
+	 *    to the host's prompt, or the engine's default. */
 	if (view != NULL && gsurf_site_settings_get_default() != NULL &&
 	    (g_strcmp0(type, "geolocation") == 0 || g_strcmp0(type, "notification") == 0)) {
-		g_autofree gchar *host = gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view));
+		g_autofree gchar *host =
+			gsurf_site_settings_site_for_uri(gsurf_view_get_committed_uri(view));
 		g_autofree gchar *value = gsurf_site_settings_lookup(gsurf_site_settings_get_default(),
 			host, g_strcmp0(type, "geolocation") == 0 ? "geolocation" : "notifications", NULL);
 

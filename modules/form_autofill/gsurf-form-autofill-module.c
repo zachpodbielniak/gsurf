@@ -920,7 +920,8 @@ gsurf_form_autofill_configure(GsurfModule *module, gpointer config_ptr)
 /* ---- page side ---- */
 
 /* The top-level host of @view if autofill may act there: an http(s)
- * page whose host no exclude rule matches. NULL otherwise. */
+ * page whose host no exclude rule matches. NULL otherwise. The page
+ * shown, not one still loading (a redirect's target). */
 static gchar *
 allowed_host(GsurfFormAutofillModule *self, GsurfView *view)
 {
@@ -931,7 +932,7 @@ allowed_host(GsurfFormAutofillModule *self, GsurfView *view)
 	if (!gsurf_module_is_active(GSURF_MODULE(self)) || view == NULL ||
 	    self->exclude_broken)
 		return NULL;
-	uri = gsurf_view_get_uri(view);
+	uri = gsurf_view_get_committed_uri(view);
 	scheme = uri != NULL ? g_uri_peek_scheme(uri) : NULL;
 	if (g_strcmp0(scheme, "http") != 0 && g_strcmp0(scheme, "https") != 0)
 		return NULL;
@@ -944,7 +945,7 @@ allowed_host(GsurfFormAutofillModule *self, GsurfView *view)
 static gboolean
 view_is_https(GsurfView *view)
 {
-	const gchar *uri = gsurf_view_get_uri(view);
+	const gchar *uri = gsurf_view_get_committed_uri(view);
 
 	return uri != NULL && g_strcmp0(g_uri_peek_scheme(uri), "https") == 0;
 }

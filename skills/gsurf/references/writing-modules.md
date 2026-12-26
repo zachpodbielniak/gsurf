@@ -22,7 +22,7 @@ Lifecycle: load (`gsurf_module_register`) → `configure(config)` → the manage
 | `GsurfRequestFilter` | `filter_request(view, uri, &redirect_uri)` → `GsurfFilterVerdict` | first non-allow wins |
 | `GsurfScriptInjector` | `inject(view, uri)`: once per view at construction (`uri` is `NULL`); user scripts added then persist across loads | all |
 | `GsurfSettingProvider` | `apply_settings(view, settings, uri)` | all, in order |
-| `GsurfPermissionHandler` | `decide(view, type, origin)` → `GsurfPermissionVerdict` (synchronous; never block) | first non-prompt wins |
+| `GsurfPermissionHandler` | `decide(view, type, origin)` → `GsurfPermissionVerdict` (synchronous; never block; judge the page by `gsurf_view_get_committed_uri(view)`, not `get_uri`, which may name a page still loading) | first non-prompt wins |
 | `GsurfDownloadHandler` | `decide_destination(uri, suggested)` → path | first non-`NULL` |
 | `GsurfCertHandler` | `verify(host, tls_errors)` → `GsurfTlsDecision` | first non-prompt wins |
 | `GsurfStatusProvider` | `status_text(view)` | first non-`NULL` |

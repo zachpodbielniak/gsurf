@@ -140,7 +140,7 @@ The zoom level keeps its own file: the site layer of =zoom= is the =GsurfSiteZoo
 
 ** Notifications and geolocation
 
-WebKit asks gsurf when a page requests notifications or the location. A per-site =allow= or =deny= answers at once, before the permission modules' policies; =ask= leaves the request to the host's prompt (gsurf has no permission prompt of its own: the engine then denies it). The top-level page's site decides, for its frames too, because the engine does not say which frame asks. The modules only tell the site-settings list what they would decide (=query-default=). Since there is no prompt, there is no answer to remember: a permission is set from =site-settings= (RET cycles allow, deny, ask, default), =gsurfctl site= or the config.
+WebKit asks gsurf when a page requests notifications or the location. A per-site =allow= or =deny= answers at once, before the permission modules' policies (the site is that of the page shown; a page that is on its way to an allowed site, for instance through a redirect, is still judged as itself, since 0.11.3); =ask= leaves the request to the host's prompt (gsurf has no permission prompt of its own: the engine then denies it). The top-level page's site decides, for its frames too, because the engine does not say which frame asks. The modules only tell the site-settings list what they would decide (=query-default=). Since there is no prompt, there is no answer to remember: a permission is set from =site-settings= (RET cycles allow, deny, ask, default), =gsurfctl site= or the config.
 
 ** Dropped
 

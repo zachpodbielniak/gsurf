@@ -79,11 +79,12 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 
 	(void)server;
 	(void)data;
-	/* /to?HOST redirects to HOST's /page; /none has no content; /file is
+	/* /to?HOST redirects to HOST's /page, /to-hang to its /hang; /none has no content; /file is
 	 * a download; /hang waits for release_held(). */
-	if (g_str_equal(path, "/to")) {
+	if (g_str_equal(path, "/to") || g_str_equal(path, "/to-hang")) {
 		const gchar *target = g_uri_get_query(soup_server_message_get_uri(msg));
-		g_autofree gchar *location = g_strdup_printf("http://%s:%u/page", target, server_port);
+		g_autofree gchar *location = g_strdup_printf("http://%s:%u/%s", target, server_port,
+			g_str_equal(path, "/to") ? "page" : "hang");
 
 		soup_server_message_set_redirect(msg, 302, location);
 		return;
@@ -648,6 +649,46 @@ test_page_keeps_settings(void)
 	host_free(&host);
 }
 
+/* A page that is on its way to a site with geolocation allowed, through
+ * a redirect the target does not answer, asks for the location: it is
+ * still the asking page that is judged. */
+static void
+test_permission_redirect(void)
+{
+	static const gchar *const none[] = { NULL };
+	Host host;
+	GsurfView *view;
+	WebKitWebView *native;
+	g_autofree gchar *script = NULL;
+	guint n;
+
+	if (!host_init(&host, none, "sites:\n  maps.localhost:\n    geolocation: allow\n"
+	                            "  yes.localhost:\n    geolocation: deny\n"))
+		return;
+	view = open_tab(&host, "yes.localhost");
+	native = gsurf_webkit_test_native(view);
+	settle();
+	script = g_strdup_printf("location = 'http://yes.localhost:%u/to-hang?maps.localhost'",
+		server_port);
+	webkit_web_view_evaluate_javascript(native, script, -1, NULL, NULL, NULL, NULL, NULL);
+	for (n = 0; held == NULL && n < 100; n++)
+		gsurf_webkit_test_spin(50);
+	g_assert_nonnull(held);
+	g_assert_true(g_str_has_prefix(webkit_web_view_get_uri(native), "http://maps.localhost:"));
+
+	webkit_web_view_evaluate_javascript(native,
+		"navigator.geolocation.getCurrentPosition(function(){document.title='position'},"
+		"function(e){document.title='error '+e.code})", -1, NULL, NULL, NULL, NULL, NULL);
+	for (n = 0; n < 60 && g_str_equal(title_of(view), "ran"); n++)
+		gsurf_webkit_test_spin(50);
+	g_assert_cmpstr(title_of(view), ==, "error 1");   /* PERMISSION_DENIED */
+	gsurf_view_stop_loading(view);
+	settle();
+	soup_server_message_unpause(held);
+	g_clear_object(&held);
+	host_free(&host);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -676,6 +717,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/site-settings/webkit/page-navigation", test_page_navigation);
 	g_test_add_func("/gsurf/site-settings/webkit/page-keeps-settings",
 		test_page_keeps_settings);
+	g_test_add_func("/gsurf/site-settings/webkit/permission-redirect",
+		test_permission_redirect);
 	result = g_test_run();
 	g_hash_table_unref(beacons);
 	g_hash_table_unref(images);

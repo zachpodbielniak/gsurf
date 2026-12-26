@@ -70,7 +70,7 @@ g_ptr_array_add(config->modules.form_autofill.profiles, home);
 
 The fill key must include =Ctrl=, =Alt= or =Super=. A key without one of these modifiers cannot work: while a text field has focus, gsurf sends keys without a modifier to the page, and the fill key only has a purpose while a field has focus. The module warns about a key without such a modifier and turns the key off. The =form-autofill= action continues to work: you can bind it in the core =keybinds:= table, for example ="Ctrl+Shift+a": form-autofill=.
 
-The module handles only its own key. Every other key, including all typing, goes to the page. On an excluded host, or on a page that is not http(s), the module does not handle the key, and the key goes to the page.
+The module handles only its own key. Every other key, including all typing, goes to the page. The host is that of the page shown, not of one still loading (since 0.11.3). On an excluded host, or on a page that is not http(s), the module does not handle the key, and the key goes to the page.
 
 The default =Ctrl+Alt+f= does not collide with any binding in =data/default-config.yaml=.
 
