@@ -109,6 +109,7 @@ These rules hold since 0.11.3. Before, =$redirect-rule== replaced requests nothi
 - An exception for a site covers its subdomains too: =example.com#@#.ad= also undoes =sub.example.com##.ad= (since 0.11.3). As in uBO, =~example.com##.ad= is an exception for =example.com= that holds for every filter with the selector =.ad=, in whatever order the filters come (since 0.11.3; before, it depended on the order).
 - A filter for some sites with exclusions among them (=google.*,~google.com##.ad=) is applied by the web-process extension, because a WebKit rule takes only one page condition; without the extension it is skipped. Before 0.11.3 the exclusion was ignored when an entity (=google.*=) was involved.
 - Procedural operators: =:has-text()=, =:-abp-contains()=, =:upward()=, =:nth-ancestor()=, =:xpath()=, =:matches-css()= (and =-before=/=-after=), =:min-text-length()=, =:matches-attr()=, =:matches-path()=, =:matches-media()=, =:if()=, =:if-not()=, and =:has()=/=:not()= wrapping procedural selectors.
+- After a procedural operator the four combinators work: descendant, =>=, =+= and =~= (=.label:has-text(Ad) + div=; =+= and =~= since 0.11.3).
 - Actions: =:style(declarations)= (no =url()=), =:remove()=, =:remove-attr()=, =:remove-class()=.
 - AdGuard =#$#selector { style }= becomes =:style()=; ABP =#$#= snippets map onto the scriptlets with the same behaviour.
 - As in uBO, procedural filters must name a site; generic ones are refused.

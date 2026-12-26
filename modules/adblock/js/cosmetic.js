@@ -176,15 +176,32 @@ function gsurfAdblockSplitList(css) {
 // scoped (#584: only the first was, so "> .a, > .b" was a syntax error
 // and ".a, .x .b" matched through ancestors outside the root):
 // ":scope" makes a leading combinator work and keeps the whole match
-// inside the root.
+// inside the root. "+ x" and "~ x" select siblings, which are not inside
+// the root: those are asked of its parent, the root named by its place.
 function gsurfAdblockQuery(root, css) {
 	if (root === document || root === null) {
 		return Array.from(document.querySelectorAll(css));
 	}
-	const scoped = gsurfAdblockSplitList(css).map(function (part) {
-		return ':scope ' + part.trim();
-	}).join(', ');
-	return Array.from(root.querySelectorAll(scoped));
+	const inside = [];
+	const beside = [];
+	for (const part of gsurfAdblockSplitList(css)) {
+		const sel = part.trim();
+		(/^[+~]/.test(sel) ? beside : inside).push(sel);
+	}
+	let nodes = [];
+	if (inside.length > 0) {
+		nodes = Array.from(root.querySelectorAll(inside.map(function (sel) {
+			return ':scope ' + sel;
+		}).join(', ')));
+	}
+	const parent = root.parentElement;
+	if (beside.length > 0 && parent) {
+		const place = Array.prototype.indexOf.call(parent.children, root) + 1;
+		nodes = nodes.concat(Array.from(parent.querySelectorAll(beside.map(function (sel) {
+			return ':scope > :nth-child(' + place + ') ' + sel;
+		}).join(', '))));
+	}
+	return nodes;
 }
 
 function gsurfAdblockRun(tasks, roots) {

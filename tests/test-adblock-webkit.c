@@ -31,6 +31,8 @@ static const gchar *PAGE =
 	/* #584: a list after a procedural step, scoped in every alternative */
 	"<div class=\"outer\"><div class=\"box\">Promo"
 	"<p class=\"kid\">kid</p><span class=\"x\">x</span></div></div>"
+	"<div><p class=\"next\">before</p><p class=\"label\">Ad</p><p class=\"next\">after</p>"
+	"<p class=\"later\"><b>later</b></p><p class=\"next\">not next</p></div>"
 	"<img src=\"/img/pixel.gif?utm_source=test&amp;keep=1\">"
 	"</body></html>";
 
@@ -47,6 +49,9 @@ static const gchar *FILTERS =
 	"127.0.0.1##.proc:has-text(Sponsored)\n"
 	"127.0.0.1##.box:has-text(Promo) > .kid, > .none\n"
 	"127.0.0.1##.box:has-text(Promo) .none, .outer .x\n"
+	/* siblings of a procedural match */
+	"127.0.0.1##.label:has-text(Ad) + .next\n"
+	"127.0.0.1##.label:has-text(Ad) ~ .later > b\n"
 	"127.0.0.1##+js(set, adConfig.enabled, false)\n"
 	"127.0.0.1##+js(set-attr, #specific, data-checked, 1)\n"
 	/* /regex/ filters WebKit's parser refuses; one used to make it
@@ -230,7 +235,7 @@ test_filters_enforced(void)
 		"{\"banner\":false,\"wanted\":true,\"tracker\":false,\"trackerOnload\":true,"
 		"\"generic\":\"none\",\"specific\":\"none\",\"sponsored\":\"none\","
 		"\"normal\":\"block\",\"kid\":\"none\",\"outside\":\"inline\","
-		"\"scriptlet\":false}";
+		"\"siblings\":\"block,block,none,none\",\"scriptlet\":false}";
 	const gchar *probe =
 		"JSON.stringify({"
 		"banner: !!window.bannerLoaded,"
@@ -243,6 +248,8 @@ test_filters_enforced(void)
 		"normal: getComputedStyle(document.querySelectorAll('.proc')[1]).display,"
 		"kid: getComputedStyle(document.querySelector('.kid')).display,"
 		"outside: getComputedStyle(document.querySelector('.x')).display,"
+		"siblings: Array.from(document.querySelectorAll('.next, .later > b')).map(function (e) {"
+		" return getComputedStyle(e).display; }).sort().join(),"
 		"scriptlet: window.adConfig.enabled})";
 	gchar *result = NULL;
 	guint attempt;
