@@ -418,6 +418,28 @@ test_webkit_allow(void)
 	g_assert_null(gsurf_userscript_meta_webkit_allow(d));
 	g_assert_null(gsurf_userscript_meta_webkit_allow(e));
 	g_assert_null(gsurf_userscript_meta_webkit_allow(f));
+
+	/* A '*' before the end of the path may stand for the start of the
+	 * query, which WebKit does not compare; one at the end is exact. */
+	{
+		static const struct { const gchar *rule; gboolean exact; } paths[] = {
+			{ "@match https://www.google.com/search*q=*", FALSE },
+			{ "@match https://a.test/*/edit", FALSE },
+			{ "@match https://a.test/*id=1", FALSE },
+			{ "@match https://a.test/search*", TRUE },
+			{ "@match https://a.test/a/b**", TRUE },
+			{ "@match https://a.test/page", TRUE },
+		};
+		guint i;
+
+		for (i = 0; i < G_N_ELEMENTS(paths); i++) {
+			g_autoptr(GsurfUserscriptMeta) m = meta_with(paths[i].rule);
+			g_auto(GStrv) got = gsurf_userscript_meta_webkit_allow(m);
+
+			g_test_message("%s", paths[i].rule);
+			g_assert_cmpint(got != NULL, ==, paths[i].exact);
+		}
+	}
 }
 
 /* The JSON the page-side check reads. */

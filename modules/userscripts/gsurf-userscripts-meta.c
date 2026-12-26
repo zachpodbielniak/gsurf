@@ -736,7 +736,7 @@ static gboolean
 match_to_webkit(const gchar *pattern, GPtrArray *out)
 {
 	const gchar *sep = strstr(pattern, "://");
-	const gchar *rest, *slash;
+	const gchar *rest, *slash, *star;
 	g_autofree gchar *host = NULL;
 
 	if (sep == NULL)
@@ -749,6 +749,12 @@ match_to_webkit(const gchar *pattern, GPtrArray *out)
 	/* WebKit compares the host without the port and the path without the
 	 * query: a port or a '?' would never match there. */
 	if (strchr(host, ':') != NULL || strchr(slash, '?') != NULL)
+		return FALSE;
+	/* A '*' of the path may match across the '?': "/search*q=*" is
+	 * "/search?q=x", whose path alone ("/search") WebKit would refuse. Only
+	 * a '*' that ends the pattern asks nothing of what follows it. */
+	star = strchr(slash, '*');
+	if (star != NULL && star[strspn(star, "*")] != '\0')
 		return FALSE;
 	/* Scheme '*': spelled out (older WebKit compares the scheme as is). */
 	if (sep - pattern == 1 && pattern[0] == '*') {

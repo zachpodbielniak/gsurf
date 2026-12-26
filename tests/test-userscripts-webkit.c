@@ -433,6 +433,26 @@ test_xhr(void)
 		"cookie=sid=secret");
 }
 
+/* A @match whose '*' stands for the start of the query: WebKit compares
+ * the path without the query, so it cannot pre-filter this rule. */
+static void
+test_match_across_query(void)
+{
+	H *h = harness();
+
+	if (h == NULL)
+		return;
+	put_script(h, "query.user.js",
+		"// ==UserScript==\n// @name Query\n// @match http://127.0.0.1/find*q=*\n"
+		"// @grant none\n// ==/UserScript==\n"
+		"document.documentElement.setAttribute('data-query', 'ran');\n");
+	run(h, "userscripts-reload");
+	load(h, "/find?q=x");
+	assert_eval(h, ATTR("data-query"), "ran");
+	load(h, "/find?p=x");
+	assert_eval(h, ATTR("data-query"), "null");
+}
+
 /* @run-at document-start runs before the page's scripts. */
 static void
 test_document_start(void)
@@ -743,6 +763,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts-webkit/grant-none", test_grant_none);
 	g_test_add_func("/userscripts-webkit/granted", test_granted);
 	g_test_add_func("/userscripts-webkit/xhr", test_xhr);
+	g_test_add_func("/userscripts-webkit/match-across-query", test_match_across_query);
 	g_test_add_func("/userscripts-webkit/document-start", test_document_start);
 	g_test_add_func("/userscripts-webkit/noframes", test_noframes);
 	g_test_add_func("/userscripts-webkit/exclude", test_exclude);

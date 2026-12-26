@@ -90,7 +90,7 @@ Known but ignored: =@license=, =@copyright=, =@supportURL=, =@compatible=, =@inc
 
 The URL rules, in Greasemonkey's order: a URL matches when any =@match= or =@include= matches it — or when there is neither =@match= nor =@include= at all — and no =@exclude-match= or =@exclude= does. A script whose every =@match=/=@include= is invalid runs nowhere (it is not promoted to "every page").
 
-Each rule is compiled once, in C, to a regular expression that both sides use: GRegex for =userscripts.list= and the tests, a JavaScript =RegExp= in the page (the wrapper checks =location.href= before it runs the script). When the script has only =@match= rules, they are also handed to WebKit's allow-list, so WebKit does not inject the script into other pages at all.
+Each rule is compiled once, in C, to a regular expression that both sides use: GRegex for =userscripts.list= and the tests, a JavaScript =RegExp= in the page (the wrapper checks =location.href= before it runs the script). When the script has only =@match= rules, they are also handed to WebKit's allow-list, so WebKit does not inject the script into other pages at all. WebKit compares only the path, without the query, so the list is used only when that gives the same answer: a rule with a port, with a =?=, or (since 0.11.3) with a =*= before the end of its path (=https://www.google.com/search*q=*=, whose =*= also stands for the =?=) is left to the wrapper's check.
 
 * Worlds
 
