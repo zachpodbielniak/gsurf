@@ -483,6 +483,38 @@ test_toggle_back(void)
 	drop_view(view);
 }
 
+/* Back to a page left in reader mode: whether the page cache brings the
+ * reader page back or the article loads again, one toggle changes it. */
+static void
+test_toggle_after_back(void)
+{
+	g_autoptr(GsurfModuleManager) manager = NULL;
+	g_autofree gchar *was = NULL;
+	g_autofree gchar *article = url("/article");
+	const gchar *marked = "String(document.documentElement.hasAttribute('data-gsurf-reader'))";
+	GsurfView *view;
+	guint i;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	manager = manager_with("    theme: sepia\n");
+	view = gsurf_view_new();
+	load(view, "/article");
+	enter_reader(view);
+	load(view, "/form");
+	gsurf_view_go_back(view);
+	for (i = 0; i < 200 && (g_strcmp0(gsurf_view_get_uri(view), article) != 0 ||
+	     webkit_web_view_is_loading(gsurf_webkit_test_native(view))); i++)
+		gsurf_webkit_test_spin(25);
+	g_assert_cmpstr(gsurf_view_get_uri(view), ==, article);
+	gsurf_webkit_test_spin(200);
+	was = eval(view, marked);
+	g_test_message("after Back the page is the reader page: %s", was);
+	run(view, "reader-toggle");
+	wait_for(view, marked, g_strcmp0(was, "true") == 0 ? "false" : "true");
+	drop_view(view);
+}
+
 /* A page that sets data-gsurf-reader itself (#581) is not taken for the
  * reader page: reader-toggle still builds the real one, whose marker is
  * the module's random token, not the page's value. */
@@ -565,6 +597,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/reader/webkit/theme-next", test_theme_next);
 	g_test_add_func("/gsurf/reader/webkit/custom-theme", test_custom_theme);
 	g_test_add_func("/gsurf/reader/webkit/toggle-back", test_toggle_back);
+	g_test_add_func("/gsurf/reader/webkit/toggle-after-back", test_toggle_after_back);
 	g_test_add_func("/gsurf/reader/webkit/no-article", test_no_article);
 	g_test_add_func("/gsurf/reader/webkit/faked-marker", test_faked_marker);
 	result = g_test_run();

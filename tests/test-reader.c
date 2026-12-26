@@ -662,12 +662,15 @@ test_toggle(void)
 	g_assert_cmpuint(view->reloads, ==, 1);
 	g_assert_cmpuint(view->evaluated->len, ==, 3);
 
-	/* 4. "already" (the page is the reader page) counts as in. */
+	/* 4. "already": the page is a reader page the module lost track of
+	 *    (Back brought it out of the page cache). The toggle leaves it,
+	 *    with one press. */
 	gsurf_view_emit_load_changed(GSURF_VIEW(view), GSURF_LOAD_COMMITTED);
 	set_answer(view, "{\"result\":\"already\"}");
 	g_assert_true(run("reader-toggle", view, &error));
 	drain();
-	g_assert_cmpuint(active_views(module), ==, 1);
+	g_assert_cmpuint(active_views(module), ==, 0);
+	g_assert_cmpuint(view->reloads, ==, 2);
 
 	/* 5. No view: an error, not a crash. */
 	g_assert_false(gsurf_module_manager_execute_command(gsurf_module_manager_get_default(),

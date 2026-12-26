@@ -701,6 +701,24 @@ count_active(GsurfReaderModule *self)
 /* ------------------------------------------------------------------ */
 
 /*
+ * reader_leave:
+ * @self: the module
+ * @view: a view in reader mode
+ *
+ * Brings the original page back with a reload. The site is remembered so
+ * `reader: true` does not enter again at once.
+ */
+static void
+reader_leave(GsurfReaderModule *self, GsurfView *view)
+{
+	g_object_set_data_full(G_OBJECT(view), GSURF_READER_LEFT_SITE,
+		gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view)), g_free);
+	view_state(self, view)->in_reader = FALSE;
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_ACTIVE_VIEWS]);
+	gsurf_view_reload(view, FALSE);
+}
+
+/*
  * ToggleCall:
  *
  * One reader-toggle in flight: the module, the window to message (may
@@ -747,8 +765,10 @@ engine_result(const gchar *json, gchar **message)
 /*
  * toggle_done:
  *
- * The engine's answer to enter(): "on" / "already" put the view in
- * reader mode; "none" says so in the echo area and leaves the page
+ * The engine's answer to enter(): "on" puts the view in reader mode.
+ * "already" is the reader page of a document this module lost track of
+ * (Back brought it out of the back/forward cache): the user asked to
+ * toggle, so it is left; the automatic entry only notes it. "none" says so in the echo area and leaves the page
  * alone; anything else is an error, logged and shown.
  */
 static void
@@ -776,6 +796,8 @@ toggle_done(GObject *source, GAsyncResult *res, gpointer data)
 	if (g_strcmp0(result, "on") == 0 || g_strcmp0(result, "already") == 0) {
 		view_state(call->self, call->view)->in_reader = TRUE;
 		g_object_notify_by_pspec(G_OBJECT(call->self), props[PROP_ACTIVE_VIEWS]);
+		if (!call->quiet && g_strcmp0(result, "already") == 0)
+			reader_leave(call->self, call->view);
 	} else if (g_strcmp0(result, "none") == 0) {
 		if (!call->quiet)
 			gsurf_prompt_message(call->window, "No article found");
@@ -836,14 +858,9 @@ reader_toggle(GsurfReaderModule *self, GsurfWindow *window, GsurfView *view, gbo
 	g_autofree gchar *script = NULL;
 	ToggleCall *call;
 
-	/* 1. Toggling back: a reload restores the page as it was. The site
-	 *    is remembered so `reader: true` does not enter again at once. */
+	/* 1. Toggling back: a reload restores the page as it was. */
 	if (view_in_reader(self, view)) {
-		g_object_set_data_full(G_OBJECT(view), GSURF_READER_LEFT_SITE,
-			gsurf_site_settings_site_for_uri(gsurf_view_get_uri(view)), g_free);
-		view_state(self, view)->in_reader = FALSE;
-		g_object_notify_by_pspec(G_OBJECT(self), props[PROP_ACTIVE_VIEWS]);
-		gsurf_view_reload(view, FALSE);
+		reader_leave(self, view);
 		return;
 	}
 
