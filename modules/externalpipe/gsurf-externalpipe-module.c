@@ -69,9 +69,12 @@ pipe_to_command(const gchar *command, const gchar *data)
 	g_autofree gchar *tmpl = g_build_filename(g_get_tmp_dir(), "gsurf-pipe-XXXXXX", NULL);
 	g_autoptr(GError) error = NULL;
 	gint fd;
-	g_autofree gchar *quoted = NULL;
-	g_autofree gchar *cmd = NULL;
-	gchar *argv[] = { "sh", "-c", NULL, NULL };
+	/* A shell of its own runs the command with the file as its standard
+	 * input, so the whole command line has it: "a < file" around the text
+	 * would feed only the last program of "a | b". The outer one removes
+	 * the file, whatever the command did. */
+	gchar *argv[] = { "sh", "-c", "sh -c \"$1\" < \"$2\"; rm -f \"$2\"", "gsurf-pipe",
+		(gchar *)command, tmpl, NULL };
 
 	const gchar *text = data != NULL ? data : "";
 	gsize len = strlen(text);
@@ -107,10 +110,6 @@ pipe_to_command(const gchar *command, const gchar *data)
 		return;
 	}
 
-	/* The command removes the file once it has read it. */
-	quoted = g_shell_quote(tmpl);
-	cmd = g_strdup_printf("%s < %s; rm -f %s", command, quoted, quoted);
-	argv[2] = cmd;
 	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
 		g_warning("gsurf externalpipe: %s", error->message);
 		g_unlink(tmpl);
@@ -129,11 +128,14 @@ gsurf_externalpipe_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 
 	for (i = 0; i < self->commands->len; i++) {
 		PipeCmd *pc = g_ptr_array_index(self->commands, i);
+		g_autofree gchar *command = NULL;
 		g_autofree gchar *data = NULL;
 
 		if (pc->key == NULL || !gsurf_keys_match(keyval, state, pc->key))
 			continue;
 
+		/* A config reload during the page's answer frees @pc. */
+		command = g_strdup(pc->command);
 		if (g_strcmp0(pc->input, "uri") == 0)
 			data = g_strdup(gsurf_view_get_uri(view));
 		else if (g_strcmp0(pc->input, "text") == 0)
@@ -143,7 +145,7 @@ gsurf_externalpipe_handle_key_event(GsurfInputHandler *handler, GsurfView *view,
 		else /* html */
 			data = run_js_sync(view, "document.documentElement.outerHTML");
 
-		pipe_to_command(pc->command, data);
+		pipe_to_command(command, data);
 		return TRUE;
 	}
 	return FALSE;

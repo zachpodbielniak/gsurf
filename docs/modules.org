@@ -290,7 +290,7 @@ The list and map members are never =NULL= and a YAML value replaces them whole:
 
 - =search_engines.engines= is a =GPtrArray= of =GsurfSearchEnginesConfigEngine= (=name=, =prefix=, =url=), in the YAML mapping's order; add one made by =gsurf_search_engines_config_engine_new()=. The library default has no engine and no =default=; =data/default-config.yaml= adds =ddg= and =google=.
 - =toggles.keys= is a =GHashTable= of setting name -> key; =g_hash_table_replace()= it with =g_strdup()=ed strings. The library default binds nothing; the shipped config binds the usual keys.
-- =externalpipe.commands= is a =GPtrArray= of =GsurfExternalpipeConfigCommand= (=key=, =command=, =input=) made by =gsurf_externalpipe_config_command_new()=.
+- =externalpipe.commands= is a =GPtrArray= of =GsurfExternalpipeConfigCommand= (=key=, =command=, =input=) made by =gsurf_externalpipe_config_command_new()=. A command is a =sh= command line whose standard input is the page's text: in a pipeline the first program reads it, as in =linkextract | dmenu= (since 0.11.3; before, it went to the last program and the first one read nothing).
 - =media.sites= is a =GPtrArray= of =GsurfMediaConfigSite= (=match=, =autoplay= (=NULL=: the default), =muted=) made by =gsurf_media_config_site_new()=; see [[file:media.org][media.org]].
 
 #+begin_src c
