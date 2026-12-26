@@ -488,6 +488,17 @@ test_toggles(void)
 	g_assert_true(g_file_get_contents(state_file, &contents, NULL, NULL));
 	g_assert_null(strstr(contents, "127.0.0.1"));
 
+	/* 5. Switching the module off lights the open pages and what they
+	 * load next; switching it on darkens them again. */
+	gsurf_module_deactivate(module);
+	wait_for(a, "getComputedStyle(document.documentElement).filter", "none");
+	load(b, "127.0.0.1", "/plain");
+	text = html_filter(b);
+	g_assert_cmpstr(text, ==, "none");
+	g_free(text);
+	g_assert_true(gsurf_module_activate(module));
+	wait_for(a, "getComputedStyle(document.documentElement).filter", "invert(1) hue-rotate(180deg)");
+
 	drop_view(a);
 	drop_view(b);
 	drop_view(c);

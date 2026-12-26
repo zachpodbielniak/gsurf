@@ -124,6 +124,7 @@ struct _GsurfDarkModeModule
 
 	/* Runtime state. */
 	gboolean         enabled;        /* the global switch, not persisted */
+	gboolean         suspended;      /* the module is switched off */
 	GHashTable      *overrides;      /* host -> GINT_TO_POINTER(dark) */
 	gchar           *state_file;
 	gboolean         state_file_bad; /* unparsable: kept aside on save */
@@ -426,7 +427,7 @@ build_state_json(GsurfDarkModeModule *self)
 	json_builder_set_member_name(b, "version");
 	json_builder_add_int_value(b, (gint64)self->version);
 	json_builder_set_member_name(b, "enabled");
-	json_builder_add_boolean_value(b, self->enabled);
+	json_builder_add_boolean_value(b, self->enabled && !self->suspended);
 	json_builder_set_member_name(b, "fallback");
 	json_builder_add_string_value(b, GSURF_DARK_MODE_FALLBACK);
 
@@ -817,24 +818,25 @@ module_dark(GsurfDarkModeModule *self, const gchar *host)
 	return configured_dark(self, host);
 }
 
-/* The store's config-layer (`sites:`) dark_mode for @host, or -1. */
-static gint
-config_site_dark(GsurfDarkModeModule *self, const gchar *host)
+/* Whether @host would be dark without a choice for exactly this host: a
+ * choice for a wider pattern ("*.example.org") first, then the store's
+ * config layer (`sites:`), then the module's own rules. */
+static gboolean
+dark_without_choice(GsurfDarkModeModule *self, const gchar *host)
 {
-	g_autoptr(GPtrArray) rules = NULL;
+	g_autoptr(GPtrArray) rules = gsurf_site_settings_list_rules(self->store, "dark_mode");
 	guint i;
 
-	if (self->store == NULL)
-		return -1;
-	rules = gsurf_site_settings_list_rules(self->store, "dark_mode");
 	for (i = 0; i < rules->len; i++) {
 		GsurfSiteSettingsRule *rule = g_ptr_array_index(rules, i);
 
-		if (rule->source == GSURF_SITE_SETTING_SOURCE_CONFIG &&
-		    gsurf_site_settings_pattern_matches(rule->pattern, host))
+		if (rule->source != GSURF_SITE_SETTING_SOURCE_CONFIG &&
+		    g_strcmp0(rule->pattern, host) == 0)
+			continue;
+		if (gsurf_site_settings_pattern_matches(rule->pattern, host))
 			return g_strcmp0(rule->value, "true") == 0;
 	}
-	return -1;
+	return module_dark(self, host);
 }
 
 /* Whether @view is in a temporary container (choices for the session). */
@@ -855,9 +857,9 @@ view_is_temporary(GsurfView *view)
  * mode, else the global mode, else filter). With a site settings store
  * the choice is the site's `dark_mode` setting (for the session only in
  * a temporary container); without one it goes to the old state file. A
- * choice equal to what the site gets anyway (the `sites:` config, else
- * the module's rules) is dropped instead of stored, so only real
- * exceptions are kept.
+ * choice equal to what the site gets anyway (a choice for a wider
+ * pattern, else the `sites:` config, else the module's rules) is dropped
+ * instead of stored, so only real exceptions are kept.
  */
 static void
 toggle_site(GsurfDarkModeModule *self, GsurfView *view)
@@ -876,10 +878,9 @@ toggle_site(GsurfDarkModeModule *self, GsurfView *view)
 	if (self->store != NULL) {
 		g_autoptr(GError) error = NULL;
 		gboolean chosen;
-		gint config = config_site_dark(self, host);
 
 		/* 1. The site settings: what the site gets, and without a choice. */
-		configured = config >= 0 ? config : module_dark(self, host);
+		configured = dark_without_choice(self, host);
 		current = gsurf_site_settings_lookup_boolean(self->store, host, "dark_mode", &chosen)
 			? chosen : configured;
 		want = !current;
@@ -1199,11 +1200,35 @@ gsurf_dark_mode_configure(GsurfModule *module, gpointer config_ptr)
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
 }
 
+/* Hand the open views the state of a module that is @suspended or not. */
+static void
+set_suspended(GsurfDarkModeModule *self, gboolean suspended)
+{
+	if (self->suspended == suspended)
+		return;
+	self->suspended = suspended;
+	self->version++;
+	push_state(self);
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_STATE_JSON]);
+}
+
 static gboolean
 gsurf_dark_mode_activate(GsurfModule *m)
 {
-	follow_store(GSURF_DARK_MODE_MODULE(m));
+	GsurfDarkModeModule *self = GSURF_DARK_MODE_MODULE(m);
+
+	follow_store(self);
+	set_suspended(self, FALSE);
 	return TRUE;
+}
+
+/* Switched off at run time: the open pages go back to their own colours,
+ * and so do the later documents of the views that carry the engine. The
+ * global switch keeps its value for when the module comes back. */
+static void
+gsurf_dark_mode_deactivate(GsurfModule *m)
+{
+	set_suspended(GSURF_DARK_MODE_MODULE(m), TRUE);
 }
 
 static void
@@ -1290,6 +1315,7 @@ gsurf_dark_mode_module_class_init(GsurfDarkModeModuleClass *klass)
 	object_class->set_property = gsurf_dark_mode_module_set_property;
 	object_class->finalize = gsurf_dark_mode_module_finalize;
 	module_class->activate = gsurf_dark_mode_activate;
+	module_class->deactivate = gsurf_dark_mode_deactivate;
 	module_class->get_name = gsurf_dark_mode_get_name;
 	module_class->get_description = gsurf_dark_mode_get_description;
 	module_class->configure = gsurf_dark_mode_configure;

@@ -121,6 +121,8 @@ From highest to lowest, for the top-level page's host:
 
 Switches dark mode off on every page, and back on. It takes effect at once on all open views and on everything loaded afterwards. It is runtime state only: it is not saved, and gsurf always starts with dark mode switched on (the config decides what "on" means). Per-site overrides are kept while it is off.
 
+Switching the *module* off at run time (=gsurfctl module dark_mode off=, =modules.dark_mode.enabled: false= and a reload) also gives the open pages their own colours back, and switching it on darkens them again (since 0.11.3; before, they stayed dark until the tab was closed).
+
 ** Per site: =dark-mode-toggle-site= (=Ctrl+Alt+Shift+d=)
 
 Flips the current page's host between "never dark" and dark:
@@ -128,7 +130,7 @@ Flips the current page's host between "never dark" and dark:
 - if the host is dark now (by rule, global mode or an earlier override), it becomes off;
 - otherwise it becomes dark, with its rule's mode if that rule darkens anything, else the global mode if that does, else =filter=. Legacy =auto= counts as "not dark" here, so toggling a site on always gives a dark page.
 
-The change applies immediately to every open view showing that host. An override that equals what the config already does is removed instead of stored, so toggling twice leaves no trace. Overrides are keyed by the exact host (=www.example.org= and =example.org= are different sites). Pages without a host (=about:=, =file:=, =data:=) cannot be toggled. The echo area names the result (=Dark mode on for example.org=).
+The change applies immediately to every open view showing that host. An override that equals what the page gets without it is removed instead of stored, so toggling twice leaves no trace. That is a runtime choice for a wider pattern (=*.example.org=) if there is one, else what the config does (since 0.11.3; before, the wider choice was not considered, and toggling the host back changed nothing). Overrides are keyed by the exact host (=www.example.org= and =example.org= are different sites). Pages without a host (=about:=, =file:=, =data:=) cannot be toggled. The echo area names the result (=Dark mode on for example.org=).
 
 Since 0.11.0 the toggle writes the site's =dark_mode= per-site setting (=site-settings.yaml=; for the session only in a tab of a temporary container), which the =site-settings= list shows and changes too. "What the config already does" then includes the config's =sites:= section.
 

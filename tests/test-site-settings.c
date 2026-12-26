@@ -1151,6 +1151,26 @@ test_dark_mode(void)
 		g_assert_cmpint(source, ==, GSURF_SITE_SETTING_SOURCE_MODULE);
 	}
 
+	/* 5b. A choice for a wider pattern: the host's own choice is kept as
+	 * long as it differs from that, whatever the module's rules say. */
+	{
+		g_autoptr(GsurfView) sub = view_at("https://a.wide.org/x");
+		guint i;
+
+		g_assert_true(gsurf_site_settings_set(store, "*.wide.org", "dark_mode", "on", &error));
+		g_assert_no_error(error);
+		for (i = 0; i < 4; i++) {
+			g_assert_true(gsurf_action_handler_handle_action(GSURF_ACTION_HANDLER(module),
+				sub, GSURF_ACTION_DARK_MODE_TOGGLE_SITE));
+			g_assert_true(gsurf_site_settings_lookup_boolean(store, "a.wide.org",
+				"dark_mode", &dark));
+			g_assert_cmpint(dark, ==, i % 2 == 1);
+		}
+		g_clear_pointer(&state, g_free);
+		g_object_get(module, "state-json", &state, NULL);
+		g_assert_null(strstr(state, "\"a.wide.org\""));
+	}
+
 	/* 6. A second configure() does not import again (the file is gone). */
 	gsurf_module_configure(module, config);
 	g_assert_false(g_file_test(old, G_FILE_TEST_EXISTS));

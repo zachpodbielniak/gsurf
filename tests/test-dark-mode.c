@@ -1095,6 +1095,33 @@ test_inject_and_live_updates(void)
 	g_object_unref(other);
 }
 
+/* Switching the module off reaches the open views (it left them dark),
+ * and switching it on again brings the configured state back. */
+static void
+test_deactivate_updates_views(void)
+{
+	g_autoptr(GsurfModuleManager) mgr = mgr_with("    mode: filter\n");
+	GsurfModule *module = module_of(mgr);
+	g_autoptr(TestView) view = new_view("https://live.example/");
+	gboolean on = FALSE;
+
+	gsurf_module_manager_dispatch_inject_scripts(mgr, GSURF_VIEW(view), NULL);
+	gsurf_module_deactivate(module);
+	drain();
+	g_assert_cmpuint(view->evaluated->len, ==, 1);
+	g_assert_nonnull(strstr(g_ptr_array_index(view->evaluated, 0), "\"enabled\":false"));
+	g_assert_cmpuint(view->scripts->len, ==, 2);
+	g_assert_nonnull(strstr(g_ptr_array_index(view->scripts, 1), "\"enabled\":false"));
+	/* not the user's global switch */
+	g_object_get(module, "global-on", &on, NULL);
+	g_assert_true(on);
+
+	g_assert_true(gsurf_module_activate(module));
+	drain();
+	g_assert_cmpuint(view->evaluated->len, ==, 2);
+	g_assert_nonnull(strstr(g_ptr_array_index(view->evaluated, 1), "\"enabled\":true"));
+}
+
 static void
 test_inject_preloads_dark_reader(void)
 {
@@ -1201,6 +1228,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/dark-mode/inject-and-live-updates", test_inject_and_live_updates);
 	g_test_add_func("/gsurf/dark-mode/inject-preloads-dark-reader",
 		test_inject_preloads_dark_reader);
+	g_test_add_func("/gsurf/dark-mode/deactivate-updates-views",
+		test_deactivate_updates_views);
 	g_test_add_func("/gsurf/dark-mode/disabled-module", test_disabled_module_is_inert);
 	g_test_add_func("/gsurf/dark-mode/toggles-module-forwards", test_toggles_module_forwards);
 	return g_test_run();
