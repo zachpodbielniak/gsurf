@@ -9,7 +9,7 @@
 | pane | a viewport showing one tab |
 | program in a pane | the tab (web view) |
 
-Tabs no pane shows are *background tabs*: still open, still in the strip and sidebar. Selecting one (sidebar click, `Ctrl+Tab`, `gt`) shows it alone in the *solo view*, panes untouched; the status line shows `[title]` and `solo`. Selecting a pane's tab, a tmux window or a pane command brings the panes back; `C-b !` moves the solo tab into a new window. `Ctrl+t` and foreground links still go into the active pane. `select_background: active_pane` restores the old behaviour (shown in the active pane). Selecting a tab that another tmux window shows switches to that window.
+Tabs no pane shows are *background tabs*: still open, still in the strip and sidebar. Selecting one (sidebar click, `Ctrl+Tab`, `gt`) shows it alone in the *solo view*, panes untouched; the status line shows `[title]` and `solo`. Selecting a pane's tab, a tmux window or a pane command brings the panes back; `C-b !` moves the solo tab into a new window; "Open in Split" on a pane's own tab gives that pane a new tab beside it (0.11.3). `Ctrl+t` and foreground links still go into the active pane. `select_background: active_pane` restores the old behaviour (shown in the active pane). Selecting a tab that another tmux window shows switches to that window.
 
 ## Enable
 

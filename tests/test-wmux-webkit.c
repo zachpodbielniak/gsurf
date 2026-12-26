@@ -2670,6 +2670,104 @@ test_solo(void)
 	h_free(&h);
 }
 
+/* From the solo view: "Open in Split" on a tab a pane behind it shows
+ * splits that pane with a new tab, as on screen (it was refused with the
+ * solo view gone, or took the tab out of its pane); a refused split
+ * leaves the solo view up; and a pane whose tab closes never takes the
+ * solo tab. */
+static void
+test_solo_split_own(void)
+{
+	GsurfModuleManager *mgr = gsurf_module_manager_get_default();
+	H h;
+	GsurfView *a, *b, *bg, *fresh;
+	guint n;
+	guint i;
+
+	if (!gsurf_webkit_test_init() ||
+	    !h_init(&h, "    confirm_kill: false\n    min_pane_pct: 20\n", NULL, NULL))
+		return;
+	a = h.first;
+
+	/* 1. The only pane's own tab. */
+	bg = background_tab(&h, NULL, "bg");
+	WAIT_UNTIL(h.w->fresh_view == 0);   /* no longer "opened just now" */
+	gsurf_window_set_active_view(h.window, bg);
+	g_assert_true(solo_view(&h) == bg);
+	n = gsurf_window_get_n_views(h.window);
+	g_assert_true(gsurf_module_manager_execute_action(mgr, h.window, a,
+		GSURF_ACTION_PANE_SPLIT_RIGHT, NULL));
+	g_assert_null(solo_view(&h));
+	g_assert_cmpuint(n_panes(&h), ==, 2);
+	g_assert_cmpuint(gsurf_window_get_n_views(h.window), ==, n + 1);
+	g_assert_cmpuint(gsurf_wmux_layout_find_payload(cur(&h)->layout, gsurf_view_get_id(a)),
+		!=, GSURF_WMUX_PANE_NONE);
+	fresh = active_view(&h);
+	g_assert_true(fresh != a && fresh != bg);
+	settle();
+	check_invariants(&h);
+
+	/* 2. A tab of a pane that is not the active one: that pane splits. */
+	gsurf_window_set_active_view(h.window, bg);
+	g_assert_true(solo_view(&h) == bg);
+	g_assert_true(gsurf_module_manager_execute_action(mgr, h.window, a,
+		GSURF_ACTION_PANE_SPLIT_DOWN, NULL));
+	g_assert_null(solo_view(&h));
+	g_assert_cmpuint(n_panes(&h), ==, 3);
+	b = active_view(&h);
+	g_assert_cmpuint(gsurf_wmux_layout_neighbor(cur(&h)->layout,
+		gsurf_wmux_layout_find_payload(cur(&h)->layout, gsurf_view_get_id(b)),
+		GSURF_WMUX_DIR_UP, FALSE), ==,
+		gsurf_wmux_layout_find_payload(cur(&h)->layout, gsurf_view_get_id(a)));
+	settle();
+	check_invariants(&h);
+
+	/* 3. No room: refused, and the solo view stays as it is. */
+	for (i = 0, n = 0; i < 4 && n != n_panes(&h); i++) {
+		n = n_panes(&h);
+		cmd(&h, GDK_KEY_quotedbl, SHIFT);
+	}
+	g_assert_cmpuint(n, ==, n_panes(&h));
+	settle();
+	b = active_view(&h);
+	gsurf_window_set_active_view(h.window, bg);
+	g_assert_true(solo_view(&h) == bg);
+	gsurf_module_manager_execute_action(mgr, h.window, b, GSURF_ACTION_PANE_SPLIT_DOWN, NULL);
+	g_assert_true(solo_view(&h) == bg);
+	g_assert_true(active_view(&h) == bg);
+	g_assert_cmpuint(gsurf_wmux_layout_get_n_panes(
+		((GsurfWmuxWin *)g_ptr_array_index(h.w->wins, h.w->current))->layout), ==, n);
+	settle();
+	check_invariants(&h);
+	h_free(&h);
+
+	/* 4. The last pane's tab closes while a tab is solo. With another
+	 *    background tab, that one takes the pane; with only the solo
+	 *    tab left, it moves into the pane. */
+	if (!h_init(&h, "    confirm_kill: false\n", NULL, NULL))
+		return;
+	a = h.first;
+	bg = background_tab(&h, NULL, "bg");
+	b = background_tab(&h, NULL, "b");
+	WAIT_UNTIL(h.w->fresh_view == 0);
+	gsurf_window_set_active_view(h.window, bg);
+	g_assert_true(solo_view(&h) == bg);
+	gsurf_window_remove_view(h.window, a);
+	g_assert_true(solo_view(&h) == bg);
+	g_assert_cmpuint(gsurf_wmux_layout_find_payload(
+		((GsurfWmuxWin *)g_ptr_array_index(h.w->wins, 0))->layout, gsurf_view_get_id(b)),
+		!=, GSURF_WMUX_PANE_NONE);
+	settle();
+	check_invariants(&h);
+	gsurf_window_remove_view(h.window, b);
+	g_assert_null(solo_view(&h));
+	g_assert_true(active_pane_view(&h) == bg);
+	g_assert_true(gsurf_window_get_view_visible(h.window, bg));
+	settle();
+	check_invariants(&h);
+	h_free(&h);
+}
+
 /* Open @name as Ctrl+t does: a new tab added and selected at once. */
 static GsurfView *
 open_fresh(H *h, const gchar *name)
@@ -3404,6 +3502,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/wmux/webkit/mode-indicator", test_mode_indicator);
 	g_test_add_func("/gsurf/wmux/webkit/group-rename", test_group_rename);
 	g_test_add_func("/gsurf/wmux/webkit/solo", test_solo);
+	g_test_add_func("/gsurf/wmux/webkit/solo-split-own", test_solo_split_own);
 	g_test_add_func("/gsurf/wmux/webkit/new-tab", test_new_tab);
 	g_test_add_func("/gsurf/wmux/webkit/wheel-pointer-view", test_wheel_pointer_view);
 

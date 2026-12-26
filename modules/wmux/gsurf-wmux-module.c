@@ -557,17 +557,35 @@ gsurf_wmux_input_init(GsurfInputHandlerInterface *iface)
 /* Actions                                                             */
 /* ------------------------------------------------------------------ */
 
-/* pane-split-right / pane-split-down for @view: a view on screen gets its
- * pane split with a new tab; any other view is shown in a new pane split
- * off the active one. */
+/* The pane of the current tmux window that shows @view, not hidden by a
+ * zoom; the solo view, if one is up, is looked behind. */
+static guint
+current_window_pane(GsurfWmuxModule *self, GsurfView *view)
+{
+	GsurfWmuxWin *win;
+	guint zoomed;
+	guint w;
+	guint p;
+
+	if (view == NULL || !gsurf_wmux_find_view(self, gsurf_view_get_id(view), &w, &p) ||
+	    w != self->current)
+		return GSURF_WMUX_PANE_NONE;
+	win = g_ptr_array_index(self->wins, w);
+	zoomed = gsurf_wmux_layout_get_zoomed(win->layout);
+	return (zoomed == GSURF_WMUX_PANE_NONE || zoomed == p) ? p : GSURF_WMUX_PANE_NONE;
+}
+
+/* pane-split-right / pane-split-down for @view: a view in a pane of the
+ * current tmux window gets that pane split with a new tab (also from the
+ * solo view, which the split leaves); any other view is shown in a new
+ * pane split off the active one. */
 static gboolean
 gsurf_wmux_handle_action(GsurfActionHandler *handler, GsurfView *view, GsurfAction action)
 {
 	GsurfWmuxModule *self = GSURF_WMUX_MODULE(handler);
 	GsurfWmuxSplit split;
 	GsurfWmuxWin *win;
-	guint w;
-	guint p;
+	guint pane;
 
 	if (action == GSURF_ACTION_PANE_SPLIT_RIGHT)
 		split = GSURF_WMUX_SPLIT_H;
@@ -581,16 +599,16 @@ gsurf_wmux_handle_action(GsurfActionHandler *handler, GsurfView *view, GsurfActi
 	if (view == NULL || gsurf_window_get_view_index(self->window, view) < 0)
 		view = gsurf_window_get_active_view(self->window);
 
-	if (self->solo_active)
+	pane = current_window_pane(self, view);
+	if (pane != GSURF_WMUX_PANE_NONE)
+		gsurf_wmux_split(self, pane, split, FALSE, FALSE, 0, FALSE, NULL, NULL, NULL);
+	else if (self->solo_active)
 		/* The solo view's own one-pane layout says nothing about the
 		 * tmux window: no pane here, so gsurf_wmux_split() splits that
 		 * window's active pane (it used to get the solo layout's pane 0,
 		 * which the tmux window may have too). */
 		gsurf_wmux_split(self, GSURF_WMUX_PANE_NONE, split, FALSE, FALSE, 0, FALSE, NULL,
 			view, NULL);
-	else if (view != NULL && gsurf_wmux_view_visible(self, view) &&
-	    gsurf_wmux_find_view(self, gsurf_view_get_id(view), &w, &p))
-		gsurf_wmux_split(self, p, split, FALSE, FALSE, 0, FALSE, NULL, NULL, NULL);
 	else
 		gsurf_wmux_split(self, gsurf_wmux_layout_get_active(win->layout), split, FALSE,
 			FALSE, 0, FALSE, NULL, view, NULL);

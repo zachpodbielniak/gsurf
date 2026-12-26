@@ -198,7 +198,8 @@ gsurf_wmux_win_display_name(GsurfWmuxModule *self, guint index)
 }
 
 /* The next view in window order (after @exclude, wrapping) that no pane
- * shows, other than @exclude itself; NULL when there is none. */
+ * shows, other than @exclude itself and the solo tab (it is on screen on
+ * its own already); NULL when there is none. */
 static GsurfView *
 next_background(GsurfWmuxModule *self, guint64 exclude)
 {
@@ -217,7 +218,8 @@ next_background(GsurfWmuxModule *self, guint64 exclude)
 		GsurfView *view = g_ptr_array_index(views, i);
 		guint64 id = gsurf_view_get_id(view);
 
-		if (id != exclude && !gsurf_wmux_find_view(self, id, NULL, NULL))
+		if (id != exclude && id != gsurf_wmux_solo_id(self) &&
+		    !gsurf_wmux_find_view(self, id, NULL, NULL))
 			return view;
 	}
 	return NULL;
@@ -393,6 +395,8 @@ gsurf_wmux_select_window(GsurfWmuxModule *self, guint index)
  * window, so the window's add_view and the activation that follows find
  * it in the new pane (not the old one).
  *
+ * A refused split changes nothing: asked from the solo view, it stays.
+ *
  * Returns: whether the split happened
  */
 gboolean
@@ -401,6 +405,7 @@ gsurf_wmux_split(GsurfWmuxModule *self, guint pane, GsurfWmuxSplit split, gboole
                  GsurfView *existing, GError **error)
 {
 	GsurfWmuxWin *win;
+	guint64 solo = gsurf_wmux_solo_id(self);
 	gboolean from_solo = gsurf_wmux_leave_solo(self);
 	g_autoptr(GError) local = NULL;
 	g_autofree gchar *load = NULL;
@@ -434,6 +439,8 @@ gsurf_wmux_split(GsurfWmuxModule *self, guint pane, GsurfWmuxSplit split, gboole
 			pct > 0 ? pct : (guint)self->split_ratio, &local);
 		gsurf_wmux_layout_free(trial);
 		if (fits == GSURF_WMUX_PANE_NONE) {
+			if (solo != 0)
+				enter_solo(self, solo);
 			gsurf_wmux_ui_message(self, local->message);
 			gsurf_wmux_ui_sync(self);
 			g_propagate_error(error, g_steal_pointer(&local));
@@ -446,6 +453,8 @@ gsurf_wmux_split(GsurfWmuxModule *self, guint pane, GsurfWmuxSplit split, gboole
 	new_pane = gsurf_wmux_layout_split(win->layout, pane, split, before,
 		pct > 0 ? pct : (guint)self->split_ratio, &local);
 	if (new_pane == GSURF_WMUX_PANE_NONE) {
+		if (solo != 0)
+			enter_solo(self, solo);
 		gsurf_wmux_ui_message(self, local->message);
 		gsurf_wmux_ui_sync(self);
 		g_propagate_error(error, g_steal_pointer(&local));
@@ -460,6 +469,8 @@ gsurf_wmux_split(GsurfWmuxModule *self, guint pane, GsurfWmuxSplit split, gboole
 			uri, &load);
 		if (view == NULL) {
 			gsurf_wmux_layout_remove(win->layout, new_pane, NULL);
+			if (solo != 0)
+				enter_solo(self, solo);
 			gsurf_wmux_ui_sync(self);
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				"split-window: could not create a view");
@@ -983,6 +994,13 @@ wmux_remove_view(GsurfWindowLayout *layout, GsurfWindow *window, GsurfView *view
 		remove_win_at(self, w);
 	} else {
 		next = next_background(self, id);
+		/* Only the solo tab is left, and the tmux window has this one
+		 * pane: the tab moves into it, which looks the same. */
+		if (next == NULL && self->solo_active && w == self->current &&
+		    gsurf_wmux_layout_get_n_panes(win->layout) == 1) {
+			next = window_view(self, gsurf_wmux_solo_id(self));
+			gsurf_wmux_leave_solo(self);
+		}
 		gsurf_wmux_layout_set_payload(win->layout, p, next != NULL ? gsurf_view_get_id(next) : 0);
 	}
 

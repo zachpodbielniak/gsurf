@@ -114,6 +114,8 @@ The panes come back when you:
 
 =C-b != (=break-pane=) in the solo view puts the solo tab in a new tmux window of its own, so a tab you looked at on its own can become part of the layout. =rename-window=, the command prompt and =choose-tree= keep the solo view.
 
+Since 0.11.3 "Open in Split" (=pane-split-right= / =pane-split-down=) in the solo view splits the pane that shows the tab it is asked for with a new tab, as it does with the panes on screen, and puts any other tab beside the active pane; a split that does not fit leaves the solo view up. When the tab of a pane behind the solo view closes and the pane needs another one, it takes a background tab other than the solo one; only when the solo tab is the last one left does it move into the pane.
+
 =select_background: active_pane= keeps the behaviour from before the solo view: a selected background tab is shown in the active pane, and the tab shown there before becomes a background tab.
 
 ** Closing
