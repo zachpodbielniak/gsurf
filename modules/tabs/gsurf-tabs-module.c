@@ -184,14 +184,42 @@ unwatch_view(GsurfTabsModule *self, GsurfView *view)
 	g_signal_handlers_disconnect_by_data(view, self);
 }
 
-/* Remember a closing view's URI for tab-reopen. */
+/* A closed tab, for tab-reopen. */
+typedef struct {
+	gchar *uri;
+	gchar *container;   /* its container's id, NULL = the default one */
+	gchar *name;        /* that container's display name, NULL likewise */
+} ClosedTab;
+
+static void
+closed_tab_free(gpointer data)
+{
+	ClosedTab *tab = data;
+
+	g_free(tab->uri);
+	g_free(tab->container);
+	g_free(tab->name);
+	g_free(tab);
+}
+
+/* Remember a closing view's URI and container for tab-reopen (in memory
+ * only, for this run). */
 static void
 remember_closed(GsurfTabsModule *self, GsurfView *view)
 {
 	const gchar *uri = gsurf_view_get_uri(view);
+	const gchar *id = gsurf_view_get_container_id(view);
+	GsurfContainer *container;
+	ClosedTab *tab;
 
-	if (uri != NULL && *uri != '\0' && g_strcmp0(uri, "about:blank") != 0)
-		g_queue_push_head(self->closed_uris, g_strdup(uri));
+	if (uri == NULL || *uri == '\0' || g_strcmp0(uri, "about:blank") == 0)
+		return;
+	container = gsurf_container_registry_lookup(gsurf_container_registry_get_default(), id);
+	tab = g_new0(ClosedTab, 1);
+	tab->uri = g_strdup(uri);
+	tab->container = g_strdup(id);
+	tab->name = g_strdup(container != NULL ? gsurf_container_get_name(container) : id);
+	g_queue_push_head(self->closed, tab);
 }
 
 /* ------------------------------------------------------------------ */
@@ -199,15 +227,16 @@ remember_closed(GsurfTabsModule *self, GsurfView *view)
 /* ------------------------------------------------------------------ */
 
 static GsurfView *
-open_tab_uri(GsurfWindow *window, const gchar *uri)
+open_tab_uri(GsurfWindow *window, const gchar *uri, const gchar *container)
 {
 	GsurfConfig *config = gsurf_config_get_default();
 	const gchar *target = (uri != NULL && *uri != '\0') ? uri
 		: ((config && config->new_view_uri) ? config->new_view_uri : "about:blank");
-	/* The target doubles as the container placement hint, so a new or
-	 * reopened tab for a host with a containers rule starts in that
-	 * container instead of being reassigned after its first request. */
-	GsurfView *view = gsurf_view_new_full(NULL, NULL, target, FALSE);
+	/* The target doubles as the container placement hint, so a new tab
+	 * for a host with a containers rule starts in that container instead
+	 * of being reassigned after its first request. A reopened tab names
+	 * its @container, which wins. */
+	GsurfView *view = gsurf_view_new_full(NULL, container, target, FALSE);
 
 	if (view == NULL)
 		return NULL;
@@ -218,6 +247,36 @@ open_tab_uri(GsurfWindow *window, const gchar *uri)
 	gsurf_view_load_uri(view, target);
 	g_object_unref(view);
 	return view;
+}
+
+/*
+ * reopen_closed:
+ * @window: where the tab goes
+ * @tab: the closed tab
+ *
+ * Reopens @tab in the container it was in, the default one included: a
+ * temporary container survives its last tab for temp_cleanup_delay
+ * seconds, so its cookies are still there. When the container is gone (a
+ * temporary one cleaned up, a named one removed from the config) the tab
+ * opens in a fresh temporary container and the echo area says so; the
+ * default jar would mix what the user had kept apart.
+ */
+static void
+reopen_closed(GsurfWindow *window, const ClosedTab *tab)
+{
+	GsurfContainerRegistry *registry = gsurf_container_registry_get_default();
+	const gchar *container = tab->container != NULL ? tab->container : GSURF_CONTAINER_DEFAULT;
+
+	if (tab->container != NULL &&
+	    gsurf_container_registry_lookup(registry, tab->container) == NULL) {
+		g_autofree gchar *text = g_strdup_printf("Container %s is gone; "
+			"the tab reopened in a new temporary container", tab->name);
+
+		g_message("gsurf: tabs: %s", text);
+		gsurf_keymap_manager_show_message(gsurf_keymap_manager_get_default(), window, text);
+		container = GSURF_CONTAINER_TEMPORARY;
+	}
+	open_tab_uri(window, tab->uri, container);
 }
 
 void
@@ -775,16 +834,17 @@ tabs_perform(GsurfTabsModule *self, GsurfWindow *window, GsurfAction action)
 
 	switch (action) {
 	case GSURF_ACTION_TAB_NEW:
-		open_tab_uri(window, NULL);
+		open_tab_uri(window, NULL, NULL);
 		return TRUE;
 	case GSURF_ACTION_TAB_CLOSE:
 		remove_active_tab(self, window);
 		return TRUE;
 	case GSURF_ACTION_TAB_REOPEN:
-		if (!g_queue_is_empty(self->closed_uris)) {
-			g_autofree gchar *uri = g_queue_pop_head(self->closed_uris);
+		if (!g_queue_is_empty(self->closed)) {
+			ClosedTab *tab = g_queue_pop_head(self->closed);
 
-			open_tab_uri(window, uri);
+			reopen_closed(window, tab);
+			closed_tab_free(tab);
 		}
 		return TRUE;
 	case GSURF_ACTION_TAB_NEXT:
@@ -1320,9 +1380,9 @@ gsurf_tabs_module_finalize(GObject *object)
 	g_clear_pointer(&self->visible_color, g_free);
 	g_clear_pointer(&self->background_label, g_free);
 	g_clear_pointer(&self->collapsed_groups, g_hash_table_unref);
-	if (self->closed_uris != NULL) {
-		g_queue_free_full(self->closed_uris, g_free);
-		self->closed_uris = NULL;
+	if (self->closed != NULL) {
+		g_queue_free_full(self->closed, closed_tab_free);
+		self->closed = NULL;
 	}
 
 	G_OBJECT_CLASS(gsurf_tabs_module_parent_class)->finalize(object);
@@ -1347,7 +1407,7 @@ static void
 gsurf_tabs_module_init(GsurfTabsModule *self)
 {
 	reset_config(self);
-	self->closed_uris = g_queue_new();
+	self->closed = g_queue_new();
 	self->collapsed_groups = g_hash_table_new(g_direct_hash, g_direct_equal);
 }
 

@@ -40,7 +40,9 @@ When a view is added to the window:
 
 Opening three links from tab A in turn gives =A, A1, A2, A3=, and a link opened from =A1= goes between =A1= and =A2=.
 
-=tab-new= and =tab-reopen= create their view with the URL they are about to load as its container placement hint (=gsurf_view_new_full()=), so with the =containers= module a reopened tab for an assigned host comes back directly in that container instead of being moved after its first request.
+=tab-new= creates its view with the URL it is about to load as its container placement hint (=gsurf_view_new_full()=), so with the =containers= module a tab for an assigned host starts directly in that container instead of being moved after its first request.
+
+=tab-reopen= opens the tab in the container it was closed in (since 0.11.3), the default one included, even when a host rule names another; within =temp_cleanup_delay= that is also the same temporary container, cookies and all. When that container is gone (a temporary one cleaned up, a named one removed from the config), the tab opens in a new temporary container and the echo area says so: neither the default jar nor the host rule's gets a page that was kept apart. The list of closed tabs is in memory only.
 
 ** Closing a tab
 
@@ -256,7 +258,7 @@ The module matches its own keys (=GsurfInputHandler=) and performs the same acti
 | =tab-new=            | =Ctrl+t=                 | Open =new_view_uri= in a new root tab. |
 | =tab-close=          | =Ctrl+w=                 | Close the active tab (never the last one). |
 | =tab-next= / =tab-prev= | =Ctrl+Tab= / =Ctrl+Shift+Tab= | Cycle through the window order, hidden tabs included (activating one expands its ancestors). |
-| =tab-reopen=         | =Ctrl+Shift+t=           | Reopen the most recently closed URI. |
+| =tab-reopen=         | =Ctrl+Shift+t=           | Reopen the most recently closed tab, in its container. |
 | =tab-sidebar-toggle= | =Ctrl+Shift+.=           | Show or hide the sidebar. |
 | =tab-tree-collapse=  | =Ctrl+Shift+[=           | Collapse or expand the active tab's subtree (on a leaf: its parent's). |
 | =tab-move-up=        | =Ctrl+Shift+Page_Up=     | Move the active tab and its subtree above its previous sibling. |

@@ -116,7 +116,7 @@ struct _GsurfTabsModule
 	gboolean      sidebar_shown;  /* toggled at runtime; starts at sidebar */
 	gboolean      syncing;        /* we are reordering the window ourselves */
 	GsurfContainerRegistry *registry; /* the default registry while connected */
-	GQueue       *closed_uris;    /* recently closed URIs, most recent first */
+	GQueue       *closed;         /* recently closed tabs (ClosedTab*), most recent first */
 	GHashTable   *collapsed_groups; /* collapsed group indices (GUINT_TO_POINTER(i + 1)) */
 	gboolean      background_collapsed;
 	guint64       drag_id;        /* the tab a sidebar drag carries, or 0 */

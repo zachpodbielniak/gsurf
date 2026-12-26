@@ -463,6 +463,113 @@ test_tabs_reopen_uses_hint(void)
 	clear_window(fx.window);
 }
 
+/* Close @view with the tabs module, then reopen it; returns the new tab. */
+static GsurfView *
+close_and_reopen(GsurfView *base, GsurfView *view)
+{
+	gsurf_window_set_active_view(fx.window, view);
+	g_assert_true(act(view, GSURF_ACTION_TAB_CLOSE));
+	g_assert_true(act(base, GSURF_ACTION_TAB_REOPEN));
+	g_assert_true(gsurf_window_get_active_view(fx.window) != base);
+	return gsurf_window_get_active_view(fx.window);
+}
+
+/* tab-reopen goes back to the container the tab was in: also against the
+ * host rules, and into a temporary container that is still in its cleanup
+ * delay (its cookies are). A container that is gone gives a new temporary
+ * one, with a message; never the default jar, nor the host's rule. */
+static void
+test_tabs_reopen_container(void)
+{
+	GsurfContainerRegistry *registry = gsurf_container_registry_get_default();
+	g_autofree gchar *page = url("localhost", "/page");
+	g_autofree gchar *other = url("127.0.0.1", "/page");
+	g_autofree gchar *set = url("127.0.0.1", "/set");
+	g_autofree gchar *get = url("127.0.0.1", "/get");
+	g_autofree gchar *temp = NULL;
+	g_autofree gchar *seen = NULL;
+	GsurfModule *tabs;
+	GsurfView *base;
+	GsurfView *view;
+	guint i;
+
+	if (!setup())
+		return;
+	tabs = tabs_module();
+	if (tabs == NULL) {
+		g_test_skip("tabs.so not built");
+		return;
+	}
+	clear_window(fx.window);
+	g_assert_true(gsurf_module_activate(tabs));
+	base = add_tab(fx.window, GSURF_CONTAINER_DEFAULT, NULL);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(base), "about:blank");
+
+	/* 1. In Work, on a host the rules give to Media; and in the default
+	 *    container on that host. Both come back where they were. */
+	view = add_tab(fx.window, "work", page);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(view), page);
+	view = close_and_reopen(base, view);
+	g_assert_cmpstr(gsurf_view_get_container_id(view), ==, "work");
+	wait_loaded(view, page);
+	view = add_tab(fx.window, GSURF_CONTAINER_DEFAULT, page);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(view), page);
+	view = close_and_reopen(base, view);
+	g_assert_null(gsurf_view_get_container_id(view));
+	wait_loaded(view, page);
+	gsurf_webkit_test_spin(100);
+	g_assert_true(gsurf_window_get_active_view(fx.window) == view);
+
+	/* 2. A temporary container within its delay: the same jar. */
+	gsurf_container_registry_set_temp_cleanup_delay(registry, 60);
+	view = add_tab(fx.window, GSURF_CONTAINER_TEMPORARY, set);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(view), set);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(view), get);
+	temp = g_strdup(gsurf_view_get_container_id(view));
+	g_assert_nonnull(temp);
+	view = close_and_reopen(base, view);
+	g_assert_cmpstr(gsurf_view_get_container_id(view), ==, temp);
+	wait_loaded(view, get);
+	seen = gsurf_webkit_test_eval(gsurf_webkit_test_native(view),
+		"document.getElementById('c').textContent");
+	g_assert_cmpstr(seen, ==, "jar=filled");
+
+	/* 3. Cleaned up meanwhile: another temporary container. */
+	gsurf_container_registry_set_temp_cleanup_delay(registry, 0);
+	g_assert_true(act(view, GSURF_ACTION_TAB_CLOSE));
+	for (i = 0; i < 200 && gsurf_container_registry_lookup(registry, temp) != NULL; i++)
+		gsurf_webkit_test_spin(25);
+	g_assert_null(gsurf_container_registry_lookup(registry, temp));
+	g_test_expect_message(NULL, G_LOG_LEVEL_MESSAGE, "*is gone*temporary container*");
+	g_assert_true(act(base, GSURF_ACTION_TAB_REOPEN));
+	g_test_assert_expected_messages();
+	view = gsurf_window_get_active_view(fx.window);
+	g_assert_true(g_str_has_prefix(gsurf_view_get_container_id(view), "tmp-"));
+	g_assert_cmpstr(gsurf_view_get_container_id(view), !=, temp);
+	wait_loaded(view, get);
+
+	/* 4. A named container removed since, on the host Media's rule takes:
+	 *    a temporary one too, and it stays there. */
+	g_assert_nonnull(gsurf_container_registry_define(registry, "gone", "Gone", NULL, NULL));
+	view = add_tab(fx.window, "gone", page);
+	gsurf_webkit_test_load(gsurf_webkit_test_native(view), page);
+	g_assert_true(act(view, GSURF_ACTION_TAB_CLOSE));
+	gsurf_webkit_test_spin(50);
+	g_assert_true(gsurf_container_registry_undefine(registry, "gone", NULL));
+	g_test_expect_message(NULL, G_LOG_LEVEL_MESSAGE, "*Container Gone is gone*");
+	g_assert_true(act(base, GSURF_ACTION_TAB_REOPEN));
+	g_test_assert_expected_messages();
+	view = gsurf_window_get_active_view(fx.window);
+	g_assert_true(g_str_has_prefix(gsurf_view_get_container_id(view), "tmp-"));
+	wait_loaded(view, page);
+	gsurf_webkit_test_spin(100);
+	g_assert_true(gsurf_window_get_active_view(fx.window) == view);
+	(void)other;
+
+	gsurf_module_deactivate(tabs);
+	clear_window(fx.window);
+}
+
 /* A discarded tab that was put in Work on Media's host wakes where it
  * was: the host rules do not take its page to a new tab in Media (which
  * left this one blank). A navigation asked for while it wakes is judged
@@ -959,6 +1066,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/containers-module/webkit/actions", test_actions);
 	g_test_add_func("/gsurf/containers-module/webkit/tabs-reopen-uses-hint",
 		test_tabs_reopen_uses_hint);
+	g_test_add_func("/gsurf/containers-module/webkit/tabs-reopen-container",
+		test_tabs_reopen_container);
 	g_test_add_func("/gsurf/containers-module/webkit/waking-stays", test_waking_stays);
 	g_test_add_func("/gsurf/containers-module/webkit/tabs-context-menu",
 		test_tabs_context_menu);
