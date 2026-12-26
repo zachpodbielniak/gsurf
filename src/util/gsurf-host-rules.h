@@ -186,7 +186,8 @@ gchar *gsurf_host_rules_to_json(GsurfHostRules *self);
  * @self: a #GsurfHostRules
  *
  * Serializes the rules for a web-process extension as `a(sa{sv})`:
- * (pattern, data). Scalar data members become `s`, `x`, `d` or `b`; a
+ * (pattern, data). Scalar data members become `s`, `x`, `d` or `b` (a
+ * quoted scalar is always text: `s`); a
  * sequence of scalars becomes `as`; nested mappings and other shapes are
  * carried as their JSON text (`s`) under the same key.
  *

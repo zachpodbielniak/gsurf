@@ -196,6 +196,8 @@ test_to_variant(void)
 		"  level: 3\n"
 		"  flag: true\n"
 		"  ratio: 0.5\n"
+		"  quoted: \"3\"\n"
+		"  quoted_flag: 'true'\n"
 		"  nested: {a: 1}\n"), "match", &error));
 	g_assert_no_error(error);
 
@@ -217,6 +219,11 @@ test_to_variant(void)
 	g_assert_true(flag);
 	g_assert_true(g_variant_lookup(data, "ratio", "d", &ratio));
 	g_assert_cmpfloat(ratio, ==, 0.5);
+	/* What the user quoted is text, as YAML has it. */
+	g_assert_true(g_variant_lookup(data, "quoted", "&s", &nested));
+	g_assert_cmpstr(nested, ==, "3");
+	g_assert_true(g_variant_lookup(data, "quoted_flag", "&s", &nested));
+	g_assert_cmpstr(nested, ==, "true");
 	g_assert_true(g_variant_lookup(data, "nested", "&s", &nested));
 	g_assert_nonnull(strstr(nested, "\"a\""));
 	/* The match pattern itself is part of the data mapping too. */
