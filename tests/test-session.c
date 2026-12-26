@@ -921,6 +921,36 @@ test_bad_files(void)
 	g_test_assert_expected_messages();
 	gsurf_module_deactivate(host.module);
 
+	/* The first save keeps such a file as .bad, once: what it held may
+	 * be recovered by hand. */
+	{
+		g_autofree gchar *bad = g_strconcat(host.file, ".bad", NULL);
+		g_autofree gchar *kept = NULL;
+		GsurfView *view;
+
+		g_assert_true(g_file_set_contents(host.file, "{ [ my tabs", -1, NULL));
+		g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*is not a valid session*");
+		gsurf_module_activate(host.module);
+		g_test_assert_expected_messages();
+		g_assert_false(g_file_test(bad, G_FILE_TEST_EXISTS));
+		view = add_view(host.window, NULL, NULL, "https://new.example/");
+		g_test_expect_message(NULL, G_LOG_LEVEL_MESSAGE, "*kept the unreadable*");
+		g_assert_true(press_save(&host));
+		g_test_assert_expected_messages();
+		g_assert_true(g_file_get_contents(bad, &kept, NULL, NULL));
+		g_assert_cmpstr(kept, ==, "{ [ my tabs");
+		g_clear_pointer(&kept, g_free);
+		g_assert_true(g_file_get_contents(host.file, &kept, NULL, NULL));
+		g_assert_nonnull(strstr(kept, "https://new.example/"));
+		g_clear_pointer(&kept, g_free);
+		gsurf_view_load_uri(view, "https://newer.example/");
+		g_assert_true(press_save(&host));
+		g_assert_true(g_file_get_contents(bad, &kept, NULL, NULL));
+		g_assert_cmpstr(kept, ==, "{ [ my tabs");
+		gsurf_window_remove_view(host.window, view);
+		gsurf_module_deactivate(host.module);
+	}
+
 	/* Entries without anything restorable are reported one by one. */
 	g_assert_true(g_file_set_contents(host.file,
 		"windows:\n"

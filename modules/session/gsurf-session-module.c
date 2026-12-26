@@ -84,6 +84,7 @@
 
 #include <gsurf/gsurf.h>
 #include <gmodule.h>
+#include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
 #include <yaml-glib.h>
 #include <string.h>
@@ -150,6 +151,7 @@ struct _GsurfSessionModule
 	gboolean  connected;    /* window/application signals connected */
 	gboolean  kiosk;        /* kiosk/PWA process: no session at all */
 	gboolean  ephemeral;    /* the config's: a private browser saves nothing */
+	gboolean  file_bad;     /* path holds something that did not load */
 	guint     save_idle;    /* pending coalesced save, 0 = none */
 	guint     autosave_id;  /* autosave timer, 0 = none */
 
@@ -832,6 +834,7 @@ release_slot(GsurfSessionModule *self)
 		close(self->lock_fd);
 	self->lock_fd = -1;
 	self->slot = -1;
+	self->file_bad = FALSE;
 	g_clear_pointer(&self->path, g_free);
 	g_clear_pointer(&self->last_saved, g_free);
 }
@@ -920,6 +923,28 @@ session_bind(GsurfSessionModule *self)
  * Save
  * =================================================================== */
 
+/* A file that did not load is about to be written over: keep it as
+ * <path>.bad, like the site settings do, so what it held can still be
+ * recovered. Only a file is moved (a directory in its place is left, and
+ * the save reports it). */
+static void
+set_bad_file_aside(GsurfSessionModule *self)
+{
+	g_autofree gchar *bad = NULL;
+
+	if (!self->file_bad)
+		return;
+	self->file_bad = FALSE;
+	if (!g_file_test(self->path, G_FILE_TEST_IS_REGULAR))
+		return;
+	bad = g_strconcat(self->path, ".bad", NULL);
+	if (g_rename(self->path, bad) == 0)
+		g_message("gsurf: session: kept the unreadable '%s' as '%s'", self->path, bad);
+	else
+		g_warning("gsurf: session: cannot keep the unreadable '%s' as '%s': %s",
+			self->path, bad, g_strerror(errno));
+}
+
 /**
  * session_save:
  * @self: the module
@@ -963,6 +988,7 @@ session_save(GsurfSessionModule *self, gboolean force)
 	}
 	if (!force && g_strcmp0(data, self->last_saved) == 0)
 		return;
+	set_bad_file_aside(self);
 	if (!gsurf_private_write(self->path, data, -1, &error)) {
 		g_warning("gsurf: session: cannot save '%s': %s", self->path, error->message);
 		return;
@@ -1374,7 +1400,8 @@ read_yaml_session(const gchar *path)
  * (only with slots: it is `file` itself), then the plain-text session
  * of gsurf <= 0.2. A migrated session is written once in the file in
  * use and the old file is kept. Other slots start empty. A missing
- * session is not an error; an unreadable or malformed one is reported.
+ * session is not an error; an unreadable or malformed one is reported,
+ * and the first save keeps it as <file>.bad.
  *
  * Returns: (transfer full) (nullable): the session, or %NULL
  */
@@ -1388,8 +1415,11 @@ session_load(GsurfSessionModule *self)
 
 	if (self->path == NULL)
 		return NULL;
-	if (g_file_test(self->path, G_FILE_TEST_EXISTS))
-		return read_yaml_session(self->path);
+	if (g_file_test(self->path, G_FILE_TEST_EXISTS)) {
+		session = read_yaml_session(self->path);
+		self->file_bad = (session == NULL);
+		return session;
+	}
 	if (self->slots && self->slot != 0)
 		return NULL;
 
