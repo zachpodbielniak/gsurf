@@ -56,7 +56,8 @@ struct _UsInstallJob {
 	gchar                  *id;
 	gchar                  *old_version; /* the installed version, if any */
 	gchar                  *old_path;
-	gboolean                widens;      /* asks for more than the installed one */
+	GPtrArray              *news;        /* GsurfUserscriptNews*: what it asks for
+	                                      * beyond the installed one (an update) */
 	gboolean                missing;     /* the installed one lacks a download */
 	GPtrArray              *deps;        /* Dep* */
 	guint                   next;
@@ -92,6 +93,7 @@ job_free(UsInstallJob *job)
 	g_free(job->id);
 	g_free(job->old_version);
 	g_free(job->old_path);
+	g_clear_pointer(&job->news, g_ptr_array_unref);
 	g_ptr_array_unref(job->deps);
 	g_clear_object(&job->request);
 	g_object_unref(job->self);
@@ -273,22 +275,49 @@ job_commit(UsInstallJob *job)
 /* The confirmation                                                    */
 /* ================================================================== */
 
-/* @list joined with ", ", or @none when empty. */
+/* How many of a list a row shows. */
+#define JOINED_MAX (12)
+
+/* @list joined with ", ", or @none when empty. A long one is cut; the
+ * count of what is left out says how many of @news (nullable) are in it. */
 static gchar *
-joined(GPtrArray *list, const gchar *none)
+joined(GPtrArray *list, const gchar *none, GPtrArray *news)
 {
 	GString *out;
-	guint i;
+	guint hidden_news = 0;
+	guint i, j;
 
 	if (list->len == 0)
 		return g_strdup(none);
 	out = g_string_new(NULL);
-	for (i = 0; i < list->len && i < 12; i++)
+	for (i = 0; i < list->len && i < JOINED_MAX; i++)
 		g_string_append_printf(out, "%s%s", i > 0 ? ", " : "",
 			(const gchar *)g_ptr_array_index(list, i));
-	if (list->len > 12)
-		g_string_append_printf(out, ", ... (%u more)", list->len - 12);
+	for (i = JOINED_MAX; news != NULL && i < list->len; i++) {
+		for (j = 0; j < news->len; j++)
+			if (strcmp(((GsurfUserscriptNews *)g_ptr_array_index(news, j))->value,
+					g_ptr_array_index(list, i)) == 0)
+				break;
+		hidden_news += j < news->len;
+	}
+	if (hidden_news > 0)
+		g_string_append_printf(out, ", ... (%u more, %u of them NEW: see above)",
+			list->len - JOINED_MAX, hidden_news);
+	else if (list->len > JOINED_MAX)
+		g_string_append_printf(out, ", ... (%u more)", list->len - JOINED_MAX);
 	return g_string_free(out, FALSE);
+}
+
+/* The metadata list @from added to @to: with @broad the broad entries
+ * only, without it the others, so a cut row shows the broad ones. */
+static void
+add_by_reach(GPtrArray *to, GPtrArray *from, gboolean glob, gboolean broad)
+{
+	guint i;
+
+	for (i = 0; i < from->len; i++)
+		if (gsurf_userscript_rule_is_broad(g_ptr_array_index(from, i), glob) == broad)
+			g_ptr_array_add(to, g_ptr_array_index(from, i));
 }
 
 static void
@@ -320,6 +349,56 @@ add_local_file_rows(UsInstallJob *job, GsurfPromptRequest *req)
 			? g_strdup_printf("@%s %s -> %s", d->kind, d->url, real)
 			: g_strdup_printf("@%s %s", d->kind, d->url);
 		add_row(req, "Local file", detail);
+	}
+}
+
+/*
+ * add_news_rows:
+ *
+ * What an update asks for beyond the installed version: a row with the
+ * counts, then one row for each, the farthest reaching first. Nothing is
+ * left out; the list scrolls, and the counts above say how much there is
+ * (a script may add hundreds of rules to bury one).
+ */
+static void
+add_news_rows(UsInstallJob *job, GsurfPromptRequest *req)
+{
+	static const struct { const gchar *label; const gchar *one; const gchar *many; } kinds[] = {
+		[GSURF_USERSCRIPT_NEWS_GRANT] = { "New grant", "grant", "grants" },
+		[GSURF_USERSCRIPT_NEWS_SITE] = { "New site", "site rule", "site rules" },
+		[GSURF_USERSCRIPT_NEWS_EXCLUSION_GONE] =
+			{ "No longer excluded", "exclusion removed", "exclusions removed" },
+		[GSURF_USERSCRIPT_NEWS_CONNECT] = { "New connect", "connect host", "connect hosts" },
+	};
+	guint counts[G_N_ELEMENTS(kinds)] = { 0 };
+	g_autoptr(GString) sum = NULL;
+	guint broad = 0;
+	guint i;
+
+	if (job->news == NULL || job->news->len == 0)
+		return;
+	for (i = 0; i < job->news->len; i++) {
+		GsurfUserscriptNews *n = g_ptr_array_index(job->news, i);
+
+		counts[n->kind]++;
+		broad += n->broad;
+	}
+	sum = g_string_new(NULL);
+	if (broad > 0)
+		g_string_append_printf(sum, "%u for ALL SITES; ", broad);
+	for (i = 0; i < G_N_ELEMENTS(kinds); i++)
+		if (counts[i] > 0)
+			g_string_append_printf(sum, "%u %s, ", counts[i],
+				counts[i] == 1 ? kinds[i].one : kinds[i].many);
+	g_string_truncate(sum, sum->len - 2);
+	gsurf_prompt_request_add_candidate(req, gsurf_prompt_candidate_new("New in this version",
+		sum->str, "no", broad > 0 ? "#f38ba8" : "#f9e2af"));
+
+	for (i = 0; i < job->news->len; i++) {
+		GsurfUserscriptNews *n = g_ptr_array_index(job->news, i);
+
+		gsurf_prompt_request_add_candidate(req, gsurf_prompt_candidate_new(
+			kinds[n->kind].label, n->value, "no", n->broad ? "#f38ba8" : "#f9e2af"));
 	}
 }
 
@@ -364,6 +443,7 @@ job_ask(UsInstallJob *job)
 	g_autoptr(GPtrArray) includes = g_ptr_array_new();
 	g_autoptr(GPtrArray) excludes = g_ptr_array_new();
 	g_autoptr(GPtrArray) requires = g_ptr_array_new();
+	g_autoptr(GPtrArray) connects = g_ptr_array_new();
 	g_autofree gchar *prompt = NULL;
 	g_autofree gchar *first = NULL;
 	g_autofree gchar *version = NULL;
@@ -372,7 +452,9 @@ job_ask(UsInstallJob *job)
 	guint i;
 
 	prompt = update ? g_strdup_printf("Update user script %s%s? (y/n)", m->name,
-		job->widens ? " (it asks for more)" : "")
+		job->news->len == 0 ? "" :
+		((GsurfUserscriptNews *)g_ptr_array_index(job->news, 0))->broad
+			? " (it asks for more, on ALL SITES)" : " (it asks for more)")
 		: g_strdup_printf("Install user script %s? (y/n)", m->name);
 	req = gsurf_prompt_request_new(prompt, GSURF_PROMPT_CATEGORY_TEXT);
 	gsurf_prompt_request_set_list_mode(req, TRUE);
@@ -386,7 +468,9 @@ job_ask(UsInstallJob *job)
 		"#f38ba8"));
 	gsurf_prompt_request_set_selected(req, 1);
 
-	/* 2. What it is and what it asks for. */
+	/* 2. What is new, before anything else; what it is and what it asks
+	 *    for. */
+	add_news_rows(job, req);
 	version = update && g_strcmp0(job->old_version, m->version) != 0
 		? g_strdup_printf("%s -> %s", job->old_version != NULL ? job->old_version : "?",
 			m->version != NULL ? m->version : "?")
@@ -398,33 +482,39 @@ job_ask(UsInstallJob *job)
 		add_row(req, "Author", m->author);
 	if (m->description != NULL)
 		add_row(req, "Description", m->description);
-	for (i = 0; i < m->match->len; i++)
-		g_ptr_array_add(includes, g_ptr_array_index(m->match, i));
-	for (i = 0; i < m->include->len; i++)
-		g_ptr_array_add(includes, g_ptr_array_index(m->include, i));
+	add_by_reach(includes, m->match, FALSE, TRUE);
+	add_by_reach(includes, m->include, TRUE, TRUE);
+	add_by_reach(includes, m->match, FALSE, FALSE);
+	add_by_reach(includes, m->include, TRUE, FALSE);
+	for (i = 0; i < m->connect->len; i++)
+		if (gsurf_userscript_connect_is_broad(g_ptr_array_index(m->connect, i)))
+			g_ptr_array_add(connects, g_ptr_array_index(m->connect, i));
+	for (i = 0; i < m->connect->len; i++)
+		if (!gsurf_userscript_connect_is_broad(g_ptr_array_index(m->connect, i)))
+			g_ptr_array_add(connects, g_ptr_array_index(m->connect, i));
 	for (i = 0; i < m->exclude_match->len; i++)
 		g_ptr_array_add(excludes, g_ptr_array_index(m->exclude_match, i));
 	for (i = 0; i < m->exclude->len; i++)
 		g_ptr_array_add(excludes, g_ptr_array_index(m->exclude, i));
-	text = joined(includes, "every page");
+	text = joined(includes, "every page", job->news);
 	add_row(req, "Matches", text);
 	if (excludes->len > 0) {
 		g_free(text);
-		text = joined(excludes, "");
+		text = joined(excludes, "", NULL);
 		add_row(req, "Excludes", text);
 	}
 	g_free(text);
-	text = gsurf_userscript_meta_is_granted(m) ? joined(m->grant, "")
+	text = gsurf_userscript_meta_is_granted(m) ? joined(m->grant, "", job->news)
 		: g_strdup("none (runs in the page's world)");
 	add_row(req, "Grants", text);
 	g_free(text);
-	text = joined(m->connect, "none (only the page's own host)");
+	text = joined(connects, "none (only the page's own host)", job->news);
 	add_row(req, "Connects", text);
 	for (i = 0; i < job->deps->len; i++)
 		if (strcmp(((Dep *)g_ptr_array_index(job->deps, i))->kind, "require") == 0)
 			g_ptr_array_add(requires, ((Dep *)g_ptr_array_index(job->deps, i))->url);
 	g_free(text);
-	text = joined(requires, "none");
+	text = joined(requires, "none", NULL);
 	add_row(req, "Requires", text);
 	if (m->resource->len > 0) {
 		g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
@@ -441,7 +531,7 @@ job_ask(UsInstallJob *job)
 				d->url));
 		}
 		g_free(text);
-		text = joined(names, "");
+		text = joined(names, "", NULL);
 		add_row(req, "Resources", text);
 	}
 	add_local_file_rows(job, req);
@@ -480,7 +570,7 @@ job_ready(UsInstallJob *job)
 		job_end(job, TRUE);
 		return;
 	}
-	if (!job->confirm || (job->update && job->old_path != NULL && !job->widens)) {
+	if (!job->confirm || (job->update && job->old_path != NULL && job->news->len == 0)) {
 		job_commit(job);
 		return;
 	}
@@ -659,7 +749,7 @@ on_script_fetched(GObject *source, GAsyncResult *result, gpointer user_data)
 	if (installed != NULL && installed->managed) {
 		job->old_path = g_strdup(installed->path);
 		job->old_version = g_strdup(installed->meta->version);
-		job->widens = gsurf_userscript_meta_widens(installed->meta, job->meta);
+		job->news = gsurf_userscript_meta_news(installed->meta, job->meta);
 		job->missing = installed->problem != NULL;
 	}
 

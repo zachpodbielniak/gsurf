@@ -347,6 +347,84 @@ gboolean gsurf_userscript_meta_widens(const GsurfUserscriptMeta *old_meta,
                                       const GsurfUserscriptMeta *new_meta);
 
 /**
+ * GsurfUserscriptNewsKind:
+ * @GSURF_USERSCRIPT_NEWS_GRANT: a new `@grant`
+ * @GSURF_USERSCRIPT_NEWS_SITE: a `@match` or `@include` the old rules do
+ *   not cover (or none at all any more: every page)
+ * @GSURF_USERSCRIPT_NEWS_EXCLUSION_GONE: an `@exclude` or
+ *   `@exclude-match` that is gone
+ * @GSURF_USERSCRIPT_NEWS_CONNECT: a new `@connect`
+ *
+ * What an update asks for that the installed version did not.
+ *
+ * Since: 0.11.3
+ */
+typedef enum {
+	GSURF_USERSCRIPT_NEWS_GRANT,
+	GSURF_USERSCRIPT_NEWS_SITE,
+	GSURF_USERSCRIPT_NEWS_EXCLUSION_GONE,
+	GSURF_USERSCRIPT_NEWS_CONNECT
+} GsurfUserscriptNewsKind;
+
+/**
+ * GsurfUserscriptNews:
+ * @kind: what it is
+ * @value: the rule, grant or host, as written
+ * @broad: it reaches every site, or every one of a top-level domain
+ * @rank: its place in the list (0: @broad)
+ *
+ * One thing an update asks for that the installed version did not.
+ *
+ * Since: 0.11.3
+ */
+typedef struct {
+	GsurfUserscriptNewsKind  kind;
+	gchar                   *value;
+	gboolean                 broad;
+	guint                    rank;
+} GsurfUserscriptNews;
+
+/**
+ * gsurf_userscript_meta_news:
+ * @old_meta: the installed version's metadata
+ * @new_meta: the update's metadata
+ *
+ * Everything gsurf_userscript_meta_widens() finds, ordered so that padding
+ * hides nothing: the broad rules and hosts, then the grants gsurf knows
+ * and the rules whose reach is not known (a regex, a '*' within the
+ * host), then the rest.
+ *
+ * Returns: (transfer full) (element-type GsurfUserscriptNews): the list,
+ *   empty when @new_meta asks for nothing more
+ *
+ * Since: 0.11.3
+ */
+GPtrArray *gsurf_userscript_meta_news(const GsurfUserscriptMeta *old_meta,
+                                      const GsurfUserscriptMeta *new_meta);
+
+/**
+ * gsurf_userscript_rule_is_broad:
+ * @rule: a @match pattern or an @include value
+ * @glob: @rule is an @include (or @exclude) value
+ *
+ * Returns: whether @rule matches every site, or every one of a top-level
+ *   domain (a host of `*`, `*.com` or `*.co.uk`), whatever its path
+ *
+ * Since: 0.11.3
+ */
+gboolean gsurf_userscript_rule_is_broad(const gchar *rule, gboolean glob);
+
+/**
+ * gsurf_userscript_connect_is_broad:
+ * @connect: a @connect value
+ *
+ * Returns: whether @connect is `*` or a top-level domain
+ *
+ * Since: 0.11.3
+ */
+gboolean gsurf_userscript_connect_is_broad(const gchar *connect);
+
+/**
  * gsurf_userscript_sri_verify:
  * @url: a @require/@resource URL, possibly with an integrity fragment
  *   (`#sha256=BASE64-OR-HEX`, also `sha384`, `sha512`, `md5`/`sha1`

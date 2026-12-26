@@ -175,6 +175,13 @@ A link to a =*.user.js= is not shown (the tab keeps its page); a file served as 
 - a =@grant= or a =@connect= the installed version did not have;
 - since 0.11.3, more pages: a =@match= no installed =@match= covers (=https://a.test/*= is covered by =*://*.a.test/*=), an =@include= that was not there word for word, no =@match= / =@include= left at all (every page), or an =@exclude= / =@exclude-match= that is gone.
 
+What is new comes first in that prompt (since 0.11.3), right after =Update= and =Cancel=:
+
+- =New in this version= counts all of it, for example =1 for ALL SITES; 1 grant, 101 site rules, 1 exclusion removed=.
+- Then one row for each: =New site=, =New grant=, =New connect=, =No longer excluded=. None is left out; the list scrolls.
+- What reaches every site goes first, in red, and the question then says =(it asks for more, on ALL SITES)=: a rule whose host is =*=, a whole top-level domain (=*://*.com/*=, =*://*.co.uk/*=; =@connect com=), =@connect *=, or a glob or regex that matches made-up hosts. Next come the known grants and the rules whose reach cannot be told (a regex, a =*= within the host), then the rest. So a script cannot bury =*://*/*= behind hundreds of harmless rules.
+- =Matches=, =Grants= and =Connects= still show 12 entries, broad ones first in =Matches= and =Connects= (in an install prompt, too). When new entries are among those left out the row says so: =... (90 more, 90 of them NEW: see above)=.
+
 An update is code installed without a question, so it is never fetched over plain http, where anyone on the network path could replace it (since 0.11.3): an =http:= =@downloadURL= / =@updateURL= is asked for over =https:= (same host, port and path), except when its host is =localhost= or a loopback address, and a download asked for over https that is redirected to http is refused. A script whose server speaks no https no longer updates by itself (=cannot download https://...=): run =userscript-install URL= again, which asks.
 
 * Commands and minibuffer keys

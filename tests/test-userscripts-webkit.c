@@ -104,6 +104,19 @@ serve(SoupServer *server, SoupServerMessage *msg, const char *path, GHashTable *
 			"// @match http://127.0.0.1/*\n// @match https://bank.test/*\n"
 			"// @grant none\n// ==/UserScript==\n";
 		type = "text/javascript";
+	} else if (g_str_equal(path, "/padded.user.js")) {
+		/* one rule for every site behind 100 harmless ones */
+		GString *text = g_string_new("// ==UserScript==\n// @name Padded\n"
+			"// @namespace test\n// @version 2\n// @match http://127.0.0.1/*\n");
+		guint i;
+
+		for (i = 0; i < 100; i++)
+			g_string_append_printf(text, "// @match https://pad%u.test/*\n", i);
+		g_string_append(text, "// @match *://*/*\n// @grant GM_setValue\n"
+			"// ==/UserScript==\n");
+		echo = g_string_free(text, FALSE);
+		body = echo;
+		type = "text/javascript";
 	} else if (g_str_equal(path, "/bytes")) {
 		/* binary, a 0 byte among it */
 		static const gchar bytes[] = { 'a', 0, 'b', (gchar)0x80, (gchar)0xff, 'c' };
@@ -883,6 +896,60 @@ test_update_wider_sites(void)
 	g_assert_cmpstr(now, ==, text);
 }
 
+/* An update cannot bury a rule for every site in a long list. */
+static void
+test_update_padded(void)
+{
+	H *h = harness();
+	g_autofree gchar *source = NULL;
+	g_autofree gchar *text = NULL;
+	GPtrArray *matches;
+	GsurfPromptRequest *req;
+	static const gchar *const rows[][2] = {
+		{ "New in this version",
+		  "1 for ALL SITES; 1 grant, 101 site rules, 1 exclusion removed" },
+		{ "New site", "*://*/*" },
+		{ "New grant", "GM_setValue" },
+	};
+	guint i, sites = 0;
+
+	if (h == NULL)
+		return;
+	source = url(h, "/padded.user.js");
+	text = g_strdup_printf("// ==UserScript==\n// @name Padded\n// @namespace test\n"
+		"// @version 1\n// @match http://127.0.0.1/*\n// @exclude *bank*\n"
+		"// @downloadURL %s\n// @grant none\n// ==/UserScript==\n", source);
+	put_script(h, "padded.user.js", text);
+	run(h, "userscripts-reload");
+	run(h, "userscripts-update");
+	req = wait_prompt(h);
+	g_assert_cmpstr(gsurf_prompt_request_get_prompt(req), ==,
+		"Update user script Padded (it asks for more, on ALL SITES)? (y/n)");
+
+	/* 1. After Update and Cancel: the counts, then the broad rule. */
+	matches = gsurf_minibuffer_get_matches(minibuffer(h));
+	for (i = 0; i < G_N_ELEMENTS(rows); i++) {
+		GsurfPromptCandidate *c = g_ptr_array_index(matches, i + 2);
+
+		g_assert_cmpstr(c->label, ==, rows[i][0]);
+		g_assert_cmpstr(c->detail, ==, rows[i][1]);
+	}
+	/* 2. Every new rule has a row; the cut one says new ones are in it. */
+	for (i = 0; i < matches->len; i++) {
+		GsurfPromptCandidate *c = g_ptr_array_index(matches, i);
+
+		sites += g_strcmp0(c->label, "New site") == 0;
+		if (g_strcmp0(c->label, "Matches") == 0) {
+			g_assert_true(g_str_has_prefix(c->detail, "*://*/*, "));
+			g_assert_true(g_str_has_suffix(c->detail,
+				"(90 more, 90 of them NEW: see above)"));
+		}
+	}
+	g_assert_cmpuint(sites, ==, 101);
+	g_assert_true(has_row(h, "No longer excluded", "*bank*"));
+	press(h, GDK_KEY_n);
+}
+
 /* userscript-install FILE takes files from anywhere, and shows each one;
  * the installed version keeps its downloads when the new one cannot be
  * written. */
@@ -1056,6 +1123,7 @@ main(int argc, char *argv[])
 		test_install_hostless_require);
 	g_test_add_func("/userscripts-webkit/local-files-confined", test_local_files_confined);
 	g_test_add_func("/userscripts-webkit/update-wider-sites", test_update_wider_sites);
+	g_test_add_func("/userscripts-webkit/update-padded", test_update_padded);
 	g_test_add_func("/userscripts-webkit/install-local-files", test_install_local_files);
 	g_test_add_func("/userscripts-webkit/file-monitor", test_file_monitor);
 	g_test_add_func("/userscripts-webkit/menu", test_menu);

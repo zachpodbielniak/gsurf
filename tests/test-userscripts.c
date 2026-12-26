@@ -1178,6 +1178,64 @@ test_widens_sites(void)
 	}
 }
 
+/* What an update asks for anew, broad rules first: padding buries nothing. */
+static void
+test_news_order(void)
+{
+	static const struct { const gchar *rule; gboolean glob; gboolean want; } reach[] = {
+		{ "*://*/*", FALSE, TRUE }, { "<all_urls>", FALSE, TRUE },
+		{ "https://*/login*", FALSE, TRUE }, { "*://*.com/*", FALSE, TRUE },
+		{ "*://*.co.uk/*", FALSE, TRUE }, { "*://*.a.test/*", FALSE, FALSE },
+		{ "https://a.test/*", FALSE, FALSE }, { "*://*.t.co/*", FALSE, FALSE },
+		{ "*", TRUE, TRUE }, { "http*", TRUE, TRUE }, { "http*://*/x", TRUE, TRUE },
+		{ "/^https?:\\/\\/.*/", TRUE, TRUE }, { "/a\\.test/", TRUE, FALSE },
+		{ "https://a.test/*", TRUE, FALSE },
+	};
+	g_autoptr(GString) rules = g_string_new("@match https://a.test/*\n@connect a.test\n");
+	g_autoptr(GsurfUserscriptMeta) before = meta_with(
+		"@match https://a.test/*\n@exclude https://a.test/bank*\n@connect a.test");
+	g_autoptr(GsurfUserscriptMeta) after = NULL;
+	g_autoptr(GPtrArray) news = NULL;
+	static const struct { GsurfUserscriptNewsKind kind; const gchar *value; } first[] = {
+		{ GSURF_USERSCRIPT_NEWS_SITE, "*://*/*" },
+		{ GSURF_USERSCRIPT_NEWS_CONNECT, "*" },
+		{ GSURF_USERSCRIPT_NEWS_GRANT, "GM_xmlhttpRequest" },
+		{ GSURF_USERSCRIPT_NEWS_SITE, "/^https:..(?!.*gsurf-probe)/" },
+	};
+	gboolean unexcluded = FALSE;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(reach); i++) {
+		g_test_message("%s", reach[i].rule);
+		g_assert_cmpint(gsurf_userscript_rule_is_broad(reach[i].rule, reach[i].glob), ==,
+			reach[i].want);
+	}
+	g_assert_true(gsurf_userscript_connect_is_broad("com"));
+	g_assert_false(gsurf_userscript_connect_is_broad("t.co"));
+	g_assert_false(gsurf_userscript_connect_is_broad("localhost"));
+	g_assert_false(gsurf_userscript_connect_is_broad("::1"));
+
+	for (i = 0; i < 200; i++)
+		g_string_append_printf(rules, "@match https://pad%u.test/*\n@connect pad%u.test\n"
+			"@grant GM_pad%u\n", i, i, i);
+	g_string_append(rules, "@match *://*/*\n@include /^https:..(?!.*gsurf-probe)/\n"
+		"@connect *\n@grant GM_xmlhttpRequest");
+	after = meta_with(rules->str);
+	news = gsurf_userscript_meta_news(before, after);
+	g_assert_cmpuint(news->len, ==, 3 * 200 + 4 + 1);
+	for (i = 0; i < G_N_ELEMENTS(first); i++) {
+		GsurfUserscriptNews *n = g_ptr_array_index(news, i);
+
+		g_assert_cmpstr(n->value, ==, first[i].value);
+		g_assert_cmpint(n->kind, ==, first[i].kind);
+		g_assert_cmpint(n->broad, ==, i < 2);
+	}
+	for (; i < news->len; i++)
+		unexcluded = unexcluded || ((GsurfUserscriptNews *)g_ptr_array_index(news, i))->kind ==
+			GSURF_USERSCRIPT_NEWS_EXCLUSION_GONE;
+	g_assert_true(unexcluded);
+}
+
 /* A UTF-8 byte order mark before the block does not hide it (#532). */
 static void
 test_meta_bom(void)
@@ -1213,6 +1271,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts/values-unreadable", test_values_unreadable);
 	g_test_add_func("/userscripts/values-two-processes", test_values_two_processes);
 	g_test_add_func("/userscripts/widens-sites", test_widens_sites);
+	g_test_add_func("/userscripts/news-order", test_news_order);
 	g_test_add_func("/userscripts/state", test_state);
 	g_test_add_func("/userscripts/wrap/shape", test_wrap_shape);
 	g_test_add_func("/userscripts/wrap/granted", test_wrap_granted);

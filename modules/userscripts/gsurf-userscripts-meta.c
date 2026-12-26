@@ -866,58 +866,214 @@ match_covered(const gchar *pattern, const gchar *wider)
 	       g_regex_match_simple(source, https, G_REGEX_CASELESS, 0);
 }
 
-/* Whether every rule of @matches (match patterns) and @globs (@include or
- * @exclude values) is covered by @in_matches and @in_globs. A glob or a
- * regex only counts as covered by itself or by "*". */
+/* Whether the rule @value (@glob: an @include or @exclude, else a match
+ * pattern) is covered by @in_matches and @in_globs. A glob or a regex
+ * only counts as covered by itself or by "*"; an invalid match pattern
+ * matches nothing. */
 static gboolean
-rules_covered(GPtrArray *matches, GPtrArray *globs, GPtrArray *in_matches, GPtrArray *in_globs)
+rule_covered(const gchar *value, gboolean glob, GPtrArray *in_matches, GPtrArray *in_globs)
 {
-	guint i, j;
+	g_autofree gchar *valid = NULL;
+	guint i;
 
 	if (g_ptr_array_find_with_equal_func(in_globs, "*", g_str_equal, NULL))
 		return TRUE;
-	for (i = 0; i < globs->len; i++)
-		if (!g_ptr_array_find_with_equal_func(in_globs, g_ptr_array_index(globs, i),
-				g_str_equal, NULL))
-			return FALSE;
-	for (i = 0; i < matches->len; i++) {
-		const gchar *pattern = g_ptr_array_index(matches, i);
-		g_autofree gchar *valid = gsurf_userscript_match_to_regex(pattern, NULL);
-		gboolean covered = valid == NULL;   /* an invalid one matches nothing */
+	if (glob)
+		return g_ptr_array_find_with_equal_func(in_globs, value, g_str_equal, NULL);
+	valid = gsurf_userscript_match_to_regex(value, NULL);
+	if (valid == NULL)
+		return TRUE;
+	for (i = 0; i < in_matches->len; i++)
+		if (match_covered(value, g_ptr_array_index(in_matches, i)))
+			return TRUE;
+	return FALSE;
+}
 
-		for (j = 0; !covered && j < in_matches->len; j++)
-			covered = match_covered(pattern, g_ptr_array_index(in_matches, j));
-		if (!covered)
-			return FALSE;
+/* Whether @domain is one nobody owns alone: a top-level domain, or a
+ * registry's usual second level such as "co.uk" (there is no public
+ * suffix list here). */
+static gboolean
+domain_is_shared(const gchar *domain)
+{
+	static const gchar *const second[] = {
+		"ac", "co", "com", "edu", "gob", "gov", "ne", "net", "or", "org", NULL
+	};
+	const gchar *dot = strchr(domain, '.');
+	g_autofree gchar *label = NULL;
+
+	if (*domain == '\0' || strchr(domain, ':') != NULL)   /* (an IPv6 address) */
+		return FALSE;
+	if (dot == NULL)
+		return g_ascii_strcasecmp(domain, "localhost") != 0 &&
+			g_ascii_strcasecmp(domain, "self") != 0;
+	label = g_ascii_strdown(domain, dot - domain);
+	return g_strv_contains(second, label) && strlen(dot + 1) == 2;
+}
+
+gboolean
+gsurf_userscript_connect_is_broad(const gchar *connect)
+{
+	g_return_val_if_fail(connect != NULL, FALSE);
+
+	return strcmp(connect, "*") == 0 || domain_is_shared(connect);
+}
+
+/* How far a site rule reaches: 0 every site, or every one of a top-level
+ * domain; 1 not known (a regex, or a '*' in the middle of the host); 2
+ * the sites it names. */
+static guint
+rule_reach(const gchar *rule, gboolean glob)
+{
+	/* hosts no script would name */
+	static const gchar *const probes[] = {
+		"https://gsurf-probe.invalid/", "http://q7-gsurf-probe.example/a/b?c=d",
+		"https://www.gsurf-probe.com/", NULL
+	};
+	const gchar *sep = strstr(rule, "://");
+	g_autoptr(GsurfUserscriptMeta) alone = NULL;
+	g_autofree gchar *block = NULL;
+	g_autofree gchar *host = NULL;
+	guint i;
+
+	/* 1. A rule that matches such a host. */
+	block = g_strdup_printf("// ==UserScript==\n// @name x\n// @%s %s\n// ==/UserScript==\n",
+		glob ? "include" : "match", rule);
+	alone = gsurf_userscript_meta_parse(block, -1);
+	for (i = 0; probes[i] != NULL; i++)
+		if (gsurf_userscript_meta_matches(alone, probes[i]))
+			return 0;
+	/* 2. A regex, or a glob whose host cannot be told. */
+	if (glob && (rule[0] == '/' || sep == NULL))
+		return 1;
+	if (sep == NULL)
+		return 2;
+	/* 3. By the host: "*", "*.com", "*.co.uk"; the path does not matter. */
+	host = g_strndup(sep + 3, strcspn(sep + 3, "/"));
+	if (strcmp(host, "*") == 0)
+		return 0;
+	if (g_str_has_prefix(host, "*.")) {
+		gchar *port = strrchr(host, ':');
+
+		if (port != NULL)
+			*port = '\0';
+		if (strchr(host + 2, '*') == NULL)
+			return domain_is_shared(host + 2) ? 0 : 2;
 	}
-	return TRUE;
+	return strchr(host, '*') != NULL ? 1 : 2;
+}
+
+gboolean
+gsurf_userscript_rule_is_broad(const gchar *rule, gboolean glob)
+{
+	g_return_val_if_fail(rule != NULL, FALSE);
+
+	return rule_reach(rule, glob) == 0;
+}
+
+static void
+news_free(gpointer data)
+{
+	GsurfUserscriptNews *n = data;
+
+	g_free(n->value);
+	g_free(n);
+}
+
+static void
+add_news(GPtrArray *news, GsurfUserscriptNewsKind kind, const gchar *value, guint rank)
+{
+	GsurfUserscriptNews *n = g_new0(GsurfUserscriptNews, 1);
+
+	n->kind = kind;
+	n->value = g_strdup(value);
+	n->broad = rank == 0;
+	n->rank = rank;
+	g_ptr_array_add(news, n);
+}
+
+/* The rules of @list that @in_matches and @in_globs do not cover. */
+static void
+add_rule_news(GPtrArray *news, GsurfUserscriptNewsKind kind, GPtrArray *list, gboolean glob,
+              GPtrArray *in_matches, GPtrArray *in_globs)
+{
+	guint i;
+
+	for (i = 0; i < list->len; i++) {
+		const gchar *rule = g_ptr_array_index(list, i);
+
+		if (!rule_covered(rule, glob, in_matches, in_globs))
+			add_news(news, kind, rule, rule_reach(rule, glob));
+	}
+}
+
+static gint
+compare_news(gconstpointer a, gconstpointer b)
+{
+	const GsurfUserscriptNews *x = a;
+	const GsurfUserscriptNews *y = b;
+
+	return (x->rank > y->rank) - (x->rank < y->rank);
+}
+
+GPtrArray *
+gsurf_userscript_meta_news(const GsurfUserscriptMeta *old_meta,
+                           const GsurfUserscriptMeta *new_meta)
+{
+	GPtrArray *news = g_ptr_array_new_with_free_func(news_free);
+	guint i;
+
+	g_return_val_if_fail(old_meta != NULL, news);
+	g_return_val_if_fail(new_meta != NULL, news);
+
+	/* 1. Grants. The ones gsurf knows are few, so they go before what can
+	 *    be listed by the hundred; the others grant nothing. */
+	for (i = 0; i < new_meta->grant->len; i++) {
+		const gchar *grant = g_ptr_array_index(new_meta->grant, i);
+		const gchar *base = grant_base(grant);
+		gboolean known = base != grant ? g_strv_contains(gm_apis, base)
+		                               : g_strv_contains(plain_grants, grant);
+
+		if (strcmp(grant, "none") != 0 && !list_has(old_meta->grant, grant, TRUE))
+			add_news(news, GSURF_USERSCRIPT_NEWS_GRANT, grant, known ? 1 : 3);
+	}
+	/* 2. The pages it runs in: every page now, or a rule the old ones do
+	 *    not cover; or an exclusion that is gone. */
+	if (old_meta->has_include_rules && !new_meta->has_include_rules)
+		add_news(news, GSURF_USERSCRIPT_NEWS_SITE, "every page (no @match or @include)", 0);
+	else if (old_meta->has_include_rules) {
+		add_rule_news(news, GSURF_USERSCRIPT_NEWS_SITE, new_meta->match, FALSE,
+			old_meta->match, old_meta->include);
+		add_rule_news(news, GSURF_USERSCRIPT_NEWS_SITE, new_meta->include, TRUE,
+			old_meta->match, old_meta->include);
+	}
+	add_rule_news(news, GSURF_USERSCRIPT_NEWS_EXCLUSION_GONE, old_meta->exclude_match, FALSE,
+		new_meta->exclude_match, new_meta->exclude);
+	add_rule_news(news, GSURF_USERSCRIPT_NEWS_EXCLUSION_GONE, old_meta->exclude, TRUE,
+		new_meta->exclude_match, new_meta->exclude);
+	/* 3. Hosts it may send requests to. */
+	for (i = 0; i < new_meta->connect->len; i++) {
+		const gchar *connect = g_ptr_array_index(new_meta->connect, i);
+
+		if (!list_has(old_meta->connect, connect, FALSE))
+			add_news(news, GSURF_USERSCRIPT_NEWS_CONNECT, connect,
+				gsurf_userscript_connect_is_broad(connect) ? 0 : 2);
+	}
+	/* 4. The farthest reaching first (a stable sort). */
+	g_ptr_array_sort_values(news, compare_news);
+	return news;
 }
 
 gboolean
 gsurf_userscript_meta_widens(const GsurfUserscriptMeta *old_meta,
                              const GsurfUserscriptMeta *new_meta)
 {
-	guint i;
+	g_autoptr(GPtrArray) news = NULL;
 
 	g_return_val_if_fail(old_meta != NULL, TRUE);
 	g_return_val_if_fail(new_meta != NULL, TRUE);
 
-	for (i = 0; i < new_meta->grant->len; i++) {
-		const gchar *grant = g_ptr_array_index(new_meta->grant, i);
-
-		if (strcmp(grant, "none") != 0 && !list_has(old_meta->grant, grant, TRUE))
-			return TRUE;
-	}
-	for (i = 0; i < new_meta->connect->len; i++)
-		if (!list_has(old_meta->connect, g_ptr_array_index(new_meta->connect, i), FALSE))
-			return TRUE;
-	/* The pages it runs in: every page now, or a rule the old ones do not
-	 * cover; or an exclusion that is gone. */
-	if (old_meta->has_include_rules && (!new_meta->has_include_rules ||
-	    !rules_covered(new_meta->match, new_meta->include, old_meta->match, old_meta->include)))
-		return TRUE;
-	return !rules_covered(old_meta->exclude_match, old_meta->exclude,
-		new_meta->exclude_match, new_meta->exclude);
+	news = gsurf_userscript_meta_news(old_meta, new_meta);
+	return news->len > 0;
 }
 
 /* ================================================================== */
