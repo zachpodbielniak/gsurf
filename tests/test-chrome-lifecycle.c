@@ -774,6 +774,17 @@ test_address_bar_mode(void)
 	chrome_teardown(&c);
 }
 
+/* Open the find bar, type @text and press Enter. */
+static void
+find_bar_confirm(Chrome *c, GsurfModule *module, GtkWidget *entry, const gchar *text)
+{
+	g_assert_true(gsurf_action_handler_handle_action(GSURF_ACTION_HANDLER(module),
+		c->first, GSURF_ACTION_FIND));
+	g_assert_true(gtk_widget_get_visible(gtk_widget_get_parent(entry)));
+	set_entry_text(entry, text);
+	g_signal_emit_by_name(entry, "activate");
+}
+
 /* The find action reveals the bar; Enter confirms a search and returns to
  * the page where n/N step; Shift+Enter steps back; Escape closes and clears. */
 static void
@@ -840,6 +851,27 @@ test_find_bar_keys(void)
 	g_assert_false(gtk_widget_get_visible(bar));
 	g_assert_false(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module),
 		c.first, GDK_KEY_n, 0, GSURF_MOD_NONE, GSURF_MODE_NORMAL));
+
+	/* Escape in the page ends a search too, and only while the bar is up. */
+	g_assert_false(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module),
+		c.first, GDK_KEY_Escape, 0, GSURF_MOD_NONE, GSURF_MODE_NORMAL));
+	find_bar_confirm(&c, module, entry, "needle");
+	g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module),
+		c.first, GDK_KEY_Escape, 0, GSURF_MOD_NONE, GSURF_MODE_NORMAL));
+	g_assert_false(gtk_widget_get_visible(bar));
+	g_assert_cmpstr(first->find_text, ==, "");
+	g_assert_cmpstr(entry_text(entry), ==, "");
+
+	/* Enter with nothing typed hides it. */
+	find_bar_confirm(&c, module, entry, "");
+	g_assert_false(gtk_widget_get_visible(bar));
+
+	/* So does another page in the searched tab, not one in another tab. */
+	find_bar_confirm(&c, module, entry, "needle");
+	gsurf_module_manager_dispatch_after_navigate(c.manager, c.second, "https://b.test/");
+	g_assert_true(gtk_widget_get_visible(bar));
+	gsurf_module_manager_dispatch_after_navigate(c.manager, c.first, "https://b.test/");
+	g_assert_false(gtk_widget_get_visible(bar));
 
 	/* A search in the first tab, closed with the second in front: the
 	 * highlights go from the first, and the second is not touched. */

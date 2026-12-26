@@ -126,6 +126,25 @@ gsurf_chrome_widget_has_focus(GtkWidget *widget)
 }
 
 /**
+ * gsurf_chrome_widget_is_window_focus:
+ * @widget: a chrome widget
+ *
+ * Like gsurf_chrome_widget_has_focus(), but also %TRUE while the window
+ * itself is in the background: the keys come back to @widget with it.
+ *
+ * Returns: %TRUE if @widget is where its window's keyboard focus is
+ */
+static inline gboolean
+gsurf_chrome_widget_is_window_focus(GtkWidget *widget)
+{
+#ifdef GSURF_BACKEND_GTK4
+	return gsurf_chrome_widget_has_focus(widget);
+#else
+	return gtk_widget_is_focus(widget);
+#endif
+}
+
+/**
  * gsurf_chrome_box_pack:
  * @box: a horizontal or vertical #GtkBox
  * @child: the widget to append
@@ -245,6 +264,60 @@ gsurf_chrome_on_key_press_event(GtkWidget   *widget,
 	return func(widget, event->keyval, (GdkModifierType)event->state, user_data);
 }
 #endif
+
+/* Object data: the GTK4 focus controller of the focus-leave helpers. */
+#define GSURF_CHROME_FOCUS_CONTROLLER_DATA "gsurf-chrome-focus-controller"
+
+/**
+ * gsurf_chrome_connect_focus_leave:
+ * @widget: a chrome widget (typically an entry)
+ * @func: the handler, `void func(gpointer user_data)`
+ * @user_data: data for @func
+ *
+ * Calls @func when the keyboard focus leaves @widget, also when the whole
+ * window loses it. The window's focus widget may not be updated yet: check
+ * gsurf_chrome_widget_is_window_focus() from an idle callback.
+ */
+static inline void
+gsurf_chrome_connect_focus_leave(GtkWidget *widget, void (*func)(gpointer), gpointer user_data)
+{
+#ifdef GSURF_BACKEND_GTK4
+	GtkEventController *controller = gtk_event_controller_focus_new();
+
+	g_signal_connect_swapped(controller, "leave", G_CALLBACK(func), user_data);
+	/* The widget owns it; remembered (borrowed) for the disconnect. */
+	gtk_widget_add_controller(widget, controller);
+	g_object_set_data(G_OBJECT(widget), GSURF_CHROME_FOCUS_CONTROLLER_DATA, controller);
+#else
+	/* "notify" rather than "focus-out-event", whose handler returns a
+	 * value; it is emitted on entering too, which callers ignore by the
+	 * check above. */
+	g_signal_connect_swapped(widget, "notify::has-focus", G_CALLBACK(func), user_data);
+#endif
+}
+
+/**
+ * gsurf_chrome_disconnect_focus_leave:
+ * @widget: a widget passed to gsurf_chrome_connect_focus_leave()
+ * @user_data: the data it was connected with
+ *
+ * Undoes gsurf_chrome_connect_focus_leave(). Safe to call more than once.
+ */
+static inline void
+gsurf_chrome_disconnect_focus_leave(GtkWidget *widget, gpointer user_data)
+{
+#ifdef GSURF_BACKEND_GTK4
+	GtkEventController *controller = g_object_steal_data(G_OBJECT(widget),
+		GSURF_CHROME_FOCUS_CONTROLLER_DATA);
+
+	if (controller != NULL) {
+		g_signal_handlers_disconnect_by_data(controller, user_data);
+		gtk_widget_remove_controller(widget, controller);
+	}
+#else
+	g_signal_handlers_disconnect_by_data(widget, user_data);
+#endif
+}
 
 /**
  * gsurf_chrome_connect_key_press:
