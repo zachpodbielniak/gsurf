@@ -11,6 +11,8 @@ Configuration is merged in this order (later overrides earlier):
 
 Each file overlays the ones before it key by key, the =modules:= section included (since 0.8.0): a later file that sets =modules.session.auto_restore= changes only that option, and a module it does not mention keeps what the earlier files gave it. A list or a map (=hosts=, =bindings=, a list of rules) is replaced as a whole. An unknown option or a value of the wrong type under =modules:= is reported (=gsurf: config: modules.<name>.<key>: ...=) and ignored. Every built-in module's options are a typed C struct (=config->modules.<name>=, [[file:c-config.org][C configuration]], "Module options").
 
+The core sections check their values too (since 0.11.3): a boolean is =true=/=false=, =yes=/=no=, =on=/=off= or =1=/=0=, a number is a plain one (=16=, not =16px=), and anything else is reported (=gsurf: config: tls.strict: expected true or false, not ...=) and leaves the option as it was. Before, =tls: {strict: 1}= read as false and switched the certificate checks off. An empty file, or one with comments only, sets nothing and is not an error.
+
 Generate a starting point:
 
 #+begin_src sh

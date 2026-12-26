@@ -49,7 +49,7 @@ leaves every other module without `enabled: true`, so modal, chromebar, search_e
 
 `webkit.webrtc: true` also enables media streams (WebKit needs both). Relative paths resolve against the directory gsurf was launched from, not its runtime working directory.
 
-**Not read by the core** although the default file lists them: `storage.download_dir` (use `modules.downloads.dir`), `window.show_in_title`, and the root sections `search_engines:`, `uri_params:`, `site_styles:`, `cert_pins:` (use `modules.search_engines`, `modules.uri_params`, `modules.site_styles`, `modules.cert_manager.pins`). Unknown keys are ignored without a warning, so a typo silently does nothing.
+**Not read by the core** although the default file lists them: `storage.download_dir` (use `modules.downloads.dir`), `window.show_in_title`, and the root sections `search_engines:`, `uri_params:`, `site_styles:`, `cert_pins:` (use `modules.search_engines`, `modules.uri_params`, `modules.site_styles`, `modules.cert_manager.pins`). Unknown keys are ignored without a warning, so a typo silently does nothing. A bad *value* of a core key is reported and the default kept (since 0.11.3): booleans accept `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`; numbers are plain (`16`, not `16px`).
 
 ## Editing workflow
 

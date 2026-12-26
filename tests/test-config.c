@@ -276,6 +276,71 @@ test_non_mapping_root(void)
 	g_assert_cmpstr(c->homepage, ==, "about:blank");
 }
 
+/* A value a core option cannot take is reported and changes nothing:
+ * `strict: 1` and `sandbox: ture` used to read as FALSE and switch the
+ * protection off, `16px` as a font size of 0. */
+static void
+test_core_scalars(void)
+{
+	g_autoptr(GsurfConfig) c = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+	guint font = c->settings->default_font_size;
+	gdouble zoom = c->default_zoom;
+
+	g_assert_true(c->tls_strict);
+	g_assert_true(c->sandbox);
+	/* 1. what every other option accepts */
+	g_assert_true(gsurf_config_load_from_data(c,
+		"tls: {strict: 1}\nbrowser: {sandbox: on, default_zoom: 1.5}\n"
+		"webkit: {javascript: 0, default_font_size: 18}\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_true(c->tls_strict);
+	g_assert_true(c->sandbox);
+	g_assert_false(c->settings->javascript);
+	g_assert_cmpfloat(c->default_zoom, ==, 1.5);
+	g_assert_cmpuint(c->settings->default_font_size, ==, 18);
+	c->default_zoom = zoom;
+	c->settings->default_font_size = font;
+
+	/* 2. what none of them can read */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*browser.default_zoom*'150%'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*browser.sandbox*'ture'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*webkit.default_font_size*'16px'*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*tls.strict*'yep'*");
+	g_assert_true(gsurf_config_load_from_data(c,
+		"tls: {strict: yep}\nbrowser: {sandbox: ture, default_zoom: 150%}\n"
+		"webkit: {default_font_size: 16px}\n", -1, &error));
+	g_test_assert_expected_messages();
+	g_assert_no_error(error);
+	g_assert_true(c->tls_strict);
+	g_assert_true(c->sandbox);
+	g_assert_cmpfloat(c->default_zoom, ==, zoom);
+	g_assert_cmpuint(c->settings->default_font_size, ==, font);
+
+	/* 3. out of range */
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*browser.default_zoom must be*");
+	g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "*webkit.default_font_size must be*");
+	g_assert_true(gsurf_config_load_from_data(c,
+		"browser: {default_zoom: 0}\nwebkit: {default_font_size: -2}\n", -1, &error));
+	g_test_assert_expected_messages();
+	g_assert_cmpfloat(c->default_zoom, ==, zoom);
+	g_assert_cmpuint(c->settings->default_font_size, ==, font);
+}
+
+/* A file with nothing in it sets nothing; it is not an error. */
+static void
+test_empty_config(void)
+{
+	g_autoptr(GsurfConfig) c = gsurf_config_new();
+	g_autoptr(GError) error = NULL;
+
+	g_assert_true(gsurf_config_load_from_data(c, "", -1, &error));
+	g_assert_no_error(error);
+	g_assert_true(gsurf_config_load_from_data(c, "# only a comment\n", -1, &error));
+	g_assert_no_error(error);
+	g_assert_cmpstr(c->homepage, ==, "about:blank");
+}
+
 static void
 test_default_singleton(void)
 {
@@ -418,6 +483,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/config/yaml-unbind", test_yaml_unbind);
 	g_test_add_func("/gsurf/config/default-wheel-zoom", test_default_wheel_zoom);
 	g_test_add_func("/gsurf/config/non-mapping-root", test_non_mapping_root);
+	g_test_add_func("/gsurf/config/core-scalars", test_core_scalars);
+	g_test_add_func("/gsurf/config/empty", test_empty_config);
 	g_test_add_func("/gsurf/config/default-singleton", test_default_singleton);
 	g_test_add_func("/gsurf/config/null-homepage", test_null_homepage);
 	return g_test_run();

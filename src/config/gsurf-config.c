@@ -6,6 +6,7 @@
  */
 
 #include "config/gsurf-config.h"
+#include "config/gsurf-config-field-private.h"
 #include "config/gsurf-module-configs-private.h"
 #include "core/gsurf-site-settings.h"
 #include "util/gsurf-keys.h"
@@ -34,45 +35,83 @@ expand_config_path(const gchar *path)
 	return gsurf_resolve_path(path);
 }
 
+/*
+ * The typed scalars of the core sections. Only a value that reads as one
+ * changes @out: anything else is reported and leaves the default. (yaml-glib
+ * alone answers FALSE or 0 for what it does not recognise, so `tls: {strict:
+ * 1}` used to turn certificate checks off, and `16px` was a font size of 0.)
+ */
+static YamlNode *
+section_node(YamlMapping *map, const gchar *section, const gchar *key, gchar **where)
+{
+	if (!yaml_mapping_has_member(map, key))
+		return NULL;
+	*where = section != NULL ? g_strconcat(section, ".", key, NULL) : g_strdup(key);
+	return yaml_mapping_get_member(map, key);
+}
+
+static void
+load_bool(YamlMapping *map, const gchar *section, const gchar *key, gboolean *out)
+{
+	g_autofree gchar *where = NULL;
+	YamlNode *node = section_node(map, section, key, &where);
+
+	if (node != NULL)
+		gsurf_config_node_bool(node, where, out);
+}
+
+static gboolean
+load_int(YamlMapping *map, const gchar *section, const gchar *key, gint *out)
+{
+	g_autofree gchar *where = NULL;
+	YamlNode *node = section_node(map, section, key, &where);
+
+	return node != NULL && gsurf_config_node_int(node, where, out);
+}
+
+static gboolean
+load_double(YamlMapping *map, const gchar *section, const gchar *key, gdouble *out)
+{
+	g_autofree gchar *where = NULL;
+	YamlNode *node = section_node(map, section, key, &where);
+
+	return node != NULL && gsurf_config_node_double(node, where, out);
+}
+
+static void
+load_font_size(YamlMapping *map, const gchar *key, guint *out)
+{
+	gint size = 0;
+
+	if (!load_int(map, "webkit", key, &size))
+		return;
+	if (size >= 1 && size <= 1000)
+		*out = (guint)size;
+	else
+		g_warning("gsurf: config: webkit.%s must be 1 to 1000 pixels; keeping %u", key, *out);
+}
+
 static void
 parse_webkit_settings(GsurfSettings *s, YamlMapping *w)
 {
-	if (yaml_mapping_has_member(w, "javascript"))
-		s->javascript = yaml_mapping_get_boolean_member(w, "javascript");
-	if (yaml_mapping_has_member(w, "images"))
-		s->images = yaml_mapping_get_boolean_member(w, "images");
-	if (yaml_mapping_has_member(w, "webgl"))
-		s->webgl = yaml_mapping_get_boolean_member(w, "webgl");
-	if (yaml_mapping_has_member(w, "webaudio"))
-		s->webaudio = yaml_mapping_get_boolean_member(w, "webaudio");
-	if (yaml_mapping_has_member(w, "media"))
-		s->media = yaml_mapping_get_boolean_member(w, "media");
-	if (yaml_mapping_has_member(w, "media_stream"))
-		s->media_stream = yaml_mapping_get_boolean_member(w, "media_stream");
-	if (yaml_mapping_has_member(w, "webrtc"))
-		s->webrtc = yaml_mapping_get_boolean_member(w, "webrtc");
-	if (yaml_mapping_has_member(w, "plugins"))
-		s->plugins = yaml_mapping_get_boolean_member(w, "plugins");
-	if (yaml_mapping_has_member(w, "smooth_scrolling"))
-		s->smooth_scrolling = yaml_mapping_get_boolean_member(w, "smooth_scrolling");
-	if (yaml_mapping_has_member(w, "caret_browsing"))
-		s->caret_browsing = yaml_mapping_get_boolean_member(w, "caret_browsing");
-	if (yaml_mapping_has_member(w, "dns_prefetch"))
-		s->dns_prefetch = yaml_mapping_get_boolean_member(w, "dns_prefetch");
-	if (yaml_mapping_has_member(w, "hyperlink_auditing"))
-		s->hyperlink_auditing = yaml_mapping_get_boolean_member(w, "hyperlink_auditing");
-	if (yaml_mapping_has_member(w, "site_quirks"))
-		s->site_quirks = yaml_mapping_get_boolean_member(w, "site_quirks");
-	if (yaml_mapping_has_member(w, "developer_extras"))
-		s->developer_extras = yaml_mapping_get_boolean_member(w, "developer_extras");
-	if (yaml_mapping_has_member(w, "javascript_can_open_windows"))
-		s->js_can_open_windows = yaml_mapping_get_boolean_member(w, "javascript_can_open_windows");
-	if (yaml_mapping_has_member(w, "javascript_can_access_clipboard"))
-		s->js_can_access_clipboard = yaml_mapping_get_boolean_member(w, "javascript_can_access_clipboard");
-	if (yaml_mapping_has_member(w, "default_font_size"))
-		s->default_font_size = (guint)yaml_mapping_get_int_member(w, "default_font_size");
-	if (yaml_mapping_has_member(w, "default_monospace_font_size"))
-		s->default_monospace_font_size = (guint)yaml_mapping_get_int_member(w, "default_monospace_font_size");
+	load_bool(w, "webkit", "javascript", &s->javascript);
+	load_bool(w, "webkit", "images", &s->images);
+	load_bool(w, "webkit", "webgl", &s->webgl);
+	load_bool(w, "webkit", "webaudio", &s->webaudio);
+	load_bool(w, "webkit", "media", &s->media);
+	load_bool(w, "webkit", "media_stream", &s->media_stream);
+	load_bool(w, "webkit", "webrtc", &s->webrtc);
+	load_bool(w, "webkit", "plugins", &s->plugins);
+	load_bool(w, "webkit", "smooth_scrolling", &s->smooth_scrolling);
+	load_bool(w, "webkit", "caret_browsing", &s->caret_browsing);
+	load_bool(w, "webkit", "dns_prefetch", &s->dns_prefetch);
+	load_bool(w, "webkit", "hyperlink_auditing", &s->hyperlink_auditing);
+	load_bool(w, "webkit", "site_quirks", &s->site_quirks);
+	load_bool(w, "webkit", "developer_extras", &s->developer_extras);
+	load_bool(w, "webkit", "javascript_can_open_windows", &s->js_can_open_windows);
+	load_bool(w, "webkit", "javascript_can_access_clipboard", &s->js_can_access_clipboard);
+	load_font_size(w, "default_font_size", &s->default_font_size);
+	load_font_size(w, "default_monospace_font_size", &s->default_monospace_font_size);
 	if (yaml_mapping_has_member(w, "default_charset"))
 		gsurf_settings_set_default_charset(s, yaml_mapping_get_string_member(w, "default_charset"));
 }
@@ -121,6 +160,7 @@ static void
 parse_keymap(GsurfConfig *self, YamlMapping *m)
 {
 	static const gchar *const known[] = { "profile", "which_key_delay", "profiles", NULL };
+	gint delay = 0;
 	guint i;
 
 	for (i = 0; i < yaml_mapping_get_size(m); i++)
@@ -132,14 +172,12 @@ parse_keymap(GsurfConfig *self, YamlMapping *m)
 		g_free(self->keymap_profile);
 		self->keymap_profile = (profile != NULL && *profile != '\0') ? g_strdup(profile) : NULL;
 	}
-	if (yaml_mapping_has_member(m, "which_key_delay")) {
-		gint64 delay = yaml_mapping_get_int_member(m, "which_key_delay");
-
+	if (load_int(m, "keymap", "which_key_delay", &delay)) {
 		if (delay < -1 || delay > 60000)
 			g_warning("keymap.which_key_delay must be -1 to 60000 ms; keeping %d",
 				self->which_key_delay);
 		else
-			self->which_key_delay = (gint)delay;
+			self->which_key_delay = delay;
 	}
 	if (yaml_mapping_has_member(m, "profiles")) {
 		YamlNode *node = yaml_mapping_get_member(m, "profiles");
@@ -317,12 +355,15 @@ static void
 parse_root(GsurfConfig *self, YamlMapping *root)
 {
 	YamlMapping *m;
+	gdouble number = 0.0;
+	gint whole = 0;
+	gboolean ignore_yaml = FALSE;
 
 	/* ignore_yaml: true -> skip this document entirely, keeping whatever is
 	 * already set (built-in defaults / previously-loaded config). Equivalent
 	 * to passing --no-yaml-config. Mirrors gst's behavior. */
-	if (yaml_mapping_has_member(root, "ignore_yaml") &&
-	    yaml_mapping_get_boolean_member(root, "ignore_yaml"))
+	load_bool(root, NULL, "ignore_yaml", &ignore_yaml);
+	if (ignore_yaml)
 		return;
 
 	/* browser: */
@@ -342,24 +383,24 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 			g_free(self->new_view_uri);
 			self->new_view_uri = g_strdup(v != NULL && *v != '\0' ? v : "about:blank");
 		}
-		if (yaml_mapping_has_member(m, "default_zoom"))
-			self->default_zoom = yaml_mapping_get_double_member(m, "default_zoom");
-		if (yaml_mapping_has_member(m, "remember_zoom"))
-			self->remember_zoom = yaml_mapping_get_boolean_member(m, "remember_zoom");
-		if (yaml_mapping_has_member(m, "smooth_scroll"))
-			self->smooth_scroll = yaml_mapping_get_boolean_member(m, "smooth_scroll");
-		if (yaml_mapping_has_member(m, "fullscreen_on_start"))
-			self->fullscreen_on_start = yaml_mapping_get_boolean_member(m, "fullscreen_on_start");
+		if (load_double(m, "browser", "default_zoom", &number)) {
+			if (number > 0.0 && number <= 100.0)
+				self->default_zoom = number;
+			else
+				g_warning("gsurf: config: browser.default_zoom must be more than 0 "
+					"(1.0 is 100%%) and at most 100; keeping %g", self->default_zoom);
+		}
+		load_bool(m, "browser", "remember_zoom", &self->remember_zoom);
+		load_bool(m, "browser", "smooth_scroll", &self->smooth_scroll);
+		load_bool(m, "browser", "fullscreen_on_start", &self->fullscreen_on_start);
 		if (yaml_mapping_has_member(m, "languages"))
 			parse_language_list(m, "languages", &self->languages);
 		/* Spell checking (since 0.9.0). */
-		if (yaml_mapping_has_member(m, "spell_check"))
-			self->spell_check = yaml_mapping_get_boolean_member(m, "spell_check");
+		load_bool(m, "browser", "spell_check", &self->spell_check);
 		if (yaml_mapping_has_member(m, "spell_languages"))
 			parse_language_list(m, "spell_languages", &self->spell_languages);
 		/* The web-process sandbox (since 0.10.0). */
-		if (yaml_mapping_has_member(m, "sandbox"))
-			self->sandbox = yaml_mapping_get_boolean_member(m, "sandbox");
+		load_bool(m, "browser", "sandbox", &self->sandbox);
 	}
 
 	/* user_agent: (top level) */
@@ -423,8 +464,7 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 			g_free(self->cache_dir);
 			self->cache_dir = expand_config_path(yaml_mapping_get_string_member(m, "cache_dir"));
 		}
-		if (yaml_mapping_has_member(m, "enable_disk_cache"))
-			self->enable_disk_cache = yaml_mapping_get_boolean_member(m, "enable_disk_cache");
+		load_bool(m, "storage", "enable_disk_cache", &self->enable_disk_cache);
 	}
 
 	/* network: */
@@ -441,20 +481,18 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 				self->proxy_uri = g_strdup(yaml_mapping_get_string_member(proxy, "uri"));
 			}
 		}
-		if (yaml_mapping_has_member(m, "do_not_track"))
-			self->do_not_track = yaml_mapping_get_boolean_member(m, "do_not_track");
+		load_bool(m, "network", "do_not_track", &self->do_not_track);
 	}
 
 	/* tls: */
 	m = yaml_mapping_get_mapping_member(root, "tls");
-	if (m != NULL && yaml_mapping_has_member(m, "strict"))
-		self->tls_strict = yaml_mapping_get_boolean_member(m, "strict");
+	if (m != NULL)
+		load_bool(m, "tls", "strict", &self->tls_strict);
 
 	/* control: (the control socket, docs/control.org) */
 	m = yaml_mapping_get_mapping_member(root, "control");
 	if (m != NULL) {
-		if (yaml_mapping_has_member(m, "enabled"))
-			self->control_enabled = yaml_mapping_get_boolean_member(m, "enabled");
+		load_bool(m, "control", "enabled", &self->control_enabled);
 		if (yaml_mapping_has_member(m, "name")) {
 			const gchar *name = yaml_mapping_get_string_member(m, "name");
 
@@ -478,15 +516,11 @@ parse_root(GsurfConfig *self, YamlMapping *root)
 			g_free(self->lrg_environment);
 			self->lrg_environment = (v != NULL && *v != '\0') ? g_strdup(v) : NULL;
 		}
-		if (yaml_mapping_has_member(m, "background-fps"))
-			self->lrg_background_fps =
-				CLAMP(yaml_mapping_get_double_member(m, "background-fps"), 0.2, 60.0);
-		if (yaml_mapping_has_member(m, "history-depth"))
-			self->lrg_history_depth =
-				CLAMP((gint)yaml_mapping_get_int_member(m, "history-depth"), 1, 32);
-		if (yaml_mapping_has_member(m, "reading-single-tab"))
-			self->lrg_reading_single_tab =
-				yaml_mapping_get_boolean_member(m, "reading-single-tab");
+		if (load_double(m, "lrg", "background-fps", &number))
+			self->lrg_background_fps = CLAMP(number, 0.2, 60.0);
+		if (load_int(m, "lrg", "history-depth", &whole))
+			self->lrg_history_depth = CLAMP(whole, 1, 32);
+		load_bool(m, "lrg", "reading-single-tab", &self->lrg_reading_single_tab);
 	}
 
 	/* editor: the external editor of edit-in-editor (since 0.10.0,
@@ -558,8 +592,9 @@ gsurf_config_load_from_file(GsurfConfig *self, const gchar *path, GError **error
 		return FALSE;
 
 	doc = yaml_parser_get_document(parser, 0);
+	/* empty, or comments only: a config that sets nothing */
 	if (doc == NULL)
-		return FALSE;
+		return TRUE;
 
 	ok = load_document(self, doc, error);
 	if (ok) {
@@ -587,8 +622,9 @@ gsurf_config_load_from_data(GsurfConfig *self, const gchar *data, gssize length,
 		return FALSE;
 
 	doc = yaml_parser_get_document(parser, 0);
+	/* empty, or comments only: a config that sets nothing */
 	if (doc == NULL)
-		return FALSE;
+		return TRUE;
 
 	ok = load_document(self, doc, error);
 	return ok;
