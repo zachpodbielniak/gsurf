@@ -160,3 +160,5 @@ Implement `GsurfControlProvider` (`register_methods`) and call `gsurf_control_se
 ## Security
 
 Anything that can connect can run JavaScript in the user's pages, read them and open URLs: the user's own shell trust. Never forward the socket over SSH without the user asking. Kiosk mode refuses opening, reopening and navigating views, `page.eval`, module toggles and the actions kiosk forbids. A secret hold (set by `page.fill_secret`) refuses `page.eval`, `page.screenshot`, `window.screenshot`, `lrg.screenshot` and the mcp `execute_javascript`/`screenshot`/`save_screenshot` with -32003 until the view commits a navigation to a new document.
+
+Since 0.11.3 a client may close its writing side after its last request (a final newline is optional) and still gets every answer.

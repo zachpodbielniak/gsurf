@@ -179,6 +179,9 @@ struct _Conn {
 	GCancellable       *cancellable;
 	GQueue              writes;      /* GBytes*, the head being written */
 	gboolean            writing;
+	guint               requests;    /* lines not yet answered */
+	gboolean            ended;       /* the client sends no more; close once
+	                                  * everything it asked is answered */
 	gboolean            closed;
 	gboolean            subscribed;
 	GHashTable         *topics;      /* subscribed topics; NULL = all */
@@ -226,6 +229,7 @@ static const gchar *const core_topics[] = {
 static void conn_send(Conn *conn, const gchar *line);
 static void conn_close(Conn *conn);
 static void conn_unref(Conn *conn);
+static void conn_maybe_end(Conn *conn);
 static void request_unref(Request *request);
 static void watch_window(GsurfControlServer *self, GsurfWindow *window);
 static void unwatch_window(GsurfControlServer *self, GsurfWindow *window);
@@ -291,6 +295,7 @@ request_new(Conn *conn, GTask *task, gboolean batch)
 	r->refs = 1;
 	if (conn != NULL) {
 		g_atomic_int_inc(&conn->refs);
+		conn->requests++;
 		r->conn = conn;
 	}
 	r->task = task != NULL ? g_object_ref(task) : NULL;
@@ -339,8 +344,12 @@ request_maybe_finish(Request *r)
 		}
 		line = node_to_line(root);
 	}
-	if (r->conn != NULL && line != NULL)
-		conn_send(r->conn, line);
+	if (r->conn != NULL) {
+		r->conn->requests--;
+		if (line != NULL)
+			conn_send(r->conn, line);
+		conn_maybe_end(r->conn);
+	}
 	if (r->task != NULL)
 		g_task_return_pointer(r->task, g_steal_pointer(&line), g_free);
 }
@@ -683,6 +692,7 @@ on_written(GObject *source, GAsyncResult *result, gpointer user_data)
 	}
 	g_bytes_unref(g_queue_pop_head(&conn->writes));
 	conn_flush(conn);
+	conn_maybe_end(conn);
 	conn_unref(conn);
 }
 
@@ -713,6 +723,49 @@ conn_close(Conn *conn)
 		g_ptr_array_remove(server->conns, conn);  /* drops the list's ref */
 }
 
+/* Closes @conn when the client has sent its last line and has every
+ * answer. */
+static void
+conn_maybe_end(Conn *conn)
+{
+	if (conn->ended && conn->requests == 0 && g_queue_is_empty(&conn->writes))
+		conn_close(conn);
+}
+
+/* The client closed both ways: nobody reads the answers any more. */
+static gboolean
+on_hangup(GSocket *socket, GIOCondition condition, gpointer user_data)
+{
+	(void)socket;
+	(void)condition;
+	conn_close(user_data);
+	return G_SOURCE_REMOVE;
+}
+
+/*
+ * The client sends no more. It may only have closed its writing side
+ * ("printf ... | socat - UNIX-CONNECT:..."), so what it asked is still
+ * answered; without a pending answer the connection closes at once, a
+ * subscription included.
+ */
+static void
+conn_end(Conn *conn)
+{
+	g_autoptr(GSource) source = NULL;
+
+	conn->ended = TRUE;
+	conn_maybe_end(conn);
+	if (conn->closed)
+		return;
+	/* while the answers are on their way, notice when it goes for good */
+	source = g_socket_create_source(g_socket_connection_get_socket(conn->connection),
+		G_IO_HUP, conn->cancellable);
+	g_atomic_int_inc(&conn->refs);
+	g_source_set_callback(source, G_SOURCE_FUNC(on_hangup), conn,
+		(GDestroyNotify)conn_unref);
+	g_source_attach(source, g_main_context_get_thread_default());
+}
+
 static void on_bytes(GObject *source, GAsyncResult *result, gpointer user_data);
 
 /* How much one read asks for. */
@@ -734,7 +787,8 @@ conn_read(Conn *conn)
  * never sent a newline made gsurf hold all of it. Now the cap applies to
  * what is buffered: more than GSURF_CONTROL_MAX_LINE without a newline
  * ends the connection. A line ends at "\n"; a "\r" before it is
- * stripped with the other blanks.
+ * stripped with the other blanks. The last line may end with the stream
+ * instead.
  */
 static void
 on_bytes(GObject *source, GAsyncResult *result, gpointer user_data)
@@ -747,10 +801,24 @@ on_bytes(GObject *source, GAsyncResult *result, gpointer user_data)
 
 	bytes = g_input_stream_read_bytes_finish(G_INPUT_STREAM(source), result, &error);
 
-	/* 1. End of stream, an error or a cancelled read: the client is gone. */
-	if (bytes == NULL || g_bytes_get_size(bytes) == 0 || conn->closed ||
-	    conn->server == NULL) {
+	/* 1. An error or a cancelled read: the client is gone. At the end of
+	 *    the stream it only stopped sending: what is left is a line. */
+	if (bytes == NULL || conn->closed || conn->server == NULL) {
 		conn_close(conn);
+		conn_unref(conn);
+		return;
+	}
+	if (g_bytes_get_size(bytes) == 0) {
+		g_autofree gchar *line = conn->pending->len > 0
+			? g_strndup((const gchar *)conn->pending->data, conn->pending->len)
+			: g_strdup("");
+
+		g_byte_array_set_size(conn->pending, 0);
+		g_strstrip(line);
+		if (*line != '\0')
+			handle_line(conn->server, conn, NULL, line);
+		if (!conn->closed)
+			conn_end(conn);
 		conn_unref(conn);
 		return;
 	}
@@ -779,7 +847,7 @@ on_bytes(GObject *source, GAsyncResult *result, gpointer user_data)
 		g_autofree gchar *text = node_to_line(answer);
 
 		conn_send(conn, text);
-		conn_close(conn);
+		conn_end(conn);
 		conn_unref(conn);
 		return;
 	}

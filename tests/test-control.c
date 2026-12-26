@@ -1195,6 +1195,135 @@ test_line_reader(void)
 }
 
 
+/* Answers after 50 ms, as a page that takes its time. */
+static gboolean
+late_answer(gpointer data)
+{
+	GsurfControlInvocation *inv = data;
+	JsonNode *node = json_node_new(JSON_NODE_VALUE);
+
+	json_node_set_string(node, "late");
+	gsurf_control_invocation_return_value(inv, node);
+	g_object_unref(inv);
+	return G_SOURCE_REMOVE;
+}
+
+static GsurfControlInvocation *never_asked;
+
+/* Leaves its call open; the test answers it. */
+static void
+never_method(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	(void)server;
+	(void)data;
+	never_asked = inv;
+}
+
+static void
+late_method(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	(void)server;
+	(void)data;
+	g_timeout_add(50, late_answer, g_object_ref(inv));
+}
+
+/* Sends @text on a new connection to @path, closes the writing side and
+ * returns everything the server says until it closes. */
+static gchar *
+send_and_half_close(const gchar *path, const gchar *text)
+{
+	g_autoptr(GSocketClient) client = g_socket_client_new();
+	g_autoptr(GSocketAddress) address = g_unix_socket_address_new(path);
+	g_autoptr(GSocketConnection) connection = NULL;
+	g_autoptr(GString) got = g_string_new(NULL);
+	GSocket *socket;
+	gchar buffer[4096];
+	gssize n;
+	guint i;
+
+	connection = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(address), NULL, NULL);
+	g_assert_nonnull(connection);
+	socket = g_socket_connection_get_socket(connection);
+	g_assert_cmpint(g_socket_send(socket, text, strlen(text), NULL, NULL), ==,
+		(gssize)strlen(text));
+	g_assert_true(g_socket_shutdown(socket, FALSE, TRUE, NULL));
+	g_socket_set_blocking(socket, FALSE);
+	for (i = 0; i < 3000; i++) {
+		g_main_context_iteration(NULL, FALSE);
+		n = g_socket_receive(socket, buffer, sizeof(buffer), NULL, NULL);
+		if (n == 0)
+			return g_string_free(g_steal_pointer(&got), FALSE);
+		if (n > 0)
+			g_string_append_len(got, buffer, n);
+		g_usleep(1000);
+	}
+	g_error("the server did not close the connection; it said: %s", got->str);
+	return NULL;
+}
+
+/* A client that stops sending still gets its answers, the one to a last
+ * line without a newline included; one that goes away does not linger. */
+static void
+test_half_close(void)
+{
+	g_autoptr(GsurfControlServer) server = gsurf_control_server_new(NULL);
+	g_autofree gchar *dir = g_build_filename(tmp_root, "half", NULL);
+	g_autofree gchar *path = g_build_filename(dir, "h.sock", NULL);
+	gchar *said;
+	guint i;
+
+	g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+	gsurf_control_server_add_method(server, "test.echo", NULL, NULL, echo_method, NULL, NULL);
+	gsurf_control_server_add_method(server, "test.late", NULL, NULL, late_method, NULL, NULL);
+	g_assert_true(gsurf_control_server_start(server, path, NULL));
+
+	/* 1. A late answer, and one to an unfinished line. */
+	said = send_and_half_close(path,
+		"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"test.late\"}\n"
+		"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"test.echo\"}");
+	ASSERT_HAS(said, "\"id\":1,\"result\":\"late\"");
+	ASSERT_HAS(said, "\"id\":2,\"result\":{}");
+	g_free(said);
+
+	/* 2. Nothing asked, or only a subscription: closed at once. */
+	said = send_and_half_close(path, "");
+	g_assert_cmpstr(said, ==, "");
+	g_free(said);
+	said = send_and_half_close(path,
+		"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"events.subscribe\"}\n");
+	ASSERT_HAS(said, "\"id\":3");
+	g_free(said);
+	g_assert_cmpuint(gsurf_control_server_get_n_clients(server), ==, 0);
+
+	/* 3. Closed for good while an answer is pending: dropped before it. */
+	{
+		g_autoptr(GSocketClient) client = g_socket_client_new();
+		g_autoptr(GSocketAddress) address = g_unix_socket_address_new(path);
+		GSocketConnection *connection = g_socket_client_connect(client,
+			G_SOCKET_CONNECTABLE(address), NULL, NULL);
+		static const gchar ask[] = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"test.never\"}\n";
+
+		gsurf_control_server_add_method(server, "test.never", NULL, NULL, never_method, NULL,
+			NULL);
+		g_assert_nonnull(connection);
+		g_assert_cmpint(g_socket_send(g_socket_connection_get_socket(connection), ask,
+			strlen(ask), NULL, NULL), >, 0);
+		for (i = 0; i < 2000 && never_asked == NULL; i++) {
+			g_main_context_iteration(NULL, FALSE);
+			g_usleep(1000);
+		}
+		g_assert_nonnull(never_asked);
+		g_object_unref(connection);
+		for (i = 0; i < 2000 && gsurf_control_server_get_n_clients(server) > 0; i++) {
+			g_main_context_iteration(NULL, FALSE);
+			g_usleep(1000);
+		}
+		g_assert_cmpuint(gsurf_control_server_get_n_clients(server), ==, 0);
+		gsurf_control_invocation_return_value(never_asked, NULL);
+	}
+	gsurf_control_server_stop(server);
+}
+
 /* A stopped server leaves nothing connected to the keymap manager
  * (#541): started again, it would otherwise report every keymap event
  * twice. */
@@ -1235,6 +1364,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/control/keymap", test_keymap_methods);
 	g_test_add_func("/gsurf/control/client", test_client);
 	g_test_add_func("/gsurf/control/line-reader", test_line_reader);
+	g_test_add_func("/gsurf/control/half-close", test_half_close);
 	g_test_add_func("/gsurf/control/stop-unwatches", test_stop_unwatches);
 	g_test_add_func("/gsurf/control/discovery", test_discovery);
 	g_test_add_func("/gsurf/control/name-link", test_name_link);
