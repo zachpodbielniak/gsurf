@@ -866,6 +866,50 @@ test_find_bar_keys(void)
 	chrome_teardown(&c);
 }
 
+/* Kiosk mode (every PWA): the find bar is there, hidden until asked for,
+ * and searches; no permanent bar is packed. */
+static void
+test_find_bar_kiosk(void)
+{
+	g_autoptr(GsurfConfig) config = NULL;
+	Chrome c;
+	GsurfModule *module;
+	GtkWidget *bar;
+	GtkWidget *entry;
+	GtkWidget *status;
+	TestChromeView *first;
+
+	if (!chrome_setup(&c, "find_bar", &module))
+		return;
+	first = (TestChromeView *)c.first;
+	config = gsurf_config_new();
+	config->kiosk = TRUE;
+	gsurf_config_set_default(config);
+	g_assert_true(gsurf_module_activate(module));
+	status = g_object_ref_sink(gtk_label_new("status"));
+	gsurf_window_add_bottom_widget(c.window, status);
+	g_object_unref(status);
+	bar = only_child(c.window);
+	entry = find_bar_entry(bar);
+	g_assert_false(gtk_widget_get_visible(bar));
+
+	g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module),
+		c.first, GDK_KEY_slash, 0, GSURF_MOD_NONE, GSURF_MODE_NORMAL));
+	g_assert_true(gtk_widget_get_visible(bar));
+	set_entry_text(entry, "needle");
+	g_signal_emit_by_name(entry, "activate");
+	g_assert_cmpstr(first->find_text, ==, "needle");
+	g_assert_true(gsurf_input_handler_handle_key_event(GSURF_INPUT_HANDLER(module),
+		c.first, GDK_KEY_n, 0, GSURF_MOD_NONE, GSURF_MODE_NORMAL));
+	g_assert_cmpuint(first->next_calls, ==, 1);
+	g_assert_true(send_key(entry, GDK_KEY_Escape, 0));
+	g_assert_false(gtk_widget_get_visible(bar));
+
+	gsurf_module_deactivate(module);
+	gsurf_config_set_default(NULL);
+	chrome_teardown(&c);
+}
+
 /* --- Tabs: widget lookup and input (backend #ifdefs kept here) --- */
 
 /* Must match modules/tabs/gsurf-tabs-private.h and the compat header. */
@@ -2164,6 +2208,7 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/chrome/address-bar-keys", test_address_bar_keys);
 	g_test_add_func("/gsurf/chrome/address-bar-mode", test_address_bar_mode);
 	g_test_add_func("/gsurf/chrome/find-bar-keys", test_find_bar_keys);
+	g_test_add_func("/gsurf/chrome/find-bar-kiosk", test_find_bar_kiosk);
 	g_test_add_func("/gsurf/chrome/tabs", test_tabs_lifetime);
 	g_test_add_func("/gsurf/chrome/tabs-sidebar", test_tabs_sidebar_tree);
 	g_test_add_func("/gsurf/chrome/tabs-close-children", test_tabs_close_children);

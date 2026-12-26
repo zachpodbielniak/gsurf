@@ -251,9 +251,6 @@ gsurf_find_bar_activate(GsurfModule *module)
 	if (window == NULL)
 		return TRUE;
 
-	if (gsurf_kiosk_is_enabled())
-		return TRUE;
-
 	self->bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	/* Retain the bar even if the host destroys its container first. */
 	g_object_ref_sink(self->bar);
@@ -274,7 +271,9 @@ gsurf_find_bar_activate(GsurfModule *module)
 	g_signal_connect(self->entry, "activate", G_CALLBACK(on_entry_activate), self);
 	gsurf_chrome_connect_key_press(self->entry, on_entry_key_press, self);
 
-	gsurf_window_add_bottom_widget(window, self->bar);
+	/* On demand: kiosk windows (every PWA) have it too, unlike the
+	 * permanent bars. */
+	gsurf_window_add_on_demand_widget(window, self->bar);
 	/* Hidden until the open key is pressed, and kept hidden by the
 	 * window's startup show-all on GTK3. */
 	gsurf_chrome_widget_start_hidden(self->bar);

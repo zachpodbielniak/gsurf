@@ -347,7 +347,7 @@ The chrome modules' options, every one under =modules.<name>= (the defaults are 
 |--------------+----------------------+----------------+---------|
 | =chromebar=  | =key_focus=          | =Ctrl+l=       | Focus the address bar. |
 | =chromebar=  | =mode_indicator=, =mode_hide_normal=, =mode_normal_color=, =mode_insert_color=, =mode_follow_color= | =true=, =false=, =#89b4fa=, =#a6e3a1=, =#f9e2af= | The mode indicator left of the bar ([[file:keybindings.org][keybindings.org]], "Modal / vim navigation"); a colour GTK cannot parse is reported and the default kept. |
-| =find_bar=   | =key_open=           | =slash=        | Open the find bar. Closing it takes the highlights off the tab that was searched, also from another tab (since 0.11.3). |
+| =find_bar=   | =key_open=           | =slash=        | Open the find bar. Closing it takes the highlights off the tab that was searched, also from another tab (since 0.11.3). In kiosk windows and PWAs too since 0.11.4. |
 | =find_bar=   | =key_next=, =key_prev= | =n=, =N=     | Step through the matches while a search is up. |
 | =find_bar=   | =match_case=         | =false=        | Case-sensitive search. |
 | =omnibar=    | =key=                | =Ctrl+Shift+o= | dmenu over the history file (the =history= module's =file=, a relative one resolved as that module does since 0.11.3, else =$XDG_DATA_HOME/gsurf/history=). |

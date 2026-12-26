@@ -311,6 +311,21 @@ void        gsurf_window_add_top_widget(GsurfWindow *self, gpointer widget);
 void        gsurf_window_add_bottom_widget(GsurfWindow *self, gpointer widget);
 
 /**
+ * gsurf_window_add_on_demand_widget:
+ * @self: a #GsurfWindow
+ * @widget: a native widget (a #GtkWidget as gpointer)
+ *
+ * Packs a bar below the view area like gsurf_window_add_bottom_widget(),
+ * but in kiosk mode too: for a bar that stays hidden until the user asks
+ * for it and goes away again (the find bar), not for permanent chrome.
+ * The caller keeps it hidden. It must not let the user leave the kiosk's
+ * page (no address entry).
+ *
+ * Since: 0.11.4
+ */
+void        gsurf_window_add_on_demand_widget(GsurfWindow *self, gpointer widget);
+
+/**
  * gsurf_window_add_side_widget:
  * @self: a #GsurfWindow
  * @widget: a native widget (a #GtkWidget as gpointer)

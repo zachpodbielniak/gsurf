@@ -1166,6 +1166,19 @@ gsurf_window_add_bottom_widget(GsurfWindow *self, gpointer widget)
 }
 
 void
+gsurf_window_add_on_demand_widget(GsurfWindow *self, gpointer widget)
+{
+	GsurfWindowClass *klass;
+
+	g_return_if_fail(GSURF_IS_WINDOW(self));
+
+	/* No kiosk check: the bar is hidden until the user asks for it. */
+	klass = GSURF_WINDOW_GET_CLASS(self);
+	if (klass->add_chrome_widget != NULL)
+		klass->add_chrome_widget(self, widget, FALSE);
+}
+
+void
 gsurf_window_add_side_widget(GsurfWindow *self, gpointer widget, GsurfChromeEdge edge)
 {
 	GsurfWindowClass *klass;
