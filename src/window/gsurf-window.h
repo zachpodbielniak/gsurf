@@ -287,11 +287,25 @@ gpointer    gsurf_window_get_native_widget(GsurfWindow *self);
 void        gsurf_window_add_top_widget(GsurfWindow *self, gpointer widget);
 
 /**
+ * GSURF_CHROME_OUTERMOST_KEY:
+ *
+ * Object data (any non-%NULL value) set on a widget before
+ * gsurf_window_add_bottom_widget(): it stays at the window's bottom edge.
+ *
+ * Since: 0.11.3
+ */
+#define GSURF_CHROME_OUTERMOST_KEY "gsurf-chrome-outermost"
+
+/**
  * gsurf_window_add_bottom_widget:
  * @self: a #GsurfWindow
  * @widget: a native widget (a #GtkWidget as gpointer)
  *
- * Packs a chrome widget below the view area (e.g. a status bar).
+ * Packs a chrome widget below the view area (e.g. a status bar). The
+ * first one packed is at the window's edge and later ones go above it, on
+ * every toolkit (since 0.11.3), except that a widget with the object data
+ * #GSURF_CHROME_OUTERMOST_KEY stays below all others whenever they come
+ * (the minibuffer).
  * No-op while kiosk mode is enabled so the page fills the window.
  */
 void        gsurf_window_add_bottom_widget(GsurfWindow *self, gpointer widget);
@@ -304,7 +318,8 @@ void        gsurf_window_add_bottom_widget(GsurfWindow *self, gpointer widget);
  *
  * Packs a side panel beside the view area, between the top and bottom
  * chrome. The panel never takes extra width: it gets its own size
- * request and the page gets the rest of the window. No-op while kiosk mode is enabled, and on backends without
+ * request and the page gets the rest of the window. On the left a later
+ * panel goes to the window's edge, on the right next to the page. No-op while kiosk mode is enabled, and on backends without
  * native chrome (libregnum).
  */
 void        gsurf_window_add_side_widget(GsurfWindow *self, gpointer widget,

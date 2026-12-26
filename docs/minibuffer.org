@@ -86,7 +86,7 @@ The echo area reports the outcome: =Wrote ~/Downloads/page.mhtml=, =Printing fai
 
 Two renderers exist:
 
-- the =minibuffer= module (on by default): GTK3/GTK4 widgets packed below the view area in the layout above, Catppuccin Mocha colours. Options:
+- the =minibuffer= module (on by default): GTK3/GTK4 widgets packed below the view area, under every other bottom bar (status bar, find bar, a tab strip at the bottom; since 0.11.3, before that the order depended on the toolkit and on which module came first), in the layout above, Catppuccin Mocha colours. Options:
   - =max_rows=: matches shown at once, 1 to 100, default 8;
   - =label_width=: the most cells of the name column, 8 to 200, default 48 (since 0.9.0 the column is as wide as the longest name shown, at most this; before, a fixed 32);
   - =which_key_max_desc=: the most cells of a description in the key grid before it is cut with =…=, 8 to 200, default 32 (since 0.9.0);

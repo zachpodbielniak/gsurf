@@ -473,8 +473,11 @@ gsurf_gtk4_window_add_chrome_widget(GsurfWindow *window, gpointer widget, gboole
 		return;
 	if (top) {
 		gtk_box_prepend(GTK_BOX(self->vbox), w);
-	} else {
+	} else if (g_object_get_data(G_OBJECT(w), GSURF_CHROME_OUTERMOST_KEY) != NULL) {
 		gtk_box_append(GTK_BOX(self->vbox), w);
+	} else {
+		/* Above the ones before it, as GTK3's pack_end. */
+		gtk_box_insert_child_after(GTK_BOX(self->vbox), w, self->hbox);
 	}
 }
 
@@ -494,8 +497,9 @@ gsurf_gtk4_window_add_side_widget(GsurfWindow *window, gpointer widget, GsurfChr
 	gtk_widget_set_hexpand(w, FALSE);
 	if (edge == GSURF_CHROME_EDGE_LEFT)
 		gtk_box_prepend(GTK_BOX(self->hbox), w);
-	else
-		gtk_box_append(GTK_BOX(self->hbox), w);
+	else   /* next to the page (or the layout's root), as GTK3's pack_end */
+		gtk_box_insert_child_after(GTK_BOX(self->hbox), w,
+			self->content != NULL ? self->content : self->stack);
 }
 
 static void

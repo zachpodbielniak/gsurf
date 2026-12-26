@@ -584,7 +584,10 @@ gsurf_gtk3_window_add_chrome_widget(GsurfWindow *window, gpointer widget, gboole
 		gtk_box_pack_start(GTK_BOX(self->vbox), w, FALSE, FALSE, 0);
 		gtk_box_reorder_child(GTK_BOX(self->vbox), w, 0);
 	} else {
+		/* Packed from the end: the first child is the bottommost. */
 		gtk_box_pack_end(GTK_BOX(self->vbox), w, FALSE, FALSE, 0);
+		if (g_object_get_data(G_OBJECT(w), GSURF_CHROME_OUTERMOST_KEY) != NULL)
+			gtk_box_reorder_child(GTK_BOX(self->vbox), w, 0);
 	}
 	gtk_widget_show_all(w);
 }

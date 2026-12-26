@@ -19,6 +19,9 @@
  *     chrome entry has focus (instead of typing into it), and while a
  *     page field has focus.
  *
+ *   - chrome widgets and side panels stack in the same order on both
+ *     toolkits, the minibuffer's at the very bottom.
+ *
  * Runs only with GSURF_TEST_GUI=1 (make test-gui).
  */
 
@@ -660,6 +663,78 @@ test_key_grab(void)
 	g_assert_cmpstr(value, ==, "");
 }
 
+/* Where @widget is in @toplevel, once it has a size. */
+static void
+widget_position(GtkWidget *widget, GtkWidget *toplevel, gint *x, gint *y)
+{
+	guint i;
+
+	for (i = 0; i < 100; i++) {
+#ifdef GSURF_BACKEND_GTK4
+		graphene_rect_t bounds;
+
+		if (gtk_widget_compute_bounds(widget, toplevel, &bounds) &&
+		    bounds.size.height > 0 && bounds.size.width > 0) {
+			*x = (gint)bounds.origin.x;
+			*y = (gint)bounds.origin.y;
+			return;
+		}
+#else
+		if (gtk_widget_get_allocated_height(widget) > 1 &&
+		    gtk_widget_translate_coordinates(widget, toplevel, 0, 0, x, y))
+			return;
+#endif
+		gsurf_webkit_test_spin(20);
+	}
+	g_assert_not_reached();
+}
+
+/* Bottom: the first packed at the edge, a marked one below them all, on
+ * both toolkits. Sides: later ones outermost left, innermost right. */
+static void
+test_chrome_order(void)
+{
+	static const gchar *const names[] = { "first", "mini", "second" };
+	g_autoptr(GsurfWindow) window = NULL;
+	GtkWidget *toplevel;
+	GtkWidget *bottom[3];
+	GtkWidget *left[2];
+	GtkWidget *right[2];
+	gint x[2], y[3], unused;
+	guint i;
+
+	if (!gsurf_webkit_test_init())
+		return;
+	window = gsurf_window_new();
+	gsurf_window_set_default_size(window, 800, 600);
+	for (i = 0; i < 3; i++) {
+		bottom[i] = gtk_label_new(names[i]);
+		if (i == 1)
+			g_object_set_data(G_OBJECT(bottom[i]), GSURF_CHROME_OUTERMOST_KEY,
+				GINT_TO_POINTER(1));
+		gsurf_window_add_bottom_widget(window, bottom[i]);
+	}
+	for (i = 0; i < 2; i++) {
+		left[i] = gtk_label_new(names[i]);
+		right[i] = gtk_label_new(names[i]);
+		gsurf_window_add_side_widget(window, left[i], GSURF_CHROME_EDGE_LEFT);
+		gsurf_window_add_side_widget(window, right[i], GSURF_CHROME_EDGE_RIGHT);
+	}
+	gsurf_window_present(window);
+	toplevel = gsurf_window_get_native_widget(window);
+	gsurf_webkit_test_spin(200);
+	for (i = 0; i < 3; i++)
+		widget_position(bottom[i], toplevel, &unused, &y[i]);
+	g_assert_cmpint(y[2], <, y[0]);
+	g_assert_cmpint(y[0], <, y[1]);
+	for (i = 0; i < 2; i++)
+		widget_position(left[i], toplevel, &x[i], &unused);
+	g_assert_cmpint(x[1], <, x[0]);
+	for (i = 0; i < 2; i++)
+		widget_position(right[i], toplevel, &x[i], &unused);
+	g_assert_cmpint(x[1], <, x[0]);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -678,6 +753,7 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/window-webkit/button-routing", test_button_routing);
 	g_test_add_func("/gsurf/window-webkit/layout-side-by-side", test_layout_side_by_side);
 	g_test_add_func("/gsurf/window-webkit/key-grab", test_key_grab);
+	g_test_add_func("/gsurf/window-webkit/chrome-order", test_chrome_order);
 
 	ret = g_test_run();
 	gsurf_test_rmtree(tmp);

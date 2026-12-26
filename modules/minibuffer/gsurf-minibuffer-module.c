@@ -499,6 +499,8 @@ gsurf_minibuffer_activate(GsurfModule *module)
 	gsurf_chrome_watch_width(self->root, on_width, self);
 	gsurf_chrome_widget_start_hidden(self->root);
 	self->css = gsurf_chrome_css_provider_new(module_css);
+	/* At the very bottom, whatever else is packed there and when. */
+	g_object_set_data(G_OBJECT(self->root), GSURF_CHROME_OUTERMOST_KEY, GINT_TO_POINTER(1));
 	gsurf_window_add_bottom_widget(window, self->root);
 
 	self->window = window;
