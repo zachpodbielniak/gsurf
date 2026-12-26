@@ -190,7 +190,7 @@ key press → window "key-press"
   └ module manager dispatch_key_event (modal/hints/tabs modules)  [first TRUE wins]
   └ else core keybind table (GsurfConfig) -> GsurfAction -> execute
       show-keybinds (`?`) collects core + active GsurfKeybindProvider
-      modules and pops a help overlay (GTK dialog or in-page fallback);
+      modules and pops a help overlay (GTK dialog or in-page fallback, which gives the keys back when its page navigates, another tab becomes active or a click beside it closes it);
       overlay keys: hjkl move, q/?/Escape close
 
 mouse press on a view widget → window "button-press"

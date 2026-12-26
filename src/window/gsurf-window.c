@@ -12,12 +12,14 @@
 
 #include <gdk/gdk.h>
 #include <json-glib/json-glib.h>
+#include <string.h>
 
 typedef struct {
 	GPtrArray *views;     /* owned refs to GsurfView */
 	GsurfView *active;    /* borrowed (element of views) */
 	gboolean   fullscreen;
-	gboolean   help_overlay; /* in-page JS help is visible */
+	GsurfView *help_view;    /* owned; shows the in-page JS help, or NULL */
+	gulong     help_load_id; /* its load-changed handler */
 	GsurfWindowLayout *layout; /* owned; NULL = the backend's view stack */
 	gboolean   layout_warned;  /* refusal already logged for this window */
 	gboolean   key_grab;       /* every key goes to key-press */
@@ -53,6 +55,8 @@ static guint signals[N_SIGNALS];
 
 /* Tab memory: wakes discarded views a layout shows (defined below). */
 static void wake_visible_views(GsurfWindow *self);
+/* The in-page help (defined below). */
+static void forget_js_help(GsurfWindow *self);
 
 enum {
 	PROP_0,
@@ -158,6 +162,7 @@ gsurf_window_dispose(GObject *object)
 		g_signal_handler_disconnect(priv->editing_view, priv->editing_id);
 	priv->editing_view = NULL;
 	priv->editing_id = 0;
+	forget_js_help(self);
 
 	G_OBJECT_CLASS(gsurf_window_parent_class)->dispose(object);
 }
@@ -186,19 +191,92 @@ js_quote(const gchar *s)
 	return json_to_string(node, FALSE);
 }
 
-/* Dismiss the in-page overlay injected by the default help vfunc. */
+/* Forget the in-page help: it is gone from the page, or about to be. */
+static void
+forget_js_help(GsurfWindow *self)
+{
+	GsurfWindowPrivate *priv = gsurf_window_get_instance_private(self);
+
+	if (priv->help_view == NULL)
+		return;
+	g_signal_handler_disconnect(priv->help_view, priv->help_load_id);
+	priv->help_load_id = 0;
+	g_clear_object(&priv->help_view);
+}
+
+/* Another document: the one with the help in it is gone. */
+static void
+on_help_view_load_changed(GsurfView *view, GsurfLoadEvent event, gpointer user_data)
+{
+	(void)view;
+	if (event == GSURF_LOAD_COMMITTED)
+		forget_js_help(GSURF_WINDOW(user_data));
+}
+
+/* Take the in-page help off the page that shows it. */
 static void
 gsurf_window_hide_js_help(GsurfWindow *self)
 {
 	GsurfWindowPrivate *priv = gsurf_window_get_instance_private(self);
-	GsurfView *view = priv->active;
 
-	priv->help_overlay = FALSE;
-	if (view == NULL)
+	if (priv->help_view == NULL)
 		return;
-	gsurf_view_run_chrome_javascript(view,
+	gsurf_view_run_chrome_javascript(priv->help_view,
 		"(function(){var e=document.getElementById('gsurf-keybind-help');"
 		"if(e&&e.parentNode)e.parentNode.removeChild(e);})()");
+	forget_js_help(self);
+}
+
+/* A key the in-page help took, until the page said the help is there. */
+typedef struct {
+	GsurfWindow *window;
+	GsurfView   *view;
+	guint        keyval;
+	guint        keycode;
+	guint        state;
+} HelpKey;
+
+static void
+on_help_checked(GObject *source, GAsyncResult *result, gpointer user_data)
+{
+	HelpKey *key = user_data;
+	GsurfWindowPrivate *priv = gsurf_window_get_instance_private(key->window);
+	g_autofree gchar *answer = gsurf_view_run_javascript_finish(key->view, result, NULL);
+	gboolean handled = FALSE;
+
+	(void)source;
+	/* Closed by a click beside it: the key was meant for gsurf. */
+	if (answer != NULL && strstr(answer, "gsurf-help-gone") != NULL) {
+		if (priv->help_view == key->view)
+			forget_js_help(key->window);
+		if (priv->active == key->view)
+			g_signal_emit(key->window, signals[SIG_KEY_PRESS], 0, key->keyval,
+				key->keycode, key->state, &handled);
+	}
+	g_object_unref(key->window);
+	g_object_unref(key->view);
+	g_free(key);
+}
+
+/* The page closes the help itself on a click beside it and has no way to
+ * tell on every backend, so ask when a key comes. */
+static void
+check_js_help(GsurfWindow *self, guint keyval, guint keycode, guint state)
+{
+	GsurfWindowPrivate *priv = gsurf_window_get_instance_private(self);
+	HelpKey *key;
+
+	if (GSURF_VIEW_GET_CLASS(priv->help_view)->run_javascript_async == NULL)
+		return;
+	key = g_new0(HelpKey, 1);
+	key->window = g_object_ref(self);
+	key->view = g_object_ref(priv->help_view);
+	key->keyval = keyval;
+	key->keycode = keycode;
+	key->state = state;
+	gsurf_view_run_javascript_async(key->view,
+		"document.getElementById('gsurf-keybind-help')?'gsurf-help-open':'gsurf-help-gone'",
+		NULL, on_help_checked, key);
 }
 
 /* Move the in-page overlay cursor (j/k) or scroll the panel (h/l). */
@@ -206,7 +284,7 @@ static void
 gsurf_window_move_js_help(GsurfWindow *self, GsurfKeybindHelpKey action)
 {
 	GsurfWindowPrivate *priv = gsurf_window_get_instance_private(self);
-	GsurfView *view = priv->active;
+	GsurfView *view = priv->help_view;
 	const gchar *dir;
 	g_autofree gchar *js = NULL;
 
@@ -275,7 +353,7 @@ gsurf_window_show_keybind_help_js(GsurfWindow *self, GPtrArray *entries)
 	if (view == NULL)
 		return;
 
-	if (priv->help_overlay) {
+	if (priv->help_view != NULL) {
 		gsurf_window_hide_js_help(self);
 		return;
 	}
@@ -338,7 +416,9 @@ gsurf_window_show_keybind_help_js(GsurfWindow *self, GPtrArray *entries)
 
 	gsurf_view_run_chrome_javascript(view, js->str);
 	g_string_free(js, TRUE);
-	priv->help_overlay = TRUE;
+	priv->help_view = g_object_ref(view);
+	priv->help_load_id = g_signal_connect(view, "load-changed",
+		G_CALLBACK(on_help_view_load_changed), self);
 }
 
 static void
@@ -580,6 +660,10 @@ gsurf_window_remove_view(GsurfWindow *self, GsurfView *view)
 	else if (klass->remove_view != NULL)
 		klass->remove_view(self, view);
 
+	/* The wheel event being handled over it ends (gsurf_window_emit_wheel). */
+	if (priv->pointer_view == view)
+		priv->pointer_view = NULL;
+
 	/* Hold a ref across the removal so we can still emit the signal. */
 	g_object_ref(view);
 	g_ptr_array_remove_index(priv->views, idx);
@@ -592,6 +676,7 @@ gsurf_window_remove_view(GsurfWindow *self, GsurfView *view)
 				g_ptr_array_index(priv->views, MIN(idx, priv->views->len - 1)));
 		} else {
 			priv->active = NULL;
+			forget_js_help(self);
 			follow_active_editing(self);
 			g_signal_emit(self, signals[SIG_ACTIVE_VIEW_CHANGED], 0, NULL);
 		}
@@ -657,6 +742,8 @@ gsurf_window_set_active_view(GsurfWindow *self, GsurfView *view)
 		return;
 
 	priv->active = view;
+	/* The in-page help belongs to the page it is in. */
+	gsurf_window_hide_js_help(self);
 
 	/* Tab memory (since 0.10.0): a discarded tab the user switches to
 	 * gets its page back (docs/tab-memory.org). */
@@ -1114,7 +1201,7 @@ gsurf_window_emit_key_press(GsurfWindow *self, guint keyval, guint keycode, guin
 
 	priv = gsurf_window_get_instance_private(self);
 	/* Overlay keys must not leak to modal/core (j/k would scroll the page). */
-	if (priv->help_overlay) {
+	if (priv->help_view != NULL) {
 		GsurfKeybindHelpKey action;
 
 		action = gsurf_keybind_help_key_action(keyval, state);
@@ -1123,11 +1210,14 @@ gsurf_window_emit_key_press(GsurfWindow *self, guint keyval, guint keycode, guin
 			return TRUE;
 		}
 		if (action != GSURF_KEYBIND_HELP_KEY_NONE) {
+			check_js_help(self, keyval, keycode, state);
 			gsurf_window_move_js_help(self, action);
 			return TRUE;
 		}
-		if ((state & (GSURF_MOD_CTRL | GSURF_MOD_ALT | GSURF_MOD_SUPER)) == 0)
+		if ((state & (GSURF_MOD_CTRL | GSURF_MOD_ALT | GSURF_MOD_SUPER)) == 0) {
+			check_js_help(self, keyval, keycode, state);
 			return TRUE;
+		}
 	}
 
 	g_signal_emit(self, signals[SIG_KEY_PRESS], 0, keyval, keycode, state, &handled);
@@ -1159,6 +1249,7 @@ gboolean
 gsurf_window_emit_wheel(GsurfWindow *self, GsurfView *view, gdouble dx, gdouble dy,
                         guint state)
 {
+	g_autoptr(GsurfWindow) held = NULL;
 	GsurfWindowPrivate *priv;
 	gdouble amount;
 	guint button;
@@ -1186,6 +1277,9 @@ gsurf_window_emit_wheel(GsurfWindow *self, GsurfView *view, gdouble dx, gdouble 
 	if (priv->wheel_travel < 1.0)
 		return priv->wheel_handled;
 
+	/* A binding may close the view (or the window): the rest of the travel
+	 * was meant for a page that is gone. */
+	held = g_object_ref(self);
 	priv->wheel_handled = FALSE;
 	priv->pointer_view = view;
 	while (priv->wheel_travel >= 1.0) {
@@ -1193,6 +1287,10 @@ gsurf_window_emit_wheel(GsurfWindow *self, GsurfView *view, gdouble dx, gdouble 
 		if (!gsurf_window_emit_button_press(self, button, state))
 			break;
 		priv->wheel_handled = TRUE;
+		if (priv->pointer_view != view) {
+			priv->wheel_travel = 0.0;
+			break;
+		}
 	}
 	priv->pointer_view = NULL;
 	/* An unbound wheel scrolls the page; nothing is owed towards it. */

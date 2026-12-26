@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include <gsurf.h>
+#include <gdk/gdk.h>
 #include <string.h>
 
 /* Minimal backends expose model/native synchronization without a display. */
@@ -57,7 +58,11 @@ active_changed(GsurfWindow *window, GsurfView *view, gpointer data)
 }
 
 /* A view that keeps the scripts run in it (any world). */
-typedef struct { GsurfView parent; GString *scripts; } ScriptView;
+typedef struct {
+	GsurfView    parent;
+	GString     *scripts;
+	const gchar *answer;   /* what run_javascript_async() returns */
+} ScriptView;
 typedef struct { GsurfViewClass parent; } ScriptViewClass;
 
 GType script_view_get_type(void);
@@ -73,6 +78,17 @@ script_view_run_in_world(GsurfView *view, const gchar *script, const gchar *worl
 	(void)world;
 	g_string_append(((ScriptView *)view)->scripts, script);
 	g_task_return_pointer(task, g_strdup("null"), g_free);
+	g_object_unref(task);
+}
+
+static void
+script_view_run(GsurfView *view, const gchar *script, GCancellable *cancellable,
+                GAsyncReadyCallback callback, gpointer user_data)
+{
+	GTask *task = g_task_new(view, cancellable, callback, user_data);
+
+	(void)script;
+	g_task_return_pointer(task, g_strdup(((ScriptView *)view)->answer), g_free);
 	g_object_unref(task);
 }
 
@@ -96,6 +112,8 @@ script_view_class_init(ScriptViewClass *klass)
 	G_OBJECT_CLASS(klass)->finalize = script_view_finalize;
 	GSURF_VIEW_CLASS(klass)->run_javascript_in_world_async = script_view_run_in_world;
 	GSURF_VIEW_CLASS(klass)->run_javascript_in_world_finish = script_view_run_finish;
+	GSURF_VIEW_CLASS(klass)->run_javascript_async = script_view_run;
+	GSURF_VIEW_CLASS(klass)->run_javascript_finish = script_view_run_finish;
 }
 
 static void script_view_init(ScriptView *self) { self->scripts = g_string_new(NULL); }
@@ -365,6 +383,109 @@ test_wheel(void)
 	g_assert_cmpuint(log.n, ==, 1);
 }
 
+static gboolean
+count_key(GsurfWindow *window, guint keyval, guint keycode, guint state, gpointer data)
+{
+	(void)window;
+	(void)keyval;
+	(void)keycode;
+	(void)state;
+	(*(guint *)data)++;
+	return TRUE;
+}
+
+/* Keys go to gsurf again once the in-page help is gone, however it went:
+ * another document, another tab, a click beside it (which only the page
+ * knows of). */
+static void
+test_js_help_gone(void)
+{
+	g_autoptr(GsurfWindow) window = g_object_new(test_lifetime_window_get_type(), NULL);
+	g_autoptr(GsurfView) view = g_object_new(script_view_get_type(), NULL);
+	g_autoptr(GsurfView) other = g_object_new(script_view_get_type(), NULL);
+	g_autoptr(GPtrArray) entries = g_ptr_array_new_with_free_func(
+		(GDestroyNotify)gsurf_keybind_help_free);
+	guint keys = 0;
+
+	((ScriptView *)view)->answer = "gsurf-help-open";
+	g_signal_connect(window, "key-press", G_CALLBACK(count_key), &keys);
+	gsurf_window_add_view(window, view);
+	gsurf_window_add_view(window, other);
+	gsurf_window_set_active_view(window, view);
+
+	/* 1. Open: the help has the keys. */
+	gsurf_window_show_keybind_help(window, entries);
+	g_assert_true(gsurf_window_emit_key_press(window, GDK_KEY_x, 0, 0));
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+	g_assert_cmpuint(keys, ==, 0);
+
+	/* 2. A new document. */
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_STARTED);
+	gsurf_window_emit_key_press(window, GDK_KEY_x, 0, 0);
+	g_assert_cmpuint(keys, ==, 0);
+	gsurf_view_emit_load_changed(view, GSURF_LOAD_COMMITTED);
+	gsurf_window_emit_key_press(window, GDK_KEY_x, 0, 0);
+	g_assert_cmpuint(keys, ==, 1);
+
+	/* 3. Another tab; the page it was in loses it. */
+	gsurf_window_show_keybind_help(window, entries);
+	g_string_truncate(((ScriptView *)view)->scripts, 0);
+	gsurf_window_set_active_view(window, other);
+	gsurf_window_emit_key_press(window, GDK_KEY_x, 0, 0);
+	g_assert_cmpuint(keys, ==, 2);
+	g_assert_nonnull(strstr(((ScriptView *)view)->scripts->str, "removeChild"));
+
+	/* 4. Clicked away: the first key finds out and is not lost. */
+	gsurf_window_set_active_view(window, view);
+	gsurf_window_show_keybind_help(window, entries);
+	((ScriptView *)view)->answer = "gsurf-help-gone";
+	gsurf_window_emit_key_press(window, GDK_KEY_j, 0, 0);
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+	g_assert_cmpuint(keys, ==, 3);
+	gsurf_window_emit_key_press(window, GDK_KEY_x, 0, 0);
+	g_assert_cmpuint(keys, ==, 4);
+}
+
+/* A wheel binding that closes the view under the pointer. */
+static gboolean
+wheel_closes(GsurfWindow *window, guint button, guint state, gpointer data)
+{
+	GsurfView *view = gsurf_window_get_pointer_view(window);
+
+	(void)button;
+	(void)state;
+	(*(guint *)data)++;
+	g_assert_nonnull(view);
+	gsurf_window_remove_view(window, view);
+	g_assert_null(gsurf_window_get_pointer_view(window));
+	return TRUE;
+}
+
+static void
+test_wheel_closes_view(void)
+{
+	g_autoptr(GsurfWindow) window = g_object_new(test_lifetime_window_get_type(), NULL);
+	GsurfView *view = g_object_new(test_lifetime_view_get_type(), NULL);
+	guint presses = 0;
+
+	gsurf_window_add_view(window, view);
+	g_object_add_weak_pointer(G_OBJECT(view), (gpointer *)&view);
+	g_object_unref(view);   /* the window's now */
+	g_signal_connect(window, "button-press", G_CALLBACK(wheel_closes), &presses);
+	/* The first notch comes at once: two more units make three. */
+	gsurf_window_emit_wheel(window, view, 0.0, 3.0, 0);
+	g_assert_null(view);
+	g_assert_cmpuint(presses, ==, 1);
+
+	view = g_object_new(test_lifetime_view_get_type(), NULL);
+	gsurf_window_add_view(window, view);
+	g_object_unref(view);
+	gsurf_window_emit_wheel(window, view, 0.0, 3.0, 0);
+	g_assert_cmpuint(presses, ==, 2);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -376,6 +497,8 @@ main(int argc, char **argv)
 	g_test_add_func("/gsurf/window/foreign-active-view", test_foreign_active_view);
 	g_test_add_func("/gsurf/window/wheel", test_wheel);
 	g_test_add_func("/gsurf/window/js-help-text", test_js_help_text);
+	g_test_add_func("/gsurf/window/js-help-gone", test_js_help_gone);
+	g_test_add_func("/gsurf/window/wheel-closes-view", test_wheel_closes_view);
 	g_test_add_func("/gsurf/window/active-follows-input", test_active_window_follows_input);
 	g_test_add_func("/gsurf/window/quit-before-run", test_quit_before_run);
 	return g_test_run();
