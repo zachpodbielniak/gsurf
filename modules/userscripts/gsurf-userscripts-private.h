@@ -139,6 +139,7 @@ struct _GsurfUserscriptsModule
 /* gsurf-userscripts-module.c */
 UsScript    *gsurf_us_find_script(GsurfUserscriptsModule *self, const gchar *id);
 void         gsurf_us_reload(GsurfUserscriptsModule *self);
+gchar       *gsurf_us_confined_path(GsurfUserscriptsModule *self, const gchar *written);
 gchar       *gsurf_us_script_data_dir(GsurfUserscriptsModule *self, const gchar *id);
 gchar       *gsurf_us_stored_name(const gchar *written);
 void         gsurf_us_deliver(GsurfUserscriptsModule *self, GsurfView *view, UsScript *script,

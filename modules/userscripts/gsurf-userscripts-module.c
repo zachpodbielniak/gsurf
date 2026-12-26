@@ -198,8 +198,8 @@ script_enabled(GsurfUserscriptsModule *self, UsScript *s)
 
 /* A local @require/@resource (relative, or file:) as a path inside the
  * scripts directory, or NULL: a script may not read files outside it. */
-static gchar *
-confined_path(GsurfUserscriptsModule *self, const gchar *written)
+gchar *
+gsurf_us_confined_path(GsurfUserscriptsModule *self, const gchar *written)
 {
 	g_autofree gchar *path = NULL;
 	g_autofree gchar *real = NULL;
@@ -240,7 +240,7 @@ load_dependency(GsurfUserscriptsModule *self, UsScript *s, const gchar *kind,
 
 	if (g_file_get_contents(stored, &contents, &length, NULL))
 		return g_bytes_new_take(contents, length);
-	local = confined_path(self, written);
+	local = gsurf_us_confined_path(self, written);
 	if (local != NULL && g_file_get_contents(local, &contents, &length, &error)) {
 		if (length > US_SCRIPT_MAX) {
 			g_free(contents);

@@ -29,6 +29,7 @@
 #include <util/gsurf-private-file.h>
 #include <glib/gstdio.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef void (*UsJobDone) (GsurfUserscriptsModule *self, gboolean ok, gpointer user_data);
@@ -226,8 +227,6 @@ job_commit(UsInstallJob *job)
 		}
 		g_hash_table_add(require ? keep_require : keep_resource, g_steal_pointer(&name));
 	}
-	prune_dir(require_dir, keep_require);
-	prune_dir(resource_dir, keep_resource);
 
 	/* 2. The script: over the installed one, else <dir>/<id>.user.js. */
 	if (g_mkdir_with_parents(self->dir, 0700) != 0) {
@@ -242,7 +241,12 @@ job_commit(UsInstallJob *job)
 		return;
 	}
 
-	/* 3. Read again; report. */
+	/* 3. The older version's downloads go last: until the new script is
+	 *    in place the installed one still needs them. */
+	prune_dir(require_dir, keep_require);
+	prune_dir(resource_dir, keep_resource);
+
+	/* 4. Read again; report. */
 	gsurf_us_reload(self);
 	s = gsurf_us_find_script(self, job->id);
 	if (job->old_path != NULL && job->old_version != NULL &&
@@ -292,6 +296,31 @@ add_row(GsurfPromptRequest *req, const gchar *label, const gchar *detail)
 {
 	gsurf_prompt_request_add_candidate(req, gsurf_prompt_candidate_new(label, detail, "no",
 		NULL));
+}
+
+/* A row for each local file the script takes along: a script may name any
+ * file the user can read, so each is shown whole (never cut short as a
+ * long list is), with the file a symlink leads to. */
+static void
+add_local_file_rows(UsInstallJob *job, GsurfPromptRequest *req)
+{
+	guint i;
+
+	for (i = 0; i < job->deps->len; i++) {
+		Dep *d = g_ptr_array_index(job->deps, i);
+		g_autofree gchar *path = g_str_has_prefix(d->url, "file:")
+			? g_filename_from_uri(d->url, NULL, NULL) : NULL;
+		g_autofree gchar *real = NULL;
+		g_autofree gchar *detail = NULL;
+
+		if (path == NULL)
+			continue;
+		real = realpath(path, NULL);
+		detail = real != NULL && strcmp(real, path) != 0
+			? g_strdup_printf("@%s %s -> %s", d->kind, d->url, real)
+			: g_strdup_printf("@%s %s", d->kind, d->url);
+		add_row(req, "Local file", detail);
+	}
 }
 
 static void
@@ -398,15 +427,24 @@ job_ask(UsInstallJob *job)
 	text = joined(requires, "none");
 	add_row(req, "Requires", text);
 	if (m->resource->len > 0) {
-		g_autoptr(GPtrArray) names = g_ptr_array_new();
+		g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
+		guint n = 0;
 
-		for (i = 0; i < m->resource->len; i++)
-			g_ptr_array_add(names,
-				((GsurfUserscriptResource *)g_ptr_array_index(m->resource, i))->name);
+		/* name = URL; the resources of job->deps are in @m's order */
+		for (i = 0; i < job->deps->len; i++) {
+			Dep *d = g_ptr_array_index(job->deps, i);
+
+			if (strcmp(d->kind, "resource") != 0 || n >= m->resource->len)
+				continue;
+			g_ptr_array_add(names, g_strdup_printf("%s = %s",
+				((GsurfUserscriptResource *)g_ptr_array_index(m->resource, n++))->name,
+				d->url));
+		}
 		g_free(text);
 		text = joined(names, "");
 		add_row(req, "Resources", text);
 	}
+	add_local_file_rows(job, req);
 	add_row(req, "Runs at", m->run_at == GSURF_USERSCRIPT_RUN_AT_DOCUMENT_START
 		? "document-start" : m->run_at == GSURF_USERSCRIPT_RUN_AT_DOCUMENT_IDLE
 		? "document-idle" : m->run_at == GSURF_USERSCRIPT_RUN_AT_CONTEXT_MENU
@@ -424,13 +462,19 @@ job_ask(UsInstallJob *job)
 	gsurf_prompt_read(job->window, req);
 }
 
+/* An update that brings nothing: no newer version, nothing missing. */
+static gboolean
+job_up_to_date(UsInstallJob *job)
+{
+	return job->update && job->old_path != NULL && !job->missing &&
+		gsurf_userscript_version_compare(job->meta->version, job->old_version) <= 0;
+}
+
 /* Everything is downloaded: ask, or not. */
 static void
 job_ready(UsInstallJob *job)
 {
-	/* An update that changes nothing needed: done. */
-	if (job->update && job->old_path != NULL && !job->missing &&
-	    gsurf_userscript_version_compare(job->meta->version, job->old_version) <= 0) {
+	if (job_up_to_date(job)) {
 		show(job->window, "%s is up to date (%s)", job->meta->name,
 			job->old_version != NULL ? job->old_version : "?");
 		job_end(job, TRUE);
@@ -491,8 +535,25 @@ fetch_next(UsInstallJob *job)
 		job);
 }
 
+/* Whether the job's script is a file of the scripts directory (an update
+ * from the file itself; `userscript-install` of one). */
+static gboolean
+in_scripts_dir(UsInstallJob *job)
+{
+	g_autofree gchar *path = g_filename_from_uri(job->source, NULL, NULL);
+	g_autofree gchar *parent = path != NULL ? g_path_get_dirname(path) : NULL;
+	g_autofree gchar *real = parent != NULL ? realpath(parent, NULL) : NULL;
+	g_autofree gchar *dir = realpath(job->self->dir, NULL);
+
+	return real != NULL && dir != NULL && strcmp(real, dir) == 0;
+}
+
 /* @written resolved against the script's URL, checked: https; http only
- * with an integrity fragment; file: only for a local script. */
+ * with an integrity fragment; file: only for a local script. A script of
+ * the scripts directory (nothing is asked when it is updated) reaches the
+ * files of that directory only, as when it is loaded; one that
+ * `userscript-install FILE` takes from elsewhere may name any file, which
+ * the prompt then shows. */
 static gchar *
 resolve_dep(UsInstallJob *job, const gchar *written, GError **error)
 {
@@ -518,8 +579,18 @@ resolve_dep(UsInstallJob *job, const gchar *written, GError **error)
 	if (g_ascii_strcasecmp(scheme, "http") == 0 && hash != NULL &&
 	    gsurf_userscript_sri_has_hash(written))
 		return g_steal_pointer(&url);
-	if (g_ascii_strcasecmp(scheme, "file") == 0 && local_script)
-		return g_steal_pointer(&url);
+	if (g_ascii_strcasecmp(scheme, "file") == 0 && local_script) {
+		g_autofree gchar *real = NULL;
+
+		if (!job->update && !in_scripts_dir(job))
+			return g_steal_pointer(&url);
+		real = gsurf_us_confined_path(job->self, url);
+		if (real != NULL)
+			return g_filename_to_uri(real, NULL, error);
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+			"%s: not a file in %s", url, job->self->dir);
+		return NULL;
+	}
 	g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
 		"%s: only https downloads (http with an integrity hash; file: for a local script)",
 		url);
@@ -592,7 +663,12 @@ on_script_fetched(GObject *source, GAsyncResult *result, gpointer user_data)
 		job->missing = installed->problem != NULL;
 	}
 
-	/* 3. What it needs downloaded. */
+	/* 3. What it needs downloaded: nothing for an update that brings
+	 *    nothing. */
+	if (job_up_to_date(job)) {
+		job_ready(job);
+		return;
+	}
 	for (i = 0; i < job->meta->require->len; i++)
 		add_dep(job, "require", g_ptr_array_index(job->meta->require, i), &error);
 	for (i = 0; i < job->meta->resource->len; i++)

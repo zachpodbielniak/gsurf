@@ -33,6 +33,7 @@
 #include <gsurf.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include <unistd.h>
 #include <sys/stat.h>
 
 #include "test-util.h"
@@ -737,6 +738,193 @@ test_install_hostless_require(void)
 	g_assert_false(g_file_test(installed, G_FILE_TEST_EXISTS));
 }
 
+/* Waits until the echo area says something containing @want. */
+static void
+wait_said(H *h, const gchar *want)
+{
+	const gchar *said = NULL;
+	guint i;
+
+	for (i = 0; i < 400; i++) {
+		said = gsurf_minibuffer_get_message(minibuffer(h));
+		if (said != NULL && strstr(said, want) != NULL)
+			return;
+		gsurf_webkit_test_spin(25);
+	}
+	g_error("the echo area says '%s', not '%s'", said != NULL ? said : "", want);
+}
+
+/* Waits for the install prompt. */
+static GsurfPromptRequest *
+wait_prompt(H *h)
+{
+	guint i;
+
+	for (i = 0; i < 400; i++) {
+		GsurfPromptRequest *req = gsurf_minibuffer_get_request(minibuffer(h));
+
+		if (req != NULL)
+			return req;
+		gsurf_webkit_test_spin(25);
+	}
+	g_error("no prompt opened");
+	return NULL;
+}
+
+/* Whether the open prompt has a row @label whose detail is @detail. */
+static gboolean
+has_row(H *h, const gchar *label, const gchar *detail)
+{
+	GPtrArray *matches = gsurf_minibuffer_get_matches(minibuffer(h));
+	guint i;
+
+	for (i = 0; i < matches->len; i++) {
+		GsurfPromptCandidate *c = g_ptr_array_index(matches, i);
+
+		if (g_strcmp0(c->label, label) == 0 && g_strcmp0(c->detail, detail) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* The number of files in <data>/<id>/<kind>/. */
+static guint
+stored_count(H *h, const gchar *id, const gchar *kind)
+{
+	g_autofree gchar *path = g_build_filename(h->data, id, kind, NULL);
+	g_autoptr(GDir) dir = g_dir_open(path, 0, NULL);
+	guint n = 0;
+
+	while (dir != NULL && g_dir_read_name(dir) != NULL)
+		n++;
+	return n;
+}
+
+/* userscripts-update asks nothing, so it takes no file from outside the
+ * scripts directory: not by a file: URL, a relative ../ or a symlink. */
+static void
+test_local_files_confined(void)
+{
+	H *h = harness();
+	g_autofree gchar *secret = NULL;
+	g_autofree gchar *link = NULL;
+	g_autofree gchar *id = gsurf_userscript_id_for("test", "Reader");
+	g_autofree gchar *by_url = NULL;
+	const gchar *lines[4];
+	GLogLevelFlags fatal;
+	guint i;
+
+	if (h == NULL)
+		return;
+	secret = g_build_filename(h->home, "secret.txt", NULL);
+	g_assert_true(g_file_set_contents(secret, "secret", -1, NULL));
+	link = g_build_filename(h->scripts, "link.txt", NULL);
+	g_assert_cmpint(symlink(secret, link), ==, 0);
+	by_url = g_strdup_printf("// @resource s file://%s\n", secret);
+	lines[0] = by_url;
+	lines[1] = "// @resource s ../secret.txt\n";
+	lines[2] = "// @resource s %2e%2e/secret.txt\n";
+	lines[3] = "// @resource s link.txt\n";
+
+	/* (a script that lacks a file is disabled with a warning) */
+	fatal = g_log_set_always_fatal(G_LOG_FATAL_MASK);
+	for (i = 0; i < G_N_ELEMENTS(lines); i++) {
+		g_autofree gchar *text = g_strdup_printf(
+			"// ==UserScript==\n// @name Reader\n// @namespace test\n"
+			"// @match http://127.0.0.1/*\n// @grant GM_getResourceText\n%s"
+			"// ==/UserScript==\n", lines[i]);
+
+		put_script(h, "reader.user.js", text);
+		run(h, "userscripts-reload");
+		gsurf_prompt_message(h->window, "waiting");
+		run(h, "userscripts-update");
+		wait_said(h, "not a file in");
+		g_assert_null(gsurf_minibuffer_get_request(minibuffer(h)));
+		g_assert_cmpuint(stored_count(h, id, "resource"), ==, 0);
+	}
+	clear_scripts(h);
+	run(h, "userscripts-reload");
+	g_log_set_always_fatal(fatal);
+	g_assert_cmpint(g_unlink(secret), ==, 0);
+}
+
+/* userscript-install FILE takes files from anywhere, and shows each one;
+ * the installed version keeps its downloads when the new one cannot be
+ * written. */
+static void
+test_install_local_files(void)
+{
+	H *h = harness();
+	g_autofree gchar *src = NULL;
+	g_autofree gchar *script = NULL;
+	g_autofree gchar *lib = NULL;
+	g_autofree gchar *notes = NULL;
+	g_autofree gchar *link = NULL;
+	g_autofree gchar *command = NULL;
+	g_autofree gchar *row = NULL;
+	g_autofree gchar *id = gsurf_userscript_id_for("test", "Local");
+
+	if (h == NULL)
+		return;
+	src = g_build_filename(h->home, "src", NULL);
+	script = g_build_filename(src, "local.user.js", NULL);
+	lib = g_build_filename(src, "one.js", NULL);
+	notes = g_build_filename(h->home, "notes.txt", NULL);
+	link = g_build_filename(src, "link.txt", NULL);
+	g_assert_cmpint(g_mkdir_with_parents(src, 0700), ==, 0);
+	g_assert_true(g_file_set_contents(lib, "var one = 1;", -1, NULL));
+	g_assert_true(g_file_set_contents(notes, "notes", -1, NULL));
+	g_assert_cmpint(symlink(notes, link), ==, 0);
+	g_assert_true(g_file_set_contents(script,
+		"// ==UserScript==\n// @name Local\n// @namespace test\n// @version 1\n"
+		"// @match http://127.0.0.1/*\n// @require one.js\n"
+		"// @resource n ../notes.txt\n// @resource l link.txt\n"
+		"// @grant GM_getResourceText\n// ==/UserScript==\n", -1, NULL));
+
+	/* 1. Every file has its row, by its full URL; a symlink's target, too. */
+	command = g_strdup_printf("userscript-install %s", script);
+	run(h, command);
+	wait_prompt(h);
+	row = g_strdup_printf("@require file://%s", lib);
+	g_assert_true(has_row(h, "Local file", row));
+	g_free(row);
+	row = g_strdup_printf("@resource file://%s", notes);
+	g_assert_true(has_row(h, "Local file", row));
+	g_free(row);
+	row = g_strdup_printf("@resource file://%s -> %s", link, notes);
+	g_assert_true(has_row(h, "Local file", row));
+	g_free(row);
+	row = g_strdup_printf("n = file://%s, l = file://%s", notes, link);
+	g_assert_true(has_row(h, "Resources", row));
+	press(h, GDK_KEY_y);
+	wait_said(h, "Installed Local 1");
+	g_assert_cmpuint(stored_count(h, id, "require"), ==, 1);
+
+	/* 2. Nothing newer: up to date, though its files lie elsewhere. */
+	run(h, "userscripts-update");
+	wait_said(h, "is up to date");
+
+	/* 3. A version that cannot be written: the old one keeps its files. */
+	g_assert_true(g_file_set_contents(script,
+		"// ==UserScript==\n// @name Local\n// @namespace test\n// @version 2\n"
+		"// @match http://127.0.0.1/*\n// @grant GM_getResourceText\n"
+		"// ==/UserScript==\n", -1, NULL));
+	if (geteuid() != 0) {
+		g_assert_cmpint(g_chmod(h->scripts, 0500), ==, 0);
+		run(h, command);
+		wait_prompt(h);
+		press(h, GDK_KEY_y);
+		wait_said(h, "cannot write");
+		g_assert_cmpint(g_chmod(h->scripts, 0700), ==, 0);
+		g_assert_cmpuint(stored_count(h, id, "require"), ==, 1);
+	}
+	run(h, command);
+	wait_prompt(h);
+	press(h, GDK_KEY_y);
+	wait_said(h, "Updated Local 1 -> 2");
+	g_assert_cmpuint(stored_count(h, id, "require"), ==, 0);
+}
+
 /* A file written into the scripts directory applies by itself (the file
  * monitor), and so does an edit. */
 static void
@@ -831,6 +1019,8 @@ main(int argc, char *argv[])
 	g_test_add_func("/userscripts-webkit/install-link", test_install_link);
 	g_test_add_func("/userscripts-webkit/install-hostless-require",
 		test_install_hostless_require);
+	g_test_add_func("/userscripts-webkit/local-files-confined", test_local_files_confined);
+	g_test_add_func("/userscripts-webkit/install-local-files", test_install_local_files);
 	g_test_add_func("/userscripts-webkit/file-monitor", test_file_monitor);
 	g_test_add_func("/userscripts-webkit/menu", test_menu);
 	status = g_test_run();
