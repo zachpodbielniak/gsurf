@@ -29,7 +29,8 @@
  * with Escape, a mouse press or a tab switch (labels removed); another
  * tab's field; a focused chrome entry (address bar) and enter-normal-mode
  * taking the keys back from it; an autofocused field of a new page; a
- * navigation to a plain-text document; a web process crash.
+ * navigation to a plain-text document; a web process crash. Last, a
+ * new-tab hint on a web page's link to a file, which opens nothing.
  *
  * Runs only with GSURF_TEST_GUI=1 (make test-gui), on both toolkits.
  */
@@ -769,6 +770,29 @@ test_modes(void)
 		press(&h, GDK_KEY_Escape);
 		wait_editing(&h, FALSE);
 		load_main(&h, uri);
+
+		/* 13. A new-tab hint opens a web page's link, but not one to a
+		 *     file, which a click on the page could not open. */
+		{
+			static const gchar *const links[] = { "file:///etc/hostname", "/text" };
+			guint i;
+
+			for (i = 0; i < G_N_ELEMENTS(links); i++) {
+				g_autofree gchar *script = g_strdup_printf("document.body.innerHTML="
+					"\"<a href='%s'>link</a>\";'ok'", links[i]);
+				g_autofree gchar *label = NULL;
+				guint views = gsurf_window_get_n_views(h.window);
+
+				g_free(eval(&h, script));
+				press(&h, GDK_KEY_F);
+				g_assert_cmpint(mode(), ==, GSURF_MODE_FOLLOW);
+				label = eval(&h, "window.__gh[0].l");
+				g_assert_cmpuint(strlen(label), ==, 1);
+				press(&h, gdk_unicode_to_keyval((guint)label[0]));
+				g_assert_cmpint(mode(), ==, GSURF_MODE_NORMAL);
+				g_assert_cmpuint(gsurf_window_get_n_views(h.window), ==, views + i);
+			}
+		}
 	}
 
 	/* 13. F. */

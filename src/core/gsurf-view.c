@@ -10,6 +10,7 @@
 #include "core/gsurf-view.h"
 #include "core/gsurf-view-frames.h"
 #include "core/gsurf-remote.h"
+#include "core/gsurf-prompt.h"
 #include "core/gsurf-container-registry.h"
 #include "config/gsurf-config.h"
 
@@ -816,6 +817,34 @@ gsurf_view_load_link(GsurfView *self, GsurfView *source, const gchar *uri)
 	priv->link_source = before;
 	g_object_unref(source);
 	g_object_unref(self);
+}
+
+gboolean
+gsurf_view_may_open_link(GsurfView *source, const gchar *uri)
+{
+	static const gchar *const web[] = {
+		"http", "https", "ftp", "gopher", "gemini", "data", "blob",
+		"mailto", "magnet", "tel", NULL
+	};
+	const gchar *page;
+	const gchar *scheme;
+	guint i;
+
+	g_return_val_if_fail(GSURF_IS_VIEW(source), FALSE);
+
+	scheme = uri != NULL ? g_uri_peek_scheme(uri) : NULL;
+	if (scheme == NULL)
+		return FALSE;
+	/* 1. A local page is the user's own. */
+	page = gsurf_view_get_uri(source);
+	if (page != NULL && g_ascii_strncasecmp(page, "file:", 5) == 0)
+		return TRUE;
+	/* 2. The rest: what is known to be harmless, not all but file:. The
+	 *    engine and the host have local schemes of their own. */
+	for (i = 0; web[i] != NULL; i++)
+		if (g_ascii_strcasecmp(scheme, web[i]) == 0)
+			return TRUE;
+	return g_ascii_strcasecmp(uri, "about:blank") == 0;
 }
 
 GsurfView *
@@ -2451,6 +2480,10 @@ gsurf_view_request_link_view(GsurfView *self, const gchar *uri, gboolean backgro
 
 	g_return_val_if_fail(GSURF_IS_VIEW(self), FALSE);
 
+	if (!gsurf_view_may_open_link(self, uri)) {
+		gsurf_prompt_message(NULL, "A page may not open this kind of link");
+		return FALSE;
+	}
 	priv = gsurf_view_get_instance_private(self);
 	g_object_ref(self);
 	before = priv->link_request;

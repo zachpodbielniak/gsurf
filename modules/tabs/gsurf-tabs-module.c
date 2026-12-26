@@ -365,7 +365,13 @@ gsurf_tabs_duplicate_tab(GsurfTabsModule *self, guint64 id)
 		gsurf_view_apply_settings(copy, config->settings);
 	gsurf_window_add_view(self->window, copy);
 	gsurf_window_set_active_view(self->window, copy);
-	gsurf_view_load_uri(copy, uri);
+	/* With the rights the page has here: a gopher address a web page made
+	 * is no address of the user in the copy either. A discarded view holds
+	 * only what the user had open. */
+	if (gsurf_view_get_discarded(view))
+		gsurf_view_load_uri(copy, uri);
+	else
+		gsurf_view_load_link(copy, view, uri);
 }
 
 /* Close every descendant of the tab with @id, keeping the tab itself

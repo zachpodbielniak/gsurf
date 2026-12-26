@@ -1047,8 +1047,15 @@ make_tab_full(GsurfWindow *window, GsurfView *opener, const gchar *uri, gboolean
               gboolean activate, gboolean link)
 {
 	GsurfConfig *cfg = gsurf_config_get_default();
-	GsurfView *view = gsurf_view_new_full(opener, NULL, uri, related);
+	GsurfView *view;
 
+	/* A click on a web page's link to a file does nothing: neither does
+	 * opening it in a tab. */
+	if (link && !gsurf_view_may_open_link(opener, uri)) {
+		gsurf_prompt_message(window, "A page may not open this kind of link");
+		return NULL;
+	}
+	view = gsurf_view_new_full(opener, NULL, uri, related);
 	if (view == NULL)
 		return NULL;
 

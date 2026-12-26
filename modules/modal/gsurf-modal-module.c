@@ -352,6 +352,10 @@ open_in_new_view(GsurfView *opener, const gchar *uri)
 
 	if (window == NULL)
 		return;
+	if (!gsurf_view_may_open_link(opener, uri)) {
+		gsurf_prompt_message(window, "A page may not open this kind of link");
+		return;
+	}
 	view = gsurf_view_new_full(opener, NULL, uri, FALSE);
 	if (view == NULL)
 		return;

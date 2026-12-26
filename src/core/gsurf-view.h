@@ -333,9 +333,35 @@ void         gsurf_view_load_uri(GsurfView *self, const gchar *uri);
  * or gemini link reaches only public hosts on the standard port, while an
  * address given to gsurf_view_load_uri() reaches any.
  *
+ * A host that opens a link checks it with gsurf_view_may_open_link()
+ * first: this function also moves a load the user asked for, and so
+ * refuses no scheme.
+ *
  * Since: 0.11.3
  */
 void         gsurf_view_load_link(GsurfView *self, GsurfView *source, const gchar *uri);
+
+/**
+ * gsurf_view_may_open_link:
+ * @source: the view whose page supplied @uri
+ * @uri: (nullable): the address of a link of that page
+ *
+ * Whether a link of @source's page may be opened in another view (a link
+ * hint, a middle click, the context menu). Such a load comes from gsurf
+ * itself, so the engine does not refuse what it refuses for a click: a web
+ * page's link to a file. A page that is a file may open anything. Any
+ * other page, and a view without one, may open http, https, ftp, gopher,
+ * gemini, data, blob, mailto, magnet and tel addresses and about:blank.
+ *
+ * It says nothing about the server: gsurf_view_load_link() and
+ * gsurf_view_request_link_view() limit where a gopher or gemini link
+ * leads. The latter checks this itself.
+ *
+ * Returns: whether to open it
+ *
+ * Since: 0.11.3
+ */
+gboolean     gsurf_view_may_open_link(GsurfView *source, const gchar *uri);
 
 /**
  * gsurf_view_get_link_source:
@@ -1492,7 +1518,9 @@ gboolean   gsurf_view_request_new_view(GsurfView *self, const gchar *uri, gboole
  *
  * gsurf_view_request_new_view() for a link of the page: a view the host
  * creates and loads meanwhile, with @self as its opener, gets
- * gsurf_view_load_link()'s rights instead of the user's.
+ * gsurf_view_load_link()'s rights instead of the user's. A link that
+ * gsurf_view_may_open_link() refuses is not requested; the echo area says
+ * so.
  *
  * Returns: %TRUE when the host opened it
  *

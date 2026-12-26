@@ -976,6 +976,41 @@ test_link_in_new_view(void)
 	counting_stop(&server);
 }
 
+/* What a page's link may open in another view: no file from a web page
+ * (nor from one gsurf rendered, or a view without a page), all from a file. */
+static void
+test_may_open_link(void)
+{
+	static const gchar *const yes[] = { "http://a.example/", "HTTPS://a.example/",
+		"gopher://a.example/", "gemini://a.example/", "mailto:a@b.example", "about:blank" };
+	static const gchar *const no[] = { "file:///etc/passwd", "FILE:///etc/passwd",
+		"view-source:file:///etc/passwd", "resource:///x", "webkit://gpu", "about:gpu",
+		"javascript:alert(1)", "no-scheme", "" };
+	g_autoptr(SoupServer) http = NULL;
+	g_autoptr(GsurfView) view = NULL;
+	g_autoptr(GsurfView) blank = NULL;
+	g_autofree gchar *page = NULL;
+	g_autofree gchar *cwd = g_get_current_dir();
+	g_autofree gchar *file = g_strdup_printf("file://%s/", cwd);
+	guint i;
+
+	if (!have_display())
+		return;
+	view = view_on_web(&http, &page);
+	blank = gsurf_view_new();
+	g_signal_connect(view, "new-view-requested", G_CALLBACK(open_requested), NULL);
+	for (i = 0; i < G_N_ELEMENTS(yes); i++)
+		g_assert_true(gsurf_view_may_open_link(view, yes[i]));
+	for (i = 0; i < G_N_ELEMENTS(no); i++) {
+		g_assert_false(gsurf_view_may_open_link(view, no[i]));
+		g_assert_false(gsurf_view_may_open_link(blank, no[i]));
+		g_assert_false(gsurf_view_request_link_view(view, no[i], TRUE));
+	}
+	g_assert_null(opened_view);
+	wait_load(gsurf_webkit_test_native(view), file);
+	g_assert_true(gsurf_view_may_open_link(view, "file:///etc/passwd"));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -994,6 +1029,7 @@ main(int argc, char **argv)
 	g_test_add_func("/protocol-webkit/server-html", test_server_html);
 	g_test_add_func("/protocol-webkit/popup", test_popup);
 	g_test_add_func("/protocol-webkit/link-in-new-view", test_link_in_new_view);
+	g_test_add_func("/protocol-webkit/may-open-link", test_may_open_link);
 	g_test_add_data_func("/protocol-webkit/web-page/location",
 		"/*top*/ location = U;", test_web_page_navigates);
 	g_test_add_data_func("/protocol-webkit/web-page/location-again",
