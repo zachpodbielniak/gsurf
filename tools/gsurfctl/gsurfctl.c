@@ -86,7 +86,8 @@ static const gchar license_text[] =
 static const gchar help_description[] =
 	"Options may come before or after the command; \"--\" ends them. The words\n"
 	"after wmux, eval and call are taken literally (put options before those).\n"
-	"VIEW is a view id (gsurfctl tabs); without --view a command acts on the\n"
+	"VIEW is a view id (gsurfctl tabs). A command about a page takes --view VIEW\n"
+	"or --index N (the tab's position, from 0); without either it acts on the\n"
 	"active view.\n"
 	"\n"
 	"Commands (gsurfctl help COMMAND tells one):\n"
@@ -96,7 +97,7 @@ static const gchar help_description[] =
 	"  nav URL                    load URL in the view\n"
 	"  back, forward, stop, reload [--hard]\n"
 	"  tabs                       the views (* active, + on screen)\n"
-	"  tab VIEW, close [VIEW]     switch to, close a view\n"
+	"  tab VIEW, close [VIEW]     switch to, close a view (or --index N)\n"
 	"  tree                       the tab tree\n"
 	"  move VIEW --parent P|--before V|--after V|--index N\n"
 	"  collapse VIEW [on|off]     fold a subtree in the tab sidebar\n"
@@ -739,12 +740,6 @@ typedef struct {
 	GHashTable *flags;   /* name -> value ("" for a switch); borrowed / static */
 } Words;
 
-/* Command flags that take a value. */
-static const gchar *const valued_flags[] = {
-	"container", "child-of", "view", "parent", "before", "after", "index", "window",
-	"zone", "target", "pane", "placement", NULL
-};
-
 typedef gboolean (*BuildFunc) (Words *w, JsonObject *params, GError **error);
 
 typedef struct {
@@ -756,7 +751,11 @@ typedef struct {
 	gint         max_args;    /* -1: any */
 	gboolean     literal;     /* every word after the command is an argument */
 	BuildFunc    build;
+	const gchar *flags;       /* the --flags it takes, by space; "name=" with a value */
 } Command;
+
+/* The flags of a command acting on one view. */
+#define VIEW_FLAGS "view= index="
 
 static gboolean
 usage_error(GError **error, const gchar *format, ...) G_GNUC_PRINTF(2, 3);
@@ -788,13 +787,26 @@ set_id(JsonObject *params, const gchar *member, const gchar *text, GError **erro
 	return TRUE;
 }
 
-/* --view VIEW, accepted by every command acting on a view. */
+/* --view VIEW or --index N (a position, as `tabs -j` gives it), accepted
+ * by every command acting on a view (VIEW_FLAGS). */
 static gboolean
 add_view_flag(Words *w, JsonObject *params, GError **error)
 {
 	const gchar *view = g_hash_table_lookup(w->flags, "view");
+	const gchar *index = g_hash_table_lookup(w->flags, "index");
 
+	if (view != NULL && index != NULL)
+		return usage_error(error, "give --view or --index, not both");
+	if (index != NULL)
+		return set_id(params, "index", index, error);
 	return view == NULL || set_id(params, "view", view, error);
+}
+
+/* Whether a flag picks a view. */
+static gboolean
+has_view_flag(Words *w)
+{
+	return g_hash_table_contains(w->flags, "view") || g_hash_table_contains(w->flags, "index");
 }
 
 static gboolean
@@ -857,13 +869,24 @@ b_nav(Words *w, JsonObject *params, GError **error)
 	return add_view_flag(w, params, error);
 }
 
-/* An optional VIEW argument (else --view). */
+/* An optional VIEW argument (else --view or --index). */
 static gboolean
 b_view_arg(Words *w, JsonObject *params, GError **error)
 {
+	if (w->args->len > 0 && has_view_flag(w))
+		return usage_error(error, "give a VIEW, --view or --index, only one of them");
 	if (w->args->len > 0)
 		return set_id(params, "view", g_ptr_array_index(w->args, 0), error);
 	return add_view_flag(w, params, error);
+}
+
+/* tab: a view has to be named. */
+static gboolean
+b_tab(Words *w, JsonObject *params, GError **error)
+{
+	if (w->args->len == 0 && !has_view_flag(w))
+		return usage_error(error, "usage: gsurfctl tab VIEW|--index N");
+	return b_view_arg(w, params, error);
 }
 
 static gboolean
@@ -1096,6 +1119,8 @@ b_panes(Words *w, JsonObject *params, GError **error)
 {
 	const gchar *window = g_hash_table_lookup(w->flags, "window");
 
+	if (w->args->len > 0 && window != NULL)
+		return usage_error(error, "give N or --window N, not both");
 	if (w->args->len > 0)
 		window = g_ptr_array_index(w->args, 0);
 	return window == NULL || set_id(params, "window", window, error);
@@ -1156,7 +1181,9 @@ b_module(Words *w, JsonObject *params, GError **error)
 static gboolean
 b_mode(Words *w, JsonObject *params, GError **error)
 {
-	(void)error;
+	/* printing it is about the window, not a view */
+	if (w->args->len == 0 && has_view_flag(w))
+		return usage_error(error, "mode takes --view and --index only to set the mode");
 	if (w->args->len > 0)
 		json_object_set_string_member(params, "mode", g_ptr_array_index(w->args, 0));
 	return add_view_flag(w, params, error);
@@ -1224,10 +1251,10 @@ b_site(Words *w, JsonObject *params, GError **error)
 	const gchar *first = n > 0 ? g_ptr_array_index(w->args, 0) : NULL;
 
 	if (g_strcmp0(first, "list") == 0)
-		return n == 1 || usage_error(error, "site list");
+		return (n == 1 && !has_view_flag(w)) || usage_error(error, "site list");
 	if (g_strcmp0(first, "reset") == 0) {
-		if (n > 2)
-			return usage_error(error, "site reset [HOST]");
+		if (n > 2 || (n == 2 && has_view_flag(w)))
+			return usage_error(error, "site reset [HOST|--view VIEW|--index N]");
 		if (n == 2)
 			json_object_set_string_member(params, "host", g_ptr_array_index(w->args, 1));
 		return add_view_flag(w, params, error);
@@ -1235,6 +1262,9 @@ b_site(Words *w, JsonObject *params, GError **error)
 
 	/* [HOST] KEY [VALUE] */
 	if (first != NULL && !gsurf_site_settings_key_is_valid(first)) {
+		if (has_view_flag(w))
+			return usage_error(error, "give a HOST, or the site's tab with --view or "
+				"--index, not both");
 		json_object_set_string_member(params, "host", first);
 		at = 1;
 	}
@@ -1323,119 +1353,122 @@ b_userscripts(Words *w, JsonObject *params, GError **error)
 
 static const Command commands[] = {
 	{ "list", NULL, "list [--names]", "the running instances: pid, name, views, active page",
-	  0, 0, FALSE, NULL },
+	  0, 0, FALSE, NULL, "names" },
 	{ "info", "instance.info", "info", "this instance: pid, version, backend, name, kiosk, "
-	  "windows, views, the active page, focused_at", 0, 0, FALSE, NULL },
+	  "windows, views, the active page, focused_at", 0, 0, FALSE, NULL, NULL },
 	{ "open", "open", "open [URL] [--bg] [--container ID] [--child-of VIEW]",
 	  "open URL (default: the new-view page) in a new tab, focused unless --bg; a file path "
-	  "opens as file://; --child-of puts it under VIEW in the tab tree", 0, 1, FALSE, b_open },
-	{ "nav", "navigate", "nav URL [--view VIEW]", "load URL in the view", 1, 1, FALSE, b_nav },
-	{ "back", "back", "back [--view VIEW]", "go back", 0, 0, FALSE, b_view },
-	{ "forward", "forward", "forward [--view VIEW]", "go forward", 0, 0, FALSE, b_view },
-	{ "reload", "reload", "reload [--hard] [--view VIEW]", "reload (--hard bypasses the cache)",
-	  0, 0, FALSE, b_reload },
-	{ "stop", "stop", "stop [--view VIEW]", "stop loading", 0, 0, FALSE, b_view },
+	  "opens as file://; --child-of puts it under VIEW in the tab tree", 0, 1, FALSE, b_open, "bg background container= child-of=" },
+	{ "nav", "navigate", "nav URL [--view VIEW|--index N]", "load URL in the view", 1, 1, FALSE, b_nav, VIEW_FLAGS },
+	{ "back", "back", "back [--view VIEW|--index N]", "go back", 0, 0, FALSE, b_view, VIEW_FLAGS },
+	{ "forward", "forward", "forward [--view VIEW|--index N]", "go forward", 0, 0, FALSE, b_view, VIEW_FLAGS },
+	{ "reload", "reload", "reload [--hard] [--view VIEW|--index N]", "reload (--hard bypasses the cache)",
+	  0, 0, FALSE, b_reload, "hard " VIEW_FLAGS },
+	{ "stop", "stop", "stop [--view VIEW|--index N]", "stop loading", 0, 0, FALSE, b_view, VIEW_FLAGS },
 	{ "tabs", "views.list", "tabs", "the views: id, title, URI (* active, + on screen)",
-	  0, 0, FALSE, NULL },
-	{ "tab", "views.activate", "tab VIEW", "switch to VIEW", 1, 1, FALSE, b_view_arg },
-	{ "close", "views.close", "close [VIEW]", "close VIEW (default: the active one)",
-	  0, 1, FALSE, b_view_arg },
-	{ "tree", "tree.get", "tree", "the tab tree (indented)", 0, 0, FALSE, NULL },
+	  0, 0, FALSE, NULL, NULL },
+	{ "tab", "views.activate", "tab VIEW|--index N",
+	  "switch to VIEW (or to the tab at position N)", 0, 1, FALSE, b_tab, VIEW_FLAGS },
+	{ "close", "views.close", "close [VIEW|--index N]", "close VIEW (default: the active one)",
+	  0, 1, FALSE, b_view_arg, VIEW_FLAGS },
+	{ "tree", "tree.get", "tree", "the tab tree (indented)", 0, 0, FALSE, NULL, NULL },
 	{ "move", "tree.move", "move VIEW --parent P|--before V|--after V|--index N",
 	  "move VIEW and its subtree in the tab tree (--parent 0: a root at the end)",
-	  1, 1, FALSE, b_move },
+	  1, 1, FALSE, b_move, "parent= before= after= index=" },
 	{ "collapse", "tree.collapse", "collapse VIEW [on|off]",
-	  "fold (or unfold) VIEW's subtree in the tab sidebar", 1, 2, FALSE, b_collapse },
+	  "fold (or unfold) VIEW's subtree in the tab sidebar", 1, 2, FALSE, b_collapse, NULL },
 	{ "containers", "containers.list", "containers", "the containers: id, name, views",
-	  0, 0, FALSE, NULL },
+	  0, 0, FALSE, NULL, NULL },
 	{ "reopen", "containers.reopen", "reopen VIEW CONTAINER",
 	  "reopen VIEW in CONTAINER (an id, temporary or default); prints the new view",
-	  2, 2, FALSE, b_reopen },
+	  2, 2, FALSE, b_reopen, NULL },
 	{ "downloads", "downloads.list", "downloads", "the downloads: id, state, progress, size, "
-	  "file name, destination (needs the downloads module)", 0, 0, FALSE, NULL },
+	  "file name, destination (needs the downloads module)", 0, 0, FALSE, NULL, NULL },
 	{ "download-cancel", "download.cancel", "download-cancel ID",
-	  "cancel the running download ID (an id from downloads)", 1, 1, FALSE, b_download_cancel },
+	  "cancel the running download ID (an id from downloads)", 1, 1, FALSE, b_download_cancel, NULL },
 	{ "userscripts", NULL, "userscripts [list | enable ID | disable ID | install URL|FILE | "
 	  "reload]", "the user scripts (id, on/off, version, world, name, problem); enable or "
 	  "disable one; install one without asking; read them again (needs the userscripts "
-	  "module)", 0, 2, FALSE, b_userscripts },
-	{ "title", "page.title", "title [--view VIEW]", "the page title", 0, 0, FALSE, b_view },
-	{ "uri", "page.uri", "uri [--view VIEW]", "the page URI", 0, 0, FALSE, b_view },
-	{ "text", "page.text", "text [--view VIEW]", "the page's rendered text", 0, 0, FALSE,
-	  b_view },
-	{ "eval", "page.eval", "eval JS", "run JS in the page and print its value",
-	  1, -1, TRUE, b_eval },
-	{ "screenshot", "page.screenshot", "screenshot FILE [--view VIEW]",
-	  "write a PNG of the visible page to FILE", 1, 1, FALSE, b_screenshot },
+	  "module)", 0, 2, FALSE, b_userscripts, NULL },
+	{ "title", "page.title", "title [--view VIEW|--index N]", "the page title", 0, 0, FALSE, b_view, VIEW_FLAGS },
+	{ "uri", "page.uri", "uri [--view VIEW|--index N]", "the page URI", 0, 0, FALSE, b_view, VIEW_FLAGS },
+	{ "text", "page.text", "text [--view VIEW|--index N]", "the page's rendered text", 0, 0, FALSE,
+	  b_view, VIEW_FLAGS },
+	{ "eval", "page.eval", "eval [--view VIEW|--index N] JS", "run JS in the page and print its value",
+	  1, -1, TRUE, b_eval, VIEW_FLAGS },
+	{ "screenshot", "page.screenshot", "screenshot FILE [--view VIEW|--index N]",
+	  "write a PNG of the visible page to FILE", 1, 1, FALSE, b_screenshot, VIEW_FLAGS },
 	{ "window-screenshot", "window.screenshot", "window-screenshot FILE",
 	  "write a PNG of the whole window (page, tabs, address bar, minibuffer) to FILE", 1, 1,
-	  FALSE, b_window_screenshot },
+	  FALSE, b_window_screenshot, NULL },
 	{ "3d", "lrg.state", "3d", "the --lrg=3d scene: arrangement, environment, reading, "
-	  "history, panels, pinned tabs, camera bookmarks", 0, 0, FALSE, NULL },
+	  "history, panels, pinned tabs, camera bookmarks", 0, 0, FALSE, NULL, NULL },
 	{ "3d-arrange", "lrg.arrange", "3d-arrange [ID]", "set the tab arrangement (carousel, "
-	  "grid, free, single-panel, stack); no ID: the next one", 0, 1, FALSE, b_3d_arrange },
+	  "grid, free, single-panel, stack); no ID: the next one", 0, 1, FALSE, b_3d_arrange, NULL },
 	{ "3d-env", "lrg.environment", "3d-env [ID]", "set the environment (studio, sky, "
-	  "workshop, cockpit, void); no ID: the next one", 0, 1, FALSE, b_3d_env },
+	  "workshop, cockpit, void); no ID: the next one", 0, 1, FALSE, b_3d_env, NULL },
 	{ "3d-reading", "lrg.reading", "3d-reading [on|off]", "read the active tab head-on, "
-	  "pixel-exact (no on/off: toggle)", 0, 1, FALSE, b_3d_switch },
+	  "pixel-exact (no on/off: toggle)", 0, 1, FALSE, b_3d_switch, NULL },
 	{ "3d-history", "lrg.history", "3d-history [on|off]", "show the active tab's history "
-	  "as a stack of pages (no on/off: toggle)", 0, 1, FALSE, b_3d_switch },
-	{ "3d-focus", "lrg.focus", "3d-focus [VIEW]", "make VIEW active and fly the camera to "
-	  "it", 0, 1, FALSE, b_view_arg },
-	{ "3d-pin", "lrg.pin", "3d-pin [on|off] [--placement \"X Y Z YAW W H\"] [--view VIEW]",
+	  "as a stack of pages (no on/off: toggle)", 0, 1, FALSE, b_3d_switch, NULL },
+	{ "3d-focus", "lrg.focus", "3d-focus [VIEW|--index N]", "make VIEW active and fly the camera to "
+	  "it", 0, 1, FALSE, b_view_arg, VIEW_FLAGS },
+	{ "3d-pin", "lrg.pin", "3d-pin [on|off] [--placement \"X Y Z YAW W H\"] "
+	  "[--view VIEW|--index N]",
 	  "pin a tab's panel where it is or at a placement (off: unpin)", 0, 1, FALSE,
-	  b_3d_pin },
+	  b_3d_pin, "placement= " VIEW_FLAGS },
 	{ "3d-unpin-all", "lrg.unpin_all", "3d-unpin-all", "unpin every panel", 0, 0, FALSE,
-	  NULL },
+	  NULL, NULL },
 	{ "3d-camera", "lrg.camera", "3d-camera orbit YAW [PITCH] | zoom FACTOR | reset | "
 	  "overview | save NAME | restore NAME", "move the camera, or save/restore a camera "
-	  "bookmark", 1, 3, FALSE, b_3d_camera },
+	  "bookmark", 1, 3, FALSE, b_3d_camera, NULL },
 	{ "3d-shot", "lrg.screenshot", "3d-shot FILE", "write a PNG of the next 3D frame "
-	  "(scene and chrome, as shown) to FILE", 1, 1, FALSE, b_3d_shot },
-	{ "actions", "actions.list", "actions [--names]", "every action name", 0, 0, FALSE, NULL },
-	{ "action", "action.run", "action NAME [--view VIEW]",
+	  "(scene and chrome, as shown) to FILE", 1, 1, FALSE, b_3d_shot, NULL },
+	{ "actions", "actions.list", "actions [--names]", "every action name", 0, 0, FALSE, NULL, "names" },
+	{ "action", "action.run", "action NAME [--view VIEW|--index N]",
 	  "run an action as its key binding would (zoom-in, tab-next, ...)", 1, 1, FALSE,
-	  b_action },
-	{ "mode", NULL, "mode [normal|insert]", "print or set the input mode (needs modal)",
-	  0, 1, FALSE, b_mode },
+	  b_action, VIEW_FLAGS },
+	{ "mode", NULL, "mode [normal|insert [--view VIEW|--index N]]", "print or set the input mode (needs modal)",
+	  0, 1, FALSE, b_mode, VIEW_FLAGS },
 	{ "keymap", NULL, "keymap [PROFILE | show PROFILE | bind PROFILE STATE 'KEYS' COMMAND... "
 	  "| unbind PROFILE STATE 'KEYS' | press 'KEYS']",
 	  "the keymap profiles and the active one's bindings; PROFILE switches (default, vim, "
 	  "doom, emacs, ...); bind/unbind change a profile until exit (STATE: global, normal, "
-	  "leader, localleader); press types keys into it", 0, -1, TRUE, b_keymap },
-	{ "panes", "layout.panes", "panes [N] [--window N]",
-	  "the panes of the current (or Nth) wmux window", 0, 1, FALSE, b_panes },
+	  "leader, localleader); press types keys into it", 0, -1, TRUE, b_keymap, NULL },
+	{ "panes", "layout.panes", "panes [N|--window N]",
+	  "the panes of the current (or Nth) wmux window", 0, 1, FALSE, b_panes, "window=" },
 	{ "windows", "layout.groups", "windows", "the wmux windows and their panes", 0, 0, FALSE,
-	  NULL },
+	  NULL, NULL },
 	{ "wmux", "layout.command", "wmux 'COMMAND'",
 	  "run a wmux (tmux-style) command, e.g. 'split-window -h https://github.com'",
-	  1, -1, TRUE, b_wmux },
+	  1, -1, TRUE, b_wmux, NULL },
 	{ "select-window", "layout.select_group", "select-window N", "show wmux window N",
-	  1, 1, FALSE, b_select_window },
+	  1, 1, FALSE, b_select_window, NULL },
 	{ "rename-window", "layout.rename_group", "rename-window N [NAME]",
-	  "rename wmux window N (no NAME: automatic naming)", 1, -1, FALSE, b_rename_window },
+	  "rename wmux window N (no NAME: automatic naming)", 1, -1, FALSE, b_rename_window, NULL },
 	{ "config", "config.get", "config [KEY]",
 	  "a config value (browser.homepage, modules.wmux.prefix, ...; no KEY: the core keys)",
-	  0, 1, FALSE, b_config },
-	{ "modules", "modules.list", "modules [--names]", "the loaded modules", 0, 0, FALSE, NULL },
+	  0, 1, FALSE, b_config, NULL },
+	{ "modules", "modules.list", "modules [--names]", "the loaded modules", 0, 0, FALSE, NULL, "names" },
 	{ "module", "modules.toggle", "module NAME [on|off]",
-	  "switch a module on or off (no on/off: flip it)", 1, 2, FALSE, b_module },
-	{ "site", NULL, "site [HOST] [KEY [VALUE|default]] | site list | site reset [HOST]",
+	  "switch a module on or off (no on/off: flip it)", 1, 2, FALSE, b_module, NULL },
+	{ "site", NULL, "site [HOST] [KEY [VALUE|default]] | site list | site reset [HOST] "
+	  "(without HOST: [--view VIEW|--index N])",
 	  "a site's per-site settings (value and source; default: the active tab's site), one "
 	  "of them, or set one (default forgets the choice); list: every site with choices; "
-	  "reset: forget a site's choices", 0, 3, FALSE, b_site },
+	  "reset: forget a site's choices", 0, 3, FALSE, b_site, VIEW_FLAGS },
 	{ "methods", "methods.list", "methods [--names]", "every method of the control socket",
-	  0, 0, FALSE, NULL },
+	  0, 0, FALSE, NULL, "names" },
 	{ "watch", NULL, "watch [TOPIC...]",
 	  "print events until interrupted (view, uri, title, load, mode, layout, download, lrg, "
 	  "keymap)",
-	  0, -1, FALSE, NULL },
+	  0, -1, FALSE, NULL, NULL },
 	{ "call", NULL, "call METHOD [JSON|K=V...]",
 	  "a raw call; K=V values are JSON when they parse (n=3, b=true), else strings",
-	  1, -1, TRUE, NULL },
+	  1, -1, TRUE, NULL, NULL },
 	{ "help", NULL, "help [COMMAND|--names]", "the commands, one command's usage, or the "
-	  "command names", 0, 1, FALSE, NULL },
-	{ NULL, NULL, NULL, NULL, 0, 0, FALSE, NULL }
+	  "command names", 0, 1, FALSE, NULL, "names" },
+	{ NULL, NULL, NULL, NULL, 0, 0, FALSE, NULL, NULL }
 };
 
 static const Command *
@@ -1449,7 +1482,28 @@ find_command(const gchar *name)
 	return NULL;
 }
 
-/* Splits a command's words into arguments and --flags. */
+/* Whether @cmd takes flag @name; @valued gets whether with a value. */
+static gboolean
+takes_flag(const Command *cmd, const gchar *name, gboolean *valued)
+{
+	g_auto(GStrv) flags = g_strsplit(cmd->flags != NULL ? cmd->flags : "", " ", -1);
+	gsize length = strlen(name);
+	guint i;
+
+	for (i = 0; flags[i] != NULL; i++) {
+		if (length == 0 || strncmp(flags[i], name, length) != 0)
+			continue;
+		*valued = flags[i][length] == '=';
+		if (*valued || flags[i][length] == '\0')
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* Splits a command's words into arguments and --flags. A flag the command
+ * does not take is an error: ignoring it would run the command on
+ * something else than what was meant (`close --index 2` closed the active
+ * tab). */
 static gboolean
 parse_words(const Command *cmd, gint argc, gchar **argv, Words *w, GError **error)
 {
@@ -1472,23 +1526,23 @@ parse_words(const Command *cmd, gint argc, gchar **argv, Words *w, GError **erro
 			continue;
 		}
 		{
-			const gchar *name = word + 2;
-			const gchar *eq = strchr(name, '=');
+			const gchar *eq = strchr(word, '=');
+			g_autofree gchar *given = eq != NULL
+				? g_strndup(word + 2, (gsize)(eq - word - 2)) : g_strdup(word + 2);
+			/* Interned: the table borrows its keys. */
+			const gchar *name = g_intern_string(given);
+			gboolean valued = FALSE;
 
-			if (eq != NULL) {
-				gchar *key = g_strndup(name, (gsize)(eq - name));
-
-				/* Interned: the table borrows its keys. */
-				g_hash_table_insert(w->flags, (gpointer)g_intern_string(key),
-					(gpointer)(eq + 1));
-				g_free(key);
-			} else if (g_strv_contains(valued_flags, name)) {
-				if (i + 1 >= argc)
-					return usage_error(error, "%s needs a value", word);
-				g_hash_table_insert(w->flags, (gpointer)name, argv[++i]);
-			} else {
-				g_hash_table_insert(w->flags, (gpointer)name, (gpointer)"");
-			}
+			if (!takes_flag(cmd, name, &valued))
+				return usage_error(error, "%s takes no --%s%s\nusage: gsurfctl %s",
+					cmd->name, name, cmd->literal ? " (put -- before words of its own that "
+					"start with --)" : "", cmd->usage);
+			if (!valued && eq != NULL)
+				return usage_error(error, "--%s takes no value", name);
+			if (valued && eq == NULL && i + 1 >= argc)
+				return usage_error(error, "%s needs a value", word);
+			g_hash_table_insert(w->flags, (gpointer)name,
+				(gpointer)(!valued ? "" : eq != NULL ? eq + 1 : argv[++i]));
 		}
 	}
 	if ((gint)w->args->len < cmd->min_args ||

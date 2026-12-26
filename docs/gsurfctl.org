@@ -44,18 +44,20 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 
 * Commands
 
-=VIEW= is a view id (=gsurfctl tabs= shows them). Commands that act on a view take =--view VIEW= and default to the active view.
+=VIEW= is a view id (=gsurfctl tabs= shows them). Commands that act on a view (=nav=, =back=, =forward=, =reload=, =stop=, =tab=, =close=, =title=, =uri=, =text=, =eval=, =screenshot=, =action=, =mode normal/insert=, =site=, =3d-focus=, =3d-pin=) take =--view VIEW= or, since 0.11.3, =--index N= (the tab's position from 0, =index= in =gsurfctl -j tabs=) and default to the active view.
+
+A flag the command does not take, a value for a flag that has none and a view given twice are usage errors (exit 2, since 0.11.3; before, =gsurfctl close --index 2= ignored the flag and closed the active tab). For words of your own that start with =--=, write =--= first (=gsurfctl eval -- '--i'=).
 
 | Command                                              | Method                | What it does |
 |------------------------------------------------------+-----------------------+--------------|
 | =list [--names]=                                     | (local)               | The running instances: pid, name, views, active page; =--names= for completion |
 | =info=                                               | =instance.info=       | pid, version, backend, name, kiosk, windows, views, focus time |
 | =open [URL] [--bg] [--container ID] [--child-of VIEW]= | =open=              | A new tab; an existing file path opens as =file://= (relative to your shell's directory); =--child-of= puts it under =VIEW= in the tab tree |
-| =nav URL=                                            | =navigate=            | Load URL in the view |
+| =nav URL [--view VIEW/--index N]=                    | =navigate=            | Load URL in the view |
 | =back=, =forward=, =stop=, =reload [--hard]=         | =back= ...            | History and loading |
 | =tabs=                                               | =views.list=          | =ID TITLE URI= per view; =*= active, =+= on screen, =~= discarded (its page unloaded, since 0.10.0, [[file:tab-memory.org][tab-memory.org]]); =-j= adds =muted= and =playing_audio= (since 0.9.0) and =discarded= (since 0.10.0) per view |
-| =tab VIEW=                                           | =views.activate=      | Switch to a view |
-| =close [VIEW]=                                       | =views.close=         | Close a view (default the active one; never the last) |
+| =tab VIEW/--index N=                                 | =views.activate=      | Switch to a view |
+| =close [VIEW/--index N]=                             | =views.close=         | Close a view (default the active one; never the last) |
 | =tree=                                               | =tree.get=            | The tab tree, indented |
 | =move VIEW --parent P/--before V/--after V/--index N= | =tree.move=          | Move a view and its subtree (=--parent 0=: a root at the end) |
 | =collapse VIEW [on/off]=                             | =tree.collapse=       | Fold a subtree in the tab sidebar |
@@ -73,8 +75,8 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 | =3d-env [ID]=                                        | =lrg.environment=     | Set the environment (=studio=, =sky=, =workshop=, =cockpit=, =void=); no ID: the next one |
 | =3d-reading [on/off]=                                | =lrg.reading=         | Reading mode: the active tab head-on, then pixel-exact (no on/off: toggle) |
 | =3d-history [on/off]=                                | =lrg.history=         | History depth: the active tab's back/forward pages as a stack (no on/off: toggle) |
-| =3d-focus [VIEW]=                                    | =lrg.focus=           | Make VIEW active and fly the camera to it |
-| =3d-pin [on/off] [--placement "X Y Z YAW W H"] [--view VIEW]= | =lrg.pin=    | Pin a tab's panel where it is or at a placement (from =gsurfctl -j 3d=); =off= unpins |
+| =3d-focus [VIEW/--index N]=                          | =lrg.focus=           | Make VIEW active and fly the camera to it |
+| =3d-pin [on/off] [--placement "X Y Z YAW W H"] [--view VIEW/--index N]= | =lrg.pin=    | Pin a tab's panel where it is or at a placement (from =gsurfctl -j 3d=); =off= unpins |
 | =3d-unpin-all=                                       | =lrg.unpin_all=       | Unpin every panel |
 | =3d-camera orbit YAW [PITCH] / zoom FACTOR / reset / overview / save NAME / restore NAME= | =lrg.camera= | Move the camera (degrees; FACTOR <1 closer), or save/restore a camera bookmark |
 | =3d-shot FILE=                                       | =lrg.screenshot=      | A PNG of the next 3D frame, scene and chrome as shown (relative to your shell's directory); prints the path |

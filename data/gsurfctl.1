@@ -71,6 +71,11 @@ Print the version.
 .B \-\-license
 Print the license.
 .SH COMMANDS
+\fIVIEW\fR is a view id (see \fBtabs\fR). The commands about one view (nav, back,
+forward, reload, stop, tab, close, title, uri, text, eval, screenshot, action,
+mode with a mode, site, 3d\-focus, 3d\-pin) take \fB\-\-view\fR \fIVIEW\fR or
+\fB\-\-index\fR \fIN\fR (the tab's position, from 0) and default to the active one.
+A flag the command does not take is a usage error.
 .TP
 .B list
 The running instances.
@@ -84,7 +89,7 @@ Open a tab (an existing file path opens as file://).
 .BR nav " \fIURL\fR, " back ", " forward ", " stop ", " reload " [\fB\-\-hard\fR]"
 Load, history, reload.
 .TP
-.BR tabs ", " tab " \fIVIEW\fR, " close " [\fIVIEW\fR]"
+.BR tabs ", " tab " \fIVIEW\fR|\fB\-\-index\fR \fIN\fR, " close " [\fIVIEW\fR|\fB\-\-index\fR \fIN\fR]"
 List, switch to, close views (ids). In the list, \fB*\fR marks the active view,
 \fB+\fR one on screen and \fB~\fR a discarded one (its page unloaded, since 0.10.0).
 .TP
@@ -133,10 +138,10 @@ the next one.
 Reading mode (the active tab head\-on, then pixel\-exact) and history depth
 (the tab's back/forward pages as a stack); without on/off, toggle.
 .TP
-.BR 3d\-focus " [\fIVIEW\fR]"
+.BR 3d\-focus " [\fIVIEW\fR|\fB\-\-index\fR \fIN\fR]"
 Make the view active and fly the camera to it.
 .TP
-.BR 3d\-pin " [on|off] [\fB\-\-placement\fR \fI\(dqX Y Z YAW W H\(dq\fR] [\fB\-\-view\fR \fIVIEW\fR], " 3d\-unpin\-all
+.BR 3d\-pin " [on|off] [\fB\-\-placement\fR \fI\(dqX Y Z YAW W H\(dq\fR] [\fB\-\-view\fR \fIVIEW\fR|\fB\-\-index\fR \fIN\fR], " 3d\-unpin\-all
 Pin a tab's panel where it is or at a placement; unpin it or every panel.
 .TP
 .BR 3d\-camera " orbit \fIYAW\fR [\fIPITCH\fR] | zoom \fIFACTOR\fR | reset | overview | save \fINAME\fR | restore \fINAME\fR"

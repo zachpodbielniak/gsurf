@@ -231,6 +231,14 @@ test_offline(void)
 	ctl(2, NULL, "open", "a", "b", NULL);
 	ctl(2, NULL, "nav", NULL);
 	ctl(2, NULL, "--bogus-option", "tabs", NULL);
+	/* a flag the command does not take is one too, before any instance is
+	 * looked for (3): ignored, "close --veiw=5" closed the active tab */
+	ctl(2, NULL, "close", "--veiw=5", NULL);
+	ctl(2, NULL, "tabs", "--view", "5", NULL);
+	ctl(2, NULL, "collapse", "3", "--index", "2", NULL);
+	ctl(2, NULL, "reload", "--hard=no", NULL);
+	ctl(2, NULL, "close", "--view", NULL);
+	ctl(2, NULL, "wmux", "--window", "1", "split-window", NULL);
 
 	/* 4. Nothing is running. */
 	ctl(0, &out, "list", NULL);
@@ -265,6 +273,38 @@ emit_tick(guint i, gpointer data)
 		gsurf_control_server_emit_event(emitter, "view", "view.test", node);
 		gsurf_control_server_emit_event(emitter, "uri", "uri.test", NULL);
 	}
+}
+
+/* Answers a call with its params. */
+static void
+echo_params(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
+{
+	JsonNode *node = json_node_new(JSON_NODE_OBJECT);
+
+	(void)server;
+	(void)data;
+	json_node_set_object(node, gsurf_control_invocation_get_params(inv));
+	gsurf_control_invocation_return_value(inv, json_node_copy(node));
+	json_node_unref(node);
+}
+
+/* `gsurfctl -j ARGS...` sends @expect as the params (to echo_params()). */
+static void
+assert_params(const gchar *expect, ...)
+{
+	const gchar *args[10] = { "-j" };
+	g_autoptr(GSubprocess) child = NULL;
+	g_autofree gchar *out = NULL;
+	guint n = 1;
+	va_list ap;
+
+	va_start(ap, expect);
+	while (n < G_N_ELEMENTS(args) - 1 && (args[n] = va_arg(ap, const gchar *)) != NULL)
+		n++;
+	va_end(ap);
+	child = spawn_ctl(args);
+	g_assert_cmpint(finish(child, &out, NULL, NULL, NULL), ==, 0);
+	g_assert_cmpstr(g_strstrip(out), ==, expect);
 }
 
 static void
@@ -373,6 +413,34 @@ test_servers(void)
 	ctl(4, NULL, "eval", "1+1", NULL);
 	ctl(4, NULL, "module", "wmux", "off", NULL);
 	config->kiosk = FALSE;
+
+	/* the view a command acts on: --view, --index or a word, and only one */
+	{
+		static const gchar *const echoed[] = { "views.close", "views.activate", "reload",
+			"page.eval", "site.get", NULL };
+		guint i;
+
+		for (i = 0; echoed[i] != NULL; i++) {
+			g_assert_true(gsurf_control_server_remove_method(server, echoed[i]));
+			g_assert_true(gsurf_control_server_add_method(server, echoed[i], NULL, NULL,
+				echo_params, NULL, NULL));
+		}
+	}
+	assert_params("{\"index\":2}", "close", "--index", "2", NULL);
+	assert_params("{\"view\":5}", "close", "--view=5", NULL);
+	assert_params("{\"view\":5}", "close", "5", NULL);
+	assert_params("{}", "close", NULL);
+	assert_params("{\"index\":0}", "tab", "--index=0", NULL);
+	assert_params("{\"hard\":true,\"index\":2}", "reload", "--hard", "--index", "2", NULL);
+	assert_params("{\"script\":\"--i\",\"index\":1}", "eval", "--index", "1", "--", "--i", NULL);
+	assert_params("{\"index\":1}", "site", "--index", "1", NULL);
+	ctl(2, NULL, "tab", NULL);
+	ctl(2, NULL, "close", "5", "--index", "2", NULL);
+	ctl(2, NULL, "reload", "--view", "5", "--index", "2", NULL);
+	ctl(2, NULL, "mode", "--index", "2", NULL);
+	ctl(2, NULL, "panes", "1", "--window", "2", NULL);
+	ctl(2, NULL, "site", "example.org", "--index", "2", NULL);
+	ctl(2, NULL, "site", "list", "--index", "2", NULL);
 
 	/* 4. watch: events of the asked topic until a signal ends it. */
 	emitter = server;

@@ -28,7 +28,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 
 ## Commands
 
-`VIEW` is a view id from `gsurfctl tabs` (stable; positions change as tabs move). Commands that act on a page take `--view VIEW` and default to the active view.
+`VIEW` is a view id from `gsurfctl tabs` (stable; positions change as tabs move). Commands that act on a page take `--view VIEW` or `--index N` (position from 0, since 0.11.3) and default to the active view. A flag a command does not take is a usage error (exit 2, since 0.11.3), never ignored.
 
 | Command | Method | Does |
 |---|---|---|
@@ -38,8 +38,8 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `nav URL` | `navigate` | load URL in the view |
 | `back`, `forward`, `stop`, `reload [--hard]` | `back`, … | history and loading (`--hard` bypasses the cache) |
 | `tabs` | `views.list` | `ID TITLE URI` per view; `*` active, `+` on screen, `~` discarded (page unloaded, 0.10.0) |
-| `tab VIEW` | `views.activate` | switch to a view |
-| `close [VIEW]` | `views.close` | close a view (default the active one; never the last) |
+| `tab VIEW\|--index N` | `views.activate` | switch to a view |
+| `close [VIEW\|--index N]` | `views.close` | close a view (default the active one; never the last) |
 | `tree` | `tree.get` | the tab tree, indented (grouped per wmux window with wmux) |
 | `move VIEW --parent P\|--before V\|--after V\|--index N` | `tree.move` | move a view with its subtree; `--parent 0` = a root at the end (needs `tabs`) |
 | `collapse VIEW [on\|off]` | `tree.collapse` | fold a subtree in the sidebar (needs `tabs`) |
@@ -56,8 +56,8 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `3d-arrange [ID]` | `lrg.arrange` | `carousel`, `grid`, `free`, `single-panel`, `stack`; no ID: the next one |
 | `3d-env [ID]` | `lrg.environment` | `studio`, `sky`, `workshop`, `cockpit`, `void`; no ID: the next one |
 | `3d-reading [on\|off]`, `3d-history [on\|off]` | `lrg.reading`, `lrg.history` | reading mode (active tab head-on, then pixel-exact) / history depth (back/forward pages as a stack); no word: toggle |
-| `3d-focus [VIEW]` | `lrg.focus` | make VIEW active and fly the camera to it |
-| `3d-pin [on\|off] [--placement "X Y Z YAW W H"] [--view VIEW]`, `3d-unpin-all` | `lrg.pin`, `lrg.unpin_all` | pin a tab's panel where it is or at a placement; unpin one or all |
+| `3d-focus [VIEW\|--index N]` | `lrg.focus` | make VIEW active and fly the camera to it |
+| `3d-pin [on\|off] [--placement "X Y Z YAW W H"] [--view VIEW\|--index N]`, `3d-unpin-all` | `lrg.pin`, `lrg.unpin_all` | pin a tab's panel where it is or at a placement; unpin one or all |
 | `3d-camera orbit YAW [PITCH]\|zoom FACTOR\|reset\|overview\|save NAME\|restore NAME` | `lrg.camera` | move the camera (degrees; FACTOR <1 closer) or use a camera bookmark |
 | `3d-shot FILE` | `lrg.screenshot` | PNG of the next 3D frame, scene and chrome as shown (relative to your shell) |
 | `actions [--names]` | `actions.list` | every action name |
