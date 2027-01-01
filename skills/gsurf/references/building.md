@@ -13,7 +13,7 @@ Feature and fix work happens in a worktree under `trees/`: `git worktree add tre
 
 ## Fedora packages
 
-The user's machines run an immutable Fedora image (Immutablue / Hyacinth Macaw). **List the missing packages so the user can layer them into the image build; never run `dnf install`, `sudo make install-deps` or `bootc usr-overlay` on the host without asking.** `make check-deps` reports what pkg-config cannot find for the chosen backend.
+The user's machines run an immutable Fedora image (Immutablue / Hyacinth Macaw). **List the missing packages so the user can layer them into the image build; never run `dnf install`, `sudo make install-deps` or `bootc usr-overlay` on the host without asking.** `make check-deps` reports what pkg-config cannot find for the chosen GTK backend (not the `MCP=1` or LRG extras).
 
 | Build | Fedora packages |
 |---|---|
@@ -26,7 +26,7 @@ The user's machines run an immutable Fedora image (Immutablue / Hyacinth Macaw).
 | `LRG_BACKEND=1` | `mesa-libGL-devel`, `libX11-devel`, `libXrandr-devel`, `libXinerama-devel`, `libXcursor-devel`, `libXi-devel`, `fontconfig-devel`, plus `wayland-devel`, `libxkbcommon-devel` for graylib's Wayland support |
 | `LRG_BACKEND=1` with `LRG_3D=1` (the default) | the above plus `json-glib-devel` (already core); the first build of the vendored libregnum also asks pkg-config for `libyaml-devel` and `libsoup3-devel` |
 | `make test-gui` | an `xvfb-run` on `PATH` (`xorg-x11-server-Xvfb` provides it), or any wrapper with that name that runs a command on a private display |
-| `make appimage` | `appimagetool` on `PATH` (or `APPIMAGETOOL=`) |
+| `make appimage` | `appimagetool-x86_64.AppImage` on `PATH` (or `APPIMAGETOOL=`) |
 
 ## Targets and flags
 
@@ -44,10 +44,10 @@ make install-skill          # this skill into ~/.agents/skills/gsurf (+ ~/.claud
 | Flag | Effect |
 |---|---|
 | `DEBUG=1` | `-g -O0`, output in `build/debug` |
-| `ASAN=1` | AddressSanitizer + UBSan (with `DEBUG=1`) |
+| `ASAN=1` | AddressSanitizer + UBSan (only with `DEBUG=1`; no effect without it) |
 | `GTK_BACKEND=gtk4` | WebKitGTK 6.0 / GTK4 instead of WebKit2GTK 4.1 / GTK3 (the two are mutually exclusive in one build) |
 | `BUILD_VARIANT=name` | side-by-side tree `build/<type>-name`; `GTK_BACKEND=gtk4` already uses `build/release-gtk4` / `build/debug-gtk4`, so GTK3 and GTK4 builds never clobber each other |
-| `LRG_BACKEND=1` | adds the libregnum/raylib backend (`gsurf --lrg`); needs the recursive `deps/libregnum` checkout or `LIBREGNUM_DIR=<path>`; a missing `graylib.h` is a hard error |
+| `LRG_BACKEND=1` | adds the libregnum/raylib backend (`gsurf --lrg`; GTK3 builds only); needs the recursive `deps/libregnum` checkout or `LIBREGNUM_DIR=<path>`; a missing `graylib.h` is a hard error |
 | `LRG_3D=1` (default) / `LRG_3D=0` | with `LRG_BACKEND=1`: the `--lrg=3d` tab space, linking `liblibregnum.a` (it carries graylib + raylib; libregnum >= 0.8.2), built lean from the vendored copy when missing / graylib only, `--lrg=3d` refused |
 | `LRG_LIBREGNUM_LIB=<archive>` | the `liblibregnum.a` a 3D build links (default `$(LIBREGNUM_DIR)/build/release/lib/liblibregnum.a`); embedders point it at their own build |
 | `MCP=1` | builds `modules/mcp` (vendored mcp-glib, statically linked into the module) |
@@ -73,12 +73,12 @@ Plus `make MCP=1 all test` and `make LRG_BACKEND=1 all test` (and `make LRG_BACK
 - `tests/test-*.c` are auto-discovered GLib test programs; `make test` runs them all plus `tests/test-build-config.sh`, `tests/test-skill.sh` and `tests/test-install-skill.sh`.
 - GUI tests (`test-*-webkit`, `test-backend-settings`, `test-chrome-lifecycle`, `test-session`, …) need `GSURF_TEST_GUI=1` and a display; `make test-gui` sets both and forces `GDK_BACKEND=x11` under `xvfb-run`. Each new GUI test is added by hand to the `test-gui` target and recipe.
 - Run one test: `LD_LIBRARY_PATH=build/release build/release/test-config -p /gsurf/config/...`.
-- WebKitGTK 6 GUI tests must be started by a *relative* path from the repo root (an absolute argv[0] breaks the bubblewrap sandbox); `make test-gui` does this.
+- WebKitGTK 6 GUI tests must be started by a *relative* path from the repo root (an absolute argv[0] breaks the bubblewrap sandbox); `make test-gui` does this. On GTK4 it runs the larger suites one case per process with `tests/run-gui-cases.sh` (`GSURF_TEST_GUI=1 tests/run-gui-cases.sh build/release-gtk4/test-control-webkit`).
 - Every behaviour change: a test and the `docs/*.org` update in the same commit (`AGENTS.md`). New public API: GIR annotations and a test asserting finalization (`g_object_add_weak_pointer`) for lifetime-sensitive objects.
 
 ## Headless GUI testing without Xvfb
 
-A wrapper named `xvfb-run` first on `PATH` can run the command under `dbus-run-session` inside `mutter --headless --wayland --no-x11 --virtual-monitor 1280x800 --wayland-display=<unique>`, exporting `WAYLAND_DISPLAY`, `GDK_BACKEND=wayland`, `NO_AT_BRIDGE=1`, `GTK_A11Y=none`. Export `WAYLAND_DISPLAY` as the absolute socket path: several GUI tests point `XDG_RUNTIME_DIR` at a private directory, and a relative name is then not found. GTK4 runs under it print harmless xdg-desktop-portal screencast errors and, rarely, a flaky "Duplicate call to gdk_frame_timings_presented()" abort that passes on a rerun.
+Any `xvfb-run` on `PATH` that runs a command on a private display works, a headless Wayland compositor included; use the one the user already has. Do not improvise one with `dbus-run-session` around the real `$XDG_RUNTIME_DIR`: a document portal activated on that private bus can unmount the session's `/run/user/<uid>/doc` and break every flatpak. A Wayland wrapper exports `WAYLAND_DISPLAY` as the absolute socket path: several GUI tests point `XDG_RUNTIME_DIR` at a private directory, and a relative name is then not found. GTK4 runs can print harmless xdg-desktop-portal screencast errors and, rarely, a flaky "Duplicate call to gdk_frame_timings_presented()" abort that passes on a rerun.
 
 ## Running from the tree
 

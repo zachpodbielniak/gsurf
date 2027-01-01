@@ -102,6 +102,23 @@ typedef struct {
 } GsurfCookie;
 
 /**
+ * GsurfJavascriptFlags:
+ * @GSURF_JAVASCRIPT_NONE: run in the page
+ * @GSURF_JAVASCRIPT_IGNORE_CORS: run in a hidden, blank document with the
+ *   page's address and session and the engine's web security off: its
+ *   requests may read any origin's answer. The page itself is not touched
+ *   and its own requests stay under CORS
+ *
+ * How gsurf_view_call_javascript_async() runs a function.
+ *
+ * Since: 0.12.0
+ */
+typedef enum {
+	GSURF_JAVASCRIPT_NONE        = 0,
+	GSURF_JAVASCRIPT_IGNORE_CORS = 1 << 0
+} GsurfJavascriptFlags;
+
+/**
  * GsurfViewClass:
  * @parent_class: the parent class
  * @load_uri: load a URI
@@ -163,6 +180,16 @@ typedef struct {
  *   remove every script added under @tag (@source %NULL); see
  *   gsurf_view_add_tagged_user_script(). %NULL: tagged scripts are added
  *   through @add_user_script_in_world and cannot be removed (since 0.11.0)
+ * @call_javascript: run a body as an async function and return the task
+ *   with what it resolved to, as text (strings as they are, other values
+ *   as JSON); see gsurf_view_call_javascript_async() (since 0.12.0)
+ * @list_cookies: return the task with the session's cookies as a JSON
+ *   array, those a request for the URI would carry when one is given;
+ *   see gsurf_view_list_cookies_async() (since 0.12.0)
+ * @capture_network: start or stop reporting the page's requests through
+ *   gsurf_view_emit_network_event() (since 0.12.0)
+ * @reload_ignoring_cors: reload with the engine's web security off for
+ *   the one document that load makes; %FALSE when it cannot (since 0.12.0)
  *
  * Virtual table for #GsurfView. Backend subclasses fill this in.
  */
@@ -284,10 +311,20 @@ struct _GsurfViewClass
 	                                             const gchar *const *block,
 	                                             const gchar *world);
 
+	/* --- Automation (since 0.12.0; gsurf-view-automation.h) --- */
+	void         (*call_javascript)             (GsurfView *self, const gchar *body,
+	                                             const gchar *world,
+	                                             GsurfJavascriptFlags flags, GTask *task);
+	void         (*list_cookies)                (GsurfView *self, const gchar *uri,
+	                                             GTask *task);
+	void         (*capture_network)             (GsurfView *self, gboolean enabled);
+	gboolean     (*reload_ignoring_cors)        (GsurfView *self, gboolean bypass_cache);
+
 	/* Room to grow: a new vfunc takes a slot (and the padding shrinks by
-	 * one) so the class size stays the same.  send_page_message had no
-	 * slot left and grew the class; this restores the original 8. */
-	gpointer padding[1];
+	 * one) so the class size stays the same.  The automation vfuncs had
+	 * one slot left for four and grew the class; this restores the
+	 * original 8. */
+	gpointer padding[8];
 };
 
 /* --- Navigation --- */

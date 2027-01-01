@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * gsurf compiles this file with crispy (cached by content hash) and calls
+ * gsurf compiles this file with crispy (cached until it or gsurf changes) and calls
  * gsurf_config_init() after the YAML configuration, so it wins. Every
  * setting is a struct assignment, module options included
  * (config->modules.<name>.<key>, since 0.8.0); an option not set here

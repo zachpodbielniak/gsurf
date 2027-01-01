@@ -9,6 +9,7 @@ gsurf is a GLib/GObject web browser — a library-first port of suckless surf.
 - [[file:quickstart.org][Quickstart]] — install, build, first run.
 - [[file:cli.org][CLI reference]] — command-line options.
 - [[file:gsurfctl.org][gsurfctl]] — drive a running gsurf from the shell (tabs, pages, actions, wmux, events).
+- [[file:automation.org][Driving pages from scripts]] — await, wait, forms, requests in the page's session, CORS, cookies, network capture.
 
 - [[file:kiosk-pwa.org][Kiosk and PWA]] — restricted site windows and desktop installation.
 

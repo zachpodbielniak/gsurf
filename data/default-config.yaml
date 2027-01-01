@@ -549,6 +549,7 @@ modules:
       save_screenshot: false
       get_history: false
       get_cookies: false
+      set_cookie: false
       get_config: false
       list_modules: false
       set_config: false

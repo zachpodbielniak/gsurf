@@ -9,6 +9,7 @@
 #include "backend/webkit/gsurf-webkit-content.h"
 #include "backend/webkit/gsurf-webkit-session.h"
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-automation.h"
 #include "backend/webkit/gsurf-webkit-discard.h"
 
 #include "util/gsurf-kiosk.h"
@@ -936,6 +937,34 @@ gsurf_webkit2_view_undiscard(GsurfView *view, gboolean load)
 	return gsurf_webkit_discard_restore(GSURF_WEBKIT2_VIEW(view)->webview, load);
 }
 
+/* Automation (since 0.12.0): shared with the other WebKit backends. */
+static void
+gsurf_webkit2_view_call_javascript(GsurfView *view, const gchar *body, const gchar *world,
+                                   GsurfJavascriptFlags flags, GTask *task)
+{
+	gsurf_webkit_automation_call_javascript(GSURF_WEBKIT2_VIEW(view)->webview, body, world,
+		flags, task);
+}
+
+static void
+gsurf_webkit2_view_list_cookies(GsurfView *view, const gchar *uri, GTask *task)
+{
+	gsurf_webkit_automation_list_cookies(GSURF_WEBKIT2_VIEW(view)->webview, uri, task);
+}
+
+static void
+gsurf_webkit2_view_capture_network(GsurfView *view, gboolean enabled)
+{
+	gsurf_webkit_automation_capture_network(view, GSURF_WEBKIT2_VIEW(view)->webview, enabled);
+}
+
+static gboolean
+gsurf_webkit2_view_reload_ignoring_cors(GsurfView *view, gboolean bypass_cache)
+{
+	return gsurf_webkit_automation_reload_ignoring_cors(GSURF_WEBKIT2_VIEW(view)->webview,
+		bypass_cache);
+}
+
 static void
 gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 {
@@ -986,6 +1015,10 @@ gsurf_webkit2_view_class_init(GsurfWebkit2ViewClass *klass)
 	view_class->set_cookie_accept_policy = gsurf_webkit2_view_set_cookie_accept_policy;
 	view_class->add_cookie_async = gsurf_webkit2_view_add_cookie_async;
 	view_class->send_page_message = gsurf_webkit2_view_send_page_message;
+	view_class->call_javascript = gsurf_webkit2_view_call_javascript;
+	view_class->list_cookies = gsurf_webkit2_view_list_cookies;
+	view_class->capture_network = gsurf_webkit2_view_capture_network;
+	view_class->reload_ignoring_cors = gsurf_webkit2_view_reload_ignoring_cors;
 	view_class->export_page = gsurf_webkit2_view_export_page;
 	view_class->get_source = gsurf_webkit2_view_get_source;
 	view_class->discard = gsurf_webkit2_view_discard;

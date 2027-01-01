@@ -42,8 +42,7 @@ Key flags: `DEBUG=1`, `ASAN=1`, `MCP=1`, `AI=1` (reserved/deferred),
 `LRG_BACKEND=1` is **additive** to the GTK backend: it compiles
 `src/backend/lrg/**` (the libregnum/raylib backend) alongside the GTK one into
 a single `libgsurf`, runtime-selected by `gsurf_backend_set_default_type()`.
-The standalone binary picks it with `gsurf --lrg[=2d]` (only 2D today; 3d/3dvr
-reserved); cmacs uses it for `emacs --lrg` frames.  The page is rendered to a
+The standalone binary picks it with `gsurf --lrg[=2d]` (3dvr reserved), `--lrg=3d` (with `LRG_3D=1`) or `--lrg=2d`; cmacs uses it for `emacs --lrg` frames.  The page is rendered to a
 GrlTexture and composited by the host (the standalone raylib window, or cmacs's
 lrgterm), so under `--lrg` gsurf needs no GTK widget tree.  It links graylib +
 raylib from libregnum.
@@ -171,7 +170,9 @@ and `GTlsCertificate` instead.
   see `docs/embedding.org`.
 - **Config**: `GsurfConfig` (final, public struct) parses YAML via yaml-glib and
   keeps the `modules:` mapping for modules to read their own section
-  (`gsurf_config_get_module_node`). A root `ignore_yaml: true` key makes a
+  (a module gsurf ships reads its typed struct in
+  `config->modules` instead, `src/config/modules/`; `gsurf_config_get_module_node` is for
+  the others). A root `ignore_yaml: true` key makes a
   document skip itself (use built-in defaults; same as `--no-yaml-config`).
   `GsurfConfigCompiler` compiles an optional `config.c` to a cached `.so` via
   crispy and calls its `gsurf_config_init()` (overrides YAML). C configs set
@@ -188,8 +189,8 @@ and `GTlsCertificate` instead.
    the `.so` name from the directory).
 2. Write `gsurf-<name>-module.c`: subclass `GSURF_TYPE_MODULE` with
    `G_DEFINE_FINAL_TYPE_WITH_CODE(... G_IMPLEMENT_INTERFACE(...))`, implement the
-   relevant hook interface(s), read options in `configure()` via
-   `gsurf_config_get_module_node()`, and export `gsurf_module_register()`.
+   relevant hook interface(s), add its typed options struct (`src/config/modules/`,
+   registered in `gsurf-module-configs.c`), read it in `configure()`, and export `gsurf_module_register()`.
 3. Add an `enabled:` block (plus options) under `modules:` in
    `data/default-config.yaml`, and a row in `builtin_modules[]` in `src/main.c`
    (`--list-modules` prints that table in alphabetical order).
@@ -279,7 +280,7 @@ once with `GTK_BACKEND=gtk4`:
 make clean all && make test && make test-gui && make BUILD_GIR=1 gir
 ```
 
-The long opt-in run, `make ASAN=1 test test-gui`, happens after the tag is pushed; every
+The long opt-in run, `make DEBUG=1 ASAN=1 test test-gui`, happens after the tag is pushed; every
 fix it needs lands as its own micro (`v0.3.1`, `v0.3.2`, ...), each tagged and pushed.
 
 ### Version touch points

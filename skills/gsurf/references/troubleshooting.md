@@ -12,7 +12,7 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 | `config.c` changes ignored | compile failed (`C config '<path>': …` on stderr), no `gcc`, `--no-c-config`, or headers not found on an installed gsurf | fix the error; add `#define CRISPY_PARAMS "-I/usr/include/gsurf"` for installed headers |
 | Root `search_engines:` / `uri_params:` / `site_styles:` / `cert_pins:` ignored | only the `modules.<name>` sections are read | move them under `modules:` |
 | `storage.download_dir` ignored | not read by the core | `modules.downloads.dir` |
-| Setting applied after a restart only | settings and module options are read at startup | restart; for one run, `gsurfctl module NAME on|off` toggles a module |
+| Setting applied after a restart only | settings and module options are read at startup | restart, or `gsurfctl action config-reload` for the keymap, `webkit:` and spell checking; for one run, `gsurfctl module NAME on|off` toggles a module |
 
 ## Keys
 
@@ -33,6 +33,7 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 | 3 with gsurf running | `control.enabled: false`, an embedder that did not start `GsurfControlServer`, or an older gsurf without the control socket (before 0.5.0) | `gsurf --version`; enable `control:`; use `-S PATH` |
 | 3 with `-i NAME` | no `<name>.sock` link: the instance has no `control.name` | `gsurfctl list` shows names and pids |
 | 2 | usage error | `gsurfctl help CMD` |
+| 5 | timed out (0.12.0) | `wait`: the condition never held, see the message; else raise `-T` |
 | 4 | refused by kiosk mode | expected in `--kiosk` |
 | 1 with "enable the wmux module" / "tabs module" / "modal module" | the feature's module is off | enable it in the config and restart |
 
@@ -63,7 +64,7 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 
 ## Tests
 
-- **`test-gui: xvfb-run not found; skipping`**: provide an `xvfb-run` (package `xorg-x11-server-Xvfb`) or a wrapper of that name (headless mutter; see [building.md](building.md)). A skip is not a pass.
+- **`test-gui: xvfb-run not found; skipping`**: provide an `xvfb-run` (package `xorg-x11-server-Xvfb`) or a wrapper of that name (see [building.md](building.md)). A skip is not a pass.
 - **WebKitGTK 6 GUI test aborts with "failed to receive credentials" or a bubblewrap `Not a directory`**: the test binary was run by absolute path; run it relative to the repo root as `make test-gui` does.
 - **Rare GTK4 abort "Duplicate call to gdk_frame_timings_presented()" under headless mutter**: environment flake; rerun once, and report it if it repeats.
 - **A test fails only under `ASAN=1`**: a real leak or use-after-free; fix it.

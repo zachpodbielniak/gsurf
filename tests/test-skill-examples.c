@@ -10,8 +10,9 @@
  *     templates/config.yaml.template, loads through the real config loader
  *     and configures every built module without a single GLib warning; its
  *     root keys are core sections, its module names are real modules, and
- *     every keybinds:/mousebinds: value is a real action (the loader skips
- *     unknown actions silently, so this is checked here);
+ *     every keybinds:/mousebinds: value is a real action or a command the
+ *     shipped config binds (the loader takes any other name for a command
+ *     line, so a misspelt one is found here);
  *   - templates/config.c.template compiles, loads and runs through the real
  *     C-config compiler (crispy), and its embedded modules YAML configures
  *     every module cleanly; every complete C program in the references
@@ -219,6 +220,36 @@ static const gchar *const core_sections[] = {
 	"keybinds", "mousebinds", "modules", "ignore_yaml", "control", "keymap", NULL
 };
 
+/* Whether data/default-config.yaml binds @name: a command such as
+ * media-stop, which no table in the library lists. */
+static gboolean
+is_shipped_command(
+	const gchar		*name
+){
+	static GHashTable *shipped = NULL;
+
+	if (shipped == NULL)
+	{
+		g_autofree gchar *path = repo_path("data/default-config.yaml");
+		g_autoptr(YamlParser) parser = yaml_parser_new();
+		g_autoptr(GError) error = NULL;
+		g_autoptr(GList) keys = NULL;
+		YamlMapping *binds;
+		GList *l;
+
+		shipped = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+		g_assert_true(yaml_parser_load_from_file(parser, path, &error));
+		g_assert_no_error(error);
+		binds = yaml_mapping_get_mapping_member(
+			yaml_node_get_mapping(yaml_parser_get_root(parser)), "keybinds");
+		keys = yaml_mapping_get_members(binds);
+		for (l = keys; l != NULL; l = l->next)
+			g_hash_table_add(shipped,
+				g_strdup(yaml_mapping_get_string_member(binds, l->data)));
+	}
+	return g_hash_table_contains(shipped, name);
+}
+
 /* Root keys, module names and bound actions of one YAML document. */
 static void
 check_yaml_names(
@@ -264,7 +295,8 @@ check_yaml_names(
 			/* "none" / "" unbind a default; anything else must exist. */
 			if (action != NULL && (*action == '\0' || g_ascii_strcasecmp(action, "none") == 0))
 				continue;
-			if (gsurf_action_from_string(action) == GSURF_ACTION_NONE)
+			if (gsurf_action_from_string(action) == GSURF_ACTION_NONE &&
+			    !is_shipped_command(action))
 				g_test_fail_printf("%s: '%s' is bound to unknown action '%s'",
 					what, (const gchar *)l->data, action);
 		}

@@ -29,7 +29,9 @@
  * none).  Several frames left: the one visible one, else NO_FRAME.  The script runs in the frame's page world.  The reply is
  * "(utsdd)": a GSURF_FRAMES_STATUS_*, the frame's id, the value (strings
  * as-is, anything else as JSON) or the error text, and the frame's
- * content-box origin in the view, read after the script ran.
+ * content-box origin in the view, read after the script ran.  A script
+ * that evaluates to a promise is answered when it settles: its value, or
+ * the rejection as SCRIPT (since 0.12.0).
  */
 #define GSURF_FRAMES_MSG_EVAL "gsurf-frames.eval"
 

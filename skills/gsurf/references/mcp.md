@@ -9,6 +9,8 @@ Source: `docs/mcp.org`. The `mcp` module exposes the browser as an MCP server fo
 | Access | every method | each tool off until `tools.<name>: true` |
 | Socket | `$XDG_RUNTIME_DIR/gsurf/<pid>-XXXXXX/control.sock` | `$XDG_RUNTIME_DIR/gsurf-mcp-<pid>.sock` or `gsurf-mcp-NAME.sock` |
 
+Waiting, form commands, requests in the page's session, HttpOnly cookies and network capture (0.12.0, [automation.md](automation.md)) are on the control socket only; the MCP tools do not have them.
+
 ## Enabling
 
 ```yaml
@@ -34,18 +36,20 @@ Only `transport: unix-socket` works in-process (with any other value the module 
 
 ## Tools
 
-All take an optional `view` (stable id, from `list_views`) where a page is meant; positions (`index`) still work but change as tabs move.
+Page and mode tools take an optional `view` (stable id, from `list_views`; default: the active view); `switch_view` and `close_view` also take a position (`index`), which changes as tabs move.
 
 | Group | Tools |
 |---|---|
-| Page | `navigate {uri}`, `get_current_uri`, `get_title`, `go_back`, `go_forward`, `reload {bypass_cache?}`, `stop`, `get_page_text {frame?}`, `list_frames`, `get_page_html`, `get_links`, `execute_javascript {code, frame?}`, `scroll {direction}`, `find_text {text, backward?}`, `click_link {index? \| selector?}`, `screenshot`, `save_screenshot {path}`, `get_history {limit?}`, `get_cookies` |
-| Config | `get_config`, `set_config`, `set_setting {key, value}` (the page's per-site settings stay in force, 0.11.3), `list_modules`, `toggle_module {name, enabled?}`, `site_settings {host?, key?, value?, reset?}` (0.11.0) |
-| Views | `list_views`, `switch_view`, `open_view {uri?, container?}`, `close_view`, `open_child_view {parent?, uri?, background?, container?}` |
+| Page | `navigate {uri}`, `get_current_uri`, `get_title`, `go_back`, `go_forward`, `reload {bypass_cache?}`, `stop`, `get_page_text {frame?}`, `list_frames`, `get_page_html`, `get_links`, `execute_javascript {code, frame?}`, `scroll {direction?}`, `find_text {text, backward?}`, `click_link {index? \| selector?}`, `click {selector? \| x?, y?, button?, frame?}`, `type_text {text, selector?, frame?}` (a newline is Enter), `press_key {key, modifiers?}` (`Enter`, `ctrl+shift`), `screenshot`, `save_screenshot {path}`, `get_history {limit?}`, `get_cookies` (the page's `document.cookie`: no HttpOnly ones), `set_cookie {name, value, domain, path?, expires?, secure?, http_only?, same_site?}` |
+| Config | `get_config`, `set_config {key, value}` (`homepage`, `new_view_uri`, `user_agent`, `default_zoom`, `tls_strict`, `do_not_track`, `ephemeral`, `enable_disk_cache`), `set_setting {key, value}` (the active view; the page's per-site settings stay in force, 0.11.3), `list_modules`, `toggle_module {name, enabled?}`, `site_settings {host?, key?, value?, reset?}` (0.11.0) |
+| Views | `list_views`, `switch_view {view \| index}`, `open_view {uri?, container?}`, `close_view {view \| index}`, `open_child_view {parent?, uri?, background?, container?}` |
 | Tab tree | `get_tab_tree`, `move_view {view, parent \| before \| after \| index}`, `set_collapsed {view, collapsed?}` |
 | Containers | `list_containers`, `reopen_in_container {view?, container}`, `new_temporary_container_view {uri?, background?}` |
 | Modes, actions | `get_mode`, `set_mode {mode}`, `follow_hints {new_view?}`, `run_action {action}` (an action name, or since 0.7.0 a command line such as `open URL`), `list_actions` |
 | Keymap profiles (0.7.0) | `get_keymap {profile?}`, `set_keymap_profile {profile}`, `press_keys {keys}` (`"C-x b"`); see [keymap-profiles.md](keymap-profiles.md) |
-| wmux | `wmux_status`, `list_wmux_windows`, `list_panes {window?}`, `wmux_command {command}`, `split_pane {direction?, uri?, duplicate?, ratio?, background?}`, `select_pane`, `kill_pane`, `zoom_pane`, `select_layout {name}`, `show_view_in_pane {view, pane, zone?}`, `select_window {index \| which}`, `new_window {name?, uri?}`, `rename_window {name, index?}`, `kill_window {index?}` |
+| wmux | `wmux_status`, `list_wmux_windows`, `list_panes {window?}`, `wmux_command {command}`, `split_pane {direction?, uri?, duplicate?, ratio?, background?, PANE}`, `select_pane {direction? \| last? \| PANE}`, `kill_pane {PANE}`, `zoom_pane {zoomed?, PANE}`, `select_layout {name}`, `show_view_in_pane {view, pane \| target, window?, zone?}`, `select_window {index \| which}`, `new_window {name?, uri?}`, `rename_window {name, index?}`, `kill_window {index?}` |
+
+`PANE` is `pane?` (index in `window?`) or `view?` (the view it shows); default: the active pane.
 
 A view object has `index`, `id`, `uri`, `title`, `active`, `visible`, `opener_id`, `parent_id`, `container`, `container_name`, `container_color`, `container_temporary` and `pane` (`{window, index}` or `null`). Tools that change panes return the current window's panes. Numbers and booleans are read leniently (`3`, `3.0`, `"3"`; `true`, `"1"`).
 

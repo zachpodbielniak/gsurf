@@ -33,7 +33,7 @@ Name an instance in its config (=control.name: work=) to address it as =gsurfctl
 | =-a, --all=          | Every running instance                                         |
 | =-j, --json=         | Print results as JSON, one line                                |
 | =-p, --pretty=       | Indent JSON                                                    |
-| =-T, --timeout S=    | Seconds to wait for a reply (default 30; 0 waits forever)      |
+| =-T, --timeout S=    | Seconds to wait for a reply, and for what =wait= waits for (default 30; 0 waits forever) |
 | =-q, --quiet=        | Print nothing on success                                       |
 | =--completion bash=  | Print the bash completion script                               |
 | =-V, --version=      | Print the version                                              |
@@ -44,7 +44,7 @@ Options may come before or after the command; =--= ends them. After =wmux=, =eva
 
 * Commands
 
-=VIEW= is a view id (=gsurfctl tabs= shows them). Commands that act on a view (=nav=, =back=, =forward=, =reload=, =stop=, =tab=, =close=, =title=, =uri=, =text=, =eval=, =screenshot=, =action=, =mode normal/insert=, =site=, =3d-focus=, =3d-pin=) take =--view VIEW= or, since 0.11.3, =--index N= (the tab's position from 0, =index= in =gsurfctl -j tabs=) and default to the active view.
+=VIEW= is a view id (=gsurfctl tabs= shows them). Commands that act on a view (=nav=, =back=, =forward=, =reload=, =stop=, =tab=, =close=, =title=, =uri=, =text=, =frames=, =eval=, =wait=, =click=, =type=, =key=, =fill=, =select=, =check=, =upload=, =request=, =cookies=, =screenshot=, =action=, =mode normal/insert=, =site=, =3d-focus=, =3d-pin=) take =--view VIEW= or, since 0.11.3, =--index N= (the tab's position from 0, =index= in =gsurfctl -j tabs=) and default to the active view.
 
 A flag the command does not take, a value for a flag that has none and a view given twice are usage errors (exit 2, since 0.11.3; before, =gsurfctl close --index 2= ignored the flag and closed the active tab). For words of your own that start with =--=, write =--= first (=gsurfctl eval -- '--i'=).
 
@@ -54,7 +54,7 @@ A flag the command does not take, a value for a flag that has none and a view gi
 | =info=                                               | =instance.info=       | pid, version, backend, name, kiosk, windows, views, focus time |
 | =open [URL] [--bg] [--container ID] [--child-of VIEW]= | =open=              | A new tab; an existing file path opens as =file://= (relative to your shell's directory); =--child-of= puts it under =VIEW= in the tab tree |
 | =nav URL [--view VIEW/--index N]=                    | =navigate=            | Load URL in the view |
-| =back=, =forward=, =stop=, =reload [--hard]=         | =back= ...            | History and loading |
+| =back=, =forward=, =stop=, =reload [--hard] [--ignore-cors]= | =back= ...     | History and loading; =--ignore-cors= (since 0.12.0) loads this one document without CORS, to find out whether that is what breaks it: on pages you trust only ([[file:automation.org][automation.org]]) |
 | =tabs=                                               | =views.list=          | =ID TITLE URI= per view; =*= active, =+= on screen, =~= discarded (its page unloaded, since 0.10.0, [[file:tab-memory.org][tab-memory.org]]); =-j= adds =muted= and =playing_audio= (since 0.9.0) and =discarded= (since 0.10.0) per view |
 | =tab VIEW/--index N=                                 | =views.activate=      | Switch to a view |
 | =close [VIEW/--index N]=                             | =views.close=         | Close a view (default the active one; never the last) |
@@ -66,8 +66,19 @@ A flag the command does not take, a value for a flag that has none and a view gi
 | =downloads=                                          | =downloads.list=      | =ID STATE PROGRESS SIZE FILENAME DESTINATION= per download, oldest first; =PROGRESS= is a percentage over a known size, else =-=; needs the downloads module (since 0.9.0) |
 | =download-cancel ID=                                 | =download.cancel=     | Cancel the running download =ID= (an id from =downloads=); prints it, now =cancelled=; exit 1 for an unknown or ended one (since 0.9.0) |
 | =userscripts [list]=, =userscripts enable ID=, =userscripts disable ID=, =userscripts install URL/FILE=, =userscripts reload= | =userscripts.*= | =ID ON/OFF VERSION WORLD NAME [PROBLEM]= per user script; switch one; install one without asking (a file is made absolute); read them again; needs the userscripts module (since 0.11.0, [[file:userscripts.org][userscripts.org]]) |
-| =title=, =uri=, =text=                               | =page.*=              | The page's title, URI, rendered text |
-| =eval JS=                                            | =page.eval=           | Run JavaScript; strings print as they are, other values as JSON |
+| =title=, =uri=, =text [--frame F]=                   | =page.*=              | The page's title, URI, rendered text |
+| =frames=                                             | =page.frames=         | The page's frames: id, address, box; =--frame= takes an id or a site (needs the frames module, [[file:frames.org][frames.org]]; since 0.12.0) |
+| =eval [--await] [--arg N=V]... [--argjson N=JSON]... [--frame F] JS=, =eval ... -f FILE= | =page.eval= | Run JavaScript; strings print as they are, other values as JSON. Since 0.12.0: =--await= waits for a promise, =--arg= passes values as data (=args.N=), =-f= reads the script from a file (=-=: standard input) |
+| =wait [SELECTOR] [--visible S] [--gone S] [--url GLOB] [--load] [--js EXPR] [--frame F]= | =page.wait= | Wait until all of it holds, for at most =-T= seconds (exit 5); since 0.12.0 |
+| =click SELECTOR/--at X,Y [--button B] [--modifiers M,M] [--frame F]= | =page.click= | Click an element or a point (since 0.12.0) |
+| =type [SELECTOR] TEXT [--clear] [--frame F]=         | =page.type=           | Type into an element, or where the focus is (since 0.12.0) |
+| =key [MOD+]KEY=                                      | =page.key=            | Press a key: =Enter=, =ctrl+a= (since 0.12.0) |
+| =fill SELECTOR [--submit] [--host HOST]=             | =page.fill_secret=    | Type a secret read from standard input; puts a secret hold on the page (since 0.12.0) |
+| =select SELECTOR VALUE... [--frame F]=               | =page.select=         | Choose in a =<select>=; prints the values (since 0.12.0) |
+| =check SELECTOR [on/off] [--frame F]=                | =page.check=          | Set a checkbox, radio button or switch (since 0.12.0) |
+| =upload SELECTOR FILE... [--frame F]=                | =page.upload=         | Put files into a file field (since 0.12.0) |
+| =request [METHOD] URL [-H 'N: V']... [-d DATA/@FILE/-] [--credentials C] [--ignore-cors] [--include] [-o FILE] [--fail]= | =page.request= | Send a request in the page's session and print the body (since 0.12.0) |
+| =cookies [URL/--all] [--header/--netscape]=          | =cookies.list=        | The cookies, values and HttpOnly ones included (since 0.12.0) |
 | =screenshot FILE=                                    | =page.screenshot=     | A PNG of the visible page (relative to your shell's directory) |
 | =window-screenshot FILE=                             | =window.screenshot=   | A PNG of the whole window: the page and gsurf's chrome (tabs, address bar, minibuffer, panes); prints the path (since 0.9.0) |
 | =3d=                                                 | =lrg.state=           | The =--lrg=3d= scene: =3d  ARRANGEMENT  ENVIRONMENT  [reading]  [moving]  (N panels)=; =-j= adds pinned tabs with placements and camera bookmarks |
@@ -129,6 +140,12 @@ gsurfctl move 7 --parent 3
 gsurfctl reopen 7 temporary
 gsurfctl text --view 7 | less
 gsurfctl eval 'document.querySelectorAll("a").length'
+gsurfctl eval --await 'fetch("/api/me").then(r => r.json())'    # since 0.12.0
+gsurfctl nav https://example.org/login && gsurfctl wait --load --visible '#user'
+gsurfctl type '#user' zach && pass show example.org | gsurfctl fill '#pass' --submit
+gsurfctl request POST /api/items -H 'Content-Type: application/json' -d '{"n":1}'
+gsurfctl cookies --header
+gsurfctl watch network --show-secrets
 gsurfctl screenshot page.png
 gsurfctl window-screenshot window.png   # the whole window, minibuffer included
 gsurfctl action zoom-in

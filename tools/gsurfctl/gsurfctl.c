@@ -21,6 +21,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <termios.h>
 #include <unistd.h>
 
 /* exit statuses */
@@ -29,6 +30,7 @@
 #define EXIT_USAGE       (2)
 #define EXIT_NO_INSTANCE (3)  /* no instance, or it could not be reached */
 #define EXIT_KIOSK       (4)  /* refused by kiosk mode */
+#define EXIT_TIMEOUT     (5)  /* what was waited for did not come in time */
 
 static gchar   *opt_instance = NULL;
 static gchar   *opt_socket = NULL;
@@ -54,7 +56,8 @@ static GOptionEntry entries[] = {
 	{ "pretty", 'p', 0, G_OPTION_ARG_NONE, &opt_pretty,
 	  "Indent JSON output", NULL },
 	{ "timeout", 'T', 0, G_OPTION_ARG_DOUBLE, &opt_timeout,
-	  "Seconds to wait for a reply (0: forever; default 30)", "S" },
+	  "Seconds to wait for a reply, and for what `wait` waits for (0: forever; default 30)",
+	  "S" },
 	{ "quiet", 'q', 0, G_OPTION_ARG_NONE, &opt_quiet,
 	  "Print nothing on success", NULL },
 	{ "completion", 0, 0, G_OPTION_ARG_STRING, &opt_completion,
@@ -95,7 +98,7 @@ static const gchar help_description[] =
 	"  info                       this instance: pid, version, views, focus\n"
 	"  open [URL] [--bg] [--container ID] [--child-of VIEW]\n"
 	"  nav URL                    load URL in the view\n"
-	"  back, forward, stop, reload [--hard]\n"
+	"  back, forward, stop, reload [--hard] [--ignore-cors]\n"
 	"  tabs                       the views (* active, + on screen)\n"
 	"  tab VIEW, close [VIEW]     switch to, close a view (or --index N)\n"
 	"  tree                       the tab tree\n"
@@ -103,7 +106,14 @@ static const gchar help_description[] =
 	"  collapse VIEW [on|off]     fold a subtree in the tab sidebar\n"
 	"  containers, reopen VIEW CONTAINER\n"
 	"  title, uri, text           the page's title, URI, rendered text\n"
-	"  eval JS                    run JavaScript, print its value\n"
+	"  eval [--await] [--arg N=V] JS|-f FILE   run JavaScript, print its value\n"
+	"  wait [SELECTOR] [--visible S] [--gone S] [--url GLOB] [--load] [--js EXPR]\n"
+	"  click SELECTOR, type [SELECTOR] TEXT [--clear], key [ctrl+]KEY\n"
+	"  select SELECTOR VALUE, check SELECTOR [on|off], upload SELECTOR FILE\n"
+	"  fill SELECTOR [--submit]   type a secret from standard input\n"
+	"  request [METHOD] URL [-H H] [-d DATA] [--ignore-cors]   in the page's session\n"
+	"  cookies [URL|--all] [--header|--netscape]\n"
+	"  frames                     the page's frames (--frame takes their ids)\n"
 	"  screenshot FILE            write a PNG of the page\n"
 	"  window-screenshot FILE     write a PNG of the whole window (chrome, minibuffer)\n"
 	"  actions, action NAME       list, run a key-binding action\n"
@@ -113,12 +123,13 @@ static const gchar help_description[] =
 	"  config [KEY], modules, module NAME [on|off]\n"
 	"  methods                    every method of the control socket\n"
 	"  watch [TOPIC...]           print events until interrupted (view, uri,\n"
-	"                             title, load, mode, layout, download, lrg)\n"
+	"                             title, load, mode, layout, download, lrg,\n"
+	"                             keymap; network [--show-secrets] [--bodies])\n"
 	"  call METHOD [JSON|K=V...]  a raw JSON-RPC call\n"
 	"  help [COMMAND|--names]     this list, one command, or the names\n"
 	"\n"
 	"Exit status: 0 ok, 1 the command failed, 2 usage, 3 no instance (or it\n"
-	"could not be reached), 4 refused by kiosk mode.\n"
+	"could not be reached), 4 refused by kiosk mode or a secret hold, 5 timed out.\n"
 	"\n"
 	"Examples:\n"
 	"  gsurfctl list\n"
@@ -131,6 +142,12 @@ static const gchar help_description[] =
 	"  gsurfctl reopen 7 temporary\n"
 	"  gsurfctl text --view 7 | less\n"
 	"  gsurfctl eval 'document.querySelectorAll(\"a\").length'\n"
+	"  gsurfctl eval --await 'fetch(\"/api/me\").then(r => r.json())'\n"
+	"  gsurfctl eval --arg id=user 'document.getElementById(args.id).value'\n"
+	"  gsurfctl nav https://example.org/login && gsurfctl wait --load --visible '#user'\n"
+	"  gsurfctl type '#user' zach && pass show example | gsurfctl fill '#pass' --submit\n"
+	"  gsurfctl request POST /api/items -H 'Content-Type: application/json' -d '{\"n\":1}'\n"
+	"  gsurfctl watch network --show-secrets\n"
 	"  gsurfctl screenshot page.png\n"
 	"  gsurfctl window-screenshot window.png\n"
 	"  gsurfctl action zoom-in\n"
@@ -158,13 +175,21 @@ static const gchar bash_completion[] =
 	"\t\t\tmapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl list --names 2>/dev/null)\" -- \"${cur}\"); return ;;\n"
 	"\t\t-S|--socket)\n"
 	"\t\t\tmapfile -t COMPREPLY < <(compgen -f -- \"${cur}\"); return ;;\n"
+	"\t\t-f|--file|-o|--output)\n"
+	"\t\t\tmapfile -t COMPREPLY < <(compgen -f -- \"${cur}\"); return ;;\n"
+	"\t\t--credentials)\n"
+	"\t\t\tmapfile -t COMPREPLY < <(compgen -W \"same-origin include omit\" -- \"${cur}\"); return ;;\n"
+	"\t\t--button)\n"
+	"\t\t\tmapfile -t COMPREPLY < <(compgen -W \"left middle right\" -- \"${cur}\"); return ;;\n"
 	"\t\t--completion)\n"
 	"\t\t\tmapfile -t COMPREPLY < <(compgen -W \"bash\" -- \"${cur}\"); return ;;\n"
 	"\tesac\n"
 	"\tif [[ \"${cur}\" == -* ]]; then\n"
 	"\t\tmapfile -t COMPREPLY < <(compgen -W \"-i --instance -S --socket -a --all -j --json -p --pretty "
 	"-T --timeout -q --quiet --completion -V --version --license -h --help --bg --container --child-of "
-	"--hard --view --parent --before --after --index --window --placement --names\" -- \"${cur}\"); return\n"
+	"--hard --ignore-cors --await --file --arg --argjson --frame --selector --visible --gone "
+	"--url --load --js --at --button --modifiers --clear --submit --host --header --data "
+	"--method --credentials --include --output --fail --netscape --show-secrets --bodies --view --parent --before --after --index --window --placement --names\" -- \"${cur}\"); return\n"
 	"\tfi\n"
 	"\tcmd=\"\"\n"
 	"\tfor (( i = 1; i < cword; i++ )); do\n"
@@ -180,15 +205,17 @@ static const gchar bash_completion[] =
 	"\t\taction) mapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl actions --names 2>/dev/null)\" -- \"${cur}\") ;;\n"
 	"\t\tmodule) mapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl modules --names 2>/dev/null) on off\" -- \"${cur}\") ;;\n"
 	"\t\tmode) mapfile -t COMPREPLY < <(compgen -W \"normal insert\" -- \"${cur}\") ;;\n"
+	"\t\trequest) mapfile -t COMPREPLY < <(compgen -W \"GET POST PUT PATCH DELETE HEAD OPTIONS\" -- \"${cur}\") ;;\n"
+	"\t\tcheck) mapfile -t COMPREPLY < <(compgen -W \"on off\" -- \"${cur}\") ;;\n"
 	"\t\tcollapse) mapfile -t COMPREPLY < <(compgen -W \"on off\" -- \"${cur}\") ;;\n"
-	"\t\twatch) mapfile -t COMPREPLY < <(compgen -W \"view uri title load mode layout download lrg\" -- \"${cur}\") ;;\n"
+	"\t\twatch) mapfile -t COMPREPLY < <(compgen -W \"view uri title load mode layout download lrg keymap network\" -- \"${cur}\") ;;\n"
 	"\t\t3d-arrange) mapfile -t COMPREPLY < <(compgen -W \"carousel grid free single-panel stack\" -- \"${cur}\") ;;\n"
 	"\t\t3d-env) mapfile -t COMPREPLY < <(compgen -W \"studio sky workshop cockpit void\" -- \"${cur}\") ;;\n"
 	"\t\t3d-reading|3d-history|3d-pin) mapfile -t COMPREPLY < <(compgen -W \"on off\" -- \"${cur}\") ;;\n"
 	"\t\t3d-camera) mapfile -t COMPREPLY < <(compgen -W \"orbit zoom reset overview save restore\" -- \"${cur}\") ;;\n"
 	"\t\thelp) mapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl help --names 2>/dev/null) --names\" -- \"${cur}\") ;;\n"
 	"\t\tcall) mapfile -t COMPREPLY < <(compgen -W \"$(gsurfctl methods --names 2>/dev/null)\" -- \"${cur}\") ;;\n"
-	"\t\tscreenshot|window-screenshot|3d-shot|open) mapfile -t COMPREPLY < <(compgen -f -- \"${cur}\") ;;\n"
+	"\t\tscreenshot|window-screenshot|3d-shot|open|upload) mapfile -t COMPREPLY < <(compgen -f -- \"${cur}\") ;;\n"
 	"\t\t*) COMPREPLY=() ;;\n"
 	"\tesac\n"
 	"}\n"
@@ -738,6 +765,8 @@ print_result(const gchar *name, const gchar *instance, JsonNode *result)
 typedef struct {
 	GPtrArray  *args;    /* gchar* (borrowed) */
 	GHashTable *flags;   /* name -> value ("" for a switch); borrowed / static */
+	GPtrArray  *given;   /* name, value, name, value, ...: every flag in order, for
+	                      * those that may be given more than once; borrowed */
 } Words;
 
 typedef gboolean (*BuildFunc) (Words *w, JsonObject *params, GError **error);
@@ -751,7 +780,8 @@ typedef struct {
 	gint         max_args;    /* -1: any */
 	gboolean     literal;     /* every word after the command is an argument */
 	BuildFunc    build;
-	const gchar *flags;       /* the --flags it takes, by space; "name=" with a value */
+	const gchar *flags;       /* the --flags it takes, by space: "name", "name=" with a
+	                           * value, "name|X" or "name|X=" with the short form -X */
 } Command;
 
 /* The flags of a command acting on one view. */
@@ -820,6 +850,8 @@ b_reload(Words *w, JsonObject *params, GError **error)
 {
 	if (g_hash_table_contains(w->flags, "hard"))
 		json_object_set_boolean_member(params, "hard", TRUE);
+	if (g_hash_table_contains(w->flags, "ignore-cors"))
+		json_object_set_boolean_member(params, "ignore_cors", TRUE);
 	return add_view_flag(w, params, error);
 }
 
@@ -972,13 +1004,473 @@ joined(Words *w, guint from)
 	return g_string_free(s, FALSE);
 }
 
+/* ----- Automation (since 0.12.0) ----- */
+
+static gboolean
+has_flag(Words *w, const gchar *name)
+{
+	return g_hash_table_contains(w->flags, name);
+}
+
+static const gchar *
+flag_value(Words *w, const gchar *name)
+{
+	return g_hash_table_lookup(w->flags, name);
+}
+
+/* All of standard input, read once: -a sends it to every instance. */
+static GBytes *
+read_stdin(void)
+{
+	static GBytes *input = NULL;
+	GByteArray *bytes;
+	guint8 buffer[65536];
+	gsize n;
+
+	if (input != NULL)
+		return input;
+	bytes = g_byte_array_new();
+	while ((n = fread(buffer, 1, sizeof(buffer), stdin)) > 0)
+		g_byte_array_append(bytes, buffer, (guint)n);
+	input = g_byte_array_free_to_bytes(bytes);
+	return input;
+}
+
+/* The contents of @name, "-" for standard input; NULL with @error set. */
+static GBytes *
+read_input(const gchar *name, GError **error)
+{
+	g_autoptr(GError) failed = NULL;
+	gchar *data = NULL;
+	gsize length = 0;
+
+	if (strcmp(name, "-") == 0)
+		return g_bytes_ref(read_stdin());
+	if (!g_file_get_contents(name, &data, &length, &failed)) {
+		usage_error(error, "%s", failed->message);
+		return NULL;
+	}
+	return g_bytes_new_take(data, length);
+}
+
+/* @bytes as text, or NULL when they are none (not UTF-8, or with a NUL). */
+static gchar *
+bytes_text(GBytes *bytes)
+{
+	gsize length = 0;
+	const gchar *data = g_bytes_get_data(bytes, &length);
+
+	if (length > 0 && !g_utf8_validate(data, (gssize)length, NULL))
+		return NULL;
+	return g_strndup(data != NULL ? data : "", length);
+}
+
+/* --frame F: an id as a number, a site as it is. */
+static gboolean
+add_frame_flag(Words *w, JsonObject *params)
+{
+	const gchar *frame = flag_value(w, "frame");
+	gchar *end = NULL;
+	gint64 id;
+
+	if (frame == NULL)
+		return TRUE;
+	id = g_ascii_strtoll(frame, &end, 10);
+	if (*frame != '\0' && *end == '\0')
+		json_object_set_int_member(params, "frame", id);
+	else
+		json_object_set_string_member(params, "frame", frame);
+	return TRUE;
+}
+
+static gboolean
+b_frame(Words *w, JsonObject *params, GError **error)
+{
+	return add_frame_flag(w, params) && add_view_flag(w, params, error);
+}
+
+/*
+ * eval [--await] [--arg N=V]... [--argjson N=JSON]... [-f FILE|-] [JS].
+ * The values travel as data: a quote in one cannot end a string of the
+ * script.
+ */
 static gboolean
 b_eval(Words *w, JsonObject *params, GError **error)
 {
-	g_autofree gchar *script = joined(w, 0);
+	g_autoptr(JsonObject) args = json_object_new();
+	g_autofree gchar *script = NULL;
+	const gchar *file = flag_value(w, "file");
+	guint i;
 
+	/* 1. The script. */
+	if ((file != NULL) == (w->args->len > 0))
+		return usage_error(error, "give the script as JS or with --file, %s",
+			file != NULL ? "not both" : "one of them");
+	if (file != NULL) {
+		g_autoptr(GBytes) bytes = read_input(file, error);
+
+		if (bytes == NULL)
+			return FALSE;
+		script = bytes_text(bytes);
+		if (script == NULL)
+			return usage_error(error, "%s is not UTF-8 text", file);
+	} else {
+		script = joined(w, 0);
+	}
 	json_object_set_string_member(params, "script", script);
+
+	/* 2. Its parameters. */
+	for (i = 0; i < w->given->len; i += 2) {
+		const gchar *name = g_ptr_array_index(w->given, i);
+		const gchar *value = g_ptr_array_index(w->given, i + 1);
+		gboolean json = strcmp(name, "argjson") == 0;
+		const gchar *eq = strchr(value, '=');
+		g_autofree gchar *key = NULL;
+
+		if (!json && strcmp(name, "arg") != 0)
+			continue;
+		if (eq == NULL || eq == value)
+			return usage_error(error, "--%s takes NAME=VALUE", name);
+		key = g_strndup(value, (gsize)(eq - value));
+		if (json) {
+			JsonNode *node = json_from_string(eq + 1, NULL);
+
+			if (node == NULL)
+				return usage_error(error, "--argjson %s: not JSON: %s", key, eq + 1);
+			json_object_set_member(args, key, node);
+		} else if (!g_utf8_validate(eq + 1, -1, NULL)) {
+			return usage_error(error, "--arg %s: not UTF-8 text", key);
+		} else {
+			json_object_set_string_member(args, key, eq + 1);
+		}
+	}
+	if (json_object_get_size(args) > 0)
+		json_object_set_object_member(params, "args", g_steal_pointer(&args));
+	if (has_flag(w, "await"))
+		json_object_set_boolean_member(params, "await", TRUE);
+	return b_frame(w, params, error);
+}
+
+/* wait [SEL] [--selector|--visible|--gone SEL] [--url GLOB] [--load]
+ * [--js EXPR]; -T is how long. */
+static gboolean
+b_wait(Words *w, JsonObject *params, GError **error)
+{
+	static const gchar *const names[][2] = { { "selector", "selector" },
+		{ "visible", "visible" }, { "gone", "gone" }, { "url", "uri" }, { "js", "js" } };
+	gboolean any = has_flag(w, "load");
+	guint i;
+
+	if (w->args->len > 0) {
+		if (has_flag(w, "selector"))
+			return usage_error(error, "give the selector once");
+		json_object_set_string_member(params, "selector", g_ptr_array_index(w->args, 0));
+		any = TRUE;
+	}
+	for (i = 0; i < G_N_ELEMENTS(names); i++) {
+		if (!has_flag(w, names[i][0]))
+			continue;
+		json_object_set_string_member(params, names[i][1], flag_value(w, names[i][0]));
+		any = TRUE;
+	}
+	if (!any)
+		return usage_error(error, "wait for what? SELECTOR, --visible, --gone, --url, --load "
+			"or --js");
+	if (has_flag(w, "load"))
+		json_object_set_boolean_member(params, "load", TRUE);
+	json_object_set_double_member(params, "timeout", MAX(opt_timeout, 0.0));
+	return b_frame(w, params, error);
+}
+
+/* "ctrl,shift" or "ctrl+shift" as the 'modifiers' array; gsurf checks the
+ * names. */
+static void
+set_modifiers(JsonObject *params, const gchar *text)
+{
+	g_auto(GStrv) names = g_strsplit_set(text, ",+", -1);
+	JsonArray *array = json_array_new();
+	guint i;
+
+	for (i = 0; names[i] != NULL; i++)
+		if (*names[i] != '\0')
+			json_array_add_string_element(array, names[i]);
+	json_object_set_array_member(params, "modifiers", array);
+}
+
+static gboolean
+b_click(Words *w, JsonObject *params, GError **error)
+{
+	static const gchar *const buttons[] = { "left", "middle", "right" };
+	const gchar *at = flag_value(w, "at");
+	const gchar *button = flag_value(w, "button");
+	guint i;
+
+	if ((at != NULL) == (w->args->len > 0))
+		return usage_error(error, "click SELECTOR or click --at X,Y");
+	if (at != NULL) {
+		gchar *end = NULL;
+		gdouble x = g_ascii_strtod(at, &end);
+		gdouble y;
+
+		if (end == at || *end != ',')
+			return usage_error(error, "--at takes X,Y (pixels in the page's view)");
+		at = end + 1;
+		y = g_ascii_strtod(at, &end);
+		if (end == at || *end != '\0')
+			return usage_error(error, "--at takes X,Y (pixels in the page's view)");
+		json_object_set_double_member(params, "x", x);
+		json_object_set_double_member(params, "y", y);
+	} else {
+		json_object_set_string_member(params, "selector", g_ptr_array_index(w->args, 0));
+	}
+	if (button != NULL) {
+		for (i = 0; i < G_N_ELEMENTS(buttons); i++)
+			if (strcmp(button, buttons[i]) == 0 || (button[0] == (gchar)('1' + i) &&
+			                                        button[1] == '\0'))
+				break;
+		if (i == G_N_ELEMENTS(buttons))
+			return usage_error(error, "--button is left, middle or right");
+		json_object_set_int_member(params, "button", i + 1);
+	}
+	if (has_flag(w, "modifiers"))
+		set_modifiers(params, flag_value(w, "modifiers"));
+	return b_frame(w, params, error);
+}
+
+static gboolean
+b_type(Words *w, JsonObject *params, GError **error)
+{
+	if (w->args->len == 2)
+		json_object_set_string_member(params, "selector", g_ptr_array_index(w->args, 0));
+	json_object_set_string_member(params, "text",
+		g_ptr_array_index(w->args, w->args->len - 1));
+	if (has_flag(w, "clear"))
+		json_object_set_boolean_member(params, "clear", TRUE);
+	return b_frame(w, params, error);
+}
+
+/* key [MODIFIER+]...KEY: "Enter", "ctrl+a", "ctrl++". */
+static gboolean
+b_key(Words *w, JsonObject *params, GError **error)
+{
+	const gchar *word = g_ptr_array_index(w->args, 0);
+	gsize length = strlen(word);
+	const gchar *plus = length > 1 ? g_strrstr_len(word, (gssize)length - 1, "+") : NULL;
+
+	if (plus != NULL) {
+		g_autofree gchar *modifiers = g_strndup(word, (gsize)(plus - word));
+
+		set_modifiers(params, modifiers);
+		word = plus + 1;
+	}
+	json_object_set_string_member(params, "key", word);
 	return add_view_flag(w, params, error);
+}
+
+/* One line from the terminal, not shown while it is typed. */
+static gchar *
+prompt_secret(void)
+{
+	struct termios old;
+	struct termios silent;
+	gchar line[4096];
+	gboolean read_one;
+
+	if (tcgetattr(STDIN_FILENO, &old) != 0)
+		return NULL;
+	silent = old;
+	silent.c_lflag &= (tcflag_t)~ECHO;
+	g_printerr("Secret: ");
+	tcsetattr(STDIN_FILENO, TCSAFLUSH, &silent);
+	read_one = fgets(line, sizeof(line), stdin) != NULL;
+	tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);
+	g_printerr("\n");
+	return read_one ? g_strdup(line) : NULL;
+}
+
+/* fill SEL [--submit] [--host H]: the secret comes from standard input,
+ * never from the command line, which every process can read (ps). */
+static gboolean
+b_fill(Words *w, JsonObject *params, GError **error)
+{
+	static gchar *secret = NULL;   /* asked for once: -a fills every instance */
+	gsize length;
+
+	if (secret == NULL)
+		secret = isatty(STDIN_FILENO) ? prompt_secret() : bytes_text(read_stdin());
+	if (secret == NULL)
+		return usage_error(error, "no secret on standard input");
+	length = strlen(secret);
+	if (length > 0 && secret[length - 1] == '\n')
+		secret[--length] = '\0';
+	if (length > 0 && secret[length - 1] == '\r')
+		secret[--length] = '\0';
+	if (length == 0)
+		return usage_error(error, "no secret on standard input");
+	json_object_set_string_member(params, "selector", g_ptr_array_index(w->args, 0));
+	json_object_set_string_member(params, "text", secret);
+	if (has_flag(w, "submit"))
+		json_object_set_boolean_member(params, "submit", TRUE);
+	if (has_flag(w, "host"))
+		json_object_set_string_member(params, "host", flag_value(w, "host"));
+	return add_view_flag(w, params, error);
+}
+
+/* The arguments from @from on, as array member @name; @paths: made
+ * absolute, gsurf's directory is not the shell's. */
+static void
+set_list(Words *w, JsonObject *params, guint from, const gchar *name, gboolean paths)
+{
+	JsonArray *array = json_array_new();
+	guint i;
+
+	for (i = from; i < w->args->len; i++) {
+		const gchar *word = g_ptr_array_index(w->args, i);
+		g_autofree gchar *path = paths ? g_canonicalize_filename(word, NULL) : NULL;
+
+		json_array_add_string_element(array, path != NULL ? path : word);
+	}
+	json_object_set_array_member(params, name, array);
+}
+
+static gboolean
+b_select(Words *w, JsonObject *params, GError **error)
+{
+	json_object_set_string_member(params, "selector", g_ptr_array_index(w->args, 0));
+	set_list(w, params, 1, "value", FALSE);
+	return b_frame(w, params, error);
+}
+
+static gboolean
+b_upload(Words *w, JsonObject *params, GError **error)
+{
+	json_object_set_string_member(params, "selector", g_ptr_array_index(w->args, 0));
+	set_list(w, params, 1, "files", TRUE);
+	return b_frame(w, params, error);
+}
+
+static gboolean
+b_check(Words *w, JsonObject *params, GError **error)
+{
+	gboolean on = TRUE;
+
+	if (w->args->len > 1 && !parse_switch(g_ptr_array_index(w->args, 1), &on, error))
+		return FALSE;
+	json_object_set_string_member(params, "selector", g_ptr_array_index(w->args, 0));
+	json_object_set_boolean_member(params, "checked", on);
+	return b_frame(w, params, error);
+}
+
+/*
+ * request [METHOD] URL [-H 'NAME: VALUE']... [-d DATA|@FILE|-] ...: named
+ * like curl's options where they do the same. As there, data without a
+ * Content-Type is a form.
+ */
+static gboolean
+b_request(Words *w, JsonObject *params, GError **error)
+{
+	JsonObject *headers = json_object_new();
+	const gchar *data = flag_value(w, "data");
+	const gchar *method = flag_value(w, "method");
+	gboolean typed = FALSE;
+	guint i;
+
+	json_object_set_object_member(params, "headers", headers);
+	if (w->args->len == 2) {
+		if (method != NULL)
+			return usage_error(error, "give the method once");
+		method = g_ptr_array_index(w->args, 0);
+	}
+	if (method != NULL)
+		json_object_set_string_member(params, "method", method);
+	json_object_set_string_member(params, "url",
+		g_ptr_array_index(w->args, w->args->len - 1));
+
+	/* 1. The headers; one given twice is a list. */
+	for (i = 0; i < w->given->len; i += 2) {
+		const gchar *header = g_ptr_array_index(w->given, i + 1);
+		const gchar *colon;
+		g_autofree gchar *name = NULL;
+		g_autofree gchar *value = NULL;
+
+		if (strcmp(g_ptr_array_index(w->given, i), "header") != 0)
+			continue;
+		colon = strchr(header, ':');
+		if (colon == NULL || colon == header)
+			return usage_error(error, "-H takes 'NAME: VALUE', not '%s'", header);
+		name = g_strstrip(g_strndup(header, (gsize)(colon - header)));
+		value = g_strstrip(g_strdup(colon + 1));
+		if (json_object_has_member(headers, name)) {
+			g_autofree gchar *both = g_strconcat(json_object_get_string_member(headers, name),
+				", ", value, NULL);
+
+			json_object_set_string_member(headers, name, both);
+		} else {
+			json_object_set_string_member(headers, name, value);
+		}
+		typed = typed || g_ascii_strcasecmp(name, "content-type") == 0;
+	}
+
+	/* 2. The body: text, or base64 for what is none. */
+	if (data != NULL) {
+		g_autoptr(GBytes) bytes = NULL;
+		g_autofree gchar *text = NULL;
+		gsize length = 0;
+
+		if (data[0] == '@' || strcmp(data, "-") == 0)
+			bytes = read_input(data[0] == '@' ? data + 1 : data, error);
+		else
+			bytes = g_bytes_new(data, strlen(data));
+		if (bytes == NULL)
+			return FALSE;
+		text = bytes_text(bytes);
+		if (text != NULL && strlen(text) == g_bytes_get_size(bytes)) {
+			json_object_set_string_member(params, "body", text);
+		} else {
+			const guchar *raw = g_bytes_get_data(bytes, &length);
+			g_autofree gchar *encoded = g_base64_encode(raw, length);
+
+			json_object_set_string_member(params, "body_base64", encoded);
+		}
+		if (!typed)
+			json_object_set_string_member(headers, "Content-Type",
+				"application/x-www-form-urlencoded");
+	}
+	if (has_flag(w, "credentials"))
+		json_object_set_string_member(params, "credentials", flag_value(w, "credentials"));
+	if (has_flag(w, "ignore-cors"))
+		json_object_set_boolean_member(params, "ignore_cors", TRUE);
+	return add_view_flag(w, params, error);
+}
+
+static gboolean
+b_cookies(Words *w, JsonObject *params, GError **error)
+{
+	if (has_flag(w, "all")) {
+		if (w->args->len > 0)
+			return usage_error(error, "cookies URL or cookies --all, not both");
+		if (has_flag(w, "header"))
+			return usage_error(error, "--header is for one address, not --all");
+		json_object_set_boolean_member(params, "all", TRUE);
+	} else if (w->args->len > 0) {
+		json_object_set_string_member(params, "uri", g_ptr_array_index(w->args, 0));
+	}
+	if (has_flag(w, "header") && has_flag(w, "netscape"))
+		return usage_error(error, "--header or --netscape, not both");
+	return add_view_flag(w, params, error);
+}
+
+/* watch [TOPIC]... [--view VIEW] [--show-secrets] [--bodies]; the flags
+ * are the network topic's, which gsurf checks. */
+static gboolean
+b_watch(Words *w, JsonObject *params, GError **error)
+{
+	set_list(w, params, 0, "topics", FALSE);
+	if (has_flag(w, "show-secrets"))
+		json_object_set_boolean_member(params, "show_secrets", TRUE);
+	if (has_flag(w, "bodies"))
+		json_object_set_boolean_member(params, "bodies", TRUE);
+	return !has_flag(w, "view") || set_id(params, "view", flag_value(w, "view"), error);
 }
 
 static gboolean
@@ -1362,8 +1854,10 @@ static const Command commands[] = {
 	{ "nav", "navigate", "nav URL [--view VIEW|--index N]", "load URL in the view", 1, 1, FALSE, b_nav, VIEW_FLAGS },
 	{ "back", "back", "back [--view VIEW|--index N]", "go back", 0, 0, FALSE, b_view, VIEW_FLAGS },
 	{ "forward", "forward", "forward [--view VIEW|--index N]", "go forward", 0, 0, FALSE, b_view, VIEW_FLAGS },
-	{ "reload", "reload", "reload [--hard] [--view VIEW|--index N]", "reload (--hard bypasses the cache)",
-	  0, 0, FALSE, b_reload, "hard " VIEW_FLAGS },
+	{ "reload", "reload", "reload [--hard] [--ignore-cors] [--view VIEW|--index N]",
+	  "reload (--hard bypasses the cache; --ignore-cors loads this one document without "
+	  "CORS, to see whether that is what breaks it: only on pages you trust)",
+	  0, 0, FALSE, b_reload, "hard ignore-cors " VIEW_FLAGS },
 	{ "stop", "stop", "stop [--view VIEW|--index N]", "stop loading", 0, 0, FALSE, b_view, VIEW_FLAGS },
 	{ "tabs", "views.list", "tabs", "the views: id, title, URI (* active, + on screen)",
 	  0, 0, FALSE, NULL, NULL },
@@ -1392,10 +1886,57 @@ static const Command commands[] = {
 	  "module)", 0, 2, FALSE, b_userscripts, NULL },
 	{ "title", "page.title", "title [--view VIEW|--index N]", "the page title", 0, 0, FALSE, b_view, VIEW_FLAGS },
 	{ "uri", "page.uri", "uri [--view VIEW|--index N]", "the page URI", 0, 0, FALSE, b_view, VIEW_FLAGS },
-	{ "text", "page.text", "text [--view VIEW|--index N]", "the page's rendered text", 0, 0, FALSE,
-	  b_view, VIEW_FLAGS },
-	{ "eval", "page.eval", "eval [--view VIEW|--index N] JS", "run JS in the page and print its value",
-	  1, -1, TRUE, b_eval, VIEW_FLAGS },
+	{ "text", "page.text", "text [--frame F] [--view VIEW|--index N]",
+	  "the page's rendered text, or a frame's", 0, 0, FALSE, b_frame, "frame= " VIEW_FLAGS },
+	{ "frames", "page.frames", "frames [--view VIEW|--index N]",
+	  "the page's frames: id, address, place (needs the frames module)", 0, 0, FALSE, b_view,
+	  VIEW_FLAGS },
+	{ "eval", "page.eval", "eval [--await] [--arg NAME=VALUE]... [--argjson NAME=JSON]... "
+	  "[--frame F] [--view VIEW|--index N] JS|-f FILE",
+	  "run JS (or FILE, - for standard input) in the page and print its value; --await waits "
+	  "for a promise (statements then give their value with return); --arg values are "
+	  "args.NAME in the script", 0, -1, TRUE, b_eval,
+	  "await file|f= arg= argjson= frame= " VIEW_FLAGS },
+	{ "wait", "page.wait", "wait [SELECTOR] [--visible SELECTOR] [--gone SELECTOR] [--url GLOB] "
+	  "[--load] [--js EXPR] [--frame F] [--view VIEW|--index N]",
+	  "wait until all of it holds: something matches, is shown, is gone, the address matches, "
+	  "the page has loaded, EXPR is true (its value is printed); -T SECONDS is how long, and "
+	  "exit status 5 says that it did not come", 0, 1, FALSE, b_wait,
+	  "selector= visible= gone= url= load js= frame= " VIEW_FLAGS },
+	{ "click", "page.click", "click SELECTOR|--at X,Y [--button left|middle|right] "
+	  "[--modifiers ctrl,shift,alt,super] [--frame F] [--view VIEW|--index N]",
+	  "click an element, or a point of the page's view", 0, 1, FALSE, b_click,
+	  "at= button= modifiers= frame= " VIEW_FLAGS },
+	{ "type", "page.type", "type [SELECTOR] TEXT [--clear] [--frame F] [--view VIEW|--index N]",
+	  "type TEXT into an element, or where the focus is; --clear empties it first (passwords: "
+	  "see fill)", 1, 2, FALSE, b_type, "clear frame= " VIEW_FLAGS },
+	{ "key", "page.key", "key [MODIFIER+]KEY [--view VIEW|--index N]",
+	  "press a key where the focus is: Enter, Tab, Escape, ArrowDown, ctrl+a", 1, 1, FALSE,
+	  b_key, VIEW_FLAGS },
+	{ "fill", "page.fill_secret", "fill SELECTOR [--submit] [--host HOST] "
+	  "[--view VIEW|--index N]",
+	  "type a secret, read from standard input, into a field; --submit presses Enter; --host "
+	  "refuses on another site. Screenshots and scripts are refused until the page navigates "
+	  "away", 1, 1, FALSE, b_fill, "submit host= " VIEW_FLAGS },
+	{ "select", "page.select", "select SELECTOR VALUE... [--frame F] [--view VIEW|--index N]",
+	  "choose in a <select>, by an option's value or its label", 2, -1, FALSE, b_select,
+	  "frame= " VIEW_FLAGS },
+	{ "check", "page.check", "check SELECTOR [on|off] [--frame F] [--view VIEW|--index N]",
+	  "set a checkbox, radio button or switch", 1, 2, FALSE, b_check, "frame= " VIEW_FLAGS },
+	{ "upload", "page.upload", "upload SELECTOR FILE... [--frame F] [--view VIEW|--index N]",
+	  "put files into a file field", 2, -1, FALSE, b_upload, "frame= " VIEW_FLAGS },
+	{ "request", "page.request", "request [METHOD] URL [-H 'NAME: VALUE']... "
+	  "[-d DATA|@FILE|-] [--credentials same-origin|include|omit] [--ignore-cors] [--include] "
+	  "[-o FILE] [--fail] [--view VIEW|--index N]",
+	  "send a request as the page would (its session, its CORS) and print the body; "
+	  "--ignore-cors reads what CORS would refuse; --include prints status and headers; "
+	  "--fail exits 1 on a status of 400 or more", 1, 2, FALSE, b_request,
+	  "method|X= header|H= data|d= credentials= ignore-cors include output|o= fail " VIEW_FLAGS },
+	{ "cookies", "cookies.list", "cookies [URL|--all] [--header|--netscape] "
+	  "[--view VIEW|--index N]",
+	  "the cookies for the page (or URL, or all of the container's), values and HttpOnly ones "
+	  "included; --header: as a Cookie header; --netscape: as a curl cookie file", 0, 1, FALSE,
+	  b_cookies, "all header netscape " VIEW_FLAGS },
 	{ "screenshot", "page.screenshot", "screenshot FILE [--view VIEW|--index N]",
 	  "write a PNG of the visible page to FILE", 1, 1, FALSE, b_screenshot, VIEW_FLAGS },
 	{ "window-screenshot", "window.screenshot", "window-screenshot FILE",
@@ -1459,10 +2000,12 @@ static const Command commands[] = {
 	  "reset: forget a site's choices", 0, 3, FALSE, b_site, VIEW_FLAGS },
 	{ "methods", "methods.list", "methods [--names]", "every method of the control socket",
 	  0, 0, FALSE, NULL, "names" },
-	{ "watch", NULL, "watch [TOPIC...]",
+	{ "watch", "events.subscribe", "watch [TOPIC...] [network [--view VIEW] "
+	  "[--show-secrets [--bodies]]]",
 	  "print events until interrupted (view, uri, title, load, mode, layout, download, lrg, "
-	  "keymap)",
-	  0, -1, FALSE, NULL, NULL },
+	  "keymap); network, only when named: the pages' requests, with tokens and cookies "
+	  "hidden unless --show-secrets; --bodies adds what fetch() and XMLHttpRequest send and "
+	  "get", 0, -1, FALSE, b_watch, "view= show-secrets bodies" },
 	{ "call", NULL, "call METHOD [JSON|K=V...]",
 	  "a raw call; K=V values are JSON when they parse (n=3, b=true), else strings",
 	  1, -1, TRUE, NULL, NULL },
@@ -1482,22 +2025,37 @@ find_command(const gchar *name)
 	return NULL;
 }
 
-/* Whether @cmd takes flag @name; @valued gets whether with a value. */
-static gboolean
-takes_flag(const Command *cmd, const gchar *name, gboolean *valued)
+/*
+ * The flag of @cmd that @word gives ("--view", "--view=3", "-H"): its long
+ * name (interned), or NULL. @valued gets whether it takes a value.
+ */
+static const gchar *
+flag_of(const Command *cmd, const gchar *word, gboolean *valued)
 {
 	g_auto(GStrv) flags = g_strsplit(cmd->flags != NULL ? cmd->flags : "", " ", -1);
-	gsize length = strlen(name);
+	gboolean brief = word[0] == '-' && word[1] != '-' && word[1] != '\0' && word[2] == '\0';
+	gsize length = strcspn(word, "=");
 	guint i;
 
+	if (!brief && (!g_str_has_prefix(word, "--") || length < 3))
+		return NULL;
 	for (i = 0; flags[i] != NULL; i++) {
-		if (length == 0 || strncmp(flags[i], name, length) != 0)
+		gchar *value = strchr(flags[i], '=');
+		gchar *letter;
+
+		if (value != NULL)
+			*value = '\0';
+		letter = strchr(flags[i], '|');
+		if (letter != NULL)
+			*letter++ = '\0';
+		if (brief ? letter == NULL || letter[0] != word[1]
+		          : strlen(flags[i]) != length - 2 ||
+		            strncmp(flags[i], word + 2, length - 2) != 0)
 			continue;
-		*valued = flags[i][length] == '=';
-		if (*valued || flags[i][length] == '\0')
-			return TRUE;
+		*valued = value != NULL;
+		return g_intern_string(flags[i]);
 	}
-	return FALSE;
+	return NULL;
 }
 
 /* Splits a command's words into arguments and --flags. A flag the command
@@ -1512,12 +2070,17 @@ parse_words(const Command *cmd, gint argc, gchar **argv, Words *w, GError **erro
 
 	w->args = g_ptr_array_new();
 	w->flags = g_hash_table_new(g_str_hash, g_str_equal);
+	w->given = g_ptr_array_new();
 	for (i = 0; i < argc; i++) {
 		const gchar *word = argv[i];
+		const gchar *name;
+		const gchar *value;
+		const gchar *eq;
+		gboolean valued = FALSE;
 
-		/* A literal command (eval, wmux, call) takes its flags only
-		 * before its first argument. */
-		if (ended || !g_str_has_prefix(word, "--") || (cmd->literal && w->args->len > 0)) {
+		/* 1. An argument. A literal command (eval, wmux, call) takes its
+		 * flags only before its first one. */
+		if (ended || (cmd->literal && w->args->len > 0)) {
 			g_ptr_array_add(w->args, (gpointer)word);
 			continue;
 		}
@@ -1525,25 +2088,27 @@ parse_words(const Command *cmd, gint argc, gchar **argv, Words *w, GError **erro
 			ended = TRUE;
 			continue;
 		}
-		{
-			const gchar *eq = strchr(word, '=');
-			g_autofree gchar *given = eq != NULL
-				? g_strndup(word + 2, (gsize)(eq - word - 2)) : g_strdup(word + 2);
-			/* Interned: the table borrows its keys. */
-			const gchar *name = g_intern_string(given);
-			gboolean valued = FALSE;
-
-			if (!takes_flag(cmd, name, &valued))
-				return usage_error(error, "%s takes no --%s%s\nusage: gsurfctl %s",
-					cmd->name, name, cmd->literal ? " (put -- before words of its own that "
-					"start with --)" : "", cmd->usage);
-			if (!valued && eq != NULL)
-				return usage_error(error, "--%s takes no value", name);
-			if (valued && eq == NULL && i + 1 >= argc)
-				return usage_error(error, "%s needs a value", word);
-			g_hash_table_insert(w->flags, (gpointer)name,
-				(gpointer)(!valued ? "" : eq != NULL ? eq + 1 : argv[++i]));
+		name = flag_of(cmd, word, &valued);
+		if (name == NULL && !g_str_has_prefix(word, "--")) {
+			g_ptr_array_add(w->args, (gpointer)word);
+			continue;
 		}
+
+		/* 2. A flag. */
+		eq = word[1] == '-' ? strchr(word, '=') : NULL;
+		if (name == NULL)
+			return usage_error(error, "%s takes no %.*s%s\nusage: gsurfctl %s", cmd->name,
+				(gint)strcspn(word, "="), word, cmd->literal
+					? " (put -- before words of its own that start with --)" : "",
+				cmd->usage);
+		if (!valued && eq != NULL)
+			return usage_error(error, "--%s takes no value", name);
+		if (valued && eq == NULL && i + 1 >= argc)
+			return usage_error(error, "%s needs a value", word);
+		value = !valued ? "" : eq != NULL ? eq + 1 : argv[++i];
+		g_hash_table_insert(w->flags, (gpointer)name, (gpointer)value);
+		g_ptr_array_add(w->given, (gpointer)name);
+		g_ptr_array_add(w->given, (gpointer)value);
 	}
 	if ((gint)w->args->len < cmd->min_args ||
 	    (cmd->max_args >= 0 && (gint)w->args->len > cmd->max_args))
@@ -1556,6 +2121,7 @@ words_clear(Words *w)
 {
 	g_clear_pointer(&w->args, g_ptr_array_unref);
 	g_clear_pointer(&w->flags, g_hash_table_unref);
+	g_clear_pointer(&w->given, g_ptr_array_unref);
 }
 
 /* The exit status for a failed call. */
@@ -1567,6 +2133,7 @@ status_for(const GError *error)
 	switch (error->code) {
 	case GSURF_CONTROL_ERROR_CLOSED:            return EXIT_NO_INSTANCE;
 	case GSURF_CONTROL_ERROR_PERMISSION_DENIED: return EXIT_KIOSK;
+	case GSURF_CONTROL_ERROR_TIMEOUT:           return EXIT_TIMEOUT;
 	default:                                    return EXIT_FAILED;
 	}
 }
@@ -1641,6 +2208,250 @@ call_params(Words *w, GError **error)
 	return g_steal_pointer(&params);
 }
 
+/* @text from a page for a terminal: control characters, which could move
+ * the cursor or worse, become '.'; @lines keeps line ends and tabs. */
+static gchar *
+printable(const gchar *text, gboolean lines)
+{
+	gchar *copy = g_strdup(text);
+	gchar *p;
+
+	for (p = copy; *p != '\0'; p++)
+		if (((guchar)*p < 0x20 && !(lines && (*p == '\n' || *p == '\t'))) || *p == 0x7f)
+			*p = '.';
+	return copy;
+}
+
+/* A body's lines, each after @mark. */
+static void
+print_body(const gchar *mark, const gchar *body, gboolean truncated)
+{
+	g_autofree gchar *safe = printable(body, TRUE);
+	g_auto(GStrv) lines = g_strsplit(safe, "\n", -1);
+	guint i;
+
+	for (i = 0; lines[i] != NULL; i++)
+		if (lines[i + 1] != NULL || *lines[i] != '\0')
+			g_print("%s %s\n", mark, lines[i]);
+	if (truncated)
+		g_print("%s [cut here]\n", mark);
+}
+
+/*
+ * One network event, close to how curl -v shows a request: '>' goes out,
+ * '<' comes in, '!' failed. The number ties the lines of a request
+ * together.
+ */
+static void
+print_network(const gchar *event, JsonObject *data)
+{
+	gint64 id = int_member(data, "request");
+	g_autofree gchar *uri = printable(str_member(data, "uri"), FALSE);
+	g_autofree gchar *method = printable(str_member(data, "method"), FALSE);
+	const gchar *mark = strcmp(event, "network.request") == 0 ? ">" : "<";
+	JsonArray *cookies;
+	guint i;
+
+	if (strcmp(event, "network.request") == 0) {
+		g_print("> %" G_GINT64_FORMAT " %s %s\n", id, method, uri);
+	} else if (strcmp(event, "network.response") == 0) {
+		g_print("< %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s (%" G_GINT64_FORMAT " ms)\n",
+			id, int_member(data, "status"), uri, int_member(data, "duration_ms"));
+	} else if (strcmp(event, "network.redirect") == 0) {
+		g_autofree gchar *to = printable(str_member(data, "to"), FALSE);
+
+		g_print("< %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s -> %s\n", id,
+			int_member(data, "status"), uri, to);
+	} else if (strcmp(event, "network.failed") == 0) {
+		g_autofree gchar *why = printable(str_member(data, "error"), FALSE);
+
+		g_print("! %" G_GINT64_FORMAT " %s %s: %s%s\n", id, method, uri,
+			bool_member(data, "cors") ? "CORS: " : "", why);
+	} else if (strcmp(event, "network.cookies") == 0) {
+		/* what the jar holds for the address: the engine does not show
+		 * the header it sends */
+		g_print("> %" G_GINT64_FORMAT " [cookies]", id);
+		cookies = json_object_get_array_member(data, "cookies");
+		for (i = 0; i < json_array_get_length(cookies); i++) {
+			JsonObject *cookie = json_array_get_object_element(cookies, i);
+			g_autofree gchar *name = printable(str_member(cookie, "name"), FALSE);
+			g_autofree gchar *value = printable(str_member(cookie, "value"), FALSE);
+
+			g_print("%s %s=%s", i > 0 ? ";" : "", name, value);
+		}
+		g_print("\n");
+	} else if (strcmp(event, "network.body") == 0) {
+		g_print("= %s %s (%" G_GINT64_FORMAT ")\n", method, uri, int_member(data, "status"));
+		print_body("=>", str_member(data, "request_body"),
+			bool_member(data, "request_truncated"));
+		print_body("=<", str_member(data, "response_body"),
+			bool_member(data, "response_truncated"));
+	}
+	if (json_object_has_member(data, "headers") &&
+	    JSON_NODE_HOLDS_OBJECT(json_object_get_member(data, "headers"))) {
+		JsonObject *headers = json_object_get_object_member(data, "headers");
+		g_autoptr(GList) names = json_object_get_members(headers);
+		GList *l;
+
+		for (l = names; l != NULL; l = l->next) {
+			g_autofree gchar *name = printable(l->data, FALSE);
+			g_autofree gchar *value = printable(str_member(headers, l->data), FALSE);
+
+			g_print("%s   %s: %s\n", mark, name, value);
+		}
+	}
+}
+
+/* "a=1; b=2": what a Cookie header would say. */
+static void
+print_cookie_header(JsonArray *cookies)
+{
+	guint i;
+
+	for (i = 0; i < json_array_get_length(cookies); i++) {
+		JsonObject *c = json_array_get_object_element(cookies, i);
+
+		g_print("%s%s=%s", i > 0 ? "; " : "", str_member(c, "name"), str_member(c, "value"));
+	}
+	if (i > 0)
+		g_print("\n");
+}
+
+/* cookies: a table, or the file curl -b and wget --load-cookies read. */
+static void
+print_cookies(JsonArray *cookies, gboolean netscape)
+{
+	guint i;
+
+	if (netscape)
+		g_print("# Netscape HTTP Cookie File\n");
+	for (i = 0; i < json_array_get_length(cookies); i++) {
+		JsonObject *c = json_array_get_object_element(cookies, i);
+		const gchar *domain = str_member(c, "domain");
+
+		if (netscape) {
+			g_print("%s%s\t%s\t%s\t%s\t%" G_GINT64_FORMAT "\t%s\t%s\n",
+				bool_member(c, "http_only") ? "#HttpOnly_" : "", domain,
+				domain[0] == '.' ? "TRUE" : "FALSE", str_member(c, "path"),
+				bool_member(c, "secure") ? "TRUE" : "FALSE", int_member(c, "expires"),
+				str_member(c, "name"), str_member(c, "value"));
+			continue;
+		}
+		g_print("%s\t%s\t%s\t%s\t%s%s%s\n", str_member(c, "name"), str_member(c, "value"),
+			domain, str_member(c, "path"), str_member(c, "same_site"),
+			bool_member(c, "secure") ? ",secure" : "",
+			bool_member(c, "http_only") ? ",httponly" : "");
+	}
+}
+
+/*
+ * request: the body as it came to standard output or -o FILE, after the
+ * status and headers with --include. Returns the exit status.
+ */
+static gint
+print_response(Words *w, JsonObject *response)
+{
+	gint64 status = int_member(response, "status");
+	const gchar *output = flag_value(w, "output");
+	gboolean refused = has_flag(w, "fail") && status >= 400;
+	g_autofree guchar *decoded = NULL;
+	const gchar *body = str_member(response, "body");
+	gsize length = strlen(body);
+
+	/* 1. The status and headers. */
+	if (!opt_quiet && !opt_json && has_flag(w, "include")) {
+		JsonObject *headers = json_object_get_object_member(response, "headers");
+		g_autoptr(GList) names = json_object_get_members(headers);
+		GList *l;
+
+		g_print("%" G_GINT64_FORMAT " %s\n", status, str_member(response, "status_text"));
+		for (l = names; l != NULL; l = l->next)
+			g_print("%s: %s\n", (const gchar *)l->data, str_member(headers, l->data));
+		g_print("\n");
+	}
+
+	/* 2. --fail: no body, and the status as the reason. */
+	if (refused) {
+		g_printerr("gsurfctl: %s answered %" G_GINT64_FORMAT " %s\n",
+			str_member(response, "url"), status, str_member(response, "status_text"));
+		return EXIT_FAILED;
+	}
+
+	/* 3. The body. */
+	if (json_object_has_member(response, "body_base64")) {
+		decoded = g_base64_decode(str_member(response, "body_base64"), &length);
+		body = (const gchar *)decoded;
+	}
+	if (output != NULL) {
+		g_autoptr(GError) error = NULL;
+
+		if (!g_file_set_contents_full(output, body, (gssize)length,
+				G_FILE_SET_CONTENTS_CONSISTENT, 0600, &error)) {
+			g_printerr("gsurfctl: %s\n", error->message);
+			return EXIT_FAILED;
+		}
+	} else if (!opt_quiet && !opt_json) {
+		fflush(stdout);
+		fwrite(body, 1, length, stdout);
+		/* a prompt should not end up behind the last line */
+		if (length > 0 && body[length - 1] != '\n' && isatty(STDOUT_FILENO))
+			fputc('\n', stdout);
+		fflush(stdout);
+	}
+	return EXIT_OK;
+}
+
+/* The commands whose output print_result() does not make. */
+static gboolean
+prints_itself(const Command *cmd)
+{
+	static const gchar *const names[] = { "click", "type", "key", "fill", "check", "wait",
+		"select", "upload", "cookies", "request", NULL };
+
+	return g_strv_contains(names, cmd->name);
+}
+
+/*
+ * What the automation commands print: the thing a script wants and no
+ * more (-j has the rest). Returns FALSE for the other commands.
+ */
+static gboolean
+print_automation(const Command *cmd, Words *w, JsonNode *result)
+{
+	JsonObject *object = JSON_NODE_HOLDS_OBJECT(result) ? json_node_get_object(result) : NULL;
+	JsonArray *list;
+	guint i;
+
+	if (g_strcmp0(cmd->name, "click") == 0 || g_strcmp0(cmd->name, "type") == 0 ||
+	    g_strcmp0(cmd->name, "key") == 0 || g_strcmp0(cmd->name, "fill") == 0 ||
+	    g_strcmp0(cmd->name, "check") == 0)
+		return TRUE;
+	if (g_strcmp0(cmd->name, "wait") == 0) {
+		/* a plain "true" is what the exit status says already */
+		if (object != NULL && json_object_has_member(object, "value") &&
+		    !bool_member(object, "value"))
+			print_for("eval", json_object_get_member(object, "value"));
+		return TRUE;
+	}
+	if (g_strcmp0(cmd->name, "select") == 0 || g_strcmp0(cmd->name, "upload") == 0) {
+		gboolean chosen = g_strcmp0(cmd->name, "select") == 0;
+
+		list = json_object_get_array_member(object, chosen ? "selected" : "files");
+		for (i = 0; i < json_array_get_length(list); i++)
+			g_print("%s\n", str_member(json_array_get_object_element(list, i),
+				chosen ? "value" : "name"));
+		return TRUE;
+	}
+	if (g_strcmp0(cmd->name, "cookies") == 0 && JSON_NODE_HOLDS_ARRAY(result)) {
+		if (has_flag(w, "header"))
+			print_cookie_header(json_node_get_array(result));
+		else
+			print_cookies(json_node_get_array(result), has_flag(w, "netscape"));
+		return TRUE;
+	}
+	return FALSE;
+}
+
 static volatile sig_atomic_t interrupted = 0;
 
 static void
@@ -1654,13 +2465,15 @@ static gint
 run_watch(GsurfControlClient *client, const gchar *instance, Words *w)
 {
 	g_autoptr(GError) error = NULL;
-	g_autoptr(GPtrArray) topics = g_ptr_array_new();
-	guint i;
+	g_autoptr(JsonObject) params = json_object_new();
+	g_autoptr(JsonNode) subscribed = NULL;
 
-	for (i = 0; i < w->args->len; i++)
-		g_ptr_array_add(topics, g_ptr_array_index(w->args, i));
-	g_ptr_array_add(topics, NULL);
-	if (!gsurf_control_client_subscribe(client, (const gchar *const *)topics->pdata, &error))
+	if (!b_watch(w, params, &error)) {
+		g_printerr("gsurfctl: %s\n", error->message);
+		return EXIT_USAGE;
+	}
+	subscribed = gsurf_control_client_call(client, "events.subscribe", params, &error);
+	if (subscribed == NULL)
 		return report(instance, error);
 	signal(SIGINT, on_interrupt);
 	signal(SIGTERM, on_interrupt);
@@ -1688,6 +2501,12 @@ run_watch(GsurfControlClient *client, const gchar *instance, Words *w)
 			object = json_node_get_object(event);
 			data = json_object_has_member(object, "data")
 				? json_object_get_member(object, "data") : NULL;
+			if (strcmp(str_member(object, "topic"), "network") == 0 && data != NULL &&
+			    JSON_NODE_HOLDS_OBJECT(data)) {
+				print_network(str_member(object, "event"), json_node_get_object(data));
+				fflush(stdout);
+				continue;
+			}
 			line = data != NULL && JSON_NODE_HOLDS_OBJECT(data) &&
 				is_flat(json_node_get_object(data))
 				? flat_line(json_node_get_object(data))
@@ -1777,7 +2596,10 @@ run_on(const gchar *path, const gchar *instance, const Command *cmd, Words *w)
 		}
 	}
 
-	/* 3. The call and its answer. */
+	/* 3. The call and its answer. `wait` ends by its own clock, in gsurf:
+	 *    this side only waits a little longer. */
+	if (g_strcmp0(cmd->name, "wait") == 0 && opt_timeout > 0.0)
+		gsurf_control_client_set_timeout(client, (guint)((opt_timeout + 5.0) * 1000.0));
 	result = gsurf_control_client_call(client, method, params, &error);
 	if (result == NULL)
 		return report(instance, error);
@@ -1785,6 +2607,15 @@ run_on(const gchar *path, const gchar *instance, const Command *cmd, Words *w)
 		print_names(result);
 		return EXIT_OK;
 	}
+	if (!opt_json && !opt_quiet && opt_all && prints_itself(cmd))
+		g_print("[%s]\n", instance);
+	if (g_strcmp0(cmd->name, "request") == 0 && JSON_NODE_HOLDS_OBJECT(result)) {
+		if (opt_json)
+			print_result(cmd->name, instance, result);
+		return print_response(w, json_node_get_object(result));
+	}
+	if (!opt_json && !opt_quiet && print_automation(cmd, w, result))
+		return EXIT_OK;
 	print_result(cmd->name, instance, result);
 	return EXIT_OK;
 }
@@ -2002,6 +2833,7 @@ split_arguments(gint argc, gchar **argv, GPtrArray **out_options, GPtrArray **ou
 	GPtrArray *options = g_ptr_array_new();
 	GPtrArray *words = g_ptr_array_new();
 	gboolean ended = FALSE;
+	const Command *cmd = NULL;
 	gboolean have_command = FALSE;
 	gint i;
 
@@ -2015,6 +2847,17 @@ split_arguments(gint argc, gchar **argv, GPtrArray **out_options, GPtrArray **ou
 				g_ptr_array_add(words, argv[i]);
 			continue;
 		}
+		/* A command flag's value is its own, whatever it looks like. */
+		if (!ended && cmd != NULL) {
+			gboolean valued = FALSE;
+
+			if (flag_of(cmd, argv[i], &valued) != NULL) {
+				g_ptr_array_add(words, argv[i]);
+				if (valued && strchr(argv[i], '=') == NULL && i + 1 < argc)
+					g_ptr_array_add(words, argv[++i]);
+				continue;
+			}
+		}
 		if (!ended && is_global_option(argv[i])) {
 			g_ptr_array_add(options, argv[i]);
 			if (takes_value(argv[i]) && i + 1 < argc)
@@ -2022,8 +2865,7 @@ split_arguments(gint argc, gchar **argv, GPtrArray **out_options, GPtrArray **ou
 			continue;
 		}
 		if (!have_command) {
-			const Command *cmd = find_command(argv[i]);
-
+			cmd = find_command(argv[i]);
 			have_command = TRUE;
 			if (cmd != NULL && cmd->literal)
 				ended = TRUE;
@@ -2076,7 +2918,7 @@ main(int argc, char **argv)
 	g_autofree gchar *path = NULL;
 	g_autofree gchar *label = NULL;
 	const Command *cmd;
-	Words w = { NULL, NULL };
+	Words w = { NULL, NULL, NULL };
 	gint status;
 
 	context = g_option_context_new("COMMAND [ARGUMENTS...] - drive a running gsurf");

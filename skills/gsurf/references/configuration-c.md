@@ -30,6 +30,9 @@ Sources: `docs/c-config.org`, `data/default-config.c`, `data/sensible-config.c`,
 | `settings->javascript`, `images`, `webgl`, `webaudio`, `media`, `media_stream`, `webrtc`, `plugins`, `smooth_scrolling`, `caret_browsing`, `dns_prefetch`, `hyperlink_auditing`, `site_quirks`, `developer_extras`, `js_can_open_windows`, `js_can_access_clipboard` | `gboolean` | `webkit.*` (note the `js_` prefix for the two `javascript_can_*` keys) |
 | `settings->default_font_size`, `default_monospace_font_size` | `guint` | `webkit.*` |
 | charset | `gsurf_settings_set_default_charset(settings, "UTF-8")` | `webkit.default_charset` |
+| `control_enabled`, `control_name` | `gboolean`, `gchar *` | `control.*` |
+| `ephemeral` | `gboolean` (FALSE): private browsing, nothing kept on disk | none (C only) |
+| `kiosk` | `gboolean`; the command line sets it (`--kiosk`) | none |
 | `lrg_arrangement`, `lrg_environment`, `lrg_background_fps`, `lrg_history_depth`, `lrg_reading_single_tab` | `gchar *`, `gchar *`, `gdouble`, `gint`, `gboolean` | `lrg.*` (the `--lrg=3d` scene; not clamped in C) |
 | `gsurf_config_set_keymap_profile(config, "doom")`, `which_key_delay` | setter, `gint` | `keymap.profile`, `keymap.which_key_delay` (0.7.0) |
 

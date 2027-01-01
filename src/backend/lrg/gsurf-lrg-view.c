@@ -15,6 +15,7 @@
 #include "util/gsurf-kiosk.h"
 #include "backend/webkit/gsurf-webkit-protocol.h"
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-automation.h"
 #include "backend/webkit/gsurf-webkit-session.h"
 #include "backend/webkit/gsurf-webkit-content.h"
 #include "backend/lrg/gsurf-lrg-view.h"
@@ -998,6 +999,34 @@ lrg_view_get_source(GsurfView *view, GTask *task)
 	gsurf_webkit_common_get_source(GSURF_LRG_VIEW(view)->webview, task);
 }
 
+/* Automation (since 0.12.0): shared with the other WebKit backends. */
+static void
+lrg_view_call_javascript(GsurfView *view, const gchar *body, const gchar *world,
+                         GsurfJavascriptFlags flags, GTask *task)
+{
+	gsurf_webkit_automation_call_javascript(GSURF_LRG_VIEW(view)->webview, body, world,
+		flags, task);
+}
+
+static void
+lrg_view_list_cookies(GsurfView *view, const gchar *uri, GTask *task)
+{
+	gsurf_webkit_automation_list_cookies(GSURF_LRG_VIEW(view)->webview, uri, task);
+}
+
+static void
+lrg_view_capture_network(GsurfView *view, gboolean enabled)
+{
+	gsurf_webkit_automation_capture_network(view, GSURF_LRG_VIEW(view)->webview, enabled);
+}
+
+static gboolean
+lrg_view_reload_ignoring_cors(GsurfView *view, gboolean bypass_cache)
+{
+	return gsurf_webkit_automation_reload_ignoring_cors(GSURF_LRG_VIEW(view)->webview,
+		bypass_cache);
+}
+
 static void
 gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 {
@@ -1045,6 +1074,10 @@ gsurf_lrg_view_class_init(GsurfLrgViewClass *klass)
 	view_class->set_cookie_accept_policy = lrg_view_set_cookie_accept_policy;
 	view_class->add_cookie_async = lrg_view_add_cookie_async;
 	view_class->send_page_message = lrg_view_send_page_message;
+	view_class->call_javascript = lrg_view_call_javascript;
+	view_class->list_cookies = lrg_view_list_cookies;
+	view_class->capture_network = lrg_view_capture_network;
+	view_class->reload_ignoring_cors = lrg_view_reload_ignoring_cors;
 	view_class->export_page = lrg_view_export_page;
 	view_class->get_source = lrg_view_get_source;
 	view_class->set_proxy = lrg_view_set_proxy;

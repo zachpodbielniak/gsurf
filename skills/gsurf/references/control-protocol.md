@@ -45,8 +45,9 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"views.list"}' | socat -t 2 - "U
 | -32000 | `FAILED` | the method failed (message says why) |
 | -32001 | `NOT_FOUND` | no such view, window, pane, container, module or key |
 | -32002 | `UNSUPPORTED` | needs wmux, the tabs module, modal, or a `--lrg=3d` window |
-| -32003 | `PERMISSION_DENIED` | refused by kiosk mode (gsurfctl exit 4) |
-| -32004, -32005 | `TIMEOUT`, `CLOSED` | client side: no reply in time, connection closed |
+| -32003 | `PERMISSION_DENIED` | refused by kiosk mode or a secret hold (gsurfctl exit 4) |
+| -32004 | `TIMEOUT` | `page.wait` ran out of time; client side: no reply in time (gsurfctl exit 5) |
+| -32005 | `CLOSED` | client side: connection closed |
 
 ## Methods
 
@@ -55,18 +56,22 @@ Views are addressed by `view` (stable id) or, where noted, `index`; without eith
 | Method | Params | Result |
 |---|---|---|
 | `methods.list` | | `[{name, description, params, provider}]` |
-| `events.subscribe` / `events.unsubscribe` | `topics?: [string]` (default all) | the connection receives events |
+| `events.subscribe` / `events.unsubscribe` | `topics?: [string]` (default all but `network`), `show_secrets?`, `bodies?`, `view?` (for `network`) | the connection receives events |
 | `instance.info` | | `{pid, version, backend, name, socket, kiosk, windows, views, active_view, uri, title, focused_at, now}` |
 | `open` | `uri?`, `background?`, `parent?` (view id: a tree child), `container?` (id, `temporary`, `default`) | the new view; URI handlers (search engines) rewrite input; kiosk refuses |
 | `navigate` | `uri`, `view?`/`index?` | the view; kiosk refuses |
 | `back`, `forward`, `stop` | `view?`/`index?` | the view |
-| `reload` | `hard?`, `view?`/`index?` | the view |
+| `reload` | `hard?`, `ignore_cors?` (0.12.0), `view?`/`index?` | the view |
 | `views.list` | | view objects in window order (each with `secret_hold`, `muted` / `playing_audio` since 0.9.0, and `discarded` since 0.10.0: the page is unloaded; page commands on such a view load it again first and run once it has loaded) |
 | `views.activate` | `view` or `index` | the view |
 | `views.close` | `view?`/`index?` | `{closed: id}`; never the last view |
 | `page.uri`, `page.title` | `view?`/`index?` | a string |
 | `page.text` | `frame?`, `view?`/`index?` | a string: the main frame's text, or `frame`'s |
-| `page.eval` | `script`, `frame?`, `view?`/`index?` | the last value as JSON (`undefined` → null), run in the main frame or `frame`; kiosk refuses |
+| `page.eval` | `script`, `await?`, `args?: {name: value}` (0.12.0), `frame?`, `view?`/`index?` | the last value as JSON (`undefined` → null); with `await` the script is an async function body (expression, or `return`) and its promise is waited for; kiosk refuses |
+| `page.wait` | `selector?`, `visible?`, `gone?`, `uri?` (glob), `load?`, `js?`, `timeout?` (s, 30; 0 for ever), `frame?`, `view?`/`index?` | `{view, uri, waited_ms, value?}`; -32004 on timeout (0.12.0) |
+| `page.request` | `url`, `method?`, `headers?`, `body?`/`body_base64?`, `credentials?`, `ignore_cors?`, `view?`/`index?` | `{url, status, status_text, ok, redirected, type, headers, body\|body_base64, bytes, duration_ms, cors}`; kiosk refuses (0.12.0) |
+| `page.select` / `page.check` / `page.upload` | `selector`, `value` (string or array) / `checked?` / `files` (absolute paths), `frame?`, `view?`/`index?` | `{selected: [{value, label}]}` / `{checked, changed}` / `{files: [{name, bytes, type}]}`; kiosk refuses (0.12.0) |
+| `cookies.list` | `uri?` or `all?`, `view?`/`index?` | `[{name, value, domain, path, expires, secure, http_only, same_site}]`; kiosk refuses (0.12.0) |
 | `page.frames` | `view?`/`index?` | `[{id, uri, main, parent, x, y, width, height, visible}]`: every frame, cross-origin too, main first; the box is the view's CSS pixels; needs the `frames` module (-32002) |
 | `page.screenshot` | `path`, `view?`/`index?` | `{path, bytes}`; relative to gsurf's launch directory |
 | `page.fill_secret` | `selector`, `text`, `submit?`, `host?`, `view?`/`index?` | `{done, secret_hold}`: types a secret into the field as key input (old contents replaced); sets the secret hold first; with `host`, refused (-32003) unless the page is still there; never echoes `text`; replies once the page has every key (0.5.14); kiosk refuses |
@@ -134,6 +139,10 @@ After `events.subscribe` each event is a notification line:
 | `download` | `download.started` only (no progress or completion) | `uri, suggested, destination` |
 | `keymap` | `keymap.profile`, `keymap.pending` (the echo area: `sequence`, `continuations`), `keymap.message` (`Quit`, undefined, errors) | `profile`; `sequence, continuations`; `text` |
 | `lrg` | `lrg.arrangement`, `lrg.environment`, `lrg.reading`, `lrg.history`, `lrg.focus`, `lrg.pin`, `lrg.camera` (from keys, the pointer, methods) | `what, arrangement, environment, reading, history` |
+| `network` (0.12.0, only when named) | `network.request`, `.cookies`, `.redirect`, `.response`, `.failed`, `.body` | `view, page, request, method, uri` + `headers`, `destination` / `cookies` / `status, to, headers` / `status, mime_type, headers, duration_ms` / `error, cors, duration_ms` / `status, request_body, response_body` |
+
+
+The `network` topic redacts credentials in the server unless the connection subscribed with `show_secrets: true`; `bodies: true` needs that too. What it covers: [automation.md](automation.md).
 
 `time` is the monotonic clock. Events follow signal order: a foreground tab gives `view.added`, `view.active`, then `uri`, `load`, `title`.
 
@@ -159,6 +168,6 @@ Implement `GsurfControlProvider` (`register_methods`) and call `gsurf_control_se
 
 ## Security
 
-Anything that can connect can run JavaScript in the user's pages, read them and open URLs: the user's own shell trust. Never forward the socket over SSH without the user asking. Kiosk mode refuses opening, reopening and navigating views, `page.eval`, module toggles and the actions kiosk forbids. A secret hold (set by `page.fill_secret`) refuses `page.eval`, `page.screenshot`, `window.screenshot`, `lrg.screenshot` and the mcp `execute_javascript`/`screenshot`/`save_screenshot` with -32003 until the view commits a navigation to a new document. Since 0.11.3 it also holds for whatever the program runs through the keyboard (`keymap.press`, a command it bound with `keymap.bind`, a prompt it typed into), for `javascript:` addresses, copy/cut keys, the mcp `get_page_html`, and, when the secret went into a `contenteditable` element, `page.text`/`get_page_text`/`get_links`; the user's own keys are not restricted. It cannot stop a script planted before the fill: reload the page first if you do not trust what ran in it.
+Anything that can connect can run JavaScript in the user's pages, read them and open URLs: the user's own shell trust. Never forward the socket over SSH without the user asking. Kiosk mode refuses opening, reopening and navigating views, `page.eval`, `page.request`, form input, `cookies.list`, the `network` topic, module toggles and the actions kiosk forbids. A secret hold (set by `page.fill_secret`) refuses `page.eval`, `page.wait` with `js`, `page.request`, `cookies.list`, `reload` with `ignore_cors`, `page.screenshot`, `window.screenshot`, `lrg.screenshot` and the mcp `execute_javascript`/`screenshot`/`save_screenshot` with -32003 until the view commits a navigation to a new document. Since 0.11.3 it also holds for whatever the program runs through the keyboard (`keymap.press`, a command it bound with `keymap.bind`, a prompt it typed into), for `javascript:` addresses, copy/cut keys, the mcp `get_page_html`, and, when the secret went into a `contenteditable` element, `page.text`/`get_page_text`/`get_links`; the user's own keys are not restricted. It cannot stop a script planted before the fill: reload the page first if you do not trust what ran in it.
 
 Since 0.11.3 a client may close its writing side after its last request (a final newline is optional) and still gets every answer.
