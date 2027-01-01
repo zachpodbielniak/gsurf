@@ -7,6 +7,7 @@
 
 #include "config/gsurf-module-configs.h"
 #include "config/gsurf-module-configs-private.h"
+#include "util/gsurf-glib-compat-private.h"
 
 /* ===================================================================
  * tools: name -> GINT_TO_POINTER(gboolean)

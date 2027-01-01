@@ -13,6 +13,7 @@
 
 #include "config/gsurf-module-configs.h"
 #include "config/gsurf-module-configs-private.h"
+#include "util/gsurf-glib-compat-private.h"
 
 
 /* ===================================================================

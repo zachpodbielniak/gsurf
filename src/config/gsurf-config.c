@@ -9,6 +9,7 @@
 #include "config/gsurf-config-field-private.h"
 #include "config/gsurf-module-configs-private.h"
 #include "core/gsurf-site-settings.h"
+#include "util/gsurf-glib-compat-private.h"
 #include "util/gsurf-keys.h"
 #include "util/gsurf-runtime-dir.h"
 

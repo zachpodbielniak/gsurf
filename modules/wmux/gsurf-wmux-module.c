@@ -29,6 +29,7 @@
 #include <yaml-glib.h>
 
 #include "gsurf-wmux-private.h"
+#include "util/gsurf-glib-compat-private.h"
 
 static void gsurf_wmux_input_init(GsurfInputHandlerInterface *iface);
 static void gsurf_wmux_keybind_init(GsurfKeybindProviderInterface *iface);

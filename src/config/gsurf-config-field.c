@@ -10,6 +10,7 @@
  */
 
 #include "config/gsurf-config-field-private.h"
+#include "util/gsurf-glib-compat-private.h"
 
 #include <string.h>
 
