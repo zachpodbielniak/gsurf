@@ -167,7 +167,8 @@ test_offline(void)
 		"list", "info", "open", "nav", "back", "forward", "reload", "stop", "tabs", "tab",
 		"close", "tree", "move", "collapse", "containers", "reopen", "downloads",
 		"download-cancel", "userscripts", "title", "uri", "text",
-		"eval", "screenshot", "window-screenshot", "3d", "3d-arrange", "3d-env", "3d-reading",
+		"frames", "eval", "wait", "click", "type", "key", "fill", "select", "check",
+		"upload", "request", "cookies", "screenshot", "window-screenshot", "3d", "3d-arrange", "3d-env", "3d-reading",
 		"3d-history",
 		"3d-focus", "3d-pin", "3d-unpin-all", "3d-camera", "3d-shot",
 		"actions", "action", "mode", "keymap", "panes", "windows", "wmux",
@@ -238,6 +239,21 @@ test_offline(void)
 	ctl(2, NULL, "collapse", "3", "--index", "2", NULL);
 	ctl(2, NULL, "reload", "--hard=no", NULL);
 	ctl(2, NULL, "close", "--view", NULL);
+
+	/* The automation commands: what each cannot do without, and values
+	 * that look like gsurfctl's own options (since 0.12.0). */
+	ctl(2, NULL, "click", "#a", "#b", NULL);
+	ctl(2, NULL, "type", NULL);
+	ctl(2, NULL, "select", "#a", NULL);
+	ctl(2, NULL, "upload", "#a", NULL);
+	ctl(2, NULL, "request", NULL);
+	ctl(2, NULL, "request", "GET", "/", "extra", NULL);
+	ctl(2, NULL, "request", "/", "-H", NULL);
+	ctl(2, NULL, "request", "/", "-Z", "x", "y", NULL);
+	ctl(2, NULL, "cookies", "a", "b", NULL);
+	ctl(2, NULL, "reload", "--ignore-cors=yes", NULL);
+	ctl(3, NULL, "request", "/", "-d", "-j", "-H", "--bogus: 1", NULL);
+	ctl(3, NULL, "eval", "-f", "/dev/null", NULL);
 	ctl(2, NULL, "wmux", "--window", "1", "split-window", NULL);
 
 	/* 4. Nothing is running. */

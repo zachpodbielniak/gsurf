@@ -55,6 +55,7 @@ The library uses the default GLib main context; it makes no GTK-main assumption,
 | Control socket (`gsurfctl`) | `gsurf_control_server_new(app)`, optionally `_set_name()`, and `_start(server, NULL, &error)` after modules are active; `_stop()` before teardown. No server, no `gsurfctl` access. Include `<gsurf/control/gsurf-control.h>` (not part of `<gsurf/gsurf.h>`; needs json-glib). See [control-protocol.md](control-protocol.md). |
 | Change the working directory | `gsurf_runtime_dir_enter()` before the first view if you want WebKit's relative writes kept out of your directory. |
 | Kiosk | set `config->kiosk = TRUE` before creating windows and views; enforce your own action policy with `gsurf_kiosk_allows_action()`. |
+| Automation (0.12.0) | `gsurf_view_call_javascript_async()` (promises, data arguments, `GSURF_JAVASCRIPT_IGNORE_CORS`), `gsurf_view_list_cookies_async()`, `gsurf_view_reload_ignoring_cors()`, `gsurf_view_start_network_capture()` + the signal `network-event` (not redacted). `GsurfViewClass` grew: rebuild out-of-tree backends. |
 | Actions from keys | register an executor with `gsurf_module_manager_set_action_executor()` so `execute_action` (MCP `run_action`, `gsurfctl action`) can perform built-in actions. |
 | Minibuffer (0.7.0) | call `gsurf_minibuffer_handle_key(gsurf_minibuffer_get_for_window(window), keyval, state)` first in the key handler; or replace every prompt with `gsurf_prompt_set_provider()` (a `GsurfPromptProvider`: `read`, `echo`, `message`; answer with `gsurf_prompt_request_finish()` / `_cancel()`). |
 | Keymap profiles (0.7.0) | feed keys through `gsurf_keymap_manager_feed_key()` before `gsurf_module_manager_dispatch_key_event()`; `gsurf_keymap_manager_set_use_user_config(km, FALSE)` ignores the user's `keymap:`; register host commands with `gsurf_module_manager_register_command()` ([keymap-profiles.md](keymap-profiles.md)). |
@@ -77,7 +78,7 @@ To show several views at once, implement `GsurfWindowLayout` and install it with
 
 ## Configuration in a host
 
-Build a `GsurfConfig` with `gsurf_config_new()` (built-in defaults only), then `gsurf_config_load_from_file()` / `_load_from_data()` for YAML (the `modules:` mapping is replaced, not merged), and `gsurf_config_set_default()` so modules and C configs find it. A host may compile a user `config.c` with `gsurf_config_compiler_new()` + `gsurf_config_compiler_compile_and_load()`.
+Build a `GsurfConfig` with `gsurf_config_new()` (built-in defaults only), then `gsurf_config_load_from_file()` / `_load_from_data()` for YAML (each document merges key by key, `modules:` included), and `gsurf_config_set_default()` so modules and C configs find it. A host may compile a user `config.c` with `gsurf_config_compiler_new()` + `gsurf_config_compiler_compile_and_load()`.
 
 ## Embedding gotchas
 

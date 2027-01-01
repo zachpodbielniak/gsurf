@@ -366,6 +366,11 @@ $(OUTDIR)/test-%: $(OBJDIR)/tests/test-%.o $(OUTDIR)/$(LIB_SHARED_FULL)
 $(OBJDIR)/tests/test-view-source.o: modules/view_source/gsurf-view-source-render.c \
 	modules/view_source/gsurf-view-source-render.h
 
+# test-control-network compiles the control server's redaction in
+# (#include of src/control/gsurf-control-network.c, which is internal).
+$(OBJDIR)/tests/test-control-network.o: src/control/gsurf-control-network.c \
+	src/control/gsurf-control-private.h
+
 # test-hardening compiles the hardening module's shared decision logic
 # (#include of modules/hardening/gsurf-hardening-rules.c).
 $(OBJDIR)/tests/test-hardening.o: modules/hardening/gsurf-hardening-rules.c \
@@ -411,7 +416,8 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	$(OUTDIR)/test-mpris-webkit \
 	$(OUTDIR)/test-edit-in-editor-webkit \
 	$(OUTDIR)/test-tab-memory-webkit \
-	$(OUTDIR)/test-site-settings-webkit
+	$(OUTDIR)/test-site-settings-webkit \
+	$(OUTDIR)/test-automation-webkit
 	@if ! command -v xvfb-run >/dev/null 2>&1; then \
 		echo "test-gui: xvfb-run not found; skipping"; exit 0; fi; \
 	unset WAYLAND_DISPLAY; export GDK_BACKEND=x11; \
@@ -505,6 +511,9 @@ test-gui: gsurf gsurfctl modules $(OUTDIR)/test-backend-settings $(OUTDIR)/test-
 	echo "Running user scripts (worlds, GM API, @connect, install, monitor) tests..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-userscripts-webkit || exit $$?; \
+	echo "Running page automation (await, wait, requests, CORS, cookies, network) tests..."; \
+	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
+	 $(GUI_RUN_CASES) $(OUTDIR)/test-automation-webkit || exit $$?; \
 	echo "Running gsurfctl against a real gsurf..."; \
 	GSURF_TEST_GUI=1 LD_LIBRARY_PATH="$(abspath $(OUTDIR))" \
 	 xvfb-run -a $(OUTDIR)/test-gsurfctl || exit $$?; \
@@ -605,7 +614,7 @@ help:
 	@echo "  uninstall-skill  - Remove the /gsurf agent skill"
 	@echo "  test-skill       - Check the skill's structure (part of test)"
 	@echo "  adblock-lists    - Fetch EasyList + uBlock Origin filter lists"
-	@echo "                     JSON for the adblock content_filters: option"
+	@echo "                     for the adblock module"
 	@echo "  help             - Show this help message"
 
 # Print any make variable: `make print-CFLAGS`

@@ -7,7 +7,7 @@ Source: `docs/keybindings.org`. Key *sequences* (`C-x C-f`, `SPC b b`) and the v
 - `[Mods+]Key`, where `Key` is a GDK keyval name (`r`, `slash`, `Return`, `Page_Up`, `F11`, `question`) and the modifiers are `Ctrl` (`Control`), `Alt` (`Mod1`), `Shift`, `Super` (`Logo`, `Mod4`). Order and case of modifiers are normalised.
 - A letter's case is Shift: `N`, `Shift+n` and `Shift+N` are one key; `o` never fires for Shift+o.
 - Shifted punctuation is its shifted keysym: with `Shift`, `period`/`.` becomes `greater`, `bracketleft`/`[` becomes `braceleft`, `slash` → `question`, `semicolon` → `colon`, `apostrophe` → `quotedbl`, `bracketright` → `braceright`, `minus` → `underscore`, `equal` → `plus`, `grave` → `asciitilde`, `backslash` → `bar`, `comma` → `less`. So `Ctrl+Shift+.` = `Ctrl+Shift+period` = `Ctrl+Shift+greater`.
-- `+` separates modifiers: write a literal plus as `plus` (`Ctrl+plus`).
+- `+` separates modifiers: write a literal plus as `plus` (`Ctrl+plus`; `Ctrl++` works too since 0.11.2).
 - Shift+Tab (`ISO_Left_Tab`) matches `Shift+Tab`.
 - Mouse: `[Mods+]ButtonN`, capital B (`Button2` middle, `Button8`/`Button9` thumb buttons, `Ctrl+Button1`). Wheel = `Button4` up, `Button5` down, `Button6`/`Button7` left/right; one press per notch, applies to the tab under the pointer, consumes the scroll. Defaults: `Ctrl+Button4` zoom-in, `Ctrl+Button5` zoom-out (GTK3, GTK4, `--lrg=2d`; 3D keeps Ctrl+wheel for the camera).
 - `none` as the action removes a default binding (`"Ctrl+Button4": none`).
@@ -30,6 +30,16 @@ keybinds:
   "F11": toggle-fullscreen
   "Ctrl+q": quit
   "question": show-keybinds
+  "F1": describe-bindings                # from here to media-stop: commands, not actions
+  "Ctrl+h": history
+  "Ctrl+Shift+y": downloads
+  "Ctrl+Alt+m": tab-mute-toggle
+  "Ctrl+Alt+r": reader-toggle            # needs the reader module (off by default)
+  "Ctrl+u": view-source
+  "XF86AudioPlay": media-play-pause      # XF86AudioPause too
+  "XF86AudioNext": media-next
+  "XF86AudioPrev": media-previous
+  "XF86AudioStop": media-stop
   "o": open-prompt
   "Ctrl+l": open-prompt
   "Ctrl+e": scroll-down
@@ -58,7 +68,7 @@ mousebinds:
   "Ctrl+Button5": zoom-out       # Ctrl+wheel down
 ```
 
-The YAML `keybinds:` map is merged over the defaults; there is no YAML way to delete a default binding except rebinding the key. `none` removes a binding. **A value that is not an action's name is a command line** (0.8.1): `"Ctrl+y": "open https://example.org"`, `"Ctrl+j": "js ..."`, `"Ctrl+k": "layout-command split-window -h"`, or a command a C config registered; it runs when the key is pressed, and an unknown command (or a misspelt action) is reported on stderr then. `mousebinds:` works the same. In C: `gsurf_config_set_keybind(config, "Ctrl+q", GSURF_ACTION_NONE)` removes a binding, `gsurf_config_set_keybind_command(config, key, "open ...")` binds a command line, and `gsurf_config_bind_key_func(config, key, "name", "description", func, data, destroy)` / `gsurf_config_bind_mouse_func()` bind a key or button to the config's own C function ([configuration-c.md](configuration-c.md)).
+The YAML `keybinds:` map is merged over the defaults; `none` (or `""`) removes a default binding. **A value that is not an action's name is a command line** (0.8.1): `"Ctrl+y": "open https://example.org"`, `"Ctrl+j": "js ..."`, `"Ctrl+k": "layout-command split-window -h"`, or a command a C config registered; it runs when the key is pressed, and an unknown command (or a misspelt action) is reported on stderr then. `mousebinds:` works the same. In C: `gsurf_config_set_keybind(config, "Ctrl+q", GSURF_ACTION_NONE)` removes a binding, `gsurf_config_set_keybind_command(config, key, "open ...")` binds a command line, and `gsurf_config_bind_key_func(config, key, "name", "description", func, data, destroy)` / `gsurf_config_bind_mouse_func()` bind a key or button to the config's own C function ([configuration-c.md](configuration-c.md)).
 
 ## Actions
 
@@ -71,10 +81,12 @@ Action names accept `-` or `_` (`reload-nocache` = `reload_nocache`). The C enum
 | Zoom, find | `zoom-in`, `zoom-out`, `zoom-reset`, `find`, `find-next`, `find-prev` |
 | Tabs (tabs module) | `tab-new`, `tab-close`, `tab-next`, `tab-prev`, `tab-reopen`, `tab-sidebar-toggle`, `tab-tree-collapse`, `tab-move-up`, `tab-move-down` |
 | Modes (modal) | `enter-normal-mode`, `enter-insert-mode`, `follow-hints`, `follow-hints-new-view` |
-| Modules | `container-new-temp`, `container-reopen-next` (containers), `dark-mode-toggle`, `dark-mode-toggle-site` (dark_mode), `form-autofill` (form_autofill), `reader-toggle`, `reader-theme-next` (reader; no default key), `pane-split-right`, `pane-split-down` (wmux; no default key) |
-| Misc | `toggle-fullscreen`, `copy-url`, `paste-url`, `quit`, `show-keybinds` |
+| Modules | `container-new-temp`, `container-reopen-next` (containers), `dark-mode-toggle`, `dark-mode-toggle-site` (dark_mode), `form-autofill` (form_autofill), `pane-split-right`, `pane-split-down` (wmux; no default key) |
+| Minibuffer, buffers (0.7.0) | `find-file`, `find-file-new-tab`, `switch-buffer`, `list-buffers`, `kill-buffer`, `next-buffer`, `previous-buffer`, `save-page`, `print-pdf`, `print`, `execute-command`, `keyboard-quit` |
+| Misc | `toggle-fullscreen`, `copy-url`, `paste-url`, `quit`, `show-keybinds`, `keymap-profile-next`, `config-reload` |
 | Commands (0.9.0, bind by name) | `describe-bindings` (F1), `history` (Ctrl+h), `downloads` (Ctrl+Shift+y), `tab-mute-toggle` (Ctrl+Alt+m), `spell-check-toggle`, `reader-toggle` (Ctrl+Alt+r), `reader-theme-next`, `view-source` (Ctrl+u); 0.10.0 (mpris module): `media-play-pause` (XF86AudioPlay, XF86AudioPause), `media-next` (XF86AudioNext), `media-previous` (XF86AudioPrev), `media-stop` (XF86AudioStop) |
 | Commands (0.10.0) | `edit-in-editor` (doom/emacs `C-c '`, vim `C-g`): the focused text field in `$EDITOR` (`editor.command`), written back with input/change events; the field gone: the clipboard |
+| Other commands | `site-settings`, `site-settings-list`, `site-settings-reset`, `site-toggle-javascript`, `site-toggle-images` (0.11.0), the `userscripts` family (0.11.0), `tab-discard`, `tab-discard-others` (tab_discard, 0.10.0), `history-list`, `history-new-tab`, `downloads-open-dir`, `bookmark-add`, `bookmark-open`, `play-external`; with arguments: `open URL`, `tab-open URL`, `js CODE`, `toggle-setting NAME`, `layout-command CMD`, `keymap-profile NAME` |
 | 3D (`--lrg=3d`) | `lrg-cycle-arrangement`, `lrg-cycle-environment`, `lrg-reading`, `lrg-history`, `lrg-focus`, `lrg-pin`, `lrg-unpin-all`, `lrg-camera-reset`, `lrg-overview`, `lrg-orbit-left`, `lrg-orbit-right`, `lrg-orbit-up`, `lrg-orbit-down`, `lrg-zoom-in`, `lrg-zoom-out` |
 
 Actions with no built-in implementation (`open-prompt`, `find`, `tab-*`, `follow-hints`, the module rows) go to the module that owns the UI through `GsurfActionHandler`. With that module disabled the key does nothing and reaches the page. `gsurfctl actions` lists every name; `gsurfctl action NAME` runs one on the active view.
@@ -139,7 +151,7 @@ C config: `config->lrg_arrangement`, `lrg_environment` (g_free before replacing)
 
 ## Kiosk mode
 
-`gsurf --kiosk URL` refuses URL entry, URL paste, `home`, new views and popups, the context menu and the inspector, whatever is bound. Through gsurfctl a refusal exits with status 4.
+`gsurf --kiosk URL` refuses URL entry, URL paste, `home`, new views and popups, container and pane actions that open one, `find-file`, `save-page`, `print-pdf`, `execute-command` (M-x), `keymap-profile-next`, `config-reload`, the context menu and the inspector, whatever is bound. Through gsurfctl a refusal exits with status 4.
 
 ## Examples
 

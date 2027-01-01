@@ -1,6 +1,6 @@
 # ~/.config/gsurf/config.yaml - a complete gsurf configuration.
-# The modules: block REPLACES the built-in one: every module you use must
-# be listed here with enabled: true. Restart gsurf after editing.
+# Every key merges over the built-in defaults, modules: included: a module
+# left out keeps its default (enabled: false turns it off). Restart after editing.
 
 browser:
   homepage: "about:blank"

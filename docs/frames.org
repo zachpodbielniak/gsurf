@@ -57,6 +57,7 @@ gsurfctl call page.type frame=js.stripe.com selector='input[name=cardnumber]' te
 gsurfctl call page.click frame=js.stripe.com selector='button[type=submit]'
 #+end_src
 
+- Since 0.12.0 a script whose value is a promise is answered when it settles (=gsurfctl eval --await --frame js.stripe.com ...=), and =page.wait=, =page.select=, =page.check= and =page.upload= take =frame= too ([[file:automation.org][automation.org]]).
 - =page.text= / =page.eval= run in the frame's own page world, as they do in the main frame.
 - =page.click= finds the element in the frame (scrolled into view) and clicks the view at that point: the frame's offset is added, so the reply's ={x, y}= are the view's. On GTK3 the click is GTK's own event, trusted by the page.
 - =page.type= with a =selector= *clicks the field first*, then types. A script cannot move the focus into a cross-origin frame (WebKit wants a user gesture), and WebKit queues clicks and keys apart, so the keys wait until the field has the focus (up to two seconds; then -32000 and nothing typed). The caret is where the click put it -- the end of an empty field, the usual case. The reply waits for every key, as in the main frame. Without =selector= the text goes to whatever has the focus.

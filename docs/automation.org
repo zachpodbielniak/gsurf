@@ -1,0 +1,212 @@
+#+TITLE: Driving pages from scripts
+#+OPTIONS: toc:2 num:nil
+
+* Overview
+
+Since 0.12.0 =gsurfctl= has everything a shell script needs to work a page in a running gsurf: wait for what it needs, fill in and send forms, run asynchronous JavaScript, call the site's API in the session you are signed in to, read the cookies, and watch the requests the page makes. This document is the guide; the commands are listed in [[file:gsurfctl.org][gsurfctl.org]] and the methods behind them in [[file:control.org][control.org]].
+
+#+begin_src sh
+gsurfctl nav https://example.org/login
+gsurfctl wait --load --visible '#user'
+gsurfctl type '#user' zach --clear
+pass show example.org | gsurfctl fill '#password' --submit
+gsurfctl wait --url '*/dashboard*' --load
+gsurfctl request /api/me | yq -p json '.id'
+#+end_src
+
+Every command acts on the active tab, or on =--view VIEW= / =--index N=. The commands about elements also take =--frame F= ([[file:frames.org][frames.org]]), cross-origin frames included.
+
+* Running JavaScript
+
+=eval JS= runs a script in the page's own world and prints its last value.
+
+** Promises: =--await=
+
+Without =--await= a promise prints as ={}=. With it, gsurf waits for the promise and prints what it came to:
+
+#+begin_src sh
+gsurfctl eval --await 'fetch("/api/me").then(r => r.json())'
+gsurfctl eval --await 'const r = await fetch("/api/me"); return (await r.json()).id;'
+#+end_src
+
+- The script is an expression, or statements that give their value with =return=. It is tried as an expression first; one that is no expression does not compile and has run nothing, so nothing runs twice.
+- It is the body of an async function: =var=, =let= and functions in it are local. Put what should stay on =window=.
+- What it throws, and a promise that rejects, is the command's error (exit 1).
+- It needs no =eval()= in the page, so a page whose content security policy forbids that gives exact values too; without =--await= such a page's values come back as text.
+- =-T SECONDS= is how long gsurfctl waits for the answer (30 by default; exit 5 when it does not come).
+
+** Values from the shell: =--arg=
+
+=--arg NAME=VALUE= (a string) and =--argjson NAME=JSON= are =args.NAME= in the script. They travel as data, so a quote in a shell variable cannot break the script or add to it:
+
+#+begin_src sh
+gsurfctl eval --arg id="$field" 'document.getElementById(args.id).value'
+gsurfctl eval --await --arg q="$query" --argjson n=5 \
+	'(await (await fetch("/search?" + new URLSearchParams({q: args.q}))).json()).slice(0, args.n)'
+#+end_src
+
+Without =--await= a page that forbids =eval()= cannot take =--arg=; the error says to add =--await=.
+
+** Scripts in files: =-f=
+
+=eval -f script.js= reads the script from a file, =-f -= from standard input.
+
+* Waiting: =wait=
+
+#+begin_src sh
+gsurfctl wait '#results li'                  # an element matches
+gsurfctl wait --visible '#dialog'            # one is shown
+gsurfctl wait --gone '.spinner'              # none is shown
+gsurfctl wait --url 'https://*/done'         # the address (a glob: * and ?)
+gsurfctl wait --load                         # the page has finished loading
+gsurfctl wait --js 'window.app && app.ready' # a script gives a true value (printed)
+gsurfctl -T 60 wait --load --gone '.spinner' --js 'document.images.length > 10'
+#+end_src
+
+- Several conditions must hold at the same moment. gsurf looks about ten times a second.
+- =-T SECONDS= is the limit (30 by default, 0 for ever). *Exit status 5* says that the time ran out.
+- A selector or script that cannot be parsed fails at once. What a =--js= script throws counts as "not yet", since a page that is still loading lacks what the script is about; after a timeout the message ends with the last of it.
+- =--js= waits for a promise too. =true= is not printed; any other value is.
+- =nav URL=, =open URL= or =reload=, then =wait --load=, waits for the new page. After a *click* that starts a navigation there may be a moment in which the old page is still complete: wait for =--url=, or for something only the new page has.
+
+* Working a form
+
+| Command | What it does |
+|---------+--------------|
+| =click SELECTOR= | Scrolls the element into view and clicks it; =--button middle=, =--modifiers ctrl,shift=; =--at X,Y= for a point of the view |
+| =type [SELECTOR] TEXT= | Types into the element, or where the focus is; =--clear= empties it first |
+| =key [MOD+]KEY= | One key where the focus is: =Enter=, =Tab=, =ArrowDown=, =ctrl+a= |
+| =fill SELECTOR= | Types a secret from standard input (below); =--submit= presses Enter |
+| =select SELECTOR VALUE...= | Chooses in a =<select>= by an option's value, else its label; several for a =multiple= one |
+| =check SELECTOR [on/off]= | Makes a checkbox, radio button or =role=switch= be on or off; nothing happens when it is already |
+| =upload SELECTOR FILE...= | Puts files into an =<input type=file>=, 32 MiB together |
+
+They print nothing but what was chosen (=-j= gives the method's answer) and fail with exit 1 when nothing matches. =click=, =type= and =key= are the engine's own input on GTK3; on GTK4 and LRG they are DOM events, whose =isTrusted= is false ([[file:control.org][control.org]], Security). =select=, =check= and =upload= set the field by script on every backend and fire its =input= and =change= events (=check= clicks it).
+
+** Secrets: =fill=
+
+A password on a command line is readable by every process on the machine (=ps=). =fill= reads it from standard input instead, or asks for it without showing it when that is a terminal:
+
+#+begin_src sh
+pass show example.org | gsurfctl fill '#password' --host example.org --submit
+#+end_src
+
+Until the page navigates away it is then under a secret hold: screenshots, =eval=, =wait --js=, =request=, =cookies= and =reload --ignore-cors= are refused (exit 4), and =watch network= says nothing about it. =--host= refuses when the page is not on that host.
+
+* Calling the site's API: =request=
+
+=request [METHOD] URL= sends a request the way the page would: from its origin, with its session's cookies (HttpOnly ones too) and the browser's own headers. The URL may be relative to the page's. Options that curl has are named as there.
+
+#+begin_src sh
+gsurfctl request /api/me
+gsurfctl request POST /api/items -H 'Content-Type: application/json' -d '{"name":"x"}'
+gsurfctl request PUT /api/avatar -H 'Content-Type: image/png' -d @me.png
+token=$(gsurfctl eval 'localStorage.getItem("token")')
+printf '%s' "$body" | gsurfctl request POST /api/items -H "Authorization: Bearer $token" -d -
+gsurfctl request --include --fail /api/me      # status and headers too; exit 1 on 400 and up
+gsurfctl -j request /api/me | yq -p json '.status'
+gsurfctl request /export.zip -o export.zip
+#+end_src
+
+- The body goes to standard output as it came, binary or not, or to =-o FILE= (mode 0600). =-j= prints ={url, status, status_text, ok, redirected, type, headers, body | body_base64, bytes, duration_ms, cors}=.
+- =-d= without a =Content-Type= is sent as =application/x-www-form-urlencoded=, as curl does, and makes the method POST.
+- =--credentials same-origin= (the default), =include= (cookies to another origin too) or =omit=.
+- The browser sets some headers itself (=Cookie=, =Origin=, =Referer=, =Host=, all of =Sec-*=): asking for one is an error, not silently ignored as in =fetch()=.
+- It runs in a script world of its own: the page cannot see the request's headers or the answer, and the page's content security policy does not limit where it goes. CORS does.
+- The command line is visible in =ps=. To keep a token off it, use it where it is: =gsurfctl eval --await 'fetch("/api/me", {headers: {Authorization: "Bearer " + localStorage.token}}).then(r => r.json())'=.
+
+* CORS
+
+CORS applies to everything above, as it does to the page. =request= says when CORS is what refused an answer, and why, which the page's own =TypeError: Load failed= does not:
+
+#+begin_example
+$ gsurfctl request https://api.example.net/v1/me
+gsurfctl: CORS refused the answer: Origin https://app.example.org is not allowed by Access-Control-Allow-Origin. Status code: 200 ('ignore_cors' reads it all the same)
+#+end_example
+
+There are two ways to take CORS out of the picture, for finding out whether it is the problem and for looking at an API:
+
+** One request: =request --ignore-cors=
+
+Sends the request from a hidden, empty document that has the page's address and session but no web security. The page is not touched and stays under CORS. Differences from a real request of the page: no =Origin= header and no preflight are sent, so a server that decides by =Origin= may answer differently. =SameSite= and the browser's cookie policy still apply.
+
+** One document: =reload --ignore-cors=
+
+Reloads the page with the engine's web security off, so the page's own scripts read what CORS would refuse them. If the page works like this and not otherwise, CORS is the reason.
+
+- It holds for that one document and its frames. The next navigation or a plain =reload= is under CORS again; going /back/ to that document finds it as it was, without.
+- *Use it on pages you trust only.* Until the page is gone, any script on it can read any site your session is signed in to.
+
+Kiosk mode and a secret hold refuse both.
+
+* Cookies: =cookies=
+
+#+begin_src sh
+gsurfctl cookies                        # for the page: NAME VALUE DOMAIN PATH FLAGS
+gsurfctl cookies https://example.org/api
+gsurfctl cookies --all                  # the whole jar of the tab's container
+gsurfctl cookies --header               # a=1; b=2
+gsurfctl cookies --netscape > jar.txt && curl -b jar.txt https://example.org/api/me
+#+end_src
+
+Values are shown, HttpOnly cookies included: this is your session, and whoever has the output has it too. Keep such a file private (=umask 077=) and delete it when done. Each container has a jar of its own; =--view= picks the tab, and so the container. =request= does the job without taking the cookies out of the browser.
+
+* The page's requests: =watch network=
+
+#+begin_example
+$ gsurfctl watch network
+> 12 POST https://example.org/api/items?token=[redacted]
+>    Authorization: Bearer [redacted]
+>    Content-Type: application/json
+> 12 [cookies] sid=[redacted]; theme=[redacted]
+< 12 201 https://example.org/api/items?token=[redacted] (48 ms)
+<    Content-Type: application/json
+! 13 GET https://api.example.net/v1/me: CORS: Origin https://example.org is not allowed by Access-Control-Allow-Origin. Status code: 200
+#+end_example
+
+=>= goes out, =<= comes in, =!= failed; the number ties the lines of one request together. =-j= prints one event per line as JSON. It covers every load of every tab, or of =--view VIEW=, from the moment it starts: documents, scripts, images, =fetch()= and =XMLHttpRequest=. =network= must be named: =watch= alone does not include it.
+
+** What is hidden, and =--show-secrets=
+
+By default gsurf itself, before anything reaches the client, replaces with =[redacted]=:
+
+- the values of headers whose name says that they hold a credential (=Authorization=, keeping its scheme, =Cookie=, =X-Api-Key=, =X-CSRF-Token=, anything with token, secret, session, auth, password, ...);
+- the same for query parameters and the fragment of an address, also in =Referer= and =Location=, and a password in an address;
+- every cookie's value;
+- anything shaped like a JSON Web Token, wherever it stands.
+
+This is a list of names and shapes, not a guarantee: a token in an address's /path/, or under a name that says nothing, stays visible. Read the output before you share it. =--show-secrets= shows everything as it is:
+
+#+begin_src sh
+gsurfctl watch network --show-secrets
+gsurfctl -j watch network --show-secrets | yq -p json '.data.headers.Authorization // ""'
+#+end_src
+
+** Bodies: =--show-secrets --bodies=
+
+=--bodies= adds what =fetch()= and =XMLHttpRequest= send and get (==>= lines and ==<= lines, up to 256 Ki characters each). A body cannot be redacted, so it needs =--show-secrets=.
+
+The engine keeps no such bodies, so this option alone puts a script into the page that wraps the two functions while the watch runs. The page can notice it and can report whatever it likes through it; a body that is not text is given as its type and size, and the body of an event stream is not read. Everything else about =watch network= comes from the engine and leaves no trace in the page.
+
+** What the engine does not tell
+
+- *Cookies.* WebKit does not show the =Cookie= and =Set-Cookie= headers. The =[cookies]= line is what the jar holds for the address: what would be sent, not proof that it was.
+- *Preflights* are not events of their own; one that fails shows in the =!= line of the request it was for.
+- Requests of service workers and WebSocket messages are not covered.
+
+* Exit status
+
+| Status | Meaning |
+|--------+---------|
+| 0 | Done |
+| 1 | It failed: nothing matches, the script threw, the request did not go through (or =--fail= and a status of 400 or more) |
+| 2 | Wrong usage |
+| 3 | No running gsurf |
+| 4 | Refused: kiosk mode, or the page holds a secret |
+| 5 | Timed out (since 0.12.0; before, a reply that did not come in time was 1) |
+
+* In C
+
+The library has the same for embedders and modules, in =gsurf-view-automation.h=: =gsurf_view_call_javascript_async()= (with =GSURF_JAVASCRIPT_IGNORE_CORS=), =gsurf_view_list_cookies_async()=, =gsurf_view_reload_ignoring_cors()=, and =gsurf_view_start_network_capture()= with the signal =GsurfView::network-event=, whose data is *not* redacted. A backend fills in the vfuncs =call_javascript=, =list_cookies=, =capture_network= and =reload_ignoring_cors=; the WebKit ones share =src/backend/webkit/gsurf-webkit-automation.c=. =GsurfViewClass= grew with them: rebuild backends made outside the tree.
+
+The MCP module does not have these yet; an agent with a shell uses =gsurfctl=.

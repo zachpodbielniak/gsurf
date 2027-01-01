@@ -41,6 +41,7 @@
 /* Core classes */
 #include "core/gsurf-view.h"
 #include "core/gsurf-view-frames.h"
+#include "core/gsurf-view-automation.h"
 #include "core/gsurf-remote.h"
 #include "core/gsurf-backend.h"
 #include "core/gsurf-application.h"

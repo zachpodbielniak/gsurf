@@ -1,6 +1,6 @@
 # Tabs, the tab tree, containers and sessions
 
-Sources: `docs/tabs.org`, `docs/containers.org`, `docs/configuration.org` (Session). gsurf runs **one window per process**; every tab of a process lives in that window. YAML snippets below are sections of the config's complete `modules:` block, which replaces the built-in one ([configuration-yaml.md](configuration-yaml.md)).
+Sources: `docs/tabs.org`, `docs/containers.org`, `docs/configuration.org` (Session). gsurf runs **one window per process**; every tab of a process lives in that window. YAML snippets below go into the config's `modules:` block and merge over the defaults ([configuration-yaml.md](configuration-yaml.md)).
 
 ## The tab tree (`modules.tabs`, on by default)
 
@@ -52,7 +52,7 @@ A container is a separate browsing identity: cookies, local storage, IndexedDB, 
 | Kind | Id | Data | Lifetime |
 |---|---|---|---|
 | default | none | engine default + `storage.cookie_jar` | the whole run |
-| persistent | e.g. `media` | `$XDG_DATA_HOME/gsurf/containers/<id>/`, cache under `$XDG_CACHE_HOME` | kept between runs |
+| persistent | e.g. `media` | `<storage.data_dir>/containers/<id>/`, cache `$XDG_CACHE_HOME/gsurf/containers/<id>/` | kept between runs |
 | temporary | `tmp-1`, `tmp-2`, … | `$XDG_RUNTIME_DIR/gsurf/<pid>-XXXXXX/temp/<id>/` | removed `temp_cleanup_delay` s after its last tab |
 
 ```yaml

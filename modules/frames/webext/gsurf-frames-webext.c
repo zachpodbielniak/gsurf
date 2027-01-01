@@ -617,21 +617,136 @@ eval_reply(guint status, guint64 id, const gchar *text, gdouble x, gdouble y)
 	return g_variant_new(GSURF_FRAMES_EVAL_REPLY, status, id, text != NULL ? text : "", x, y);
 }
 
+/* A value as the reply's text: strings as they are, the rest as JSON. */
+static gchar *
+value_text(JSCValue *value)
+{
+	gchar *text = NULL;
+
+	if (value == NULL || jsc_value_is_undefined(value))
+		return g_strdup("null");
+	if (jsc_value_is_string(value))
+		text = jsc_value_to_string(value);
+	else
+		text = jsc_value_to_json(value, 0);
+	return text != NULL ? text : g_strdup("null");
+}
+
+/* The reply for a value of frame @id, with where the frame is now: the
+ * script may have scrolled it. */
 static GVariant *
-eval_in_frame(WebKitWebPage *page, const gchar *spec, const gchar *script,
-              const gchar *require)
+value_reply(WebKitWebPage *page, guint64 id, JSCValue *value)
+{
+	g_autoptr(GPtrArray) after = collect(page);
+	g_autofree gchar *text = value_text(value);
+	guint i;
+
+	for (i = 0; i < after->len; i++) {
+		Node *n = g_ptr_array_index(after, i);
+
+		if (webkit_frame_get_id(n->frame) == id)
+			return eval_reply(GSURF_FRAMES_STATUS_OK, id, text, n->x, n->y);
+	}
+	return eval_reply(GSURF_FRAMES_STATUS_OK, id, text, 0, 0);
+}
+
+/*
+ * A script that evaluated to a promise (since 0.12.0): the message is
+ * answered when it settles. Both callbacks share this, one reference
+ * each; when the document goes away first they are collected, and the
+ * last one to go answers that nothing will come.
+ */
+typedef struct {
+	gint               refs;
+	WebKitUserMessage *message;   /* ref; NULL once answered */
+	WebKitWebPage     *page;      /* ref */
+	guint64            id;
+} Pending;
+
+static void
+pending_answer(Pending *pending, GVariant *reply)
+{
+	g_autoptr(WebKitUserMessage) message = g_steal_pointer(&pending->message);
+
+	if (message == NULL) {
+		g_variant_unref(g_variant_ref_sink(reply));
+		return;
+	}
+	webkit_user_message_send_reply(message,
+		webkit_user_message_new(webkit_user_message_get_name(message), reply));
+}
+
+static void
+pending_unref(gpointer data)
+{
+	Pending *pending = data;
+
+	if (--pending->refs > 0)
+		return;
+	if (pending->message != NULL)
+		pending_answer(pending, eval_reply(GSURF_FRAMES_STATUS_SCRIPT, pending->id,
+			"the document went away before its promise settled", 0, 0));
+	g_object_unref(pending->page);
+	g_free(pending);
+}
+
+static void
+on_fulfilled(JSCValue *value, gpointer user_data)
+{
+	Pending *pending = user_data;
+
+	pending_answer(pending, value_reply(pending->page, pending->id, value));
+}
+
+static void
+on_rejected(JSCValue *value, gpointer user_data)
+{
+	Pending *pending = user_data;
+	g_autofree gchar *why = jsc_value_to_string(value);
+
+	pending_answer(pending, eval_reply(GSURF_FRAMES_STATUS_SCRIPT, pending->id, why, 0, 0));
+}
+
+/* Answers @message when @promise settles. */
+static void
+reply_when_settled(WebKitWebPage *page, WebKitUserMessage *message, guint64 id,
+                   JSCContext *context, JSCValue *promise)
+{
+	Pending *pending = g_new0(Pending, 1);
+	g_autoptr(JSCValue) fulfilled = NULL;
+	g_autoptr(JSCValue) rejected = NULL;
+	g_autoptr(JSCValue) chained = NULL;
+
+	pending->refs = 2;
+	pending->message = g_object_ref(message);
+	pending->page = g_object_ref(page);
+	pending->id = id;
+	fulfilled = jsc_value_new_function(context, NULL, G_CALLBACK(on_fulfilled), pending,
+		pending_unref, G_TYPE_NONE, 1, JSC_TYPE_VALUE);
+	rejected = jsc_value_new_function(context, NULL, G_CALLBACK(on_rejected), pending,
+		pending_unref, G_TYPE_NONE, 1, JSC_TYPE_VALUE);
+	chained = jsc_value_object_invoke_method(promise, "then", JSC_TYPE_VALUE, fulfilled,
+		JSC_TYPE_VALUE, rejected, G_TYPE_NONE);
+	if (jsc_context_get_exception(context) != NULL)
+		jsc_context_clear_exception(context);
+}
+
+/*
+ * Runs @script in the frame @spec names. Returns the reply, or %NULL when
+ * the script evaluated to a promise: @message is answered later.
+ */
+static GVariant *
+eval_in_frame(WebKitWebPage *page, WebKitUserMessage *message, const gchar *spec,
+              const gchar *script, const gchar *require)
 {
 	g_autoptr(GPtrArray) nodes = collect(page);
-	g_autoptr(GPtrArray) after = NULL;
 	g_autoptr(WebKitFrame) frame = NULL;
 	g_autoptr(JSCContext) context = NULL;
 	g_autoptr(JSCValue) value = NULL;
-	g_autofree gchar *text = NULL;
 	JSCException *exception;
 	g_autofree gchar *why = NULL;
 	Node *chosen = choose(nodes, spec, require, &why);
 	guint64 id;
-	guint i;
 
 	if (chosen == NULL)
 		return eval_reply(GSURF_FRAMES_STATUS_NO_FRAME, 0, why, 0, 0);
@@ -644,29 +759,18 @@ eval_in_frame(WebKitWebPage *page, const gchar *spec, const gchar *script,
 	value = jsc_context_evaluate(context, script, -1);
 	exception = jsc_context_get_exception(context);
 	if (exception != NULL) {
-		g_autofree gchar *why = g_strdup_printf("%s: %s",
+		g_autofree gchar *thrown = g_strdup_printf("%s: %s",
 			jsc_exception_get_name(exception), jsc_exception_get_message(exception));
 
 		jsc_context_clear_exception(context);
-		return eval_reply(GSURF_FRAMES_STATUS_SCRIPT, id, why, 0, 0);
+		return eval_reply(GSURF_FRAMES_STATUS_SCRIPT, id, thrown, 0, 0);
 	}
-	if (value == NULL || jsc_value_is_undefined(value))
-		text = g_strdup("null");
-	else if (jsc_value_is_string(value))
-		text = jsc_value_to_string(value);
-	else
-		text = jsc_value_to_json(value, 0);
-
-	/* where the frame is now: the script may have scrolled it */
-	after = collect(page);
-	for (i = 0; i < after->len; i++) {
-		Node *n = g_ptr_array_index(after, i);
-
-		if (webkit_frame_get_id(n->frame) == id)
-			return eval_reply(GSURF_FRAMES_STATUS_OK, id, text != NULL ? text : "null",
-				n->x, n->y);
+	if (value != NULL && jsc_value_is_object(value) &&
+	    jsc_value_object_is_instance_of(value, "Promise")) {
+		reply_when_settled(page, message, id, context, value);
+		return NULL;
 	}
-	return eval_reply(GSURF_FRAMES_STATUS_OK, id, text != NULL ? text : "null", 0, 0);
+	return value_reply(page, id, value);
 }
 
 /* --- messages from gsurf --- */
@@ -692,7 +796,9 @@ on_user_message(WebKitWebPage *page, WebKitUserMessage *message, gpointer user_d
 			reply = eval_reply(GSURF_FRAMES_STATUS_SCRIPT, 0, "bad request", 0, 0);
 		else {
 			g_variant_get(params, "(&s&s&s)", &spec, &script, &require);
-			reply = eval_in_frame(page, spec, script, require);
+			reply = eval_in_frame(page, message, spec, script, require);
+			if (reply == NULL)
+				return TRUE;   /* answered when the promise settles */
 		}
 	} else {
 		return FALSE;   /* someone else's */

@@ -1,4 +1,4 @@
-.TH GSURFCTL 1 "2026" "gsurf 0.11.0" "User Commands"
+.TH GSURFCTL 1 "2026" "gsurf 0.12.0" "User Commands"
 .SH NAME
 gsurfctl \- drive a running gsurf from the shell
 .SH SYNOPSIS
@@ -57,7 +57,9 @@ Print results as JSON.
 Indent JSON.
 .TP
 .BR \-T ", " \-\-timeout =\fIS\fR
-Seconds to wait for a reply (default 30; 0 forever).
+Seconds to wait for a reply, and for what
+.B wait
+waits for (default 30; 0 forever).
 .TP
 .BR \-q ", " \-\-quiet
 Print nothing on success.
@@ -72,7 +74,8 @@ Print the version.
 Print the license.
 .SH COMMANDS
 \fIVIEW\fR is a view id (see \fBtabs\fR). The commands about one view (nav, back,
-forward, reload, stop, tab, close, title, uri, text, eval, screenshot, action,
+forward, reload, stop, tab, close, title, uri, text, frames, eval, wait, click,
+type, key, fill, select, check, upload, request, cookies, screenshot, action,
 mode with a mode, site, 3d\-focus, 3d\-pin) take \fB\-\-view\fR \fIVIEW\fR or
 \fB\-\-index\fR \fIN\fR (the tab's position, from 0) and default to the active one.
 A flag the command does not take is a usage error.
@@ -86,8 +89,9 @@ pid, version, backend, name, windows, views, focus time.
 .BR open " [\fIURL\fR] [\fB\-\-bg\fR] [\fB\-\-container\fR \fIID\fR] [\fB\-\-child\-of\fR \fIVIEW\fR]"
 Open a tab (an existing file path opens as file://).
 .TP
-.BR nav " \fIURL\fR, " back ", " forward ", " stop ", " reload " [\fB\-\-hard\fR]"
-Load, history, reload.
+.BR nav " \fIURL\fR, " back ", " forward ", " stop ", " reload " [\fB\-\-hard\fR] [\fB\-\-ignore\-cors\fR]"
+Load, history, reload. \fB\-\-ignore\-cors\fR loads this one document without
+CORS, to find out whether that is what breaks it; on pages you trust only.
 .TP
 .BR tabs ", " tab " \fIVIEW\fR|\fB\-\-index\fR \fIN\fR, " close " [\fIVIEW\fR|\fB\-\-index\fR \fIN\fR]"
 List, switch to, close views (ids). In the list, \fB*\fR marks the active view,
@@ -108,8 +112,34 @@ The user scripts (id, on/off, version, world, name, problem; needs the
 userscripts module); switch one on or off; install one (without asking);
 read them again.
 .TP
-.BR title ", " uri ", " text ", " eval " \fIJS\fR, " screenshot " \fIFILE\fR, " window-screenshot " \fIFILE\fR"
+.BR title ", " uri ", " text " [\fB\-\-frame\fR \fIF\fR], " frames ", " screenshot " \fIFILE\fR, " window-screenshot " \fIFILE\fR"
 The page; window-screenshot captures the whole window, chrome and minibuffer included.
+.TP
+.BR eval " [\fB\-\-await\fR] [\fB\-\-arg\fR \fIN=V\fR]... [\fB\-\-argjson\fR \fIN=JSON\fR]... [\fB\-\-frame\fR \fIF\fR] \fIJS\fR|\fB\-f\fR \fIFILE\fR"
+Run JavaScript and print its value. \fB\-\-await\fR waits for a promise (an
+expression, or statements with \fBreturn\fR); \fB\-\-arg\fR passes a value as data,
+\fIargs.N\fR in the script; \fB\-f \-\fR reads the script from standard input.
+.TP
+.BR wait " [\fISELECTOR\fR] [\fB\-\-visible\fR \fIS\fR] [\fB\-\-gone\fR \fIS\fR] [\fB\-\-url\fR \fIGLOB\fR] [\fB\-\-load\fR] [\fB\-\-js\fR \fIEXPR\fR] [\fB\-\-frame\fR \fIF\fR]"
+Wait until everything given holds, for at most \fB\-T\fR seconds (exit status 5).
+.TP
+.BR click " \fISELECTOR\fR|\fB\-\-at\fR \fIX,Y\fR [\fB\-\-button\fR \fIB\fR] [\fB\-\-modifiers\fR \fIM,M\fR], " type " [\fISELECTOR\fR] \fITEXT\fR [\fB\-\-clear\fR], " key " [\fIMOD+\fR]\fIKEY\fR"
+Click, type and press keys in the page.
+.TP
+.BR fill " \fISELECTOR\fR [\fB\-\-submit\fR] [\fB\-\-host\fR \fIHOST\fR]"
+Type a secret read from standard input (or asked for without showing it). The
+page's readers are refused until it navigates away.
+.TP
+.BR select " \fISELECTOR VALUE\fR..., " check " \fISELECTOR\fR [on|off], " upload " \fISELECTOR FILE\fR..."
+Choose in a select element, set a checkbox, radio button or switch, put files
+into a file field.
+.TP
+.BR request " [\fIMETHOD\fR] \fIURL\fR [\fB\-H\fR \fI'N: V'\fR]... [\fB\-d\fR \fIDATA\fR|\fI@FILE\fR|\fB\-\fR] [\fB\-\-credentials\fR \fIC\fR] [\fB\-\-ignore\-cors\fR] [\fB\-\-include\fR] [\fB\-o\fR \fIFILE\fR] [\fB\-\-fail\fR]"
+Send a request in the page's session and print the body. CORS applies unless
+\fB\-\-ignore\-cors\fR is given; \fIC\fR is same\-origin (default), include or omit.
+.TP
+.BR cookies " [\fIURL\fR|\fB\-\-all\fR] [\fB\-\-header\fR|\fB\-\-netscape\fR]"
+The cookies, with their values and HttpOnly ones included.
 .TP
 .BR actions ", " action " \fINAME\fR, " mode " [normal|insert]"
 Key-binding actions and the input mode.
@@ -163,6 +193,11 @@ choices.
 Print events (view, uri, title, load, mode, layout, download, lrg, keymap) until
 interrupted.
 .TP
+.BR "watch network" " [\fB\-\-view\fR \fIVIEW\fR] [\fB\-\-show\-secrets\fR [\fB\-\-bodies\fR]]"
+Print the requests and responses of the pages. Credentials show as [redacted]
+unless \fB\-\-show\-secrets\fR is given; \fB\-\-bodies\fR adds what fetch() and
+XMLHttpRequest send and get. Not part of \fBwatch\fR without a topic.
+.TP
 .BR call " \fIMETHOD\fR [\fIJSON\fR|\fIKEY=VALUE\fR...]"
 A raw JSON-RPC call.
 .TP
@@ -170,7 +205,8 @@ A raw JSON-RPC call.
 Help, one command's usage, or the command names.
 .SH EXIT STATUS
 0 ok; 1 the command failed; 2 usage error; 3 no instance (or it could not be
-reached); 4 refused by kiosk mode.
+reached); 4 refused by kiosk mode, or because the page holds a secret; 5 timed
+out.
 .SH ENVIRONMENT
 .TP
 .B GSURF_INSTANCE
@@ -182,6 +218,11 @@ Where instances are found.
 .nf
 gsurfctl open https://example.org \-\-bg
 gsurfctl \-j tabs
+gsurfctl nav https://example.org/login && gsurfctl wait \-\-load \-\-visible '#user'
+pass show example.org | gsurfctl fill '#password' \-\-submit
+gsurfctl eval \-\-await 'fetch("/api/me").then(r => r.json())'
+gsurfctl request \-\-include /api/me
+gsurfctl watch network \-\-show\-secrets
 gsurfctl wmux 'split\-window \-h https://github.com'
 gsurfctl downloads && gsurfctl download\-cancel 3
 gsurfctl userscripts disable Hide_ads\-3fa2b1c4d5e6

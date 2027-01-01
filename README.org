@@ -101,9 +101,10 @@ A running gsurf can be driven from the shell with =gsurfctl= (its control socket
 ./build/release/gsurfctl open https://example.org --bg
 ./build/release/gsurfctl tabs
 ./build/release/gsurfctl wmux 'split-window -h'
+./build/release/gsurfctl wait --load && ./build/release/gsurfctl eval --await 'fetch("/api/me").then(r => r.json())'
 #+end_src
 
-See [[file:docs/gsurfctl.org][docs/gsurfctl.org]] and [[file:docs/control.org][docs/control.org]].
+See [[file:docs/gsurfctl.org][docs/gsurfctl.org]], [[file:docs/automation.org][docs/automation.org]] (forms, waiting, API requests, CORS, cookies, network capture) and [[file:docs/control.org][docs/control.org]].
 
 Configuration is loaded from =~/.config/gsurf/config.yaml= (then a compiled
 =~/.config/gsurf/config.c= if present). See [[file:docs/configuration.org][docs/configuration.org]] and

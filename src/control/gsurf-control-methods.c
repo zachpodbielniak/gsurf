@@ -735,6 +735,57 @@ check_container(const gchar *container, GError **error)
 	return FALSE;
 }
 
+/* ----- For gsurf-control-automation.c (gsurf-control-private.h) ----- */
+
+gboolean
+gsurf_control_arg_string(JsonObject *params, const gchar *name, const gchar **out,
+                         GError **error)
+{
+	return arg_string(params, name, out, error);
+}
+
+gboolean
+gsurf_control_arg_bool(JsonObject *params, const gchar *name, gboolean *out, GError **error)
+{
+	return arg_bool(params, name, out, error);
+}
+
+gboolean
+gsurf_control_arg_double(JsonObject *params, const gchar *name, gdouble *out, GError **error)
+{
+	return arg_double(params, name, out, error);
+}
+
+GsurfView *
+gsurf_control_page(GsurfControlServer *server, JsonObject *params, gchar **frame,
+                   const gchar *driving, GError **error)
+{
+	if (driving != NULL && kiosk_refuses(driving, error))
+		return NULL;
+	if (frame != NULL && !arg_frame(params, frame, error))
+		return NULL;
+	return target_view(server, params, NULL, error);
+}
+
+gboolean
+gsurf_control_wake_then(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data,
+                        GsurfControlHandler method)
+{
+	return wake_then(server, inv, data, method);
+}
+
+gboolean
+gsurf_control_hold_refuses(GsurfView *view, const gchar *what, GError **error)
+{
+	return hold_refuses(view, what, error);
+}
+
+void
+gsurf_control_fail_script(GsurfControlInvocation *inv, const GError *error)
+{
+	fail_script(inv, error);
+}
+
 /* ------------------------------------------------------------------ */
 /* instance.info                                                       */
 /* ------------------------------------------------------------------ */
@@ -894,10 +945,27 @@ m_nav(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer data)
 	GsurfWindow *window;
 	GsurfView *view;
 	gboolean hard = FALSE;
+	gboolean ignore_cors = FALSE;
 
 	view = target_view(server, params, &window, &error);
-	if (view == NULL || !arg_bool(params, "hard", &hard, &error)) {
+	if (view == NULL || !arg_bool(params, "hard", &hard, &error) ||
+	    !arg_bool(params, "ignore_cors", &ignore_cors, &error) ||
+	    (ignore_cors && kiosk_refuses("switching CORS off", &error))) {
 		fail(inv, error);
+		return;
+	}
+	if (ignore_cors && GPOINTER_TO_INT(data) == NAV_RELOAD) {
+		/* Scripts of that page could read what the hold protects. */
+		if (hold_refuses(view, "reload without CORS", &error)) {
+			fail(inv, error);
+			return;
+		}
+		if (!gsurf_view_reload_ignoring_cors(view, hard)) {
+			gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_FAILED,
+				"there is no page to reload without CORS");
+			return;
+		}
+		gsurf_control_invocation_return_value(inv, view_node(window, view));
 		return;
 	}
 	switch ((NavOp)GPOINTER_TO_INT(data)) {
@@ -1029,6 +1097,7 @@ typedef struct {
 	gchar                  *frame;    /* NULL: the main frame */
 	gchar                  *script;   /* the raw script, for the CSP fallback */
 	gboolean                eval;     /* page.eval: any hold refuses it */
+	gboolean                args;     /* ... with 'args', which need eval() */
 	gboolean                json;     /* the result is JSON text */
 	gboolean                retried;
 } JsRun;
@@ -1076,6 +1145,13 @@ js_done(GObject *source, GAsyncResult *result, gpointer user_data)
 	if (text == NULL && run->json && !run->retried && error != NULL &&
 	    (strstr(error->message, "EvalError") != NULL ||
 	     strstr(error->message, "unsafe-eval") != NULL)) {
+		if (run->args) {
+			gsurf_control_invocation_return_error_literal(run->inv,
+				GSURF_CONTROL_ERROR_FAILED, "this page's content security policy "
+				"forbids eval(), which 'args' need here: add 'await'");
+			js_run_free(run);
+			return;
+		}
 		run->retried = TRUE;
 		run->json = FALSE;
 		js_start(run, run->script);
@@ -1139,8 +1215,11 @@ m_page_eval(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	const gchar *script = NULL;
 	g_autoptr(JsonNode) literal = NULL;
 	g_autofree gchar *quoted = NULL;
+	g_autofree gchar *parameters = NULL;
 	g_autofree gchar *wrapped = NULL;
 	g_autofree gchar *frame = NULL;
+	gboolean await = FALSE;
+	JsonNode *args;
 	JsRun *run;
 
 	/* A discarded tab first gets its page back (since 0.10.0). */
@@ -1150,6 +1229,7 @@ m_page_eval(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	(void)data;
 	if (!arg_string(params, "script", &script, &error) ||
 	    !arg_frame(params, &frame, &error) ||
+	    !arg_bool(params, "await", &await, &error) ||
 	    kiosk_refuses("running scripts", &error)) {
 		fail(inv, error);
 		return;
@@ -1165,20 +1245,36 @@ m_page_eval(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 		return;
 	}
 
+	args = member(params, "args");
+	if (args != NULL && !JSON_NODE_HOLDS_OBJECT(args)) {
+		gsurf_control_invocation_return_error_literal(inv,
+			GSURF_CONTROL_ERROR_INVALID_PARAMS, "'args' must be an object");
+		return;
+	}
+	if (await) {
+		gsurf_control_eval_await(inv, view, frame, script,
+			args != NULL ? json_node_get_object(args) : NULL);
+		return;
+	}
+
 	/* The script runs through eval() so statements work and its last
 	 * value comes back; JSON.stringify makes that value exact (a DOM
 	 * node or a cycle falls back to its string form). */
 	literal = string_node(script);
 	quoted = json_to_string(literal, FALSE);
+	/* With 'args' the eval() is a direct one, which sees them. */
+	parameters = args != NULL ? json_to_string(args, FALSE) : NULL;
 	wrapped = g_strdup_printf(
-		"(function(){var r=(0,eval)(%s);var s;"
+		"(function(args){var r=%s(%s);var s;"
 		"try{s=JSON.stringify(r===undefined?null:r);}catch(e){s=JSON.stringify(String(r));}"
-		"return s===undefined?'null':s;})()", quoted);
+		"return s===undefined?'null':s;})(%s)", args != NULL ? "eval" : "(0,eval)", quoted,
+		parameters != NULL ? parameters : "");
 	run = g_new0(JsRun, 1);
 	run->inv = g_object_ref(inv);
 	run->view = g_object_ref(view);
 	run->frame = g_steal_pointer(&frame);
 	run->script = g_strdup(script);
+	run->args = args != NULL;
 	run->eval = TRUE;
 	run->json = TRUE;
 	js_start(run, wrapped);
@@ -4029,6 +4125,19 @@ typedef struct {
 	gchar                  *text;
 } TypeRun;
 
+/*
+ * page.type with 'clear' (since 0.12.0): the field is emptied first, in
+ * the script that arms the count. The value goes through the element
+ * class's own setter, which a framework that watches its fields (React)
+ * replaces on the element, so that the "input" event finds a change.
+ */
+#define TYPE_CLEAR_SCRIPT \
+	"(function(s){var e=s?document.querySelector(s):document.activeElement;if(!e)return;" \
+	"if(e.isContentEditable)e.textContent='';else if('value' in e){" \
+	"var d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value');" \
+	"if(d&&d.set)d.set.call(e,'');else e.value='';}else return;" \
+	"e.dispatchEvent(new Event('input',{bubbles:true,composed:true}));})(%s),"
+
 static void
 type_run_free(TypeRun *run)
 {
@@ -4081,6 +4190,8 @@ m_page_type(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	const gchar *selector = NULL;
 	const gchar *text = NULL;
 	g_autofree gchar *frame = NULL;
+	g_autofree gchar *arm = NULL;
+	gboolean clear = FALSE;
 	TypeRun *run;
 
 	/* A discarded tab first gets its page back (since 0.10.0). */
@@ -4090,6 +4201,7 @@ m_page_type(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	(void)data;
 	if (!arg_string(params, "selector", &selector, &error) ||
 	    !arg_string(params, "text", &text, &error) ||
+	    !arg_bool(params, "clear", &clear, &error) ||
 	    !arg_frame(params, &frame, &error) ||
 	    kiosk_refuses("driving the page", &error)) {
 		fail(inv, error);
@@ -4112,9 +4224,16 @@ m_page_type(GsurfControlServer *server, GsurfControlInvocation *inv, gpointer da
 	run->frame = g_steal_pointer(&frame);
 	run->selector = selector != NULL && *selector != '\0' ? g_strdup(selector) : NULL;
 	run->text = g_strdup(text);
+	if (clear) {
+		g_autoptr(JsonNode) where = run->selector != NULL ? string_node(run->selector)
+		                                                  : json_node_new(JSON_NODE_NULL);
+		g_autofree gchar *quoted = json_to_string(where, FALSE);
+
+		arm = g_strdup_printf(TYPE_CLEAR_SCRIPT "%s", quoted, TYPED_ARM_SCRIPT);
+	}
 	/* among frames on that site, arm the one holding the field */
 	gsurf_view_run_javascript_in_frame_async(view, run->frame, run->selector,
-		TYPED_ARM_SCRIPT, NULL, type_armed, run);
+		arm != NULL ? arm : TYPED_ARM_SCRIPT, NULL, type_armed, run);
 }
 
 static void
@@ -4772,7 +4891,9 @@ static const CoreMethod core_methods[] = {
 	  "Refused in kiosk mode", "{uri: string, " VIEW_DOC "}", m_navigate, 0 },
 	{ "back", "Go back in a view's history", "{" VIEW_DOC "}", m_nav, NAV_BACK },
 	{ "forward", "Go forward in a view's history", "{" VIEW_DOC "}", m_nav, NAV_FORWARD },
-	{ "reload", "Reload a view ('hard' bypasses the cache)", "{hard?: bool, " VIEW_DOC "}",
+	{ "reload", "Reload a view ('hard' bypasses the cache; 'ignore_cors' loads this one "
+	  "document without CORS, which kiosk mode refuses)",
+	  "{hard?: bool, ignore_cors?: bool, " VIEW_DOC "}",
 	  m_nav, NAV_RELOAD },
 	{ "stop", "Stop loading a view", "{" VIEW_DOC "}", m_nav, NAV_STOP },
 	{ "views.list", "The views (tabs) of the window in order: index, id, uri, title, active, "
@@ -4788,7 +4909,10 @@ static const CoreMethod core_methods[] = {
 	{ "page.text", "A view's rendered text (document.body.innerText), or one frame's",
 	  "{" FRAME_DOC ", " VIEW_DOC "}", m_page_text, 0 },
 	{ "page.eval", "Run JavaScript in a view's page, or in one frame of it; returns its last "
-	  "value as JSON. Refused in kiosk mode", "{script: string, " FRAME_DOC ", " VIEW_DOC "}",
+	  "value as JSON. 'args' is an object the script sees as `args`. 'await' waits for a "
+	  "promise and runs the script as an async function: an expression, or statements with "
+	  "`return`. Refused in kiosk mode",
+	  "{script: string, await?: bool, args?: {name: value}, " FRAME_DOC ", " VIEW_DOC "}",
 	  m_page_eval, 0 },
 	{ "page.frames", "A view's frames, cross-origin ones included, in document order with "
 	  "the main frame first: id, uri, main, parent, x, y, width, height (the frame's content "
@@ -4832,7 +4956,7 @@ static const CoreMethod core_methods[] = {
 	  FRAME_DOC ", " VIEW_DOC "}", m_page_click, 0 },
 	{ "page.type", "Type 'text' into the focused element, or into the element matching "
 	  "'selector' (focused first; in 'frame' when given); a newline is Enter. Refused in "
-	  "kiosk mode", "{text: string, selector?: string, " FRAME_DOC ", " VIEW_DOC "}",
+	  "kiosk mode", "{text: string, selector?: string, clear?: bool (empty the field first), " FRAME_DOC ", " VIEW_DOC "}",
 	  m_page_type, 0 },
 	{ "page.fill_secret", "Type a secret (a password, a one-time code) into the field "
 	  "matching 'selector' as key input, replacing its contents; 'submit' presses Enter "
@@ -4948,4 +5072,5 @@ gsurf_control_methods_register(GsurfControlServer *server)
 		gsurf_control_server_add_method(server, core_methods[i].name,
 			core_methods[i].description, core_methods[i].params, core_methods[i].handler,
 			GINT_TO_POINTER(core_methods[i].data), NULL);
+	gsurf_control_automation_register(server);
 }

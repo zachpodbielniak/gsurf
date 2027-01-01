@@ -9,6 +9,7 @@
 #include "util/gsurf-runtime-dir.h"
 #include "core/gsurf-view.h"
 #include "core/gsurf-view-frames.h"
+#include "core/gsurf-view-automation.h"
 #include "core/gsurf-remote.h"
 #include "core/gsurf-prompt.h"
 #include "core/gsurf-container-registry.h"
@@ -107,6 +108,7 @@ enum {
 	SIG_FAVICON_CHANGED,
 	SIG_CREATE_VIEW,
 	SIG_SCRIPT_MESSAGE,
+	SIG_NETWORK_EVENT,
 	SIG_NEW_VIEW_REQUESTED,
 	N_SIGNALS
 };
@@ -489,6 +491,25 @@ gsurf_view_class_init(GsurfViewClass *klass)
 	 */
 	signals[SIG_SCRIPT_MESSAGE] = g_signal_new(
 		"script-message", G_TYPE_FROM_CLASS(klass),
+		G_SIGNAL_RUN_LAST | G_SIGNAL_DETAILED, 0, NULL, NULL, NULL,
+		G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
+
+	/**
+	 * GsurfView::network-event:
+	 * @view: the view
+	 * @event: what happened (also the signal detail): `request`,
+	 *   `redirect`, `response`, `failed` or `body`
+	 * @json: the event's data, a JSON object
+	 *
+	 * A request of the page, while gsurf_view_start_network_capture() is
+	 * on. The data is as the engine has it, credentials included:
+	 * whoever passes it on decides what to hide. Nothing is emitted for a
+	 * page under a secret hold (gsurf_view_set_secret_hold()).
+	 *
+	 * Since: 0.12.0
+	 */
+	signals[SIG_NETWORK_EVENT] = g_signal_new(
+		"network-event", G_TYPE_FROM_CLASS(klass),
 		G_SIGNAL_RUN_LAST | G_SIGNAL_DETAILED, 0, NULL, NULL, NULL,
 		G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
 
@@ -3006,4 +3027,18 @@ gsurf_view_emit_script_message(GsurfView *self, const gchar *name, const gchar *
 	g_return_if_fail(name != NULL);
 
 	g_signal_emit(self, signals[SIG_SCRIPT_MESSAGE], g_quark_from_string(name), name, json);
+}
+
+/* --- Automation: the signal (the rest is in gsurf-view-automation.c) --- */
+
+void
+gsurf_view_emit_network_event(GsurfView *self, const gchar *event, const gchar *json)
+{
+	g_return_if_fail(GSURF_IS_VIEW(self));
+	g_return_if_fail(event != NULL && json != NULL);
+
+	/* A page holding a secret may be sending it: nothing is reported. */
+	if (gsurf_view_get_secret_hold(self) || !gsurf_view_get_network_capture(self))
+		return;
+	g_signal_emit(self, signals[SIG_NETWORK_EVENT], g_quark_from_string(event), event, json);
 }

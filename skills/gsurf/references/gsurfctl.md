@@ -15,7 +15,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `-a`, `--all` | every running instance (output prefixed `[NAME]`, or one `{"instance":..,"result":..}` JSON line each; exit status is the last failure) |
 | `-j`, `--json` | results as one-line JSON (`watch`: one JSON line per event) |
 | `-p`, `--pretty` | indent JSON |
-| `-T`, `--timeout S` | seconds to wait for a reply (default 30; 0 waits forever) |
+| `-T`, `--timeout S` | seconds to wait for a reply, and for what `wait` waits for (default 30; 0 waits forever) |
 | `-q`, `--quiet` | print nothing on success |
 | `--completion bash` | print the bash completion script |
 | `-V`, `--version`, `--license`, `-h`, `--help` | version, AGPLv3 text, help with examples |
@@ -24,7 +24,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 
 **Instance selection**, in order: `-S`; `-i` (else `$GSURF_INSTANCE`; an unknown one exits 3); the only running instance; else the most recently focused one (the last window focus, key or button press).
 
-**Exit status**: 0 ok; 1 the command failed (reason on stderr; with `-j` also an `error` object on stdout); 2 usage error; 3 no instance, or it could not be reached or closed the connection; 4 refused by kiosk mode.
+**Exit status**: 0 ok; 1 the command failed (reason on stderr; with `-j` also an `error` object on stdout); 2 usage error; 3 no instance, or it could not be reached or closed the connection; 4 refused by kiosk mode or a secret hold; 5 timed out (since 0.12.0).
 
 ## Commands
 
@@ -36,7 +36,7 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `info` | `instance.info` | pid, version, backend, name, socket, kiosk, windows, views, active view, focus time |
 | `open [URL] [--bg] [--container ID] [--child-of VIEW]` | `open` | new tab (default URL: the new-view page); a file path opens as `file://` relative to your shell; `--container` takes an id, `temporary` or `default`; `--child-of` makes it a child in the tab tree; prints the new view |
 | `nav URL` | `navigate` | load URL in the view |
-| `back`, `forward`, `stop`, `reload [--hard]` | `back`, … | history and loading (`--hard` bypasses the cache) |
+| `back`, `forward`, `stop`, `reload [--hard] [--ignore-cors]` | `back`, … | history and loading (`--hard` bypasses the cache; `--ignore-cors`: this one document without CORS, 0.12.0) |
 | `tabs` | `views.list` | `ID TITLE URI` per view; `*` active, `+` on screen, `~` discarded (page unloaded, 0.10.0) |
 | `tab VIEW\|--index N` | `views.activate` | switch to a view |
 | `close [VIEW\|--index N]` | `views.close` | close a view (default the active one; never the last) |
@@ -48,8 +48,14 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `downloads` | `downloads.list` | `ID STATE PROGRESS SIZE FILENAME DESTINATION` per download, oldest first (PROGRESS `-` when the size is unknown); needs the `downloads` module (0.9.0) |
 | `download-cancel ID` | `download.cancel` | cancel a running download; prints it (`cancelled`); exit 1 for an unknown or ended id |
 | `userscripts [list\|enable ID\|disable ID\|install URL\|FILE\|reload]` | `userscripts.*` | `ID ON\|OFF VERSION WORLD NAME [PROBLEM]` per user script; switch, install (no prompt; a file made absolute), re-read; needs the `userscripts` module (0.11.0) |
-| `title`, `uri`, `text` | `page.*` | the page's title, URI, rendered text |
-| `eval JS` | `page.eval` | run JavaScript; strings print as they are, other values as JSON (refused in kiosk) |
+| `title`, `uri`, `text [--frame F]`, `frames` | `page.*` | the page's title, URI, rendered text, frames (`frames`: 0.12.0) |
+| `eval [--await] [--arg N=V] [--argjson N=JSON] [--frame F] JS\|-f FILE` | `page.eval` | run JavaScript; strings print as they are, other values as JSON (refused in kiosk); the options are 0.12.0 |
+| `wait [SELECTOR] [--visible S] [--gone S] [--url GLOB] [--load] [--js EXPR]` | `page.wait` | wait until all of it holds; exit 5 after `-T` seconds (0.12.0) |
+| `click SELECTOR\|--at X,Y`, `type [SELECTOR] TEXT [--clear]`, `key [MOD+]KEY` | `page.click`, … | pointer and keys in the page (0.12.0) |
+| `fill SELECTOR [--submit] [--host HOST]` | `page.fill_secret` | type a secret from standard input; secret hold (0.12.0) |
+| `select SELECTOR VALUE...`, `check SELECTOR [on\|off]`, `upload SELECTOR FILE...` | `page.select`, … | form fields (0.12.0) |
+| `request [METHOD] URL [-H 'N: V'] [-d DATA\|@FILE\|-] [--credentials C] [--ignore-cors] [--include] [-o FILE] [--fail]` | `page.request` | a request in the page's session; prints the body (0.12.0) |
+| `cookies [URL\|--all] [--header\|--netscape]` | `cookies.list` | cookies with values, HttpOnly too (0.12.0) |
 | `screenshot FILE` | `page.screenshot` | PNG of the visible page (0600), relative to your shell |
 | `window-screenshot FILE` | `window.screenshot` | PNG of the whole window: page plus tabs, address bar, minibuffer and panes (since 0.9.0) |
 | `3d` | `lrg.state` | the `--lrg=3d` scene: `3d  ARRANGEMENT  ENVIRONMENT  [reading]  [moving]  (N panels)`; `-j` adds `pinned` (`{view, placement}`) and camera `bookmarks` |
@@ -79,7 +85,8 @@ gsurfctl [OPTION...] COMMAND [ARGUMENTS...]
 | `site [HOST] [KEY [VALUE\|default]]` | `site.get` / `site.set` | per-site settings (0.11.0) of HOST (default: the active tab's site): every key with value and source; `site HOST javascript off` keeps a choice and reloads the site's tabs; `default` forgets it |
 | `site list` / `site reset [HOST]` | `site.list` / `site.reset` | every site with choices / forget a site's choices |
 | `methods [--names]` | `methods.list` | every socket method |
-| `watch [TOPIC...]` | `events.subscribe` | print events until interrupted: `view`, `uri`, `title`, `load`, `mode`, `layout`, `download`, `lrg`, `keymap` (default all) |
+| `watch [TOPIC...]` | `events.subscribe` | print events until interrupted: `view`, `uri`, `title`, `load`, `mode`, `layout`, `download`, `lrg`, `keymap` (default all of these) |
+| `watch network [--view V] [--show-secrets [--bodies]]` | `events.subscribe` | requests and responses, credentials redacted unless `--show-secrets` (0.12.0) |
 | `call METHOD [JSON\|K=V...]` | any | raw call; `K=V` values are JSON when they parse (`n=3`, `b=true`), else strings; a `{...}` argument merges in |
 | `help [COMMAND\|--names]` | (local) | help, one command's usage, or the command names one per line (no instance needed) |
 
@@ -104,13 +111,13 @@ gsurfctl call open uri=https://example.org background=true      # raw method cal
 source <(gsurfctl --completion bash)
 ```
 
-Wait until a page has loaded (start the watch before navigating):
+Load a page and wait for it (before 0.12.0 there is no `wait`: follow `gsurfctl -j watch load` for `"state":"finished"`, started before the `nav`):
 
 ```bash
-coproc WATCH { timeout 30 gsurfctl -j watch load; }
-gsurfctl nav https://example.org
-grep -m 1 '"state":"finished"' <&"${WATCH[0]}" > /dev/null && gsurfctl title
+gsurfctl nav https://example.org && gsurfctl wait --load && gsurfctl title
 ```
+
+Forms, asynchronous JavaScript, API requests, CORS, cookies and network capture: [automation.md](automation.md).
 
 The 3D tab space (only in a gsurf started with `--lrg=3d`; elsewhere the `3d*` commands exit 1 with `this window is not a 3D scene`):
 

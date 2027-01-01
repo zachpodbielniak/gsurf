@@ -352,7 +352,7 @@ The chrome modules' options, every one under =modules.<name>= (the defaults are 
 | =find_bar=   | =match_case=         | =false=        | Case-sensitive search. |
 | =omnibar=    | =key=                | =Ctrl+Shift+o= | dmenu over the history file (the =history= module's =file=, a relative one resolved as that module does since 0.11.3, else =$XDG_DATA_HOME/gsurf/history=). |
 | =status_bar= | (none)               |                | Only =enabled=. |
-| =minibuffer= | =max_rows=, =label_width= | =8=, =32= | See [[file:minibuffer.org][minibuffer.org]]. |
+| =minibuffer= | =max_rows=, =label_width= | =8=, =48= | See [[file:minibuffer.org][minibuffer.org]]. |
 
 Before 0.8.0 the default config also listed keys these modules never read (=chromebar.position=, =bg_color=, =fg_color=, =accent_color=; =find_bar.wrap_around=, =highlight_color=; =omnibar.max_results=, =rank=, =match=; =status_bar.position=, =show_progress=, =show_tls=, =show_mode=; =modal.hint_alpha=). They are gone, and a config that still sets them gets an "unknown option" warning naming the key; delete the line.
 

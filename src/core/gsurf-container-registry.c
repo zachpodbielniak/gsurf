@@ -789,6 +789,7 @@ gsurf_container_registry_acquire(GsurfContainerRegistry *self, const gchar *id)
 void
 gsurf_container_registry_release(GsurfContainerRegistry *self, const gchar *id)
 {
+	g_autoptr(GsurfContainer) held = NULL;
 	GsurfContainer *container;
 
 	g_return_if_fail(GSURF_IS_CONTAINER_REGISTRY(self));
@@ -797,9 +798,13 @@ gsurf_container_registry_release(GsurfContainerRegistry *self, const gchar *id)
 	if (container == NULL || container->n_views == 0)
 		return;
 
+	/* A handler of the notification may remove the container: the containers
+	 * module does, for one that left the config while it had views. */
+	held = g_object_ref(container);
 	container->n_views--;
 	g_object_notify_by_pspec(G_OBJECT(container), container_props[CONTAINER_PROP_N_VIEWS]);
-	if (container->n_views == 0 && container->temporary)
+	if (container->n_views == 0 && container->temporary &&
+	    g_hash_table_lookup(self->by_id, container->id) == container)
 		schedule_temp_cleanup(self, container);
 }
 

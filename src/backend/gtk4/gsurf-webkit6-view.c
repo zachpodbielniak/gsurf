@@ -14,6 +14,7 @@
 #include "backend/webkit/gsurf-webkit-content.h"
 #include "backend/webkit/gsurf-webkit-session.h"
 #include "backend/webkit/gsurf-webkit-common.h"
+#include "backend/webkit/gsurf-webkit-automation.h"
 #include "backend/webkit/gsurf-webkit-discard.h"
 
 #include "core/gsurf-remote.h"
@@ -808,6 +809,34 @@ gsurf_webkit6_view_undiscard(GsurfView *v, gboolean load)
 	return gsurf_webkit_discard_restore(GSURF_WEBKIT6_VIEW(v)->webview, load);
 }
 
+/* Automation (since 0.12.0): shared with the other WebKit backends. */
+static void
+gsurf_webkit6_view_call_javascript(GsurfView *view, const gchar *body, const gchar *world,
+                                   GsurfJavascriptFlags flags, GTask *task)
+{
+	gsurf_webkit_automation_call_javascript(GSURF_WEBKIT6_VIEW(view)->webview, body, world,
+		flags, task);
+}
+
+static void
+gsurf_webkit6_view_list_cookies(GsurfView *view, const gchar *uri, GTask *task)
+{
+	gsurf_webkit_automation_list_cookies(GSURF_WEBKIT6_VIEW(view)->webview, uri, task);
+}
+
+static void
+gsurf_webkit6_view_capture_network(GsurfView *view, gboolean enabled)
+{
+	gsurf_webkit_automation_capture_network(view, GSURF_WEBKIT6_VIEW(view)->webview, enabled);
+}
+
+static gboolean
+gsurf_webkit6_view_reload_ignoring_cors(GsurfView *view, gboolean bypass_cache)
+{
+	return gsurf_webkit_automation_reload_ignoring_cors(GSURF_WEBKIT6_VIEW(view)->webview,
+		bypass_cache);
+}
+
 static void
 gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 {
@@ -854,6 +883,10 @@ gsurf_webkit6_view_class_init(GsurfWebkit6ViewClass *klass)
 	vc->set_cookie_accept_policy = gsurf_webkit6_view_set_cookie_policy;
 	vc->add_cookie_async = gsurf_webkit6_view_add_cookie_async;
 	vc->send_page_message = gsurf_webkit6_view_send_page_message;
+	vc->call_javascript = gsurf_webkit6_view_call_javascript;
+	vc->list_cookies = gsurf_webkit6_view_list_cookies;
+	vc->capture_network = gsurf_webkit6_view_capture_network;
+	vc->reload_ignoring_cors = gsurf_webkit6_view_reload_ignoring_cors;
 	vc->export_page = gsurf_webkit6_view_export_page;
 	vc->get_source = gsurf_webkit6_view_get_source;
 	vc->discard = gsurf_webkit6_view_discard;

@@ -185,7 +185,12 @@ struct _Conn {
 	                                  * everything it asked is answered */
 	gboolean            closed;
 	gboolean            subscribed;
-	GHashTable         *topics;      /* subscribed topics; NULL = all */
+	GHashTable         *topics;      /* subscribed topics; NULL = all but "network" */
+	/* The "network" topic (since 0.12.0), never part of "all". */
+	gboolean            network;
+	gboolean            secrets;     /* credentials as they are */
+	gboolean            bodies;      /* body events too */
+	guint64             network_view; /* only this view's; 0: every view's */
 };
 
 struct _GsurfControlServer
@@ -203,6 +208,7 @@ struct _GsurfControlServer
 	gchar            *link_path;
 	GPtrArray        *conns;          /* Conn* (ref) */
 	GPtrArray        *windows;        /* followed GsurfWindow* (ref) */
+	GHashTable       *captures;       /* GsurfView* (ref) -> with bodies + 1 */
 	gint64            focused_at;
 	gboolean          running;
 };
@@ -231,6 +237,7 @@ static void conn_send(Conn *conn, const gchar *line);
 static void conn_close(Conn *conn);
 static void conn_unref(Conn *conn);
 static void conn_maybe_end(Conn *conn);
+static void sync_captures(GsurfControlServer *self);
 static void request_unref(Request *request);
 static void watch_window(GsurfControlServer *self, GsurfWindow *window);
 static void unwatch_window(GsurfControlServer *self, GsurfWindow *window);
@@ -419,6 +426,14 @@ gsurf_control_invocation_get_answered(GsurfControlInvocation *self)
 {
 	g_return_val_if_fail(GSURF_IS_CONTROL_INVOCATION(self), TRUE);
 	return self->answered;
+}
+
+gboolean
+gsurf_control_invocation_is_abandoned(GsurfControlInvocation *self)
+{
+	g_return_val_if_fail(GSURF_IS_CONTROL_INVOCATION(self), TRUE);
+	return self->request != NULL && self->request->conn != NULL &&
+		self->request->conn->closed;
 }
 
 /* Records @answer (consumed; NULL for a notification), completes the
@@ -723,8 +738,13 @@ conn_close(Conn *conn)
 	conn->server = NULL;
 	g_cancellable_cancel(conn->cancellable);
 	g_io_stream_close(G_IO_STREAM(conn->connection), NULL, NULL);
-	if (server != NULL)
+	if (server != NULL) {
+		gboolean network = conn->network;
+
 		g_ptr_array_remove(server->conns, conn);  /* drops the list's ref */
+		if (network)
+			sync_captures(server);
+	}
 }
 
 /* Closes @conn when the client has sent its last line and has every
@@ -1086,15 +1106,34 @@ topics_node(Conn *conn)
 	return json_builder_get_root(b);
 }
 
+/* An optional boolean or integer member of events.subscribe; FALSE when
+ * it has another type. */
+static gboolean
+subscribe_option(JsonObject *params, const gchar *name, GType type, gint64 *out)
+{
+	JsonNode *node = json_object_get_member(params, name);
+
+	*out = 0;
+	if (node == NULL || JSON_NODE_HOLDS_NULL(node))
+		return TRUE;
+	if (!JSON_NODE_HOLDS_VALUE(node) || json_node_get_value_type(node) != type)
+		return FALSE;
+	*out = type == G_TYPE_BOOLEAN ? json_node_get_boolean(node) : json_node_get_int(node);
+	return TRUE;
+}
+
 static void
 method_events_subscribe(GsurfControlServer *self, GsurfControlInvocation *inv, gpointer data)
 {
+	gint64 secrets;
+	gint64 bodies;
+	gint64 view;
+	gboolean network = FALSE;
 	Conn *conn = inv->request->conn;
 	JsonObject *params = inv->params;
 	JsonArray *topics = NULL;
 	guint i;
 
-	(void)self;
 	(void)data;
 	if (conn == NULL || conn->closed) {
 		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_UNSUPPORTED,
@@ -1120,10 +1159,42 @@ method_events_subscribe(GsurfControlServer *self, GsurfControlInvocation *inv, g
 					"'topics' must be an array of strings");
 				return;
 			}
+			if (g_strcmp0(json_node_get_string(t), "network") == 0)
+				network = TRUE;
 		}
 	}
 
-	/* 2. Replace the subscription. */
+	/* 2. The network topic: asked for by name, with options of its own. */
+	if (!subscribe_option(params, "show_secrets", G_TYPE_BOOLEAN, &secrets) ||
+	    !subscribe_option(params, "bodies", G_TYPE_BOOLEAN, &bodies) ||
+	    !subscribe_option(params, "view", G_TYPE_INT64, &view) || view < 0) {
+		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"'show_secrets' and 'bodies' must be booleans, 'view' a view id");
+		return;
+	}
+	if (!network && (secrets || bodies || view != 0)) {
+		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"'show_secrets', 'bodies' and 'view' belong to the topic \"network\"");
+		return;
+	}
+	if (bodies && !secrets) {
+		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_INVALID_PARAMS,
+			"'bodies' needs 'show_secrets': a body cannot be redacted");
+		return;
+	}
+	if (network && gsurf_kiosk_is_enabled()) {
+		gsurf_control_invocation_return_error_literal(inv,
+			GSURF_CONTROL_ERROR_PERMISSION_DENIED,
+			"kiosk mode: watching the network is not allowed");
+		return;
+	}
+	if (view != 0 && gsurf_view_lookup((guint64)view) == NULL) {
+		gsurf_control_invocation_return_error(inv, GSURF_CONTROL_ERROR_NOT_FOUND,
+			"unknown view %" G_GINT64_FORMAT " (views.list gives the ids)", view);
+		return;
+	}
+
+	/* 3. Replace the subscription. */
 	conn->subscribed = TRUE;
 	g_clear_pointer(&conn->topics, g_hash_table_unref);
 	if (topics != NULL && json_array_get_length(topics) > 0) {
@@ -1132,6 +1203,11 @@ method_events_subscribe(GsurfControlServer *self, GsurfControlInvocation *inv, g
 			g_hash_table_add(conn->topics,
 				g_strdup(json_array_get_string_element(topics, i)));
 	}
+	conn->network = network;
+	conn->secrets = secrets != 0;
+	conn->bodies = bodies != 0;
+	conn->network_view = (guint64)view;
+	sync_captures(self);
 	gsurf_control_invocation_return_value(inv, topics_node(conn));
 }
 
@@ -1140,7 +1216,6 @@ method_events_unsubscribe(GsurfControlServer *self, GsurfControlInvocation *inv,
 {
 	Conn *conn = inv->request->conn;
 
-	(void)self;
 	(void)data;
 	if (conn == NULL || conn->closed) {
 		gsurf_control_invocation_return_error_literal(inv, GSURF_CONTROL_ERROR_UNSUPPORTED,
@@ -1148,7 +1223,9 @@ method_events_unsubscribe(GsurfControlServer *self, GsurfControlInvocation *inv,
 		return;
 	}
 	conn->subscribed = FALSE;
+	conn->network = FALSE;
 	g_clear_pointer(&conn->topics, g_hash_table_unref);
+	sync_captures(self);
 	gsurf_control_invocation_return_value(inv, topics_node(conn));
 }
 
@@ -1162,34 +1239,13 @@ gsurf_control_server_list_topics(void)
 /* Events                                                              */
 /* ------------------------------------------------------------------ */
 
-void
-gsurf_control_server_emit_event(GsurfControlServer *self, const gchar *topic,
-                                const gchar *event, JsonNode *data)
+/* The notification line of an event; takes @data. */
+static gchar *
+event_line(const gchar *topic, const gchar *event, JsonNode *data)
 {
-	g_autoptr(JsonBuilder) b = NULL;
+	g_autoptr(JsonBuilder) b = json_builder_new();
 	g_autoptr(JsonNode) root = NULL;
-	g_autofree gchar *line = NULL;
-	guint i;
-	gboolean any = FALSE;
 
-	g_return_if_fail(GSURF_IS_CONTROL_SERVER(self));
-	g_return_if_fail(topic != NULL && event != NULL);
-
-	/* 1. Anyone listening? */
-	for (i = 0; self->running && i < self->conns->len && !any; i++) {
-		Conn *conn = g_ptr_array_index(self->conns, i);
-
-		any = conn->subscribed &&
-			(conn->topics == NULL || g_hash_table_contains(conn->topics, topic));
-	}
-	if (!any) {
-		if (data != NULL)
-			json_node_unref(data);
-		return;
-	}
-
-	/* 2. One notification line for all of them. */
-	b = json_builder_new();
 	json_builder_begin_object(b);
 	json_builder_set_member_name(b, "jsonrpc");
 	json_builder_add_string_value(b, "2.0");
@@ -1211,7 +1267,35 @@ gsurf_control_server_emit_event(GsurfControlServer *self, const gchar *topic,
 	json_builder_end_object(b);
 	json_builder_end_object(b);
 	root = json_builder_get_root(b);
-	line = node_to_line(root);
+	return node_to_line(root);
+}
+
+void
+gsurf_control_server_emit_event(GsurfControlServer *self, const gchar *topic,
+                                const gchar *event, JsonNode *data)
+{
+	g_autofree gchar *line = NULL;
+	guint i;
+	gboolean any = FALSE;
+
+	g_return_if_fail(GSURF_IS_CONTROL_SERVER(self));
+	g_return_if_fail(topic != NULL && event != NULL);
+
+	/* 1. Anyone listening? */
+	for (i = 0; self->running && i < self->conns->len && !any; i++) {
+		Conn *conn = g_ptr_array_index(self->conns, i);
+
+		any = conn->subscribed &&
+			(conn->topics == NULL || g_hash_table_contains(conn->topics, topic));
+	}
+	if (!any) {
+		if (data != NULL)
+			json_node_unref(data);
+		return;
+	}
+
+	/* 2. One notification line for all of them. */
+	line = event_line(topic, event, data);
 
 	/* 3. Send it (a copy of the list: a failing write may close one). */
 	{
@@ -1277,6 +1361,194 @@ on_view_load(GsurfView *view, GsurfLoadEvent event, gpointer user_data)
 	gsurf_control_server_emit_event(GSURF_CONTROL_SERVER(user_data), "load", "load", data);
 }
 
+/* ----- The "network" topic (since 0.12.0) ----- */
+
+/* Whether @conn wants @view's network events. */
+static gboolean
+wants_network(Conn *conn, GsurfView *view)
+{
+	return conn->network &&
+		(conn->network_view == 0 || conn->network_view == gsurf_view_get_id(view));
+}
+
+/*
+ * Sends a network event of @view to everyone who asked for it, its
+ * credentials hidden from those who did not ask for them. Takes @data.
+ */
+static void
+send_network(GsurfControlServer *self, GsurfView *view, const gchar *event, JsonNode *data)
+{
+	g_autoptr(JsonNode) node = data;
+	g_autoptr(GPtrArray) targets = g_ptr_array_new();
+	g_autofree gchar *name = g_strconcat("network.", event, NULL);
+	g_autofree gchar *raw = NULL;
+	g_autofree gchar *safe = NULL;
+	JsonObject *object = json_node_get_object(node);
+	gboolean body = g_strcmp0(event, "body") == 0;
+	const gchar *page = gsurf_view_get_uri(view);
+	guint i;
+
+	for (i = 0; self->running && i < self->conns->len; i++) {
+		Conn *conn = g_ptr_array_index(self->conns, i);
+
+		if (wants_network(conn, view) && (!body || conn->bodies))
+			g_ptr_array_add(targets, conn);
+	}
+	json_object_set_int_member(object, "view", (gint64)gsurf_view_get_id(view));
+	json_object_set_string_member(object, "page", page != NULL ? page : "");
+	for (i = 0; i < targets->len; i++) {
+		Conn *conn = g_ptr_array_index(targets, i);
+
+		if (conn->secrets && raw == NULL) {
+			raw = event_line("network", name, json_node_copy(node));
+		} else if (!conn->secrets && safe == NULL) {
+			/* json_node_copy() shares the object: make one of its own. */
+			g_autofree gchar *text = json_to_string(node, FALSE);
+			JsonNode *own = json_from_string(text, NULL);
+
+			gsurf_control_redact_network(json_node_get_object(own));
+			safe = event_line("network", name, own);
+		}
+	}
+	for (i = 0; i < targets->len; i++) {
+		Conn *conn = g_ptr_array_index(targets, i);
+
+		conn_send(conn, conn->secrets ? raw : safe);
+	}
+}
+
+/* A request whose cookies are being looked up. */
+typedef struct {
+	GWeakRef  server;
+	JsonNode *data;      /* {request, method, uri} */
+} CookieLookup;
+
+static void
+on_request_cookies(GObject *source, GAsyncResult *result, gpointer user_data)
+{
+	CookieLookup *lookup = user_data;
+	g_autoptr(GsurfControlServer) self = g_weak_ref_get(&lookup->server);
+	GsurfView *view = GSURF_VIEW(source);
+	g_autofree gchar *json = gsurf_view_list_cookies_finish(view, result, NULL);
+	g_autoptr(JsonNode) cookies = json != NULL ? json_from_string(json, NULL) : NULL;
+
+	if (self != NULL && cookies != NULL && JSON_NODE_HOLDS_ARRAY(cookies) &&
+	    json_array_get_length(json_node_get_array(cookies)) > 0 &&
+	    !gsurf_view_get_secret_hold(view)) {
+		json_object_set_member(json_node_get_object(lookup->data), "cookies",
+			g_steal_pointer(&cookies));
+		send_network(self, view, "cookies", g_steal_pointer(&lookup->data));
+	}
+	g_clear_pointer(&lookup->data, json_node_unref);
+	g_weak_ref_clear(&lookup->server);
+	g_free(lookup);
+}
+
+/*
+ * The engine keeps the Cookie header to itself, so what the jar holds for
+ * the address is read and told as an event of its own ("network.cookies"):
+ * what would be sent, not proof that it was (a fetch() may leave cookies
+ * out, and SameSite may hold one back).
+ */
+static void
+look_up_cookies(GsurfControlServer *self, GsurfView *view, JsonObject *request)
+{
+	const gchar *uri = json_object_get_string_member(request, "uri");
+	JsonObject *data;
+	CookieLookup *lookup;
+
+	if (uri == NULL || (!g_str_has_prefix(uri, "http://") && !g_str_has_prefix(uri, "https://")))
+		return;
+	data = json_object_new();
+	json_object_set_int_member(data, "request",
+		json_object_get_int_member(request, "request"));
+	json_object_set_string_member(data, "method",
+		json_object_get_string_member(request, "method"));
+	json_object_set_string_member(data, "uri", uri);
+	lookup = g_new0(CookieLookup, 1);
+	g_weak_ref_init(&lookup->server, self);
+	lookup->data = json_node_new(JSON_NODE_OBJECT);
+	json_node_take_object(lookup->data, data);
+	gsurf_view_list_cookies_async(view, uri, NULL, on_request_cookies, lookup);
+}
+
+static void
+on_network_event(GsurfView *view, const gchar *event, const gchar *json, gpointer user_data)
+{
+	GsurfControlServer *self = GSURF_CONTROL_SERVER(user_data);
+	JsonNode *data = json_from_string(json, NULL);
+
+	if (data == NULL || !JSON_NODE_HOLDS_OBJECT(data)) {
+		g_clear_pointer(&data, json_node_unref);
+		return;
+	}
+	if (g_strcmp0(event, "request") == 0)
+		look_up_cookies(self, view, json_node_get_object(data));
+	send_network(self, view, event, data);
+}
+
+static void
+stop_capture(GsurfControlServer *self, GsurfView *view, gboolean bodies)
+{
+	g_signal_handlers_disconnect_by_func(view, on_network_event, self);
+	gsurf_view_stop_network_capture(view, bodies);
+}
+
+/*
+ * Makes the captures match the subscriptions: every followed view someone
+ * asked for reports its requests, with bodies when one of them wants
+ * those. Called whenever a subscription or the set of views changes.
+ */
+static void
+sync_captures(GsurfControlServer *self)
+{
+	g_autoptr(GHashTable) wanted = g_hash_table_new(NULL, NULL);
+	GHashTableIter iter;
+	gpointer view;
+	gpointer value;
+	guint w;
+	guint v;
+	guint i;
+
+	/* 1. What is asked for: 1 without, 2 with bodies. */
+	for (w = 0; self->running && w < self->windows->len; w++) {
+		GsurfWindow *window = g_ptr_array_index(self->windows, w);
+
+		for (v = 0; v < gsurf_window_get_n_views(window); v++) {
+			GsurfView *one = gsurf_window_get_nth_view(window, v);
+			gint level = 0;
+
+			for (i = 0; i < self->conns->len; i++) {
+				Conn *conn = g_ptr_array_index(self->conns, i);
+
+				if (wants_network(conn, one))
+					level = MAX(level, conn->bodies ? 2 : 1);
+			}
+			if (level > 0)
+				g_hash_table_insert(wanted, one, GINT_TO_POINTER(level));
+		}
+	}
+
+	/* 2. Stop what nobody wants, or not like this. */
+	g_hash_table_iter_init(&iter, self->captures);
+	while (g_hash_table_iter_next(&iter, &view, &value)) {
+		if (g_hash_table_lookup(wanted, view) == value)
+			continue;
+		stop_capture(self, view, GPOINTER_TO_INT(value) == 2);
+		g_hash_table_iter_remove(&iter);
+	}
+
+	/* 3. Start what is missing. */
+	g_hash_table_iter_init(&iter, wanted);
+	while (g_hash_table_iter_next(&iter, &view, &value)) {
+		if (g_hash_table_contains(self->captures, view))
+			continue;
+		g_hash_table_insert(self->captures, g_object_ref(view), value);
+		g_signal_connect_object(view, "network-event", G_CALLBACK(on_network_event), self, 0);
+		gsurf_view_start_network_capture(view, GPOINTER_TO_INT(value) == 2);
+	}
+}
+
 static void
 watch_view(GsurfControlServer *self, GsurfView *view)
 {
@@ -1299,6 +1571,7 @@ on_view_added(GsurfWindow *window, GsurfView *view, gpointer user_data)
 	(void)window;
 	watch_view(self, view);
 	gsurf_control_server_emit_event(self, "view", "view.added", view_data(view));
+	sync_captures(self);
 }
 
 static void
@@ -1307,6 +1580,12 @@ on_view_removed(GsurfWindow *window, GsurfView *view, gpointer user_data)
 	GsurfControlServer *self = user_data;
 
 	(void)window;
+	if (g_hash_table_contains(self->captures, view)) {
+		gpointer value = g_hash_table_lookup(self->captures, view);
+
+		stop_capture(self, view, GPOINTER_TO_INT(value) == 2);
+		g_hash_table_remove(self->captures, view);
+	}
 	unwatch_view(self, view);
 	gsurf_control_server_emit_event(self, "view", "view.removed", view_data(view));
 }
@@ -1478,6 +1757,7 @@ unwatch_window(GsurfControlServer *self, GsurfWindow *window)
 		g_signal_handlers_disconnect_by_data(native, self);
 	g_signal_handlers_disconnect_by_data(window, self);
 	g_ptr_array_remove_index(self->windows, index);
+	sync_captures(self);
 }
 
 static void
@@ -1842,6 +2122,7 @@ gsurf_control_server_stop(GsurfControlServer *self)
 	/* 1. Every connection (closing removes it from the list). */
 	while (self->conns->len > 0)
 		conn_close(g_ptr_array_index(self->conns, self->conns->len - 1));
+	sync_captures(self);
 
 	/* 2. The listener, the socket file and the name. */
 	g_signal_handlers_disconnect_by_data(self->service, self);
@@ -1911,6 +2192,7 @@ gsurf_control_server_finalize(GObject *object)
 	g_clear_pointer(&self->methods, g_hash_table_unref);
 	g_clear_pointer(&self->conns, g_ptr_array_unref);
 	g_clear_pointer(&self->windows, g_ptr_array_unref);
+	g_clear_pointer(&self->captures, g_hash_table_unref);
 	g_free(self->name);
 	g_free(self->registering_name);
 	G_OBJECT_CLASS(gsurf_control_server_parent_class)->finalize(object);
@@ -1931,6 +2213,7 @@ gsurf_control_server_init(GsurfControlServer *self)
 	self->methods = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, method_free);
 	self->conns = g_ptr_array_new_with_free_func(conn_list_free);
 	self->windows = g_ptr_array_new_with_free_func(g_object_unref);
+	self->captures = g_hash_table_new_full(NULL, NULL, g_object_unref, NULL);
 }
 
 GsurfControlServer *
@@ -1952,8 +2235,12 @@ gsurf_control_server_new(GsurfApplication *app)
 		"{}", method_methods_list, NULL, NULL);
 	gsurf_control_server_add_method(self, "events.subscribe",
 		"Stream events on this connection as 'event' notifications; returns the "
-		"subscription. Topics: view, uri, title, load, mode, layout, download (and any a "
-		"module emits)", "{topics?: [string] (default: all)}",
+		"subscription. Topics: view, uri, title, load, mode, layout, download, lrg, keymap "
+		"(and any a module emits), and, only when named, network: the pages' requests, of "
+		"every view or of 'view', with credentials redacted unless 'show_secrets', and with "
+		"the bodies of fetch() and XMLHttpRequest calls with 'bodies' (needs 'show_secrets'). "
+		"Kiosk mode refuses network", "{topics?: [string] (default: all but network), "
+		"show_secrets?: bool, bodies?: bool, view?: id}",
 		method_events_subscribe, NULL, NULL);
 	gsurf_control_server_add_method(self, "events.unsubscribe",
 		"Stop the event stream on this connection", "{}",

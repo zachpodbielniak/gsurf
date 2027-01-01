@@ -30,22 +30,6 @@ die () {
 	exit 1
 }
 
-# wait_loaded <view id>: poll until the view's page has a title (max 15 s).
-wait_loaded () {
-	if [[ $# -ne 1 ]]
-	then
-		die 'wait_loaded() requires 1 positional argument: <view id>'
-	fi
-	local view="${1}"
-	local tries=0
-	until [[ -n "$(gsurfctl -j tabs | yq -p json ".[] | select(.id == ${view}) | .title // \"\"")" ]]
-	do
-		tries=$((tries + 1))
-		[[ ${tries} -lt 30 ]] || { printf 'view %s did not load\n' "${view}" >&2; return 1; }
-		sleep 0.5
-	done
-}
-
 main () {
 	local out="./gsurf-session"
 	local wmux_on=""
@@ -89,7 +73,7 @@ main () {
 	# Save each page's text once it has loaded.
 	for view in "${views[@]}"
 	do
-		wait_loaded "${view}" || continue
+		gsurfctl -T 15 wait --load --view "${view}" || continue
 		gsurfctl text --view "${view}" > "${out}/${view}.txt"
 		printf '%s\t%s\n' "${view}" "$(gsurfctl uri --view "${view}")"
 	done
