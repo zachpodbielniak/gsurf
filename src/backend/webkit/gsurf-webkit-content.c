@@ -305,7 +305,12 @@ on_initialize_extensions(WebKitWebContext *context, gpointer user_data)
  * Both the switch (WebKitGTK 4.1) and the path must be set before the
  * context's first subprocess: giving a path later is fatal. The callers
  * therefore attach a context on its very first use, before any session
- * policy, preparation or view can start one. */
+ * policy, preparation or view can start one.
+ *
+ * Where the sandbox cannot start, WebKit would end the process with the
+ * first page, so that is tried before (since 0.11.6): WebKitGTK 4.1 then
+ * runs without it, and WebKitGTK 6, which has no switch, gets a line on
+ * stderr that explains the abort to come. */
 static void
 apply_sandbox(WebKitWebContext *context)
 {
@@ -324,7 +329,29 @@ apply_sandbox(WebKitWebContext *context)
 			g_once_init_leave(&warned, 1);
 		}
 	}
+	if (!gsurf_web_process_sandbox_can_start()) {
+		static gsize explained = 0;
+
+		if (g_once_init_enter(&explained)) {
+			g_message("gsurf: WebKit's sandbox cannot start on this system "
+				"(bubblewrap, xdg-dbus-proxy or the session bus's "
+				"directory), and WebKitGTK 6 cannot run without it: "
+				"expect it to end gsurf with the first page");
+			g_once_init_leave(&explained, 1);
+		}
+	}
 #else
+	if (wanted && !gsurf_web_process_sandbox_can_start()) {
+		static gsize warned = 0;
+
+		wanted = FALSE;
+		if (g_once_init_enter(&warned)) {
+			g_message("gsurf: WebKit's sandbox cannot start on this system "
+				"(bubblewrap, xdg-dbus-proxy or the session bus's "
+				"directory): pages run without it");
+			g_once_init_leave(&warned, 1);
+		}
+	}
 	/* WebKitGTK 4.1 sandboxes nothing unless asked, per context: the
 	 * default one and each container's (persistent or ephemeral). */
 	webkit_web_context_set_sandbox_enabled(context, wanted);

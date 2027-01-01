@@ -255,6 +255,43 @@ test_contexts_not_sandboxed(void)
 #endif
 }
 
+#ifdef GSURF_BACKEND_GTK3
+/* A session bus WebKit's sandbox cannot start with: every context runs
+ * without it and pages load, where WebKit would abort (since 0.11.6). */
+static void
+test_contexts_cannot_sandbox(void)
+{
+	if (!gsurf_webkit_test_init())
+		return;
+	if (g_test_subprocess()) {
+		GsurfView *views[3] = { NULL, NULL, NULL };
+		WebKitWebContext *contexts[3];
+		guint i;
+
+		g_setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent", TRUE);
+		gsurf_config_set_default(NULL);
+		make_views(views, contexts);
+		for (i = 0; i < 3; i++) {
+			g_autofree gchar *title = NULL;
+
+			g_assert_false(webkit_web_context_get_sandbox_enabled(contexts[i]));
+			load_html(views[i], "<title>fallback</title>");
+			title = page_title(views[i]);
+			g_assert_cmpstr(title, ==, "fallback");
+		}
+		g_assert_false(have_web_process_child(TRUE));
+		for (i = 0; i < 3; i++)
+			g_clear_object(&views[i]);
+		return;
+	}
+	g_test_trap_subprocess(NULL, 60 * G_USEC_PER_SEC, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_passed();
+	/* Said once, not per context. */
+	g_test_trap_assert_stderr("*sandbox cannot start on this system*");
+	g_test_trap_assert_stderr_unmatched("*cannot start*cannot start*");
+}
+#endif
+
 /* --- 2. What the sandbox could break --- */
 
 /* A local page with a local image and a local iframe: both load, and
@@ -583,6 +620,10 @@ main(int argc, char *argv[])
 	g_test_add_func("/gsurf/sandbox/webkit/contexts-sandboxed", test_contexts_sandboxed);
 	g_test_add_func("/gsurf/sandbox/webkit/contexts-not-sandboxed",
 		test_contexts_not_sandboxed);
+#ifdef GSURF_BACKEND_GTK3
+	g_test_add_func("/gsurf/sandbox/webkit/contexts-cannot-sandbox",
+		test_contexts_cannot_sandbox);
+#endif
 	g_test_add_func("/gsurf/sandbox/webkit/file-page", test_file_page);
 	g_test_add_func("/gsurf/sandbox/webkit/upload", test_upload);
 	g_test_add_func("/gsurf/sandbox/webkit/download", test_download);

@@ -22,7 +22,7 @@ Sources: `docs/c-config.org`, `data/default-config.c`, `data/sensible-config.c`,
 | `default_zoom`, `smooth_scroll`, `fullscreen_on_start`, `remember_zoom` | `gdouble`, `gboolean` | `browser.*` |
 | `languages` | `gchar **` (NULL = the locale's) | `browser.languages` |
 | `spell_check`, `spell_languages` | `gboolean`, `gchar **` (NULL = from `languages`) | `browser.spell_check`, `browser.spell_languages` (0.9.0) |
-| `sandbox` | `gboolean` (TRUE; GTK4 always sandboxed) | `browser.sandbox` (0.10.0) |
+| `sandbox` | `gboolean` (TRUE; GTK4 always sandboxed; GTK3 runs without where it cannot start, 0.11.6) | `browser.sandbox` (0.10.0) |
 | `sites` | `GHashTable *` pattern -> (key -> value); set with `gsurf_config_set_site(config, "*.example.org", "javascript", "false")` (NULL removes; bad input warns) | `sites` (0.11.0) |
 | `editor_command`, `editor_terminal` | `gchar *` (NULL = `$VISUAL`/`$EDITOR`, `$TERMINAL -e`/a known terminal) | `editor.command`, `editor.terminal` (0.10.0, `edit-in-editor`) |
 | `cookie_jar`, `data_dir`, `cache_dir`, `enable_disk_cache` | `gchar *`, `gboolean` | `storage.*` |

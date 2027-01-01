@@ -81,7 +81,8 @@ G_DECLARE_FINAL_TYPE(GsurfConfig, gsurf_config, GSURF, CONFIG, GObject)
  *   (`browser.sandbox`, default %TRUE; since 0.10.0). WebKitGTK 4.1
  *   (GTK3) reads it when each web context is made, so a change takes
  *   effect at the next start; WebKitGTK 6 (GTK4) always sandboxes and
- *   only logs that %FALSE cannot be honoured. See docs/architecture.org.
+ *   only logs that %FALSE cannot be honoured. Where the sandbox cannot
+ *   start, GTK3 runs without it (gsurf_web_process_sandbox_can_start()). See docs/architecture.org.
  * @editor_command: (nullable): the external editor of the edit-in-editor
  *   command (`editor.command`; %NULL or empty: $VISUAL, then $EDITOR;
  *   since 0.10.0, docs/edit-in-editor.org)

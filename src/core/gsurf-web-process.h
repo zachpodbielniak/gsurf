@@ -104,6 +104,29 @@ gchar *gsurf_web_process_extension_get_link_directory(void);
  */
 GVariant *gsurf_web_process_extension_get_user_data(void);
 
+/**
+ * gsurf_web_process_sandbox_can_start:
+ *
+ * Whether the engine's bubblewrap sandbox can start on this system.
+ * WebKit ends the whole process when it cannot, so this starts a harmless
+ * program first, in a bubblewrap sandbox laid out like the two WebKit
+ * makes: one for the web process, and one for the D-Bus proxy beside it
+ * when $DBUS_SESSION_BUS_ADDRESS is set. It fails where bubblewrap may
+ * not make namespaces (many containers, hardened kernels), without
+ * `xdg-dbus-proxy`, and when the directory of the session bus's socket is
+ * missing or is the root directory, because WebKit mounts that directory
+ * in the proxy's sandbox. In a Flatpak or a Snap nothing is tried and the
+ * answer is %TRUE: WebKit uses no bubblewrap of its own there.
+ *
+ * Tried once per process; later calls return the same answer. The first
+ * call waits for the program. Thread-safe, and needs no display.
+ *
+ * Returns: %TRUE if web processes can be sandboxed
+ *
+ * Since: 0.11.6
+ */
+gboolean gsurf_web_process_sandbox_can_start(void);
+
 G_END_DECLS
 
 #endif /* GSURF_WEB_PROCESS_H */

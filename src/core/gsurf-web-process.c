@@ -9,6 +9,7 @@
 #include <glib/gstdio.h>
 #include <gio/gio.h>
 #include <errno.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/file.h>
@@ -392,4 +393,123 @@ gsurf_web_process_extension_get_user_data(void)
 	}
 	g_mutex_unlock(&registry_lock);
 	return g_variant_ref_sink(g_variant_builder_end(&builder));
+}
+
+/* --- whether the engine's sandbox can start --- */
+
+/* The directory of the session bus's socket, which WebKit mounts in the
+ * sandbox of its D-Bus proxy: read from the address as WebKit does. NULL
+ * when the address names no path (an abstract socket, another transport). */
+static gchar *
+session_bus_directory(const gchar *address)
+{
+	const gchar *path;
+	g_autofree gchar *socket_path = NULL;
+
+	if (!g_str_has_prefix(address, "unix:"))
+		return NULL;
+	path = strstr(address, "path=");
+	if (path == NULL)
+		return NULL;
+	path += strlen("path=");
+	socket_path = g_strndup(path, strcspn(path, ","));
+	return g_path_get_dirname(socket_path);
+}
+
+/* The program @name: the system's own, which WebKit runs and which a
+ * security policy may single out, before another one on $PATH. */
+static gchar *
+find_system_program(const gchar *name)
+{
+	gchar *path = g_build_filename("/usr/bin", name, NULL);
+
+	if (g_file_test(path, G_FILE_TEST_IS_EXECUTABLE))
+		return path;
+	g_free(path);
+	return g_find_program_in_path(name);
+}
+
+/* Run true(1) in a sandbox like WebKit's: @proxy FALSE for the web
+ * process's, TRUE for the D-Bus proxy's, which has @bus_dir mounted and a
+ * /.flatpak-info made in its root. The mounts keep WebKit's order: a
+ * @bus_dir of "/" covers everything before it. */
+static gboolean
+try_sandbox(const gchar *bwrap, gboolean proxy, const gchar *bus_dir)
+{
+	static const gchar *const layout[] = {
+		"--ro-bind", "/usr", "/usr",
+		"--ro-bind-try", "/bin", "/bin",
+		"--ro-bind-try", "/lib", "/lib",
+		"--ro-bind-try", "/lib64", "/lib64",
+		"--ro-bind-try", "/nix/store", "/nix/store",
+		"--ro-bind-try", "/gnu/store", "/gnu/store",
+		"--ro-bind", "/etc", "/etc",
+		"--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+		"--unshare-uts", "--unshare-pid", "--new-session", NULL
+	};
+	g_autoptr(GPtrArray) argv = g_ptr_array_new();
+	g_autofree gchar *program = find_system_program("true");
+	gint status = 0;
+	guint i;
+
+	if (program == NULL)
+		return FALSE;
+	g_ptr_array_add(argv, (gpointer)bwrap);
+	for (i = 0; layout[i] != NULL; i++)
+		g_ptr_array_add(argv, (gpointer)layout[i]);
+	if (proxy) {
+		if (bus_dir != NULL) {
+			g_ptr_array_add(argv, (gpointer)"--bind");
+			g_ptr_array_add(argv, (gpointer)bus_dir);
+			g_ptr_array_add(argv, (gpointer)bus_dir);
+		}
+		/* Contents from standard input, which is /dev/null. */
+		g_ptr_array_add(argv, (gpointer)"--ro-bind-data");
+		g_ptr_array_add(argv, (gpointer)"0");
+		g_ptr_array_add(argv, (gpointer)"/.flatpak-info");
+	} else {
+		g_ptr_array_add(argv, (gpointer)"--unshare-net");
+		g_ptr_array_add(argv, (gpointer)"--unshare-ipc");
+	}
+	g_ptr_array_add(argv, program);
+	g_ptr_array_add(argv, NULL);
+	return g_spawn_sync(NULL, (gchar **)argv->pdata, NULL,
+			G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+			NULL, NULL, NULL, NULL, &status, NULL) &&
+		g_spawn_check_wait_status(status, NULL);
+}
+
+static gboolean
+sandbox_probe(void)
+{
+	const gchar *address = g_getenv("DBUS_SESSION_BUS_ADDRESS");
+	g_autofree gchar *bwrap = NULL;
+	g_autofree gchar *proxy = NULL;
+	g_autofree gchar *bus_dir = NULL;
+
+	/* WebKit asks the Flatpak portal, or sandboxes nothing (Snap). */
+	if (g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS) ||
+	    g_getenv("SNAP_NAME") != NULL)
+		return TRUE;
+	bwrap = find_system_program("bwrap");
+	if (bwrap == NULL || !try_sandbox(bwrap, FALSE, NULL))
+		return FALSE;
+	/* Without a session bus there is no proxy to start. */
+	if (address == NULL)
+		return TRUE;
+	proxy = find_system_program("xdg-dbus-proxy");
+	if (proxy == NULL)
+		return FALSE;
+	bus_dir = session_bus_directory(address);
+	return try_sandbox(bwrap, TRUE, bus_dir);
+}
+
+gboolean
+gsurf_web_process_sandbox_can_start(void)
+{
+	static gsize answer = 0;   /* 0 not tried, 1 no, 2 yes */
+
+	if (g_once_init_enter(&answer))
+		g_once_init_leave(&answer, sandbox_probe() ? 2 : 1);
+	return answer == 2;
 }
