@@ -698,7 +698,9 @@ test_open_file(void)
 	log = read_log();
 	g_assert_nonnull(strstr(log, "script.user.js"));
 
-	/* 2. A failing editor is an error; the file is as it was. */
+	/* 2. A failing editor is an error; the file is as it was. The second try
+	 * in a terminal fails too: not in one that this machine happens to have. */
+	fail->editor_terminal = g_strdup("false");
 	g_assert_false(open_file(fail, path, &error));
 	g_assert_error(error, GSURF_EDITOR_ERROR, GSURF_EDITOR_ERROR_FAILED);
 	g_clear_error(&error);
