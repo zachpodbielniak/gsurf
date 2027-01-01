@@ -60,26 +60,27 @@ The first three exit with status 1 before any window opens.
 |------+---------+--------|
 | =LRG_BACKEND=1= | =0= | Adds the libregnum/raylib backend (=--lrg=) next to the GTK one. Required for anything here. |
 | =LRG_3D= | =1= | With =LRG_BACKEND=1=: compile =src/backend/lrg/gsurf-lrg-scene.c=, define =GSURF_HAVE_LRG_3D=, and link =liblibregnum.a= (which already contains graylib and raylib) instead of the two graylib archives. =LRG_3D=0= is the old graylib-only build: =--lrg=3d= then refuses to start and the =lrg.*= methods answer =UNSUPPORTED=. |
-| =LIBREGNUM_DIR= | =deps/libregnum= when it is checked out recursively, else =../libregnum= | The libregnum tree whose headers (=src/=) and graylib are used. |
-| =LRG_LIBREGNUM_LIB= | =$(LIBREGNUM_DIR)/build/release/lib/liblibregnum.a= | The archive a 3D build links. An embedder that builds libregnum itself (cmacs) points this at its own archive so only one libregnum, graylib and raylib end up in the process. |
+| =LRG_DIR= | =../libregnum= | The libregnum checkout, with its submodules. libregnum is not a submodule of gsurf. =LIBREGNUM_DIR= is the older name and still works. |
+| =LRG_BUILD= | =1= | =0=: never build anything in =LRG_DIR=, and fail when an archive is missing. For an embedder that builds libregnum itself. |
+| =LRG_LIBREGNUM_LIB= | =$(LRG_DIR)/build/release/lib/liblibregnum.a= | The archive a 3D build links. An embedder that builds libregnum itself (cmacs) points this at its own archive so only one libregnum, graylib and raylib end up in the process. |
 
-When =LRG_LIBREGNUM_LIB= (or graylib's archives) is missing, make builds the vendored libregnum once, /lean/: =make -C $(LIBREGNUM_DIR) all= with =LRG_LIBREGNUM_MAKEFLAGS= (=DEBUG=0=, and the editor, GIR, tests, examples, docs, OpenXR, fribidi, crispy, ALSA and Steam turned off). One grouped rule produces =liblibregnum.a= and graylib's archives together, so a parallel build never runs two builds over the same graylib tree. =DEBUG= is pinned so libregnum and its own vendored deps all build into =build/release=; a =BUILDDIR= given to gsurf is filtered out of that recipe's =MAKEOVERRIDES=, because command-line variables reach every nested make and libregnum's yaml-glib would otherwise build into =build/release/release=. The bundled copy (=deps/libregnum=) is rebuilt when its =config.mk= is newer than the archive, so a submodule bump never links a stale libregnum; an embedder's copy (any other =LIBREGNUM_DIR=) is never rebuilt by gsurf. The static link pulls in only the objects the scene reaches (the =term/= surface, graphics, VR stubs), which need nothing beyond GLib/GIO, json-glib and X11/GL.
+When =LRG_LIBREGNUM_LIB= or one of graylib's archives is missing, or older than its sources, =tools/lrg-lib.sh= (=make LRG_BACKEND=1 lrg-lib=) runs libregnum's own =make deps= and =make lib= in =LRG_DIR=, in release mode and with libregnum's default options, so the archive stays the one every other project links from that checkout. None of gsurf's variables reach it: a =BUILDDIR= or =DEBUG= would move or change what is built. With =LRG_BUILD=0= nothing is ever built there. The static link pulls in only the objects the scene reaches (the =term/= surface, graphics, VR stubs), which need nothing beyond GLib/GIO, json-glib and X11/GL.
 
 #+begin_src sh
-git submodule update --init --recursive                   # deps/libregnum and its nested graylib
+git clone --recursive https://gitlab.com/copyleft-games/libregnum ../libregnum
 make LRG_BACKEND=1                                         # 2D and 3D (LRG_3D=1 is the default)
 make LRG_BACKEND=1 LRG_3D=0                                # graylib only: --lrg=3d refused
-make LRG_BACKEND=1 LIBREGNUM_DIR=../libregnum              # a sibling libregnum checkout
-make LRG_BACKEND=1 LIBREGNUM_DIR=/src/libregnum \
+make LRG_BACKEND=1 LRG_DIR=/src/libregnum                  # a checkout somewhere else
+make LRG_BACKEND=1 LRG_DIR=/src/libregnum LRG_BUILD=0 \
      LRG_LIBREGNUM_LIB=/src/libregnum/build/debug/lib/liblibregnum.a   # an embedder's own archive
 make LRG_BACKEND=1 show-config                              # the resolved flags
 #+end_src
 
-Switching =LRG_3D= needs no =make clean=: the flag is part of the =build/<mode>/obj/.build-flags= stamp, so a change rebuilds once. =tests/test-build-config.sh= checks the single lean libregnum sub-make, the =LRG_3D= stamp and (pinned to =LRG_3D=0=) the graylib-only build order, against a stub libregnum, without compiling.
+Switching =LRG_3D= needs no =make clean=: the flag is part of the =build/<mode>/obj/.build-flags= stamp, so a change rebuilds once. =tests/test-build-config.sh= checks where libregnum is looked for, what reaches its make, =LRG_BUILD=0=, the build order and the =LRG_3D= stamp, against a stub libregnum, without compiling.
 
 ** libregnum version
 
-The 3D tab space needs libregnum *0.8.2 or newer*: the /texture panels/ (=lrg_3d_surface_sync_texture_panel()= and friends, which let a panel borrow a host's own texture), panel slots, coverage, the carousel, grid and stack arrangements and the sky and studio environments arrived there. The vendored =deps/libregnum= is pinned at libregnum's v0.8.2 release. An embedder pointing =LIBREGNUM_DIR= at an older libregnum fails to compile =gsurf-lrg-scene.c=.
+The 3D tab space needs libregnum *0.8.2 or newer*: the /texture panels/ (=lrg_3d_surface_sync_texture_panel()= and friends, which let a panel borrow a host's own texture), panel slots, coverage, the carousel, grid and stack arrangements and the sky and studio environments arrived there. gsurf pins no version; an =LRG_DIR= with an older libregnum fails to compile =gsurf-lrg-scene.c=.
 
 ** Fedora packages
 
@@ -92,7 +93,7 @@ For the default GTK3 build with =LRG_BACKEND=1= (3D on):
 | =mesa-libGL-devel=, =libX11-devel= | raylib's GL and X11 link (=-lGL -lX11=) |
 | =fontconfig-devel= | the LRG chrome font lookup |
 
-Building the vendored raylib and libregnum (the first =make LRG_BACKEND=1= on a fresh tree) also needs the X11 headers raylib compiles against (=libXrandr-devel=, =libXinerama-devel=, =libXcursor-devel=, =libXi-devel=; =wayland-devel= and =libxkbcommon-devel= for graylib's optional Wayland support) and what libregnum's own =config.mk= asks pkg-config for (=glib2-devel=, =libyaml-devel=, =libsoup3-devel=). On Immutablue / Hyacinth Macaw, layer these into the image build rather than installing them on the host.
+Building libregnum and its raylib in =LRG_DIR= (the first =make LRG_BACKEND=1= with a fresh checkout) also needs the X11 headers raylib compiles against (=libXrandr-devel=, =libXinerama-devel=, =libXcursor-devel=, =libXi-devel=; =wayland-devel= and =libxkbcommon-devel= for graylib's optional Wayland support) and what libregnum's own =config.mk= asks pkg-config for (=glib2-devel=, =libyaml-devel=, =libsoup3-devel=). On Immutablue / Hyacinth Macaw, layer these into the image build rather than installing them on the host.
 
 * Concepts
 
@@ -448,6 +449,6 @@ A host that drives =GsurfLrgWindow= itself sets the render mode and the scene se
 | A panel never appears for a new tab | its first frame has not rendered yet (no texture, no panel); =lrg.focus= / =lrg.pin= answer =NOT_FOUND= meanwhile | wait for the page to paint |
 | The camera stopped re-aiming when tabs open or close | you moved it, which turns the automatic aim off | =Alt+Shift+c= (reset) or choose an arrangement |
 | History depth shows title cards instead of pages | those pages were not viewed in this run (thumbnails are taken from the active page) | visit them; the card turns into a thumbnail |
-| Compile errors in =gsurf-lrg-scene.c= about =lrg_3d_surface_*= | =LIBREGNUM_DIR= points at a libregnum older than 0.8.2 | update it, or use the vendored =deps/libregnum= |
+| Compile errors in =gsurf-lrg-scene.c= about =lrg_3d_surface_*= | =LRG_DIR= points at a libregnum older than 0.8.2 | update that checkout |
 | =gsurf LRG: failed to create a raylib window (no display?)= | no X11/Wayland display | run it in a graphical session |
 | =test-backend-lrg= skips the live scene | the live test is display-gated (=DISPLAY= / =WAYLAND_DISPLAY=) | run it under =make test-gui= (xvfb-run) or on a display |

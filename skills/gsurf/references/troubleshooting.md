@@ -41,7 +41,7 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 
 - **GTK4 build: `Package webkitgtk-6.0 was not found`**: `webkitgtk6.0-devel` (and `javascriptcoregtk6.0-devel`) are not in the image. Tell the user to layer them into the image build; do not install on the host.
 - **`gdk/gdkkeysyms.h` cannot be included directly** (GTK 4.24): include `<gdk/gdk.h>`.
-- **`LRG_BACKEND=1 but graylib was not found`**: `git submodule update --init --recursive`, or `LIBREGNUM_DIR=<a recursively checked-out libregnum>`.
+- **`LRG_BACKEND=1 needs a libregnum checkout`**: it is not a submodule; `git clone --recursive https://gitlab.com/copyleft-games/libregnum ../libregnum`, or `LRG_DIR=<a recursively checked-out libregnum>`.
 - **`upload-pack: not our ref` during submodule update**: a nested submodule commit was never pushed; tell the user.
 - **A warning appears in only one backend**: build both (`GTK_BACKEND=gtk4` builds into `build/release-gtk4`); zero warnings is required on each.
 - **Stale objects after switching flags**: should not happen (`.build-flags` stamp); `make clean-all` if a tree was copied by hand.
@@ -60,7 +60,7 @@ Start with evidence: gsurf logs to stderr. `G_MESSAGES_DEBUG=all gsurf … 2>&1 
 | `lrg.focus` / `lrg.pin` answer -32001 for a new tab | no first frame yet, so no panel | retry after the page paints |
 | The camera no longer re-aims as tabs open | you moved it | `Alt+Shift+c` or pick an arrangement |
 | Pins, bookmarks gone after restart | not persisted (by design for now) | save `gsurfctl -j 3d` `.pinned` and replay with `3d-pin --placement` in the same run |
-| Compile errors about `lrg_3d_surface_*` | `LIBREGNUM_DIR` older than libregnum 0.8.2 | update it or use `deps/libregnum` |
+| Compile errors about `lrg_3d_surface_*` | `LRG_DIR` older than libregnum 0.8.2 | update that checkout |
 
 ## Tests
 

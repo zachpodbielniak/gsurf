@@ -6,7 +6,7 @@ Sources: `AGENTS.md`, `docs/quickstart.org`, `config.mk` (flags, `install-deps` 
 
 ```bash
 git clone --recursive "$GSURF_REMOTE" gsurf   # ask the user for the remote; most work starts from an existing checkout
-git submodule update --init --recursive    # deps/yaml-glib, deps/crispy, deps/mcp-glib, deps/libregnum
+git submodule update --init --recursive    # deps/yaml-glib, deps/crispy, deps/mcp-glib (libregnum is not a submodule: LRG_BACKEND=1 below)
 ```
 
 Feature and fix work happens in a worktree under `trees/`: `git worktree add trees/<name> -b <type>/<name> master`.
@@ -24,7 +24,7 @@ The user's machines run an immutable Fedora image (Immutablue / Hyacinth Macaw).
 | `BUILD_GIR=1` | `gobject-introspection-devel` |
 | `MCP=1` | `libsoup3-devel`, `libdex-devel`, `libpng-devel` |
 | `LRG_BACKEND=1` | `mesa-libGL-devel`, `libX11-devel`, `libXrandr-devel`, `libXinerama-devel`, `libXcursor-devel`, `libXi-devel`, `fontconfig-devel`, plus `wayland-devel`, `libxkbcommon-devel` for graylib's Wayland support |
-| `LRG_BACKEND=1` with `LRG_3D=1` (the default) | the above plus `json-glib-devel` (already core); the first build of the vendored libregnum also asks pkg-config for `libyaml-devel` and `libsoup3-devel` |
+| `LRG_BACKEND=1` with `LRG_3D=1` (the default) | the above plus `json-glib-devel` (already core); building libregnum also asks pkg-config for `libyaml-devel` and `libsoup3-devel` |
 | `make test-gui` | an `xvfb-run` on `PATH` (`xorg-x11-server-Xvfb` provides it), or any wrapper with that name that runs a command on a private display |
 | `make appimage` | `appimagetool-x86_64.AppImage` on `PATH` (or `APPIMAGETOOL=`) |
 
@@ -47,9 +47,10 @@ make install-skill          # this skill into ~/.agents/skills/gsurf (+ ~/.claud
 | `ASAN=1` | AddressSanitizer + UBSan (only with `DEBUG=1`; no effect without it) |
 | `GTK_BACKEND=gtk4` | WebKitGTK 6.0 / GTK4 instead of WebKit2GTK 4.1 / GTK3 (the two are mutually exclusive in one build) |
 | `BUILD_VARIANT=name` | side-by-side tree `build/<type>-name`; `GTK_BACKEND=gtk4` already uses `build/release-gtk4` / `build/debug-gtk4`, so GTK3 and GTK4 builds never clobber each other |
-| `LRG_BACKEND=1` | adds the libregnum/raylib backend (`gsurf --lrg`; GTK3 builds only); needs the recursive `deps/libregnum` checkout or `LIBREGNUM_DIR=<path>`; a missing `graylib.h` is a hard error |
-| `LRG_3D=1` (default) / `LRG_3D=0` | with `LRG_BACKEND=1`: the `--lrg=3d` tab space, linking `liblibregnum.a` (it carries graylib + raylib; libregnum >= 0.8.2), built lean from the vendored copy when missing / graylib only, `--lrg=3d` refused |
-| `LRG_LIBREGNUM_LIB=<archive>` | the `liblibregnum.a` a 3D build links (default `$(LIBREGNUM_DIR)/build/release/lib/liblibregnum.a`); embedders point it at their own build |
+| `LRG_BACKEND=1` | adds the libregnum/raylib backend (`gsurf --lrg`; GTK3 builds only); needs a recursive libregnum checkout at `../libregnum` or `LRG_DIR=<path>` (older name `LIBREGNUM_DIR`); none there is a hard error. Immutablue's gsurf is built without it |
+| `LRG_BUILD=0` | never build anything in `LRG_DIR` (default 1: missing or stale archives are built there with libregnum's own options); for embedders |
+| `LRG_3D=1` (default) / `LRG_3D=0` | with `LRG_BACKEND=1`: the `--lrg=3d` tab space, linking `liblibregnum.a` (it carries graylib + raylib; libregnum >= 0.8.2), built in `LRG_DIR` when missing or stale / graylib only, `--lrg=3d` refused |
+| `LRG_LIBREGNUM_LIB=<archive>` | the `liblibregnum.a` a 3D build links (default `$(LRG_DIR)/build/release/lib/liblibregnum.a`); embedders point it at their own build |
 | `MCP=1` | builds `modules/mcp` (vendored mcp-glib, statically linked into the module) |
 | `STATIC=1` | links `libgsurf` into the binary; modules resolve symbols from it |
 | `BUILD_GIR=1` | also generate GIR in `all` |

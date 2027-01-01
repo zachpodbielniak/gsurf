@@ -36,38 +36,38 @@ When =clean= or =clean-all= is combined with other goals, cleaning finishes firs
 
 ** The libregnum (LRG) backend
 
-=LRG_BACKEND=1= adds the libregnum/raylib backend (=gsurf --lrg=) next to the GTK one: the page in a raylib window, flat (=--lrg=, =--lrg=2d=) or as the 3D tab space (=--lrg=3d=, every tab a live panel in a 3D scene; see [[file:lrg-3d.org][lrg-3d.org]]). It needs libregnum, which comes from the bundled =deps/libregnum= submodule (so check out submodules recursively), from a sibling =../libregnum=, or from an explicit =LIBREGNUM_DIR=<path>=:
+=LRG_BACKEND=1= adds the libregnum/raylib backend (=gsurf --lrg=) next to the GTK one: the page in a raylib window, flat (=--lrg=, =--lrg=2d=) or as the 3D tab space (=--lrg=3d=, every tab a live panel in a 3D scene; see [[file:lrg-3d.org][lrg-3d.org]]). It needs libregnum, which is *not* a submodule: it is large, and most builds do not want it. Clone it beside gsurf, or name a checkout with =LRG_DIR=/path= (=LIBREGNUM_DIR= is the older name and still works):
 
 #+begin_src sh
-git submodule update --init --recursive
-make LRG_BACKEND=1                                  # bundled deps/libregnum, 2D and 3D
+git clone --recursive https://gitlab.com/copyleft-games/libregnum ../libregnum
+make LRG_BACKEND=1                                  # from ../libregnum, 2D and 3D
 make LRG_BACKEND=1 LRG_3D=0                         # graylib only: --lrg=3d refused
-make LRG_BACKEND=1 LIBREGNUM_DIR=../libregnum       # a libregnum you already built
+make LRG_BACKEND=1 LRG_DIR=/src/libregnum           # a checkout somewhere else
 ./build/release/gsurf --lrg=3d:grid:sky https://suckless.org
 #+end_src
 
-- *3D links libregnum.* =LRG_3D=1= (the default with =LRG_BACKEND=1=) links =liblibregnum.a= (=LRG_LIBREGNUM_LIB=, default =$(LIBREGNUM_DIR)/build/release/lib/liblibregnum.a=), which already contains graylib and raylib. When it is missing, make builds the vendored libregnum once, lean (no editor, GIR, tests, examples, OpenXR, ...); the 3D tab space needs libregnum 0.8.2 or newer. An embedder that builds libregnum itself points =LRG_LIBREGNUM_LIB= at its archive.
-- *=LRG_3D=0= builds only graylib.* When graylib's archives are missing, make builds graylib (not all of libregnum) before compiling the LRG sources, since =graylib.h= includes the generated =grl-version.h=. An existing build at =LIBREGNUM_DIR= is used as is and never rebuilt, in either mode.
-- *Missing graylib is an error.* =LRG_BACKEND=1= with no =graylib.h= at the resolved location stops with a message naming the path, rather than quietly building without the backend.
-- *Switching needs no clean.* The build configuration (backends, =LIBREGNUM_DIR=, compiler flags) is recorded in =build/<mode>/obj/.build-flags=; changing it rebuilds everything once, so =make= and =make LRG_BACKEND=1= can alternate in one tree.
-- *Regression test.* =tests/test-build-config.sh= (run by =make test=, or alone with =make test-build=) checks the single lean libregnum sub-make of a 3D build, the =LRG_3D= configuration stamp, the graylib-only build order and flags (=LRG_3D=0=), the missing-graylib error and the configuration stamp against a stub libregnum under =build/build-config-test/=, without compiling anything.
-- *Extra packages.* On top of the GTK build, raylib needs the X11/GL development headers (Fedora: =mesa-libGL-devel=, =libX11-devel=, =libXrandr-devel=, =libXinerama-devel=, =libXcursor-devel=, =libXi-devel=; plus =wayland-devel=, =libxkbcommon-devel= for graylib's optional Wayland support) and =fontconfig-devel=; a 3D build also uses =json-glib-devel= (already a core dependency), and building the vendored libregnum asks pkg-config for =libyaml-devel= and =libsoup3-devel=.
+- *3D links libregnum.* =LRG_3D=1= (the default with =LRG_BACKEND=1=) links =liblibregnum.a= (=LRG_LIBREGNUM_LIB=, default =$(LRG_DIR)/build/release/lib/liblibregnum.a=), which already contains graylib and raylib. When it is missing or older than its sources, make builds libregnum in that checkout with libregnum's own default options; the 3D tab space needs libregnum 0.8.2 or newer. An embedder that builds libregnum itself points =LRG_LIBREGNUM_LIB= at its archive and passes =LRG_BUILD=0=, which forbids gsurf to build anything in =LRG_DIR=.
+- *=LRG_3D=0= builds only graylib.* When graylib's archives are missing or stale, make builds graylib (not all of libregnum) before compiling the LRG sources, since =graylib.h= includes the generated =grl-version.h=.
+- *A missing checkout is an error.* =LRG_BACKEND=1= with no libregnum (and its submodules) at =LRG_DIR= stops with a message naming the path, rather than quietly building without the backend.
+- *Switching needs no clean.* The build configuration (backends, =LRG_DIR=, compiler flags) is recorded in =build/<mode>/obj/.build-flags=; changing it rebuilds everything once, so =make= and =make LRG_BACKEND=1= can alternate in one tree.
+- *Regression test.* =tests/test-build-config.sh= (run by =make test=, or alone with =make test-build=) checks where libregnum is looked for, the missing-checkout error, the build order, what reaches libregnum's make, =LRG_BUILD=0= and the configuration stamp against a stub libregnum under =build/build-config-test/=, without compiling anything.
+- *Extra packages.* On top of the GTK build, raylib needs the X11/GL development headers (Fedora: =mesa-libGL-devel=, =libX11-devel=, =libXrandr-devel=, =libXinerama-devel=, =libXcursor-devel=, =libXi-devel=; plus =wayland-devel=, =libxkbcommon-devel= for graylib's optional Wayland support) and =fontconfig-devel=; a 3D build also uses =json-glib-devel= (already a core dependency), and building libregnum asks pkg-config for =libyaml-devel= and =libsoup3-devel=.
 
 * FreeBSD
 
-gsurf builds and runs on FreeBSD 15.1 (verified on Immutablue's =freebsd-be= image, GTK3 / WebKitGTK 4.1). =make install-deps= does not know =pkg=; the packages that build it are the =build_deps= Immutablue resolves for FreeBSD — among them =gmake=, =gcc=, =pkgconf=, =gtk3=, =webkit2-gtk_41=, =libsoup3=, =json-glib=, =libyaml=, =png=, and for the vendored raylib =mesa-libs=, =libglvnd=, =libX11=, =libXrandr=, =libXinerama=, =libXcursor=, =libXi= and =alsa-lib=.
+gsurf builds and runs on FreeBSD 15.1 (verified on Immutablue's =freebsd-be= image, GTK3 / WebKitGTK 4.1). =make install-deps= does not know =pkg=; the packages that build it are the =build_deps= Immutablue resolves for FreeBSD — among them =gmake=, =gcc=, =pkgconf=, =gtk3=, =webkit2-gtk_41=, =libsoup3=, =json-glib=, =libyaml=, =png=, and, for a build with =LRG_BACKEND=1=, which Immutablue's is not, =mesa-libs=, =libglvnd=, =libX11=, =libXrandr=, =libXinerama=, =libXcursor=, =libXi= and =alsa-lib=.
 
 #+begin_src sh
 export CC=gcc                                   # cc is clang; gsurf is gnu89 C built with gcc
 export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig # where the GLib-ecosystem deps install
-gmake -C deps/libregnum/deps/graylib lib
+gmake -C ../libregnum/deps/graylib lib
 gmake LRG_BACKEND=1 src/gsurf-version.h deps/crispy/src/crispy-version.h
 gmake LRG_BACKEND=1 MCP=1 PREFIX=/usr/local BUILD_MODULES=1
 #+end_src
 
-- *3D on FreeBSD is unverified.* The recipe above predates the 3D scene. With =LRG_BACKEND=1= the default is now =LRG_3D=1=, which also builds and links the vendored libregnum; add =LRG_3D=0= to keep the verified graylib-only build.
+- *3D on FreeBSD is unverified.* The recipe above predates the 3D scene. With =LRG_BACKEND=1= the default is now =LRG_3D=1=, which also builds and links libregnum itself; add =LRG_3D=0= to keep the verified graylib-only build.
 - *GNU make.* The Makefiles are GNU make throughout; FreeBSD's =make= is BSD make, so use =gmake=.
-- *=-fPIC= for the vendored raylib.* Fedora's gcc builds position-independent code by default and FreeBSD's does not, and raylib's archive is linked into shared objects. The graylib pinned here (v0.7.1, via libregnum v0.7.1) includes graylib's own fix (=06fa52b=), so no extra flags are needed.
+- *=-fPIC= for raylib.* Fedora's gcc builds position-independent code by default and FreeBSD's does not, and raylib's archive is linked into shared objects. graylib passes =-fPIC= itself since v0.7.1, so a current libregnum needs no extra flags.
 - *Loader hints.* =make install= runs =ldconfig -m $(LIBDIR)= on FreeBSD (=rules.mk=): a bare =ldconfig= there replaces the run-time linker hints with only the directories given instead of adding to them.
 - *GIO's local VFS.* At run time gsurf sets =GIO_USE_VFS=local= for itself on FreeBSD: with GIO's GVfs module active, the FreeBSD packages of gvfs 1.58, WebKitGTK 4.1 2.46 and GLib 2.88 corrupt GTK's type data in any process showing a web view (blank window and GTK criticals, a crash with the AT-SPI bridge loaded). =GSURF_GVFS=1= keeps GVfs; see the [[file:cli.org][CLI reference]].
 

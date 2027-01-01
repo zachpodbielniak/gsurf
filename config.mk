@@ -210,38 +210,36 @@ LDFLAGS_SHARED := -shared -Wl,-soname,libgsurf.so.$(VERSION_MAJOR)
 
 # libregnum (LRG) backend (LRG_BACKEND=1). Additive to the GTK backend.
 #
-# graylib/libregnum are vendored under the cmacs tree (a sibling checkout of
-# this gsurf dir). The WebKitGTK engine reuses the GTK/WebKit already in
-# DEPS_BACKEND and only needs graylib's headers (for #GrlTexture etc.); the WPE
-# engine (GTK-free builds) additionally needs WPE + EGL. The engine is chosen
-# automatically: WebKitGTK whenever a GTK backend is linked (always, here).
+# The WebKitGTK engine reuses the GTK/WebKit already in DEPS_BACKEND and only
+# needs graylib's headers (for #GrlTexture etc.); the WPE engine (GTK-free
+# builds) additionally needs WPE + EGL. The engine is chosen automatically:
+# WebKitGTK whenever a GTK backend is linked (always, here).
 #
 # For libgsurf.a (the archive cmacs consumes) only the compile flags matter —
 # graylib symbols resolve from the canonical liblibregnum.a when the final
 # binary links. The link libs below are for gsurf's own .so / standalone binary.
 LRG_BACKEND ?= 0
 
-# libregnum location.  Default to gsurf's OWN bundled copy (deps/libregnum, a
-# git submodule) so the LRG backend builds self-contained standalone; fall back
-# to a sibling checkout (../libregnum) for trees that share one.  An embedder
-# (e.g. cmacs) overrides `LIBREGNUM_DIR=<path>` on the make command line to point
-# at its canonical copy, so only ONE libregnum is ever linked into the host.
-# A command-line override wins over both branches below (make precedence).
-ifndef LIBREGNUM_DIR
-  # Prefer the bundled copy only when it is RECURSIVELY checked out (its nested
-  # graylib is present, hence buildable); otherwise fall back to a sibling tree.
-  ifneq ($(wildcard $(CURDIR)/deps/libregnum/deps/graylib/src/graylib.h),)
-    LIBREGNUM_DIR := $(CURDIR)/deps/libregnum
-  else
-    LIBREGNUM_DIR := $(CURDIR)/../libregnum
-  endif
-endif
+# libregnum is NOT a submodule: with everything it carries it is enormous, so
+# the backend builds against a checkout beside this one, named by LRG_DIR.
+# Its archives are built in place when missing or older than their sources,
+# with libregnum's own default options (tools/lrg-lib.sh), so what other
+# projects link from the same checkout stays theirs.  An embedder that builds
+# libregnum itself (cmacs) passes LRG_DIR and LRG_BUILD=0: gsurf then never
+# builds anything there, and only ONE libregnum is linked into the host.
+# LIBREGNUM_DIR is the older name of LRG_DIR and still works.
+LRG_DIR        ?= $(or $(LIBREGNUM_DIR),$(abspath $(CURDIR)/../libregnum))
+LRG_BUILD      ?= 1
+LIBREGNUM_DIR  := $(LRG_DIR)
 GRAYLIB_DIR    ?= $(LIBREGNUM_DIR)/deps/graylib
 LRG_GRAYLIB_INC := $(GRAYLIB_DIR)/src
 LRG_LIBREGNUM_INC := $(LIBREGNUM_DIR)/src
 LRG_GRAYLIB_LIB := $(GRAYLIB_DIR)/build/lib/libgraylib.a
 LRG_RAYLIB_LIB  := $(GRAYLIB_DIR)/deps/raylib/src/libraylib.a
-LRG_PLATFORM_LIBS := -lGL -lm -lpthread -ldl -lrt -lX11
+# GLFW dlopens most of Wayland; with Wayland support compiled in, raylib calls
+# these directly.
+LRG_WAYLAND_LIBS  := $(foreach p,wayland-client wayland-cursor wayland-egl xkbcommon,$(shell $(PKG_CONFIG) --libs $(p) 2>/dev/null))
+LRG_PLATFORM_LIBS := -lGL -lm -lpthread -ldl -lrt -lX11 $(LRG_WAYLAND_LIBS)
 
 # --lrg=3d renders tabs as panels in libregnum's 3D scene (Lrg3DSurface, the
 # term/ module cmacs lrgterm uses), so it links libregnum itself, not only
@@ -254,30 +252,30 @@ LRG_PLATFORM_LIBS := -lGL -lm -lpthread -ldl -lrt -lX11
 # LRG_LIBREGNUM_LIB at its archive.
 LRG_3D ?= 1
 LRG_LIBREGNUM_LIB ?= $(LIBREGNUM_DIR)/build/release/lib/liblibregnum.a
-# How gsurf builds its vendored libregnum when the archive is missing: only the
-# library, without the optional pieces the scene never touches (editor, GIR,
-# tests, examples, OpenXR, fribidi, crispy, ALSA, Steam).  DEBUG is pinned so
-# libregnum and its own vendored deps all build into build/release.  BUILDDIR
-# must NOT be passed: a command-line BUILDDIR reaches every nested make, and
-# libregnum's yaml-glib would then build into build/release/release (the
-# Makefile strips a gsurf BUILDDIR from that recipe's MAKEOVERRIDES instead).
-LRG_LIBREGNUM_MAKEFLAGS := DEBUG=0 SANITIZE=0 ASAN=0 \
-	BUILD_SHARED=0 BUILD_GIR=0 BUILD_TESTS=0 BUILD_EXAMPLES=0 BUILD_DOCS=0 \
-	BUILD_EDITOR=0 BUILD_EDITOR_UI=0 OPENXR=0 FRIBIDI=0 CRISPY=0 ALSA=0 STEAM=0
+# What tools/lrg-lib.sh makes sure of: the archives, the sources the first one
+# is compared with, and the libregnum targets that build them.
+ifeq ($(LRG_3D),1)
+LRG_ARCHIVES := $(LRG_LIBREGNUM_LIB) $(LRG_GRAYLIB_LIB) $(LRG_RAYLIB_LIB)
+LRG_SOURCES  := $(LIBREGNUM_DIR)/src $(LRG_GRAYLIB_INC)
+LRG_GOALS    := deps lib
+else
+LRG_ARCHIVES := $(LRG_GRAYLIB_LIB) $(LRG_RAYLIB_LIB)
+LRG_SOURCES  := $(LRG_GRAYLIB_INC) $(GRAYLIB_DIR)/deps/raylib/src
+LRG_GOALS    := deps-graylib
+endif
 
 ifeq ($(LRG_BACKEND),1)
     # WebKitGTK offscreen engine unless explicitly building the GTK-free WPE one.
     LRG_ENGINE ?= webkitgtk
-    LRG_AVAILABLE := $(shell test -f $(LRG_GRAYLIB_INC)/graylib.h && echo 1 || echo 0)
+    LRG_AVAILABLE := $(if $(and $(wildcard $(LRG_GRAYLIB_INC)/graylib.h),$(wildcard $(GRAYLIB_DIR)/deps/raylib/src/raylib.h)),1,0)
     # An explicit LRG_BACKEND=1 with no graylib is a configuration error, not
     # a reason to quietly build a GTK-only libgsurf whose `--lrg' then fails at
     # runtime.  Say exactly where we looked and how to fix it.  (clean/help
     # style goals don't need the backend, so they are let through.)
     ifneq ($(LRG_AVAILABLE),1)
         ifeq ($(filter clean clean-all help show-config check-deps install-deps,$(MAKECMDGOALS)),)
-            $(error LRG_BACKEND=1 but graylib was not found at $(LRG_GRAYLIB_INC)/graylib.h \
-(LIBREGNUM_DIR=$(LIBREGNUM_DIR)).  Run `git submodule update --init --recursive' \
-for the bundled deps/libregnum, or pass LIBREGNUM_DIR=<a recursively checked-out libregnum>)
+            $(error LRG_BACKEND=1 needs a libregnum checkout with its submodules, and there is none at LRG_DIR=$(LRG_DIR). \
+Clone it there (git clone --recursive https://gitlab.com/copyleft-games/libregnum), or pass LRG_DIR=/path)
         endif
     endif
     ifeq ($(LRG_AVAILABLE),1)

@@ -79,52 +79,24 @@ ifeq ($(LRG_3D),1)
 LIB_SRCS += src/backend/lrg/gsurf-lrg-scene.c
 endif
 
-# Standalone convenience: build the bundled (or pointed-at) graylib so its
-# graylib/raylib archives -- and its GENERATED headers (grl-version.h, which
-# graylib.h includes) -- exist before anything that includes graylib.h
-# compiles or links.  Only graylib is built, not all of libregnum: the LRG
-# backend uses nothing but graylib, and the full libregnum build drags in
-# MMO/OpenSSL, cad-glib, ai-glib, ... that can fail independently of gsurf.
+# The archives in the libregnum checkout, and with them graylib's GENERATED
+# headers (grl-version.h, which graylib.h includes), before anything that
+# includes graylib.h compiles or links.  tools/lrg-lib.sh runs libregnum's own
+# make, with none of our variables (a BUILDDIR or DEBUG of gsurf's would move
+# or change what it builds), only when an archive is missing or stale -- and
+# never with LRG_BUILD=0, which an embedder that builds libregnum passes.
+# One phony target for all of them, so a parallel make runs it once.
 #
-# The archives have NO prerequisites, so make runs the recipe only when one is
-# MISSING -- never to "update" an embedder's prebuilt copy.  cmacs builds its
-# libregnum itself and overrides LIBREGNUM_DIR, so the archives are already
-# present and the recipe never fires there.  `&:' (grouped target) runs the
-# recipe ONCE for both archives; with plain `a b:' a parallel make ran two
-# concurrent graylib builds over the same tree.
-#
-# Command-line variables propagate to sub-makes via MAKEFLAGS and override the
-# sub-make's own assignments, so graylib's BUILDDIR is pinned (a gsurf
-# `BUILDDIR=/tmp/b' would otherwise move graylib's archives away from
-# $(LRG_GRAYLIB_LIB)), and its GIR is skipped (gsurf's `BUILD_GIR=1' is about
-# Gsurf's GIR; graylib's would only add a g-ir-scanner dependency).
-#
-# A 3D build (LRG_3D=1) links liblibregnum.a instead, and libregnum's own build
-# produces graylib at the same paths -- so ONE grouped rule builds all three,
-# rather than two rules racing over the same graylib tree.
-ifeq ($(LRG_3D),1)
-# The BUNDLED copy also rebuilds when its config.mk (which carries the
-# version, and which a submodule checkout rewrites) is newer than the
-# archive: otherwise a checkout that built an older libregnum keeps linking
-# it after a submodule bump and fails with undefined lrg_* symbols.  An
-# embedder's copy (any other LIBREGNUM_DIR) is still never rebuilt here.
-ifeq ($(abspath $(LIBREGNUM_DIR)),$(abspath $(CURDIR)/deps/libregnum))
-LRG_LIBREGNUM_STAMP := $(LIBREGNUM_DIR)/config.mk
-endif
-# gsurf's own BUILDDIR (if given on the command line) must not reach
-# libregnum or its nested deps: drop it from this recipe's MAKEOVERRIDES.
-$(LRG_LIBREGNUM_LIB) $(LRG_GRAYLIB_LIB) $(LRG_RAYLIB_LIB): \
-	MAKEOVERRIDES := $(filter-out BUILDDIR=%,$(MAKEOVERRIDES))
-$(LRG_LIBREGNUM_LIB) $(LRG_GRAYLIB_LIB) $(LRG_RAYLIB_LIB) &: $(LRG_LIBREGNUM_STAMP)
-	$(MAKE) -C $(LIBREGNUM_DIR) all $(LRG_LIBREGNUM_MAKEFLAGS)
-$(OUTDIR)/$(LIB_STATIC) $(OUTDIR)/$(LIB_SHARED_FULL): \
-	$(LRG_LIBREGNUM_LIB) $(LRG_GRAYLIB_LIB) $(LRG_RAYLIB_LIB)
-else
-$(LRG_GRAYLIB_LIB) $(LRG_RAYLIB_LIB) &:
-	$(MAKE) -C $(GRAYLIB_DIR) BUILDDIR=$(abspath $(GRAYLIB_DIR))/build BUILD_GIR=0
-$(OUTDIR)/$(LIB_STATIC) $(OUTDIR)/$(LIB_SHARED_FULL): \
-	$(LRG_GRAYLIB_LIB) $(LRG_RAYLIB_LIB)
-endif
+# LRG_MAKE, because a recipe line that mentions $(MAKE) itself also runs under
+# `make -n', which would then build libregnum.
+LRG_MAKE := $(MAKE)
+.PHONY: lrg-lib
+lrg-lib:
+	@LRG_DIR="$(LRG_DIR)" LRG_BUILD="$(LRG_BUILD)" LRG_LIBS="$(LRG_ARCHIVES)" \
+		LRG_SOURCES="$(LRG_SOURCES)" LRG_GOALS="$(LRG_GOALS)" \
+		MAKE_CMD="$(LRG_MAKE)" tools/lrg-lib.sh
+$(LRG_ARCHIVES): | lrg-lib ;
+$(OUTDIR)/$(LIB_STATIC) $(OUTDIR)/$(LIB_SHARED_FULL): $(LRG_ARCHIVES)
 # The LRG sources include graylib.h, whose grl-version.h exists only once
 # graylib has been built: order-only, so a rebuilt archive doesn't recompile.
 $(patsubst src/%.c,$(OBJDIR)/%.o,$(filter src/backend/lrg/%,$(LIB_SRCS))): \
@@ -173,7 +145,7 @@ TEST_OBJS := $(patsubst tests/%.c,$(OBJDIR)/tests/%.o,$(TEST_SRCS))
 TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/%,$(TEST_SRCS))
 
 # Build-configuration stamp.  Object paths don't encode the configuration, so
-# toggling LRG_BACKEND (or GTK_BACKEND, LIBREGNUM_DIR, any CFLAGS change) between
+# toggling LRG_BACKEND (or GTK_BACKEND, LRG_DIR, any CFLAGS change) between
 # two builds of one BUILDDIR used to leave objects compiled for the OTHER
 # configuration -- e.g. gsurf-backend.o still referencing the LRG backend after
 # LRG_BACKEND=1 -> 0, an undefined-reference link failure -- unless the user
@@ -183,7 +155,7 @@ TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/%,$(TEST_SRCS))
 # depends on it, so a configuration change rebuilds exactly once.
 GSURF_FLAGS_STAMP := $(OBJDIR)/.build-flags
 GSURF_FLAGS_NOW := CC=$(CC) GTK_BACKEND=$(GTK_BACKEND) LRG_BACKEND=$(LRG_BACKEND) \
-	LRG_ENGINE=$(LRG_ENGINE) LRG_3D=$(LRG_3D) LIBREGNUM_DIR=$(LIBREGNUM_DIR) \
+	LRG_ENGINE=$(LRG_ENGINE) LRG_3D=$(LRG_3D) LRG_DIR=$(LRG_DIR) \
 	STATIC=$(STATIC) DEPFLAGS=-MMD-MP \
 	CFLAGS=$(CFLAGS) TEST_CFLAGS=$(TEST_CFLAGS) \
 	LDFLAGS=$(LDFLAGS)

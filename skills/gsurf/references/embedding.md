@@ -83,6 +83,6 @@ Build a `GsurfConfig` with `gsurf_config_new()` (built-in defaults only), then `
 ## Embedding gotchas
 
 - Only one WebKit family can be linked per process: GTK3 builds link webkit2gtk-4.1, GTK4 builds webkitgtk-6.0. The host must use the same GTK major version.
-- LRG (`LRG_BACKEND=1`) is additive: `gsurf_backend_set_default_type(GSURF_BACKEND_LRG)` before `gsurf_backend_init()`. An embedder with its own libregnum builds gsurf with `LIBREGNUM_DIR=<its copy>` so only one graylib/raylib is linked.
+- LRG (`LRG_BACKEND=1`) is additive: `gsurf_backend_set_default_type(GSURF_BACKEND_LRG)` before `gsurf_backend_init()`. An embedder with its own libregnum builds gsurf with `LRG_DIR=<its copy> LRG_BUILD=0` so only one graylib/raylib is linked.
 - `create-view` handlers must not return a realized or parented view.
 - Downloads and permission requests are answered synchronously: decide from a policy or keep a reference and answer later; never run a nested modal loop in the callback.
